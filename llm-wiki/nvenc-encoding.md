@@ -13,9 +13,9 @@ Primary sources:
 - `tools/patches/ffmpeg/0002-nvenc-bframe-cfr-improvements.patch`
 - `tools/patches/ffmpeg/0005-nvenc-idr-free-dynamic-bitrate.patch`
 - `tools/patches/ffmpeg/0009-nvenc-chroma-sample-location.patch`
-- `tools/patches/ffmpeg/0010-nvenc-qp-delta-map.patch`
-- `mediaengine/video/{encoder_submit_queue,encoder_block_activity,encoder_device_bridge}.{h,cpp}`, `video_encoder_submit_gate.cpp`
-- `tests/test_{encoder_submit_queue,encoder_block_activity,nvenc_qp_delta_map,video_encoder_nvenc_recording}.cpp`
+- `tools/patches/ffmpeg/{0010-nvenc-qp-delta-map,0011-nvenc-wrapper-picture-order,0012-nvenc-output-on-request}.patch`
+- `mediaengine/video/{encoder_submit_queue,encoder_block_activity,encoder_first_pass,encoder_device_bridge}.{h,cpp}`, `video_encoder_submit_gate.cpp`
+- `tests/test_{encoder_submit_queue,encoder_block_activity,encoder_first_pass,nvenc_qp_delta_map,nvenc_picture_order,video_encoder_nvenc_recording}.cpp`
 - `mediaengine/video/{av1_obu,av1_show_existing,av1_show_existing_session,encoder_rate_compensation}.{h,cpp}`
 - `ffmpeg_build/working/ffmpeg/libavcodec/{nvenc.c,nvenc_av1.c,utils.c}`
 - `tests/test_{config,video_encoder_options,video_encoder_source}.cpp`
@@ -92,7 +92,8 @@ drivers, or another system condition caused it.
   depth. `off` emits zero; `auto` selects 20; explicit depths are clamped to
   `31 - b_frames`. Legacy `true`/`false` strings remain accepted.
 - `multipass=auto|disabled|qres|fullres`: `auto` is `disabled` since 2026-12-22
-  ("Multi-pass" below). Explicit choices are always emitted.
+  ("Multi-pass and the own first pass" below). `fullres` is always emitted; `qres`
+  is CE's own first pass with VBR and CBR, left out with CQ, NVENC's otherwise.
 - `split_encode=0..4`: HEVC and AV1 use NVENC's native split-frame mode. It
   remains one encoder session and one normal bitstream; NVENC divides each frame
   into horizontal strips across the GPU's physical encoder engines. `0` maps to
@@ -200,6 +201,10 @@ goes to NVENC as `qpDeltaMap` with `NV_ENC_QP_MAP_DELTA`. A frame without a map,
 or with one of the wrong size, is encoded without. Read-only
 `qp_delta_map_frames` counts the maps used. `NvencQpDeltaMapTest` proves on the
 hardware that each half of the picture follows its own deltas.
+
+Patches 0011 (`picture_order`, B-frames in the wrapper's order) and 0012
+(`output_on_request`, a submit never waits for a packet), 2026-12-23: see "Own
+B-frame order" and "Multi-pass and the own first pass".
 
 `tools/tests/test_ffmpeg_patch_utils.py` strictly applies the source-controlled patches, in order, to
 copies of their exact pinned FFmpeg target files. Semantic assertions guard the
@@ -347,7 +352,20 @@ it needs, not how much GPU time:
 | 1 / 2 / 3 / 4 B-frames | every B-frame group | 3 B: 0/600 | 192 / 78 / 0 / 0 of 480 | 3 B: 83/480 |
 | 3 B + lookahead 20 + own spatial AQ | every B-frame group | 0/960 | 9/960 (old build with NVENC AQ: 708) | - |
 
-- **B-frames:** throughput is about `game fps x (b_frames + 1)`, so more B-frames cope better. Lookahead does not change
+- **Since 2026-12-23 CE takes no turn for B-frames, temporal AQ or qres either**, only one batched one with lookahead ("Own .." below).
+  Encoder capacity in fps for 4K 10-bit AV1 P3 beside one 33 ms draw per game frame, which stands in for the bad state (FFmpeg level):
+
+  | | NVENC's own | CE's | without the load |
+  |---|---|---|---|
+  | single pass, no B-frames | 243 | - | 242 |
+  | qres | 111 | 226 | 178 / 228 |
+  | temporal AQ | 164 | no work for NVENC | 242 / - |
+  | 1 B / 4 B | 143 / 163 | 193 / 193 | - / 192, 193 |
+  | 1 B + qres / 4 B + qres | 90 / 120 | 182 / 181 | - / 150, 183 |
+
+  CE's real encoder beside the same load at P5: qres lost 75 of 600 slots with NVENC's pass, none with CE's; P3 + 4 B + lookahead + both AQ + qres,
+  HEVC P5 + 2 B with the same, and every single feature lost none. **The bad state itself has not come back to test in.**
+- **B-frames in NVENC's order:** throughput is about `game fps x (b_frames + 1)`, so more B-frames cope better. Lookahead does not change
   it (177 / 85 / 0 / 0 of 480 at 30 fps). The planned "B-frames switch lookahead on" was therefore rejected.
 - **In the good state nothing starves, with the old code either:** P5 + 4 B (middle as reference) + lookahead 20 + spatial AQ +
   temporal AQ + qres beside a 45 fps load lost 0/600 with both builds (probe: qres 135-137 fps), and the new one 0/600 with P1
@@ -370,6 +388,9 @@ it needs, not how much GPU time:
 - CE never lowers any of these settings by itself; the Web UI notes say what they cost.
 - **First frame:** a separate benchmark program hung for about 2 s in its first conversion under load. CE does not: the
   longest conversion wait, first second included, was 45 ms, and no recording lost a frame at its start. No warm-up exists.
+  **Open (2026-12-23, 21:11-21:18):** 5 of about 27 benchmark runs waited 0.2-0.5 s (twice) or 1.7 s (three times) for a conversion in their first
+  second (`convWait`), with different settings; the next 27 starts, a third each with NVENC's features, CE's and none, lost no slot.
+  Cause unknown, another program may have used the GPU then.
 
 ### Best quality at 4K120 without overload (2026-12-23)
 
@@ -406,26 +427,66 @@ frame over at its conversion fence; the worker waits for the fence, sends the fr
 - `[VideoEncoder Timing]`: `queue=cur/peak/base..max blocked=n(avg/max) convWait=avg/max`. `blocked` above 0 means the
   encoder really is too slow; a high `convWait` alone is the game's hold on the GPU.
 
+### Own B-frame order (2026-12-23)
+
+NVENC puts B-frames into coding order by copying every input picture on the 3D engine (undocumented; one 3D job per frame in
+`D3DKMTQueryStatistics`, none with `enablePTD=0`). FFmpeg patch 0011 (`picture_order=1`, set by the option plan whenever there
+are B-frames) does it in the wrapper: same types, references and order as NVENC, so the same bytes for AV1, HEVC and H.264
+with 1-4 B-frames and every reference mode (`tests/test_nvenc_picture_order.cpp`).
+
+- Exception: an AV1 frame alone in the last group before a key frame or the end refreshes one slot, NVENC's two; sizes
+  differ by about 1%, and the rate control of what follows with them.
+- Capacity: table above; at P5 1 B 122 -> 157 fps, 2 B 128 -> 153, 4 B with middle 133 -> 150.
+- Used with lookahead too: one batched 3D job per frame instead of two. NVENC then no longer picks the number of B-frames or
+  extra I-frames itself; -0.03 to -0.1 dB on synthetic scenes.
+- Log: `B-frames are put into coding order by FFmpeg, without a copy on the 3D engine`, else `by NVENC`.
+
 ### Own adaptive quantization
 
-NVENC's AQ runs on the 3D/compute engine and the encode waits for it. `EncoderBlockActivity` (`encoder_block_activity.h`)
-does the same job in one small draw behind the conversion, in the same GPU turn: mean log2 variance of 4x4 luma samples
-per 8x8 area for each NVENC block, read back at the frame's fence. The delta is `(activity - frame mean) x step`, so the
-rate control keeps the average.
+NVENC's AQ, spatial and temporal, runs on the 3D/compute engine and the encode waits for it. `EncoderBlockActivity`
+(`encoder_block_activity.h`) does both in one small draw behind the conversion, in the same GPU turn, and reads it back at the
+frame's fence. It needs no statistics from NVENC, so it is the same on every GeForce with NVENC (only run on an RTX 5070).
 
-- Step at strength 8: AV1 4.0 (quantizer steps), HEVC 0.5, H.264 0.25 QP. PSNR / PSNR of flat areas at 60 Mbps:
-  HEVC off 42.64 / 45.14, NVENC 42.18 / 45.22, own 42.28 / 45.27; H.264 off 39.74 / 42.83, NVENC 38.91 / 42.59, own
-  39.61 / 42.51. Like NVENC's, it trades PSNR for flat areas; on this synthetic scene H.264 gains nothing from either.
+- **Spatial:** mean log2 variance of 4x4 luma samples per 8x8 area for each NVENC block; the delta is `(activity - frame mean) x
+  step`, so the rate control keeps the average. Step at strength 8: AV1 4.0 (quantizer steps), HEVC 0.5, H.264 0.25 QP.
+- **Temporal:** mean absolute difference to the previous frame at the same samples; `log2(change + 2.5) - activity / 2` against the
+  frame's mean, at most 4 either way, x 8.0 / 1.0 / 0.5. Detail that stays gets finer steps because the following frames copy it.
+  The previous pool frame is held for the comparison (`HeldFrames`). A repeat reuses the measurement of its source: compared with
+  itself it would look like a still scene (+0.06 to +0.08 dB at 60 fps in a 120 fps recording).
+- PSNR in dB at 60 Mbps, NVENC spatial + temporal -> own, moving / still camera: HEVC P5 42.16 -> 42.46 / 47.89 -> 48.29; H.264 P4
+  38.96 -> 39.55 / 41.19 -> 42.16. AV1 P5 is level with the prototype that used NVENC's block statistics (RTX 40 and newer only, dropped):
+  b0 43.12 -> 43.13 / 49.19 -> 49.30, 4 B 42.87 -> 42.98 / 51.37 -> 51.58. That one was +0.2 / +0.4 above the driver's on a still camera, within
+  +0.1 / -0.2 on a moving one.
 - NV12 and P010 only, which is all CE encodes. Costs about one game fps.
 - The readback is a plain `Map`: `D3D11_MAP_FLAG_DO_NOT_WAIT` refused one in twenty although the fence was complete.
   Longest wait under load 182 us.
-- Log: `[BlockActivity] CE computes the spatial adaptive quantization: ..`, at the end `N of M frames carried CE's
-  adaptive quantization (longest readback ..)`; `unavailable (reason)` means NVENC does it.
+- Log: `[OwnRateWork] CE computes the adaptive quantization: ..`, at the end `N of M frames carried CE's QP map`;
+  `unavailable (reason)` means NVENC does it.
 
-### Multi-pass
+### Multi-pass and the own first pass
 
 `qres` and `fullres` never improved the picture: CBR at 25 and 60 Mbps, with a scene cut every 45 frames and without, was
-0.01-0.06 dB worse, the worst 5% of frames between 0.04 dB better and 0.38 dB worse. VBR gave the same answer.
+0.01-0.06 dB worse, the worst 5% of frames between 0.04 dB better and 0.38 dB worse. VBR gave the same answer. `auto` is a single
+pass. What a second pass can do is keep the bitrate steadier at scene cuts.
+
+- **NVENC per frame:** `fullres` is two encodes and no 3D job, so it only costs encoder time (97 fps at P5) and stays NVENC's. `qres`
+  is shrink on 3D -> small encode -> evaluate on 3D -> encode, two turns.
+- **Own first pass** (`EncoderFirstPass`, `encoder_first_pass.h`) for `qres` with VBR and CBR: CE draws a quarter-size luma frame in the
+  conversion's turn; a second NVENC session (H.264 P1, constant QP 28, no key frames) encodes it; the size of its packet against
+  the mean of the last half second moves the whole frame's QP through the map, 6 AV1 steps or 1.5 QP per doubling, at most three
+  doublings. About 0.3 ms of NVENC per frame, the driver's 0.6; 49 MB of video memory.
+- CBR 60 Mbps with a cut every 40 frames, single / qres / own: AV1 PSNR 43.11 / 43.09 / 43.10, worst 5% 42.21 / 42.09 / 42.19, highest 100 ms
+  x1.21 / x1.29 / x1.13; still camera x1.76 / x1.90 / x1.42. HEVC x1.32 / x1.27 / x1.21 at the same PSNR; H.264 all the same. With 4 B-frames
+  and lookahead, qres was much worse in the worst 5% (40.79 against 41.91 for single and own).
+- Repeats go without a pass and take the offset of their source; judged by their own size they cost 0.7 dB.
+- **Overlap:** the encoder queue prepares the next frame before it sends this one if its conversion is done (`Callbacks::prepare`), so a
+  backlog never leaves NVENC idle. This needs FFmpeg patch 0012: `avcodec_send_frame` otherwise waits for the packet itself, and
+  returned EAGAIN for one frame in three.
+- **A D3D11 device of its own:** on the main encoder's device each result comes about 3 ms later and both encodes are 2% slower (222 against
+  226 fps, with 4 B-frames 176 against 181).
+- With `rate_control=cq` `qres` is left out with a warning in the log: same size, -0.03 dB, one GPU turn per frame. With `cqp` NVENC ignores it.
+- `multipass`, `rc`, `cq`, `qp`, `spatial-aq` or `temporal-aq` in `custom_options` ask for NVENC's own.
+- Log: `[OwnRateWork] First pass: N frames, F failed, .. QP offsets a..b, waited ..`.
 
 ## AV1 show-existing repeats (2026-10-17, implemented, hardware run pending)
 

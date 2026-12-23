@@ -5,6 +5,7 @@
 #include "frame_fence_policy.h"
 #include "encoder_auto_probe.h"
 #include "encoder_block_activity.h"
+#include "encoder_first_pass.h"
 #include "encoder_device_bridge.h"
 #include "encoder_gpu_stage_probe.h"
 #include "encoder_input_retention.h"
@@ -14,6 +15,7 @@
 #include "encoder_texture_export.h"
 #include "frame_scaler.h"
 #include "gpu_memory_breakdown.h"
+#include "video_encoder_options.h"
 #include "video_encoder_diagnostics.h"
 #include "common/capture/recording_memory.h"
 #include "mediaengine/engine/retained_frame_desc.h"
@@ -294,8 +296,10 @@ private:
                                const char* label, bool logPacketDebug);
     void StartEncoderThread();
     bool EncoderPoolMayGrow();
-    void StartOwnSpatialAq(ID3D11Texture2D* frameTexture, int framesWidth, int framesHeight);
+    void StartOwnRateWork(const ce::video::OwnRateWork& wanted, ID3D11Texture2D* frameTexture, int framesWidth,
+                          int framesHeight);
     void AttachQpMap(ce::media::QueuedEncoderFrame& entry);  // encoder thread
+    void LogOwnRateWork();
     // Both end the encoder thread; the first sends what waits for it.
     void FlushPendingEncoderSubmits(const char* reason);
     void DropPendingEncoderSubmits(const char* reason);
@@ -324,7 +328,9 @@ private:
     AVBufferRef* encoderDeviceCtx = nullptr;  // the bridge's encoder device; frames ctx parent when in use
     ce::media::EncoderDeviceBridge encoderBridge;
     bool encoderBridgeInUse = false;
-    ce::media::EncoderBlockActivity blockActivity;  // spatial_aq computed by CE
+    ce::video::OwnRateWork ownRateWork;             // what CE computes in NVENC's place, by the two below
+    ce::media::EncoderBlockActivity blockActivity;  // adaptive quantization
+    ce::media::EncoderFirstPass firstPass;          // multipass=qres
     ce::gpu_memory::EncoderGpuMemoryState gpuMemory;  // video_encoder_gpu_memory.cpp
     void LogGpuMemory(const char* stage, bool force);
     uint64_t EncoderPoolTextureBytes();

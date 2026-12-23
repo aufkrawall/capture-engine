@@ -11,6 +11,7 @@
 
 extern "C" {
 #include <libavutil/buffer.h>
+#include <libavutil/frame.h>
 }
 
 namespace ce::media {
@@ -18,8 +19,11 @@ namespace ce::media {
 namespace {
 
 constexpr int kDefaultStrength = 8;  // NVENC's own default
-// A block differs from the frame's mean by at most this many doublings of its variance.
+// A block differs from the frame's mean by at most this many doublings of its variance, and of its change.
 constexpr double kMaxActivityOffset = 15.0;
+constexpr double kMaxChangeOffset = 4.0;
+// Changes far below one 8-bit code are capture noise and rounding, not motion.
+constexpr double kChangeFloor = 2.5;
 
 template <typename T>
 void SafeRelease(T*& object) {
@@ -55,8 +59,16 @@ DXGI_FORMAT LumaViewFormat(DXGI_FORMAT frameFormat) {
     }
 }
 
-const char* ActivityEntry(int block) {
+const char* PixelShaderEntry(int block, bool withChange) {
+    if (withChange)
+        return block == 64 ? "PS_Change64" : block == 32 ? "PS_Change32" : "PS_Change16";
     return block == 64 ? "PS_Activity64" : block == 32 ? "PS_Activity32" : "PS_Activity16";
+}
+
+// How much more a block changes than its detail makes likely: an error in detail that stays is copied into every
+// following frame, one in a block that changes anyway is replaced.
+double ChangeAgainstDetail(const BlockMeasurement& block) {
+    return std::log2(block.change + kChangeFloor) - 0.5 * block.activity;
 }
 
 }  // namespace
@@ -71,34 +83,58 @@ QpMapGrid QpMapGridFor(const char* encoderName, int width, int height) {
     return grid;
 }
 
-double QpDeltaPerActivity(const char* encoderName, int aqStrength) {
-    // AV1's deltas count in steps of its 0..255 quantizer index, HEVC's and H.264's in QP (0..51). Chosen to do as much
-    // for flat areas as NVENC's AQ at its default strength; H.264's small blocks differ more from each other.
+AqWeights AqWeightsFor(const char* encoderName, bool spatial, int aqStrength, bool temporal) {
+    // AV1's deltas count in steps of its 0..255 quantizer index, HEVC's and H.264's in QP (0..51). The spatial part does
+    // as much for flat areas as NVENC's AQ at its default strength; H.264's small blocks differ more from each other.
+    // The temporal part is where the picture gained most at the same bitrate (llm-wiki/nvenc-encoding.md).
     const int block = BlockSize(encoderName);
-    const double atDefault = block == 64 ? 4.0 : block == 32 ? 0.5 : 0.25;
-    const int strength = aqStrength <= 0 ? kDefaultStrength : std::min(aqStrength, 15);
-    return atDefault * strength / kDefaultStrength;
+    AqWeights weights;
+    if (block != 0 && spatial) {
+        const int strength = aqStrength <= 0 ? kDefaultStrength : std::min(aqStrength, 15);
+        weights.perActivity = (block == 64 ? 4.0 : block == 32 ? 0.5 : 0.25) * strength / kDefaultStrength;
+    }
+    if (block != 0 && temporal)
+        weights.perChange = block == 64 ? 8.0 : block == 32 ? 1.0 : 0.5;
+    return weights;
 }
 
-void ActivityToQpDeltas(const float* activity, size_t rowPitch, const QpMapGrid& grid, double deltaPerActivity,
-                        int8_t* deltas) {
+void BlocksToQpDeltas(const BlockMeasurement* blocks, size_t rowPitch, const QpMapGrid& grid, const AqWeights& weights,
+                      bool hasPrevious, int frameOffset, int8_t* deltas) {
     const auto row = [&](int index) {
-        return reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(activity) +
-                                              static_cast<size_t>(index) * rowPitch);
+        return reinterpret_cast<const BlockMeasurement*>(reinterpret_cast<const uint8_t*>(blocks) +
+                                                         static_cast<size_t>(index) * rowPitch);
     };
-    double sum = 0.0;
-    for (int y = 0; y < grid.rows; ++y) {
-        for (int x = 0; x < grid.columns; ++x)
-            sum += row(y)[x];
-    }
-    const double mean = sum / static_cast<double>(std::max<size_t>(grid.Size(), 1));
+    const double perChange = hasPrevious ? weights.perChange : 0.0;
+    double activitySum = 0.0;
+    double changeSum = 0.0;
     for (int y = 0; y < grid.rows; ++y) {
         for (int x = 0; x < grid.columns; ++x) {
-            const double offset = std::clamp(row(y)[x] - mean, -kMaxActivityOffset, kMaxActivityOffset);
-            const long delta = std::lround(offset * deltaPerActivity);
-            *deltas++ = static_cast<int8_t>(std::clamp<long>(delta, -127, 127));
+            activitySum += row(y)[x].activity;
+            if (perChange != 0.0)
+                changeSum += ChangeAgainstDetail(row(y)[x]);
         }
     }
+    const double count = static_cast<double>(std::max<size_t>(grid.Size(), 1));
+    const double meanActivity = activitySum / count;
+    const double meanChange = changeSum / count;
+    for (int y = 0; y < grid.rows; ++y) {
+        for (int x = 0; x < grid.columns; ++x) {
+            const BlockMeasurement& block = row(y)[x];
+            double delta = weights.perActivity *
+                           std::clamp(block.activity - meanActivity, -kMaxActivityOffset, kMaxActivityOffset);
+            if (perChange != 0.0)
+                delta += perChange *
+                         std::clamp(ChangeAgainstDetail(block) - meanChange, -kMaxChangeOffset, kMaxChangeOffset);
+            *deltas++ = static_cast<int8_t>(std::clamp<long>(std::lround(delta) + frameOffset, -127, 127));
+        }
+    }
+}
+
+AVBufferRef* UniformQpMap(const QpMapGrid& grid, int delta) {
+    AVBufferRef* map = grid.Size() > 0 ? av_buffer_alloc(grid.Size()) : nullptr;
+    if (map)
+        std::memset(map->data, static_cast<int8_t>(std::clamp(delta, -127, 127)), grid.Size());
+    return map;
 }
 
 EncoderBlockActivity::~EncoderBlockActivity() {
@@ -106,9 +142,12 @@ EncoderBlockActivity::~EncoderBlockActivity() {
 }
 
 void EncoderBlockActivity::Release() {
+    SafeRelease(previousView_);
+    av_frame_free(&previousOwner_);
+    hasMeasured_ = false;
     std::lock_guard<std::mutex> lock(mutex_);
-    for (ID3D11Texture2D*& readback : readbacks_)
-        SafeRelease(readback);
+    for (Readback& readback : readbacks_)
+        SafeRelease(readback.texture);
     readbacks_.clear();
     free_.clear();
     SafeRelease(targetView_);
@@ -120,13 +159,13 @@ void EncoderBlockActivity::Release() {
 }
 
 bool EncoderBlockActivity::Init(ID3D11Device* device, const char* encoderName, DXGI_FORMAT frameFormat, int width,
-                                int height, int aqStrength, std::string* error) {
+                                int height, const AqWeights& weights, std::string* error) {
     Release();
     viewFormat_ = LumaViewFormat(frameFormat);
     const QpMapGrid grid = QpMapGridFor(encoderName, width, height);
     if (!device || grid.Size() == 0 || viewFormat_ == DXGI_FORMAT_UNKNOWN)
         return Fail(error, "unsupported encoder, size or frame format", E_INVALIDARG);
-    deltaPerActivity_ = QpDeltaPerActivity(encoderName, aqStrength);
+    weights_ = weights;
     readbackMaxUs_ = 0;
     device->AddRef();
     device_ = device;
@@ -135,7 +174,7 @@ bool EncoderBlockActivity::Init(ID3D11Device* device, const char* encoderName, D
     desc.Width = static_cast<UINT>(grid.columns);
     desc.Height = static_cast<UINT>(grid.rows);
     desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-    desc.Format = DXGI_FORMAT_R32_FLOAT;
+    desc.Format = DXGI_FORMAT_R32G32_FLOAT;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET;
     HRESULT hr = device->CreateTexture2D(&desc, nullptr, &target_);
     if (SUCCEEDED(hr))
@@ -145,7 +184,7 @@ bool EncoderBlockActivity::Init(ID3D11Device* device, const char* encoderName, D
         return Fail(error, "activity target", hr);
     }
     const ce::video_color::RuntimeShaderEntry entries[] = {{"VS_Activity", "vs_4_0"},
-                                                           {ActivityEntry(grid.block), "ps_4_0"}};
+                                                           {PixelShaderEntry(grid.block, weights.perChange != 0.0), "ps_4_0"}};
     const bool created = ce::video_color::PrepareShaderBytecode(
         kEncoderBlockActivityShaderSource, std::strlen(kEncoderBlockActivityShaderSource), entries, 2, "BlockActivity",
         [&](const ce::video_color::ShaderBytecodeView* shaders) {
@@ -162,26 +201,33 @@ bool EncoderBlockActivity::Init(ID3D11Device* device, const char* encoderName, D
     return true;
 }
 
-int EncoderBlockActivity::AcquireReadback() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!free_.empty()) {
-        const int index = free_.back();
+int EncoderBlockActivity::QueueReadback(ID3D11DeviceContext* context) {
+    int index = kNoMeasurement;
+    ID3D11Texture2D* texture = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (free_.empty()) {
+            D3D11_TEXTURE2D_DESC desc = {};
+            target_->GetDesc(&desc);
+            desc.BindFlags = 0;
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(device_->CreateTexture2D(&desc, nullptr, &texture)))
+                return kNoMeasurement;
+            readbacks_.push_back({texture, false});
+            free_.push_back(static_cast<int>(readbacks_.size()) - 1);
+        }
+        index = free_.back();
         free_.pop_back();
-        return index;
+        Readback& readback = readbacks_[static_cast<size_t>(index)];
+        readback.hasPrevious = measuredWithPrevious_;
+        texture = readback.texture;
     }
-    D3D11_TEXTURE2D_DESC desc = {};
-    target_->GetDesc(&desc);
-    desc.BindFlags = 0;
-    desc.Usage = D3D11_USAGE_STAGING;
-    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    ID3D11Texture2D* readback = nullptr;
-    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &readback)))
-        return kNoMeasurement;
-    readbacks_.push_back(readback);
-    return static_cast<int>(readbacks_.size()) - 1;
+    context->CopyResource(texture, target_);
+    return index;
 }
 
-int EncoderBlockActivity::Measure(ID3D11DeviceContext* context, ID3D11Texture2D* frame) {
+int EncoderBlockActivity::Measure(ID3D11DeviceContext* context, ID3D11Texture2D* frame, const AVFrame* owner) {
     if (!Active() || !context || !frame)
         return kNoMeasurement;
     D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc = {};
@@ -191,17 +237,13 @@ int EncoderBlockActivity::Measure(ID3D11DeviceContext* context, ID3D11Texture2D*
     ID3D11ShaderResourceView* view = nullptr;
     if (FAILED(device_->CreateShaderResourceView(frame, &viewDesc, &view)))
         return kNoMeasurement;
-    const int measurement = AcquireReadback();
-    if (measurement == kNoMeasurement) {
-        view->Release();
-        return kNoMeasurement;
-    }
 
-    // Every pass on this context sets what it uses, so nothing is restored but the bindings of the frame.
+    // Every pass on this context sets what it uses, so nothing is restored but the bindings of the frames.
     D3D11_VIEWPORT viewport = {};
     viewport.Width = static_cast<float>(grid_.columns);
     viewport.Height = static_cast<float>(grid_.rows);
     viewport.MaxDepth = 1.0f;
+    ID3D11ShaderResourceView* views[] = {view, previousView_};
     context->RSSetState(nullptr);
     context->RSSetViewports(1, &viewport);
     context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
@@ -210,27 +252,40 @@ int EncoderBlockActivity::Measure(ID3D11DeviceContext* context, ID3D11Texture2D*
     context->IASetInputLayout(nullptr);
     context->VSSetShader(vertexShader_, nullptr, 0);
     context->PSSetShader(pixelShader_, nullptr, 0);
-    context->PSSetShaderResources(0, 1, &view);
+    context->PSSetShaderResources(0, 2, views);
     context->Draw(3, 0);
-    ID3D11ShaderResourceView* noView = nullptr;
+    ID3D11ShaderResourceView* noViews[] = {nullptr, nullptr};
     ID3D11RenderTargetView* noTarget = nullptr;
-    context->PSSetShaderResources(0, 1, &noView);
+    context->PSSetShaderResources(0, 2, noViews);
     context->OMSetRenderTargets(1, &noTarget, nullptr);
-    view->Release();
+    hasMeasured_ = true;
+    measuredWithPrevious_ = previousView_ != nullptr;
 
-    ID3D11Texture2D* readback = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        readback = readbacks_[static_cast<size_t>(measurement)];
-    }
-    context->CopyResource(readback, target_);
-    return measurement;
+    if (weights_.perChange != 0.0)
+        KeepAsPrevious(view, owner);
+    view->Release();
+    return QueueReadback(context);
 }
 
-AVBufferRef* EncoderBlockActivity::TakeQpMap(ID3D11DeviceContext* context, int measurement) {
+int EncoderBlockActivity::MeasureRepeat(ID3D11DeviceContext* context) {
+    return Active() && context && hasMeasured_ ? QueueReadback(context) : kNoMeasurement;
+}
+
+// Without its own reference the frame's texture goes back to the pool once the encoder has read it.
+void EncoderBlockActivity::KeepAsPrevious(ID3D11ShaderResourceView* view, const AVFrame* owner) {
+    SafeRelease(previousView_);
+    av_frame_free(&previousOwner_);
+    previousOwner_ = owner ? av_frame_clone(owner) : nullptr;
+    if (previousOwner_) {
+        view->AddRef();
+        previousView_ = view;
+    }
+}
+
+AVBufferRef* EncoderBlockActivity::TakeQpMap(ID3D11DeviceContext* context, int measurement, int frameOffset) {
     if (measurement == kNoMeasurement)
         return nullptr;
-    ID3D11Texture2D* readback = nullptr;
+    Readback readback;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         readback = readbacks_[static_cast<size_t>(measurement)];
@@ -240,16 +295,16 @@ AVBufferRef* EncoderBlockActivity::TakeQpMap(ID3D11DeviceContext* context, int m
     // The frame's fence is past the copy, so there is no GPU work left to wait for. D3D11_MAP_FLAG_DO_NOT_WAIT would
     // still refuse one frame in twenty: the driver's own record of the submission follows the fence a moment later.
     const auto start = std::chrono::steady_clock::now();
-    const HRESULT hr = context->Map(readback, 0, D3D11_MAP_READ, 0, &mapped);
+    const HRESULT hr = context->Map(readback.texture, 0, D3D11_MAP_READ, 0, &mapped);
     readbackMaxUs_ = std::max(readbackMaxUs_, static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
                                                   std::chrono::steady_clock::now() - start)
                                                   .count()));
     if (SUCCEEDED(hr)) {
         map = av_buffer_alloc(grid_.Size());
         if (map)
-            ActivityToQpDeltas(static_cast<const float*>(mapped.pData), mapped.RowPitch, grid_, deltaPerActivity_,
-                               reinterpret_cast<int8_t*>(map->data));
-        context->Unmap(readback, 0);
+            BlocksToQpDeltas(static_cast<const BlockMeasurement*>(mapped.pData), mapped.RowPitch, grid_, weights_,
+                             readback.hasPrevious, frameOffset, reinterpret_cast<int8_t*>(map->data));
+        context->Unmap(readback.texture, 0);
     }
     Discard(measurement);
     return map;

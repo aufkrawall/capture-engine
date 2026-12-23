@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <mutex>
 #include <set>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -28,12 +29,13 @@ using WaitResult = EncoderSubmitQueue::WaitResult;
 class FakeEncoder {
 public:
     EncoderSubmitQueue::Callbacks Callbacks() {
-        return {[this](uint64_t fence, DWORD) { return Wait(fence); },
+        return {[this](uint64_t fence, DWORD timeoutMs) { return Wait(fence, timeoutMs); },
                 [this](QueuedEncoderFrame& entry) {
                     std::lock_guard<std::mutex> lock(mutex_);
                     if (refused_.count(entry.frame->pts) > 0)
                         return false;
                     sent_.push_back(entry.frame->pts);
+                    events_ += "s" + std::to_string(entry.frame->pts) + " ";
                     changed_.notify_all();
                     return true;
                 },
@@ -42,7 +44,21 @@ public:
                     dropped_.push_back(entry.frame->pts);
                     lostConversions_ += wait != WaitResult::Complete;
                     changed_.notify_all();
-                }};
+                },
+                {}};
+    }
+    EncoderSubmitQueue::Callbacks PreparingCallbacks() {
+        EncoderSubmitQueue::Callbacks callbacks = Callbacks();
+        callbacks.prepare = [this](QueuedEncoderFrame& entry) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            events_ += "p" + std::to_string(entry.frame->pts) + " ";
+        };
+        return callbacks;
+    }
+    // "p1" frame 1 prepared, "s1" sent.
+    std::string Events() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return events_;
     }
     void Complete(uint64_t fence) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -81,8 +97,10 @@ public:
     }
 
 private:
-    WaitResult Wait(uint64_t fence) {
+    WaitResult Wait(uint64_t fence, DWORD timeoutMs) {
         std::unique_lock<std::mutex> lock(mutex_);
+        if (timeoutMs == 0)
+            return completed_ >= fence ? WaitResult::Complete : WaitResult::Timeout;
         waitingFor_ = fence;
         changed_.notify_all();
         changed_.wait(lock, [&] { return completed_ >= fence || lose_; });
@@ -97,6 +115,7 @@ private:
     int lostConversions_ = 0;
     std::set<int64_t> refused_;
     std::vector<int64_t> sent_;
+    std::string events_;
     std::vector<int64_t> dropped_;
 };
 
@@ -130,6 +149,35 @@ TEST(EncoderSubmitQueueTest, SendsEveryFrameInOrderOnceItsConversionIsDone) {
     EXPECT_EQ(encoder.Sent(), (std::vector<int64_t>{1, 2, 3}));
     EXPECT_TRUE(encoder.Dropped().empty());
     EXPECT_FALSE(queue.Running());
+}
+
+TEST(EncoderSubmitQueueTest, TheNextFrameIsPreparedBeforeThisOneIsSent) {
+    FakeEncoder encoder;
+    EncoderSubmitQueue queue;
+    queue.Start({4, 4}, encoder.PreparingCallbacks());
+    for (int64_t number = 1; number <= 3; ++number)
+        queue.Push(Frame(number), kNoGrowth);
+    encoder.AwaitWaitFor(1);
+    encoder.Complete(3);
+    EXPECT_EQ(queue.DrainAndStop(), 0u);
+    EXPECT_EQ(encoder.Events(), "p1 p2 s1 p3 s2 s3 ");
+}
+
+TEST(EncoderSubmitQueueTest, AFrameNeverWaitsForThePreparationOfTheNextOne) {
+    FakeEncoder encoder;
+    EncoderSubmitQueue queue;
+    queue.Start({4, 4}, encoder.PreparingCallbacks());
+    encoder.Refuse(3);
+    for (int64_t number = 1; number <= 4; ++number)
+        queue.Push(Frame(number), kNoGrowth);
+    encoder.Complete(1);
+    encoder.AwaitWaitFor(2);
+    EXPECT_EQ(encoder.Events(), "p1 s1 ") << "the second conversion still runs";
+    encoder.Complete(4);
+    queue.DrainAndStop();
+    // A frame the encoder refuses was prepared like any other: the results stay in step.
+    EXPECT_EQ(encoder.Events(), "p1 s1 p2 p3 s2 p4 s4 ");
+    EXPECT_EQ(encoder.Dropped(), (std::vector<int64_t>{3}));
 }
 
 TEST(EncoderSubmitQueueTest, GrowsPastTheBaseOnlyWhileTheCallerAllowsIt) {

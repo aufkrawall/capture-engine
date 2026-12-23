@@ -285,8 +285,11 @@ preset=p1
 tuning=hq
 ; Per-frame multipass:
 ; auto - a single pass, like disabled: a second pass never improved the picture in
-; measurements, and it loses frames when a game fills the GPU.
-; qres, fullres - manually choose between quarter and full res multipass.
+; measurements.
+; qres - a first pass at quarter resolution, which CaptureEngine runs itself. It
+; costs little encoder speed and keeps the bitrate steadier at scene changes. It
+; distributes a bitrate, so it is left out with rate_control=cq.
+; fullres - NVENC's first pass at full resolution; almost halves the encoder's speed.
 ; disabled - guarantees single-pass and the least encoder work.
 multipass=disabled
 ; HEVC/AV1 split encoding shares each frame across physical NVENC engines but
@@ -303,12 +306,12 @@ qp=23
 ; or enter a value between 1-31 (capped at 31-b_frames).
 lookahead=off
 ; Spatial AQ spends more bits on flat areas such as sky or walls, where flaws are
-; easiest to see. CaptureEngine computes it itself, so it costs no frames when a
-; game fills the GPU. OBS combines this
-; and temporal_aq in its single "Adaptive Quantization" switch.
+; easiest to see. OBS combines this and temporal_aq in its single "Adaptive
+; Quantization" switch.
 spatial_aq=false
-; Temporal AQ shifts bits between frames based on motion. NVENC waits for the GPU on
-; every frame then and loses many when a game fills the GPU.
+; Temporal AQ spends more bits on detail that stays in place, because the following
+; frames build on it. CaptureEngine computes both kinds itself, so neither has to
+; wait for the GPU when a game fills it.
 temporal_aq=false
 ; Spatial AQ strength: 0 is automatic; 1-15 ranges from weak to aggressive.
 ; This has no effect while spatial_aq=false. For an OBS-like enabled setting,

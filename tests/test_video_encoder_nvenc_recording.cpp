@@ -197,13 +197,21 @@ TEST_P(NvencRecordingTest, HoldsEveryOutputSlotExactlyOnce) {
     encoder.Stop();
     EXPECT_EQ(encoder.GetEncoderInFlightFrames(), 0u);
     ASSERT_TRUE(encoder.WasLastOutputPublished()) << log.Text();
-    if (std::string(GetParam().nvenc).find("spatial_aq=true") != std::string::npos) {
+    const std::string nvenc = GetParam().nvenc;
+    EXPECT_FALSE(log.Contains("WARNING: Unused encoder option")) << log.Text();
+    if (nvenc.find("_aq=true") != std::string::npos) {
         // Every frame, not most of them: a readback right after the fence must not be refused.
-        EXPECT_TRUE(log.Contains("[BlockActivity] CE computes the spatial adaptive quantization")) << log.Text();
-        EXPECT_TRUE(log.Contains("[BlockActivity] 360 of 360 frames carried")) << log.Text();
-        EXPECT_FALSE(log.Contains("WARNING: Unused encoder option"));
+        EXPECT_TRUE(log.Contains("[OwnRateWork] CE computes the adaptive quantization")) << log.Text();
+        EXPECT_TRUE(log.Contains("[OwnRateWork] 360 of 360 frames carried")) << log.Text();
     }
-    EXPECT_FALSE(encoder.WasLastOutputDegraded());
+    if (nvenc.find("multipass=qres") != std::string::npos) {
+        // A repeat shows a picture that was measured already.
+        EXPECT_TRUE(log.Contains(GetParam().repeats ? "First pass: 240 frames, 0 failed" : "First pass: 360 frames, 0 failed"))
+            << log.Text();
+    }
+    if (std::string(GetParam().video).find("b_frames=") != std::string::npos)
+        EXPECT_TRUE(log.Contains("B-frames are put into coding order by FFmpeg")) << log.Text();
+    EXPECT_FALSE(encoder.WasLastOutputDegraded()) << log.Text();
     // Its lines go where the recording's log goes.
     EXPECT_TRUE(log.Contains("[EncoderQueue] Encoder thread started"));
     const VideoTrack video = ReadVideo(encoder.PublishedOutputPath(), kFps);
@@ -221,6 +229,14 @@ INSTANTIATE_TEST_SUITE_P(
                     Case{"Av1OwnAq", "av1_nvenc", "bit_depth=10\n", "spatial_aq=true\nlookahead=20\n", false},
                     Case{"HevcOwnAq", "hevc_nvenc", "", "spatial_aq=true\naq_strength=15\n", false},
                     Case{"H264OwnAq", "h264_nvenc", "", "spatial_aq=true\n", false},
+                    Case{"Av1OwnEverything", "av1_nvenc", "bit_depth=10\nb_frames=4\n",
+                         "spatial_aq=true\ntemporal_aq=true\nmultipass=qres\nlookahead=20\nb_ref_mode=middle\n", true},
+                    Case{"HevcOwnEverything", "hevc_nvenc", "b_frames=3\n",
+                         "spatial_aq=true\ntemporal_aq=true\nmultipass=qres\n", true},
+                    Case{"H264OwnEverything", "h264_nvenc", "b_frames=2\n",
+                         "spatial_aq=true\ntemporal_aq=true\nmultipass=qres\n", true},
+                    Case{"Av1FirstPassAlone", "av1_nvenc", "rate_control=cbr\n", "multipass=qres\n", false},
+                    Case{"HevcTemporalAqAlone", "hevc_nvenc", "bit_depth=10\n", "temporal_aq=true\n", false},
                     Case{"HevcRepeats", "hevc_nvenc", "", "", true},
                     Case{"H264Repeats", "h264_nvenc", "", "", true}),
     [](const auto& info) { return std::string(info.param.name); });

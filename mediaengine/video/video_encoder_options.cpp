@@ -419,22 +419,31 @@ int ResolveAmfAsyncDepth(int fps) {
 }
 
 namespace ce::video {
-bool WantsOwnSpatialAq(const VideoConfig& config) {
-    if (!config.spatialAq || ClassifyEncoder(config.encoder).backend != EncoderBackend::kNVENC)
-        return false;
+OwnRateWork WantedOwnRateWork(const VideoConfig& config) {
+    if (ClassifyEncoder(config.encoder).backend != EncoderBackend::kNVENC)
+        return {};
     std::vector<EncoderOption> customOptions;
     std::string ignored;
     ParseCustomOptions(config.customOptions, &customOptions, &ignored);
-    return std::none_of(customOptions.begin(), customOptions.end(), [](const EncoderOption& option) {
-        const std::string key = ToLowerAscii(option.key);
-        return key == "spatial-aq" || key == "spatial_aq";
-    });
+    const auto custom = [&](std::initializer_list<const char*> keys) {
+        return std::any_of(customOptions.begin(), customOptions.end(), [&](const EncoderOption& option) {
+            const std::string key = ToLowerAscii(option.key);
+            return std::find(keys.begin(), keys.end(), key) != keys.end();
+        });
+    };
+    const std::string rateControl = CanonicalizeEnumValue(config.rateControl.empty() ? "vbr" : config.rateControl);
+    OwnRateWork wanted;
+    wanted.spatialAq = config.spatialAq && !custom({"spatial-aq", "spatial_aq"});
+    wanted.temporalAq = config.temporalAq && !custom({"temporal-aq", "temporal_aq"});
+    wanted.firstPass = CanonicalizeNvencMultipass(config.multipass) == std::optional<std::string>("qres") &&
+                       (rateControl == "vbr" || rateControl == "cbr") && !custom({"multipass", "rc", "cq", "qp"});
+    return wanted;
 }
 }
 
 namespace ce::video {
 EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bit, const std::string& resolvedChroma,
-                                         bool outputIsHDR, bool ownSpatialAq) {
+                                         bool outputIsHDR, const OwnRateWork& own) {
     EncoderOptionPlan plan;
     const EncoderKind kind = ClassifyEncoder(config.encoder);
 
@@ -555,13 +564,13 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
             AddGeneratedOption(&plan, "surfaces", std::to_string(plan.nvencSurfaces));
         }
 
-        AddGeneratedOption(&plan, "spatial-aq", config.spatialAq && !ownSpatialAq ? "1" : "0");
-        if (ownSpatialAq)
+        AddGeneratedOption(&plan, "spatial-aq", config.spatialAq && !own.spatialAq ? "1" : "0");
+        if (own.Any())
             AddGeneratedOption(&plan, "qp_delta_map", "1");
-        AddGeneratedOption(&plan, "temporal-aq", config.temporalAq ? "1" : "0");
+        AddGeneratedOption(&plan, "temporal-aq", config.temporalAq && !own.temporalAq ? "1" : "0");
         if (config.aqStrength < 0 || config.aqStrength > 15) {
             AddError(&plan, "NVENC aq_strength must be between 0 and 15");
-        } else if (config.aqStrength > 0 && ownSpatialAq) {
+        } else if (config.aqStrength > 0 && own.spatialAq) {
             // Already in the deltas of the map.
         } else if (config.aqStrength > 0 && config.spatialAq) {
             AddGeneratedOption(&plan, "aq-strength", std::to_string(config.aqStrength));
@@ -569,13 +578,19 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
             AddWarning(&plan, "aq_strength is ignored when spatial_aq=false");
         }
 
+        const std::string rateControl = CanonicalizeEnumValue(config.rateControl.empty() ? "vbr" : config.rateControl);
         const auto multipass = CanonicalizeNvencMultipass(config.multipass);
         if (!multipass.has_value()) {
             AddError(&plan, "Unsupported NVENC multipass value: " + config.multipass);
         } else {
-            // auto is a single pass: a second one waits for the GPU on every frame, and with neither CBR nor VBR did it
-            // improve the picture (llm-wiki/nvenc-encoding.md, "Multi-pass").
-            AddGeneratedOption(&plan, "multipass", *multipass == "auto" ? "disabled" : *multipass);
+            // auto is a single pass: with neither CBR nor VBR did a second one improve the picture
+            // (llm-wiki/nvenc-encoding.md, "Multi-pass"). A quality target leaves a small first pass nothing to
+            // distribute: the same picture at the same size, while every frame waits for the GPU.
+            const bool withoutUse = *multipass == "qres" && rateControl == "cq";
+            if (withoutUse)
+                AddWarning(&plan, "multipass=qres is left out with rate_control=cq: it changes neither quality nor size");
+            const bool single = *multipass == "auto" || own.firstPass || withoutUse;
+            AddGeneratedOption(&plan, "multipass", single ? "disabled" : *multipass);
         }
 
         const auto splitEncode = CanonicalizeNvencSplitEncode(config.splitEncode);
@@ -612,10 +627,13 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
             }
         }
 
+        // Without it NVENC copies every frame on the 3D engine to put them into coding order (FFmpeg patch 0011).
+        if (plan.maxBFrames > 0)
+            AddGeneratedOption(&plan, "picture_order", "1");
+
         // Bound only AV1 B-frame QP. Global qmin/qmax also constrain I/P
         // frames and alter their initial RC QPs, which caused unintended
         // quality policy changes outside the leaf-B starvation workaround.
-        const std::string rateControl = CanonicalizeEnumValue(config.rateControl.empty() ? "vbr" : config.rateControl);
         if (plan.maxBFrames > 0 && kind.family == CodecFamily::kAV1 && rateControl != "cqp" &&
             rateControl != "constqp") {
             AddGeneratedOption(&plan, "max_qp_b", "200");

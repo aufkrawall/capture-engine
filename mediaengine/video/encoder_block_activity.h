@@ -1,15 +1,17 @@
 #pragma once
 
-// CE's own spatial adaptive quantization for NVENC.
+// CE's own adaptive quantization for NVENC, spatial and temporal.
 //
 // NVENC computes its AQ on the 3D/compute engine for every frame, and the
 // encode waits for it. While a game fills the GPU that turn comes late or once
 // per game frame, and the encoder starves although its own engine is idle
 // (measurements: llm-wiki/nvenc-encoding.md "Own adaptive quantization"). What
-// AQ decides is simple: finer steps for flat blocks, coarser ones where detail
-// hides the difference. So CE measures the detail itself in one small draw
-// right behind the frame's conversion, in the same GPU turn, and hands NVENC
-// finished per-block QP deltas (FFmpeg patch 0010), which cost no GPU turn.
+// AQ decides is simple. Spatial: finer steps for flat blocks, coarser ones
+// where detail hides the difference. Temporal: finer steps for detail that
+// stays, because the following frames are predicted from it. So CE measures
+// both in one small draw right behind the frame's conversion, in the same GPU
+// turn, and hands NVENC finished per-block QP deltas (FFmpeg patch 0010), which
+// cost no GPU turn.
 //
 // Measure() runs on the capture thread, TakeQpMap() on the encoder thread once
 // the frame's fence is complete, both under the caller's lock on the context.
@@ -23,6 +25,7 @@
 #include <vector>
 
 struct AVBufferRef;
+struct AVFrame;
 
 namespace ce::media {
 
@@ -37,14 +40,26 @@ struct QpMapGrid {
 };
 QpMapGrid QpMapGridFor(const char* encoderName, int width, int height);
 
-// QP steps per doubling of a block's variance. `aqStrength` is NVENC's scale
-// (1..15, 8 is its default; 0 chooses the default).
-double QpDeltaPerActivity(const char* encoderName, int aqStrength);
+// How far the measurements move a block's QP. 0 switches a part off.
+struct AqWeights {
+    double perActivity = 0.0;  // per doubling of a block's variance
+    double perChange = 0.0;    // per doubling of a block's change against what its detail allows
+};
+// `aqStrength` is NVENC's scale for the spatial part (1..15, 8 is its default; 0 chooses the default). NVENC has none
+// for the temporal part.
+AqWeights AqWeightsFor(const char* encoderName, bool spatial, int aqStrength, bool temporal);
 
-// Deltas around the frame's mean, so the rate control's own QP stays the
-// average. `activity` holds grid.rows rows of floats, `rowPitch` bytes apart.
-void ActivityToQpDeltas(const float* activity, size_t rowPitch, const QpMapGrid& grid, double deltaPerActivity,
-                        int8_t* deltas);
+struct BlockMeasurement {
+    float activity;  // mean log2 variance
+    float change;    // mean absolute difference to the previous frame, 10-bit codes
+};
+// Deltas around the frame's mean, so the rate control's own QP stays the average, plus `frameOffset` for all.
+// `blocks` holds grid.rows rows, `rowPitch` bytes apart. A frame without a predecessor has no change to go by.
+void BlocksToQpDeltas(const BlockMeasurement* blocks, size_t rowPitch, const QpMapGrid& grid, const AqWeights& weights,
+                      bool hasPrevious, int frameOffset, int8_t* deltas);
+
+// A map that moves the whole frame by `delta`, for AVFrame.opaque_ref. nullptr when out of memory.
+AVBufferRef* UniformQpMap(const QpMapGrid& grid, int delta);
 
 class EncoderBlockActivity {
 public:
@@ -58,18 +73,26 @@ public:
     // For frames of `frameFormat` (NV12 or P010), whose textures need
     // D3D11_BIND_SHADER_RESOURCE. Compiles nothing in a normal build.
     bool Init(ID3D11Device* device, const char* encoderName, DXGI_FORMAT frameFormat, int width, int height,
-              int aqStrength, std::string* error);
+              const AqWeights& weights, std::string* error);
     void Release();
     bool Active() const {
         return pixelShader_ != nullptr;
     }
 
     // Queues the measurement of `frame` behind everything drawn into it so far. The id goes to exactly one of
-    // TakeQpMap() and Discard(); kNoMeasurement on failure, which both accept.
-    int Measure(ID3D11DeviceContext* context, ID3D11Texture2D* frame);
+    // TakeQpMap() and Discard(); kNoMeasurement on failure, which both accept. `owner` keeps the texture from being
+    // written again: with a temporal part a reference is held until the next frame was compared with it.
+    int Measure(ID3D11DeviceContext* context, ID3D11Texture2D* frame, const AVFrame* owner);
+    // The last measurement once more, for a frame that repeats the same picture. Compared with its own source it would
+    // look like a still scene.
+    int MeasureRepeat(ID3D11DeviceContext* context);
+    // Frames this object keeps out of the encoder's pool.
+    size_t HeldFrames() const {
+        return previousOwner_ ? 1 : 0;
+    }
     // The map for AVFrame.opaque_ref, owned by the caller. nullptr when there is none: the frame then encodes
     // without deltas.
-    AVBufferRef* TakeQpMap(ID3D11DeviceContext* context, int measurement);
+    AVBufferRef* TakeQpMap(ID3D11DeviceContext* context, int measurement, int frameOffset = 0);
     void Discard(int measurement);
     // The longest TakeQpMap() waited for the finished measurement. Read it after the encoder thread ended.
     uint64_t ReadbackMaxUs() const {
@@ -77,7 +100,12 @@ public:
     }
 
 private:
-    int AcquireReadback();
+    struct Readback {
+        ID3D11Texture2D* texture = nullptr;
+        bool hasPrevious = false;
+    };
+    int QueueReadback(ID3D11DeviceContext* context);
+    void KeepAsPrevious(ID3D11ShaderResourceView* view, const AVFrame* owner);
 
     ID3D11Device* device_ = nullptr;
     ID3D11VertexShader* vertexShader_ = nullptr;
@@ -86,11 +114,15 @@ private:
     ID3D11RenderTargetView* targetView_ = nullptr;
     DXGI_FORMAT viewFormat_ = DXGI_FORMAT_UNKNOWN;
     QpMapGrid grid_;
-    double deltaPerActivity_ = 0.0;
+    AqWeights weights_;
+    ID3D11ShaderResourceView* previousView_ = nullptr;  // capture thread
+    AVFrame* previousOwner_ = nullptr;
+    bool hasMeasured_ = false;
+    bool measuredWithPrevious_ = false;  // what target_ holds
     uint64_t readbackMaxUs_ = 0;  // encoder thread
 
-    std::mutex mutex_;  // readbacks_, free_
-    std::vector<ID3D11Texture2D*> readbacks_;
+    std::mutex mutex_;  // readbacks_, free_: measured on one thread, taken on another
+    std::vector<Readback> readbacks_;
     std::vector<int> free_;
 };
 

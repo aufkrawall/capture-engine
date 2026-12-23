@@ -29,29 +29,6 @@ const char* WaitResultName(ce::media::EncoderDeviceBridge::WaitResult result) {
     return "unknown";
 }
 
-AVBufferRef* AllocateD3D11FramesContext(AVBufferRef* deviceCtx, AVPixelFormat swFormat, int width, int height,
-                                        UINT miscFlags, UINT extraBindFlags = 0) {
-    AVBufferRef* framesRef = av_hwframe_ctx_alloc(deviceCtx);
-    if (!framesRef)
-        return nullptr;
-    auto* frames = reinterpret_cast<AVHWFramesContext*>(framesRef->data);
-    auto* framesHw = reinterpret_cast<AVD3D11VAFramesContext*>(frames->hwctx);
-    frames->format = AV_PIX_FMT_D3D11;
-    // RGB->YUV output is written directly into AVHWFrame-owned textures. NVENC
-    // retains the AVFrame until that input is no longer in flight, so
-    // lookahead/B-frame depth cannot recycle a surface the encoder still reads.
-    framesHw->BindFlags |= D3D11_BIND_RENDER_TARGET | extraBindFlags;
-    framesHw->MiscFlags |= miscFlags;
-    frames->sw_format = swFormat;
-    frames->width = width;
-    frames->height = height;
-    // Dynamic pool: one texture per frame (array slice 0), allocated on demand.
-    frames->initial_pool_size = 0;
-    if (av_hwframe_ctx_init(framesRef) < 0)
-        av_buffer_unref(&framesRef);
-    return framesRef;
-}
-
 }  // namespace
 
 ID3D11Texture2D* VideoEncoder::EncoderFrameTexture(const AVFrame* frame) {
@@ -75,6 +52,9 @@ ID3D11Texture2D* VideoEncoder::EncoderFrameTexture(const AVFrame* frame) {
 
 void VideoEncoder::ReleaseEncoderFramesContexts() {
     DropPendingEncoderSubmits("frames-context-release");
+    ownRateWork = {};
+    blockActivity.Release();
+    firstPass.Release();
     if (const size_t retained = encoderInputRetention.ReleaseAll())
         DLL_Log("[VideoEncoder] Released %zu retained encoder input frame(s) with the frames context", retained);
     if (hwFramesCtx)
@@ -86,7 +66,6 @@ void VideoEncoder::ReleaseEncoderFramesContexts() {
     if (encoderDeviceCtx)
         av_buffer_unref(&encoderDeviceCtx);
     const bool bridgeDevice = encoderBridge.Active();
-    blockActivity.Release();
     encoderBridge.Reset();
     if (bridgeDevice)
         DLL_Log("[EncoderBridge] Encoder D3D11 device released (references left=%lu)",
@@ -100,20 +79,13 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
     const AVPixelFormat swFormat = format.d3d11SwFormat;
     const bool wantsBridge =
         format.codecPixFmt != AV_PIX_FMT_QSV && ce::media::EncoderUsesSeparateDevice(savedConfig.encoder.c_str());
-    const bool ownSpatialAq = wantsBridge && ce::video::WantsOwnSpatialAq(savedConfig);
+    const ce::video::OwnRateWork wantedOwn =
+        wantsBridge ? ce::video::WantedOwnRateWork(savedConfig) : ce::video::OwnRateWork{};
     auto createBridged = [&](std::string* reason) -> bool {
         if (!encoderBridge.Create(d3d11Device, reason))
             return false;
-        encoderDeviceCtx = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
+        encoderDeviceCtx = ce::media::WrapEncoderDevice(encoderBridge.EncoderDevice());
         if (!encoderDeviceCtx) {
-            *reason = "hwdevice alloc";
-            return false;
-        }
-        auto* deviceCtx = reinterpret_cast<AVHWDeviceContext*>(encoderDeviceCtx->data);
-        auto* d3d11Ctx = reinterpret_cast<AVD3D11VADeviceContext*>(deviceCtx->hwctx);
-        d3d11Ctx->device = encoderBridge.EncoderDevice();
-        d3d11Ctx->device->AddRef();  // FFmpeg owns one reference
-        if (av_hwdevice_ctx_init(encoderDeviceCtx) < 0) {
             *reason = "hwdevice init";
             return false;
         }
@@ -121,9 +93,9 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
             *reason = "sw_format unsupported on the encoder device";
             return false;
         }
-        d3d11FramesCtx = AllocateD3D11FramesContext(encoderDeviceCtx, swFormat, framesWidth, framesHeight,
-                                                    ce::media::kEncoderBridgePoolMiscFlags,
-                                                    ownSpatialAq ? D3D11_BIND_SHADER_RESOURCE : 0);
+        d3d11FramesCtx = ce::media::AllocateD3D11FramesContext(encoderDeviceCtx, swFormat, framesWidth, framesHeight,
+                                                               ce::media::kEncoderBridgePoolMiscFlags,
+                                                               wantedOwn.Any() ? D3D11_BIND_SHADER_RESOURCE : 0);
         if (!d3d11FramesCtx) {
             *reason = "shared frames context init";
             return false;
@@ -135,8 +107,8 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
         ID3D11Texture2D* probeTexture =
             probe && ce::media::GetEncoderPoolFrame(d3d11FramesCtx, probe) >= 0 ? EncoderFrameTexture(probe) : nullptr;
         const bool shared = probeTexture != nullptr;
-        if (shared && ownSpatialAq)
-            StartOwnSpatialAq(probeTexture, framesWidth, framesHeight);
+        if (shared && wantedOwn.Any())
+            StartOwnRateWork(wantedOwn, probeTexture, framesWidth, framesHeight);
         av_frame_free(&probe);
         if (!shared) {
             *reason = "pool texture cannot be opened on CE's device";
@@ -161,7 +133,7 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
         }
         DLL_Log("[EncoderBridge] Separate %s device unavailable (%s); the encoder shares CE's D3D11 device%s",
                 savedConfig.encoder.c_str(), reason.c_str(),
-                ownSpatialAq ? " and NVENC computes the adaptive quantization itself" : "");
+                wantedOwn.Any() ? " and NVENC computes adaptive quantization and first pass itself" : "");
         ReleaseEncoderFramesContexts();
     }
 
@@ -170,7 +142,7 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
                 GetPixFmtNameSafe(swFormat));
         return false;
     }
-    d3d11FramesCtx = AllocateD3D11FramesContext(d3d11DeviceCtx, swFormat, framesWidth, framesHeight, 0);
+    d3d11FramesCtx = ce::media::AllocateD3D11FramesContext(d3d11DeviceCtx, swFormat, framesWidth, framesHeight, 0);
     if (!d3d11FramesCtx) {
         DLL_Log("[VideoEncoder] Failed to init D3D11 frames context");
         return false;
@@ -178,40 +150,67 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
     return true;
 }
 
-// spatial_aq without NVENC's own analysis (encoder_block_activity.h). When it
-// cannot run here, the option plan falls back to NVENC's.
-void VideoEncoder::StartOwnSpatialAq(ID3D11Texture2D* frameTexture, int framesWidth, int framesHeight) {
+// Adaptive quantization and the first pass without NVENC's own work on the 3D
+// engine. What cannot run here, the option plan leaves to NVENC.
+void VideoEncoder::StartOwnRateWork(const ce::video::OwnRateWork& wanted, ID3D11Texture2D* frameTexture,
+                                    int framesWidth, int framesHeight) {
     D3D11_TEXTURE2D_DESC desc = {};
     frameTexture->GetDesc(&desc);
+    const char* encoder = savedConfig.encoder.c_str();
+    const auto unavailable = [](const char* what, const std::string& reason) {
+        DLL_Log("[OwnRateWork] Own %s unavailable (%s); NVENC computes it, which needs GPU time for every frame", what,
+                reason.c_str());
+    };
     std::string reason;
-    if (blockActivity.Init(d3d11Device, savedConfig.encoder.c_str(), desc.Format, framesWidth, framesHeight,
-                           savedConfig.aqStrength, &reason)) {
-        const ce::media::QpMapGrid grid =
-            ce::media::QpMapGridFor(savedConfig.encoder.c_str(), framesWidth, framesHeight);
-        DLL_Log("[BlockActivity] CE computes the spatial adaptive quantization: %dx%d blocks of %d, strength=%d "
-                "(%.2f QP per doubling of the variance)",
-                grid.columns, grid.rows, grid.block, savedConfig.aqStrength,
-                ce::media::QpDeltaPerActivity(savedConfig.encoder.c_str(), savedConfig.aqStrength));
-        return;
+    if (wanted.spatialAq || wanted.temporalAq) {
+        const ce::media::AqWeights weights =
+            ce::media::AqWeightsFor(encoder, wanted.spatialAq, savedConfig.aqStrength, wanted.temporalAq);
+        if (blockActivity.Init(d3d11Device, encoder, desc.Format, framesWidth, framesHeight, weights, &reason)) {
+            ownRateWork.spatialAq = wanted.spatialAq;
+            ownRateWork.temporalAq = wanted.temporalAq;
+            const ce::media::QpMapGrid grid = ce::media::QpMapGridFor(encoder, framesWidth, framesHeight);
+            DLL_Log("[OwnRateWork] CE computes the adaptive quantization: spatial=%d (strength=%d) temporal=%d, %dx%d "
+                    "blocks of %d, %.2f QP per doubling of a block's variance, %.2f per doubling of its change",
+                    wanted.spatialAq ? 1 : 0, savedConfig.aqStrength, wanted.temporalAq ? 1 : 0, grid.columns,
+                    grid.rows, grid.block, weights.perActivity, weights.perChange);
+        } else {
+            unavailable("adaptive quantization", reason);
+        }
     }
-    DLL_Log("[BlockActivity] Own adaptive quantization unavailable (%s); NVENC computes it, which needs GPU time for "
-            "every frame",
-            reason.c_str());
+    if (wanted.firstPass) {
+        if (firstPass.Init(d3d11Device, encoder, desc.Format, framesWidth, framesHeight, savedConfig.fps, &reason)) {
+            ownRateWork.firstPass = true;
+            DLL_Log("[OwnRateWork] CE runs the first pass of multipass=qres: %dx%d in a second NVENC session, %.1f QP "
+                    "per doubling of a frame's size",
+                    firstPass.Width(), firstPass.Height(), ce::media::FirstPassQpPerOctave(encoder));
+        } else {
+            unavailable("first pass", reason);
+        }
+    }
 }
 
 void VideoEncoder::AttachQpMap(ce::media::QueuedEncoderFrame& entry) {
-    const int measurement = std::exchange(entry.blockActivity, ce::media::EncoderBlockActivity::kNoMeasurement);
-    {
-        D3D11ScopedLock lock(instance.d3d11Mutex);
-        entry.frame->opaque_ref = blockActivity.TakeQpMap(d3d11Context, measurement);
-    }
-    if (!entry.frame->opaque_ref) {
+    int frameOffset = 0;
+    if (firstPass.Active())
+        frameOffset = entry.firstPass ? firstPass.TakeOffset() : firstPass.LastOffset();
+    if (blockActivity.Active()) {
+        const int measurement = std::exchange(entry.blockActivity, ce::media::EncoderBlockActivity::kNoMeasurement);
+        {
+            D3D11ScopedLock lock(instance.d3d11Mutex);
+            entry.frame->opaque_ref = blockActivity.TakeQpMap(d3d11Context, measurement, frameOffset);
+        }
+        if (entry.frame->opaque_ref)
+            return;
         const auto log = diagnostics.blockActivityLog.Observe(ce::log_meter::FieldKey(0), GetTickCount64());
         if (log) {
-            DLL_Log("[BlockActivity] No measurement for the frame at pts=%lld; it is encoded without adaptive "
+            DLL_Log("[OwnRateWork] No measurement for the frame at pts=%lld; it is encoded without adaptive "
                     "quantization%s",
                     static_cast<long long>(entry.frame->pts), ce::log_meter::SuppressedNote(log.suppressed).c_str());
         }
+    }
+    if (frameOffset != 0) {
+        entry.frame->opaque_ref = ce::media::UniformQpMap(
+            ce::media::QpMapGridFor(savedConfig.encoder.c_str(), codecCtx->width, codecCtx->height), frameOffset);
     }
 }
 
@@ -224,10 +223,17 @@ bool VideoEncoder::HandOffFrameToEncoder(AVFrame* frame, const ce::media::Av1Sub
     }
     uint64_t fenceValue = 0;
     int activity = ce::media::EncoderBlockActivity::kNoMeasurement;
+    AVFrame* smallFrame = nullptr;
     {
         D3D11ScopedLock lock(instance.d3d11Mutex);
-        if (blockActivity.Active())
-            activity = blockActivity.Measure(d3d11Context, EncoderFrameTexture(frame));
+        // A repeat shows the picture of the frame before it and goes by what was found there.
+        const bool repeat = path == ce::media::gpu_stage::Path::Repeat;
+        if (repeat)
+            activity = blockActivity.MeasureRepeat(d3d11Context);
+        if (blockActivity.Active() && activity == ce::media::EncoderBlockActivity::kNoMeasurement)
+            activity = blockActivity.Measure(d3d11Context, EncoderFrameTexture(frame), held);
+        if (firstPass.Active() && !repeat)
+            smallFrame = firstPass.Draw(d3d11Context, EncoderFrameTexture(frame));
         const auto start = PerfTimer::now();
         gpuStageMonitor.BeforeSend(path, d3d11Context);
         fenceValue = encoderBridge.SignalWorkDone(d3d11Context);
@@ -235,6 +241,7 @@ bool VideoEncoder::HandOffFrameToEncoder(AVFrame* frame, const ce::media::Av1Sub
     }
     if (fenceValue == 0) {
         blockActivity.Discard(activity);
+        av_frame_free(&smallFrame);
         av_frame_free(&held);
         DLL_Log("[EncoderBridge] %s: fence signal on CE's device failed", label);
         return false;
@@ -246,7 +253,8 @@ bool VideoEncoder::HandOffFrameToEncoder(AVFrame* frame, const ce::media::Av1Sub
     // The frame is accepted once handed over; if the encoder thread cannot send
     // it, that is logged there and leaves its hole to the CFR coverage check.
     submitTelemetry.OnAccepted();
-    submitQueue.Push({held, fenceValue, rates, label, logPacketDebug, activity}, [this] { return EncoderPoolMayGrow(); });
+    submitQueue.Push({held, fenceValue, rates, label, logPacketDebug, activity, smallFrame},
+                     [this] { return EncoderPoolMayGrow(); });
     return true;
 }
 
@@ -255,11 +263,17 @@ void VideoEncoder::StartEncoderThread() {
     callbacks.wait = [this](uint64_t fenceValue, DWORD timeoutMs) { return encoderBridge.Wait(fenceValue, timeoutMs); };
     const std::shared_ptr<AVPacket> packet(av_packet_alloc(), [](AVPacket* owned) { av_packet_free(&owned); });
     callbacks.send = [this, packet](ce::media::QueuedEncoderFrame& entry) {
-        if (blockActivity.Active())
+        if (ownRateWork.Any())
             AttachQpMap(entry);
         return packet && SendFrameNow(entry.frame, entry.rates, nullptr, entry.label, packet.get(), nullptr,
                                       entry.logPacketDebug);
     };
+    if (firstPass.Active()) {
+        callbacks.prepare = [this](ce::media::QueuedEncoderFrame& entry) {
+            if (entry.firstPass && !firstPass.Submit(entry.firstPass))
+                av_frame_free(&entry.firstPass);
+        };
+    }
     callbacks.dropped = [this](const ce::media::QueuedEncoderFrame& entry,
                                ce::media::EncoderDeviceBridge::WaitResult wait, uint64_t waitedUs) {
         blockActivity.Discard(entry.blockActivity);
@@ -285,7 +299,7 @@ void VideoEncoder::StartEncoderThread() {
 // texture is free, or another one still fits this process's video memory. The
 // process counter includes a shared texture once per device (gpu_memory_breakdown.h).
 bool VideoEncoder::EncoderPoolMayGrow() {
-    if (encoderBridge.CachedTextureCount() > submitTelemetry.InFlight() + 1)
+    if (encoderBridge.CachedTextureCount() > submitTelemetry.InFlight() + 1 + blockActivity.HeldFrames())
         return true;
     uint64_t usage = 0;
     uint64_t nonLocal = 0;
@@ -331,13 +345,26 @@ void VideoEncoder::FlushPendingEncoderSubmits(const char* reason) {
     const size_t dropped = submitQueue.DrainAndStop();
     DLL_Log("[EncoderQueue] Encoder thread ended at %s: %zu waiting frame(s) sent in %llums, %zu dropped", reason,
             pending - std::min(pending, dropped), static_cast<unsigned long long>(ElapsedUs(start) / 1000), dropped);
+    LogOwnRateWork();
+}
+
+void VideoEncoder::LogOwnRateWork() {
     int64_t mapped = 0;
-    if (blockActivity.Active() && codecCtx &&
-        av_opt_get_int(codecCtx->priv_data, "qp_delta_map_frames", 0, &mapped) >= 0) {
-        DLL_Log("[BlockActivity] %lld of %llu frames carried CE's adaptive quantization (longest readback %lluus)",
-                static_cast<long long>(mapped), static_cast<unsigned long long>(submitTelemetry.Submitted()),
-                static_cast<unsigned long long>(blockActivity.ReadbackMaxUs()));
-    }
+    if (!ownRateWork.Any() || !codecCtx ||
+        av_opt_get_int(codecCtx->priv_data, "qp_delta_map_frames", 0, &mapped) < 0)
+        return;
+    DLL_Log("[OwnRateWork] %lld of %llu frames carried CE's QP map (longest readback %lluus)",
+            static_cast<long long>(mapped), static_cast<unsigned long long>(submitTelemetry.Submitted()),
+            static_cast<unsigned long long>(blockActivity.ReadbackMaxUs()));
+    if (!firstPass.Active())
+        return;
+    const ce::media::EncoderFirstPass::Summary& pass = firstPass.Totals();
+    const double frames = static_cast<double>(std::max<uint64_t>(pass.frames, 1));
+    DLL_Log("[OwnRateWork] First pass: %llu frames, %llu failed, %.1f KB on average, QP offsets %d..%d, waited %.0fus "
+            "on average and %lluus at most",
+            static_cast<unsigned long long>(pass.frames), static_cast<unsigned long long>(pass.failed),
+            pass.bits / 8.0 / 1024.0 / frames, pass.lowestOffset, pass.highestOffset,
+            static_cast<double>(pass.waitedUs) / frames, static_cast<unsigned long long>(pass.waitedMaxUs));
 }
 
 void VideoEncoder::DropPendingEncoderSubmits(const char* reason) {

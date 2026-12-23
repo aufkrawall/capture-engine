@@ -71,12 +71,20 @@ bool ParseBitrateString(const std::string& input, int64_t* bitsPerSecond, std::s
 
 bool ParseCustomOptions(const std::string& input, std::vector<EncoderOption>* options, std::string* error);
 
-// Whether spatial_aq is to be computed by CE (encoder_block_activity.h). A
-// spatial-aq in custom_options asks for NVENC's own explicitly.
-bool WantsOwnSpatialAq(const VideoConfig& config);
+// What NVENC would compute on the game's 3D engine and CE does in its place, as QP maps on the frames.
+struct OwnRateWork {
+    bool spatialAq = false;   // encoder_block_activity.h
+    bool temporalAq = false;  // the same
+    bool firstPass = false;   // encoder_first_pass.h, for multipass=qres
+    bool Any() const {
+        return spatialAq || temporalAq || firstPass;
+    }
+};
+// What the configuration asks for. An option of the same purpose in custom_options asks for NVENC's own explicitly.
+OwnRateWork WantedOwnRateWork(const VideoConfig& config);
 
-// `ownSpatialAq`: CE attaches a QP map to every frame, so NVENC's spatial AQ stays off.
+// `own` is what runs: NVENC's counterparts stay off.
 EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bit, const std::string& resolvedChroma,
-                                         bool outputIsHDR, bool ownSpatialAq = false);
+                                         bool outputIsHDR, const OwnRateWork& own = {});
 
 }  // namespace ce::video

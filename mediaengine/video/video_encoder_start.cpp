@@ -35,8 +35,10 @@ void VideoEncoder::ApplyGpuThreadPriority(int priority, const char* reason) {
         }
         dxgiDevice->Release();
     }
-    // NVENC's own device (encoder_device_bridge.h) follows CE's device.
-    if (ID3D11Device* encoderDevice = encoderBridge.EncoderDevice()) {
+    // NVENC's own devices (encoder_device_bridge.h, encoder_first_pass.h) follow CE's device.
+    for (ID3D11Device* encoderDevice : {encoderBridge.EncoderDevice(), firstPass.EncoderDevice()}) {
+        if (!encoderDevice)
+            continue;
         IDXGIDevice* encoderDxgi = nullptr;
         if (SUCCEEDED(encoderDevice->QueryInterface(IID_PPV_ARGS(&encoderDxgi))) && encoderDxgi) {
             const HRESULT encoderHr = encoderDxgi->SetGPUThreadPriority(priority);

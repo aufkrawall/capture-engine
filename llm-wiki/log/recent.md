@@ -1,5 +1,14 @@
 # llm-wiki Log
 
+### 2026-12-23 - B-frames, temporal AQ and qres multi-pass without a GPU turn for NVENC
+
+- Question: can what still made NVENC wait for the 3D engine on every frame be fixed, whatever it gains in quality? All three can (`nvenc-encoding.md`: "Own B-frame order", "Own adaptive quantization", "Multi-pass and the own first pass").
+- Built: B-frame order in the FFmpeg wrapper (patch 0011, same bytes as NVENC's), temporal AQ from a frame difference in the block shader, a small first pass in a second NVENC session (patch 0012). For AV1, HEVC and H.264; nothing in it needs a certain GPU generation, but only an RTX 5070 was available.
+- **Rejected by measurement:** NVENC's block statistics as the source of temporal AQ (RTX 40 and newer only, no better than the shader), a frame's complexity from the shader alone (bitrate peaks x1.26 instead of x1.13), a first pass for repeats (-0.7 dB) and qres with CQ (no effect).
+- Fixed on the way: every HEVC and H.264 recording with B-frames was reported as degraded (`PresentationGapMeter`).
+- **Pending on hardware:** a game recording with these settings, above all in the bad scheduling state; an older NVIDIA card.
+- **Open:** lookahead still needs one batched turn per frame; the rare pause in the first second of a recording beside a full GPU.
+
 ### 2026-12-23 - The privacy check no longer waits for the shell on the capture thread
 
 - Fortnite over dxgi_dup stalled while it loaded: the virtual-desktop question of `black_when_no_fullscreen_focus` was asked per frame. `VirtualDesktopWatch` asks on its own thread now (`wgc-capture.md`, "Fullscreen-focus privacy blackout").
@@ -29,7 +38,7 @@
 - Built: the encoder thread with an elastic queue, spatial AQ computed by CE and handed over as a QP map (FFmpeg patch 0010), `multipass=auto` as a single pass, Web UI notes with the measured facts.
 - **Planned and rejected by measurement:** B-frames switching lookahead on (no effect; the number of B-frames decides), and a GPU warm-up before the first frame (CE has no such hang).
 - **Validated 2026-12-23 in the good scheduling state only:** two Strange Brigade recordings with every option on, no frame lost; the old code would have coped too (`nvenc-encoding.md`). **Pending on hardware:** a game recording while the PC is in the bad state.
-- **Open:** what puts the PC into the "one turn per game frame" state (a restart lies between the last bad and the first good probe, cause not proven); temporal AQ and multi-pass still need a turn per frame.
+- **Open:** what puts the PC into the "one turn per game frame" state (a restart lies between the last bad and the first good probe, cause not proven).
 
 ### 2026-12-22 - Review of that day's 15 commits: the HDR flag and four small points
 

@@ -42,6 +42,8 @@ struct QueuedEncoderFrame {
     const char* label = "";
     bool logPacketDebug = false;
     int blockActivity = -1;  // EncoderBlockActivity's measurement of this frame
+    AVFrame* firstPass = nullptr;  // EncoderFirstPass's small version of it, owned
+    bool prepared = false;         // the queue's: `prepare` ran
 };
 
 struct EncoderSubmitQueueLimits {
@@ -69,6 +71,10 @@ public:
         std::function<bool(QueuedEncoderFrame& frame)> send;
         // A frame the encoder did not get. `wait` is Complete when send() refused it or it was discarded.
         std::function<void(const QueuedEncoderFrame& frame, WaitResult wait, uint64_t waitedUs)> dropped;
+        // Optional. Runs in order, once per frame whose conversion is done, before its send(). If the next frame is
+        // done as well, its turn comes before this frame's send(): work it starts on the encoder then overlaps the
+        // encode of this one.
+        std::function<void(QueuedEncoderFrame& frame)> prepare;
     };
     // A conversion that takes longer than this is lost with its GPU work. Long
     // enough for the pause of about two seconds that the first GPU work of a
@@ -114,6 +120,7 @@ public:
 private:
     enum class Mode : uint8_t { Running, Draining, Dropping };
     void Run();
+    void PrepareNext();
     size_t Stop(Mode mode);
 
     mutable std::mutex mutex_;

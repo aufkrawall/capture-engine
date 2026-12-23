@@ -289,7 +289,7 @@
                     "off": [
                       "0"
                     ],
-                    "text": "B-frames need more video memory. When a game fills the GPU, 1 or 2 of them can make an NVIDIA encoder lose frames; 3 or 4 cope much better."
+                    "text": "B-frames need more video memory and take some of the encoder's speed."
                   }
                 },
                 {
@@ -412,7 +412,7 @@
                   "tier": "basic",
                   "widget": "select",
                   "label": "Multi-pass",
-                  "help": "Looks at each frame twice before encoding it. Automatic uses a single pass.",
+                  "help": "Looks at each frame twice before encoding it. Automatic uses a single pass. Quarter resolution distributes the bitrate, so it does nothing with constant quality.",
                   "value_labels": {
                     "auto": "Automatic",
                     "disabled": "Single pass",
@@ -424,7 +424,7 @@
                       "disabled",
                       "auto"
                     ],
-                    "text": "Makes the encoder wait for the GPU on every frame: many are lost when a game fills the GPU. In measurements, a second pass never improved the picture."
+                    "text": "A second pass takes encoder speed: little at quarter resolution, almost half at full resolution. It keeps the bitrate steadier at scene changes; measurements showed no better picture."
                   }
                 },
                 {
@@ -482,20 +482,14 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Temporal adaptive quantization",
-                  "help": "Shifts bits between frames according to motion.",
-                  "load_note": {
-                    "off": [
-                      "false"
-                    ],
-                    "text": "Makes the encoder wait for the GPU on every frame: many are lost when a game fills the GPU. Spatial adaptive quantization does not have this problem."
-                  }
+                  "help": "Spends more bits on detail that stays in place, because the following frames build on it."
                 },
                 {
                   "key": "NVENC.aq_strength",
                   "tier": "expert",
                   "widget": "number",
                   "label": "Adaptive quantization strength",
-                  "help": "0 is automatic; 1 is weak and 15 aggressive. It does nothing while spatial adaptive quantization is off."
+                  "help": "Of the spatial part: 0 is automatic, 1 weak and 15 aggressive."
                 },
                 {
                   "key": "NVENC.b_ref_mode",
@@ -1418,7 +1412,7 @@
                     "off": [
                       "0"
                     ],
-                    "text": "B-frames give the encoder more work and need more video memory. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
+                    "text": "B-frames need more video memory and take some of the encoder's speed."
                   }
                 }
               ]

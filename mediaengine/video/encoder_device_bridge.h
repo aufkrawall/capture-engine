@@ -71,6 +71,8 @@ public:
     // with a reference on both sides. nullptr on failure.
     ID3D11Texture2D* WorkTexture(ID3D11Texture2D* encoderTexture);
     size_t CachedTextureCount() const { return aliases_.size(); }
+    // The same without the cache; the caller owns the result.
+    ID3D11Texture2D* OpenOnWorkDevice(ID3D11Texture2D* encoderTexture, HRESULT* hr);
 
     // Signals the next fence value after the work queued so far and submits it.
     // Needs the caller's immediate-context lock. 0 on failure.
@@ -84,7 +86,6 @@ private:
         ID3D11Texture2D* encoderTexture = nullptr;
         ID3D11Texture2D* workTexture = nullptr;
     };
-    ID3D11Texture2D* OpenOnWorkDevice(ID3D11Texture2D* encoderTexture, HRESULT* hr);
 
     ID3D11Device* encoderDevice_ = nullptr;
     ID3D11Device1* workDevice1_ = nullptr;

@@ -13,6 +13,7 @@
 #include "common/platform/raii_helpers.h"
 #include "mediaengine/video/cursor_renderer.h"
 #include "mediaengine/video/encoder_block_activity.h"
+#include "mediaengine/video/encoder_first_pass_shader.h"
 #include "mediaengine/video/face_camera_renderer.h"
 #include "mediaengine/video/face_camera_shader.h"
 #include "mediaengine/video/frame_scaler.h"
@@ -125,7 +126,16 @@ TEST(PrecompiledShaderTest, EveryRecordingShaderPreparationUsesBuildBytecode) {
     ASSERT_TRUE(scaler.EnsureShaders(device.get()));
     ce::media::EncoderBlockActivity activity;
     for (const char* encoder : {"av1_nvenc", "hevc_nvenc", "h264_nvenc"})
-        ASSERT_TRUE(activity.Init(device.get(), encoder, DXGI_FORMAT_NV12, 1920, 1080, 8, nullptr)) << encoder;
+        for (const bool temporal : {false, true})
+            ASSERT_TRUE(activity.Init(device.get(), encoder, DXGI_FORMAT_NV12, 1920, 1080,
+                                      ce::media::AqWeightsFor(encoder, true, 8, temporal), nullptr))
+                << encoder;
+    // EncoderFirstPass::Init's request; the object itself needs an NVENC GPU.
+    const ce::video_color::RuntimeShaderEntry firstPassEntries[] = {{"VS_FirstPass", "vs_4_0"},
+                                                                    {"PS_FirstPass", "ps_4_0"}};
+    ASSERT_TRUE(ce::video_color::PrepareShaderBytecode(
+        ce::media::kEncoderFirstPassShaderSource, std::strlen(ce::media::kEncoderFirstPassShaderSource),
+        firstPassEntries, 2, "FirstPass", [](const ce::video_color::ShaderBytecodeView*) { return true; }));
     // VideoEncoder::EnsureSwapRBShader's request (a private member of a live encoder).
     const ce::video_color::RuntimeShaderEntry encoderEntries[] = {
         {"VS_Main", "vs_4_0"},   {"PS_Main", "ps_4_0"}, {"PS_P010Y", "ps_4_0"},

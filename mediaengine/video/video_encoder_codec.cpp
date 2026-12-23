@@ -169,7 +169,7 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
         currentIsHDR ? 1 : 0, outputIsHDR ? 1 : 0);
 
     const ce::video::EncoderOptionPlan optionPlan = ce::video::BuildEncoderOptionPlan(
-        savedConfig, use10bit, chroma, outputIsHDR, blockActivity.Active());
+        savedConfig, use10bit, chroma, outputIsHDR, ownRateWork);
     for (const auto& warning : optionPlan.warnings) {
         DLL_Log("[VideoEncoder] %s", warning.c_str());
     }
@@ -340,6 +340,12 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
     }
 
     DLL_Log("[VideoEncoder] Codec Opened Successfully.");
+    int64_t ownPictureOrder = 0;
+    if (codecCtx->max_b_frames > 0 &&
+        av_opt_get_int(codecCtx->priv_data, "picture_order_active", 0, &ownPictureOrder) >= 0) {
+        DLL_Log("[VideoEncoder] B-frames are put into coding order by %s",
+                ownPictureOrder ? "FFmpeg, without a copy on the 3D engine" : "NVENC");
+    }
     DLL_Log("[VideoEncoder] ===== ACTIVE CODEC CONTEXT =====");
     DLL_Log("[VideoEncoder]   codec=%s", codecCtx->codec->name);
     DLL_Log("[VideoEncoder]   resolution=%dx%d", codecCtx->width, codecCtx->height);

@@ -114,6 +114,20 @@ EncoderSubmitQueue::Window EncoderSubmitQueue::TakeWindow() {
     return taken;
 }
 
+void EncoderSubmitQueue::PrepareNext() {
+    QueuedEncoderFrame* next = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // Push() only appends, which leaves references into the deque valid; only the worker takes entries out.
+        if (mode_ != Mode::Dropping && !frames_.empty())
+            next = &frames_.front();
+    }
+    if (!next || next->prepared || callbacks_.wait(next->fenceValue, 0) != WaitResult::Complete)
+        return;
+    callbacks_.prepare(*next);
+    next->prepared = true;
+}
+
 void EncoderSubmitQueue::Run() {
     SetThreadDescription(GetCurrentThread(), L"CE Encoder Submit");
     // The capture side runs at the same priority; the work between two waits is short.
@@ -142,11 +156,17 @@ void EncoderSubmitQueue::Run() {
             result = callbacks_.wait(entry.fenceValue, kConversionTimeoutMs);
             waitedUs = ElapsedUs(start);
             conversionsLost = result != WaitResult::Complete;
+            if (result == WaitResult::Complete && callbacks_.prepare) {
+                if (!std::exchange(entry.prepared, true))
+                    callbacks_.prepare(entry);
+                PrepareNext();
+            }
             sent = result == WaitResult::Complete && callbacks_.send(entry);
         }
         if (!sent)
             callbacks_.dropped(entry, result, waitedUs);
         av_frame_free(&entry.frame);
+        av_frame_free(&entry.firstPass);
 
         lock.lock();
         --pending_;
