@@ -110,8 +110,12 @@
         return pick(item, 'kind') === 'screenshots';
     }
 
-    function imageUrl(path) {
-        return ROUTES.image + '?path=' + encodeURIComponent(path);
+    // The address of a picture's own bytes. The version - the write time the listing carries and the size - changes with
+    // the file, which is what lets the browser keep the answer (webui_library_api.h, `v`).
+    function imageUrl(item, pair) {
+        const file = pair || item;
+        return ROUTES.image + '?path=' + encodeURIComponent(pick(file, 'path')) + '&v=' +
+            (number(item, 'modifiedMs') || 0) + '-' + (number(file, 'size') || 0);
     }
 
     // One segment request: the five parameters webui_media_api.h declares, plus the page's own path. `audio` is the
@@ -365,7 +369,7 @@
         // The screenshots the filter shows, in the order of the grid: what the full-size view walks through. Closing it
         // leaves the lightbox on the picture that was last on screen.
         const viewer = ce.libraryViewer.create({
-            address: function (item) { return imageUrl(pick(item, 'path')); },
+            address: function (item) { return imageUrl(item); },
             title: titleOf,
             // The view's close event is a task of its own, so another file may be open by the time it comes: that one
             // stays. A listing read meanwhile holds new records, so a file is told by its path.
@@ -414,7 +418,7 @@
         // A picture: its own bytes, at its own size, and the HDR variant of the same capture when one was published.
         function showPicture(item) {
             const picture = dom.el('img', { class: 'library__picture', attrs: { alt: '' } });
-            picture.src = imageUrl(pick(item, 'path'));
+            picture.src = imageUrl(item);
             picture.addEventListener('error', function () {
                 dialog.sentence.textContent = 'That picture could not be shown.';
             });
@@ -428,7 +432,7 @@
                 } }
             }, [picture]));
             dialog.saveCopy.hidden = false;
-            dialog.saveCopy.setAttribute('href', imageUrl(pick(item, 'path')));
+            dialog.saveCopy.setAttribute('href', imageUrl(item));
             dialog.saveCopy.setAttribute('download', pick(item, 'name'));
             const pair = pairOf(item);
             if (pair === null) return;
@@ -444,7 +448,7 @@
                 text: 'Show the HDR version'
             });
             toggle.addEventListener('click', function () {
-                picture.src = imageUrl(pick(pair, 'path'));
+                picture.src = imageUrl(item, pair);
                 toggle.disabled = true;
                 toggle.textContent = 'Showing the HDR version';
             });

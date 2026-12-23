@@ -10,7 +10,8 @@
 // list is asked for when the view opens, so it is the filtered one the person was looking at.
 //
 // The pictures are the files themselves over api/v1/library/image, the route the lightbox uses; nothing is scaled on
-// the way, and only the picture on screen is requested.
+// the way. Once the picture on screen has arrived, the next one in the direction the person is walking is asked for, and
+// then the one on the other side: one at a time, so a picture somebody asks for never waits behind more than one other.
 
 (function (ce) {
     'use strict';
@@ -47,6 +48,27 @@
         let items = [];
         let index = 0;
         let opened = null;
+        let step = 1;          // the direction of the last walk
+        let ahead = null;      // the picture being asked for ahead of time
+
+        function dropAhead() {
+            if (ahead) ahead.removeAttribute('src');
+            ahead = null;
+        }
+
+        // Asks for the neighbours of the picture on screen, each once the one before it has been answered.
+        function lookAhead(places) {
+            dropAhead();
+            const at = places.find(function (place) { return place >= 0 && place < items.length; });
+            if (at === undefined) return;
+            const rest = places.slice(places.indexOf(at) + 1);
+            const image = dom.el('img', { attrs: { alt: '' } });
+            const done = function () { if (ahead === image) lookAhead(rest); };
+            image.addEventListener('load', done);
+            image.addEventListener('error', done);
+            ahead = image;
+            image.src = options.address(items[at]);
+        }
 
         function fit() {
             root.classList.remove('viewer--actual');
@@ -54,7 +76,9 @@
 
         function show(next) {
             if (next < 0 || next >= items.length) return;
+            if (next !== index) step = next < index ? -1 : 1;
             index = next;
+            dropAhead();
             const item = items[index];
             fit();
             problem.hidden = true;
@@ -82,6 +106,7 @@
             frame.scrollTop = picture.offsetHeight * atY - frame.clientHeight / 2;
         }
 
+        picture.addEventListener('load', function () { lookAhead([index + step, index - step]); });
         picture.addEventListener('error', function () {
             picture.hidden = true;
             problem.hidden = false;
@@ -108,6 +133,7 @@
         });
         root.addEventListener('close', function () {
             picture.removeAttribute('src');
+            dropAhead();
             if (typeof options.closed === 'function') options.closed(items[index], opened);
             items = [];
         });
@@ -118,6 +144,8 @@
             open: function (list, item, at) {
                 opened = item;
                 items = at < 0 ? [item] : list;
+                index = Math.max(0, at);
+                step = 1;
                 root.showModal();
                 show(Math.max(0, at));
                 frame.focus();

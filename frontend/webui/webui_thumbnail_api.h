@@ -5,12 +5,12 @@
 // The Library page's thumbnail contract: the one place the route (webui_thumbnail_routes.cpp) and the page
 // (assets/js/library.js) agree on, as webui_camera_api.h does for the camera preview.
 //
-//  GET  /api/v1/library/thumbnail?path=<absolute path>&width=<pixels>&height=<pixels>&mtime=<milliseconds>
+//  GET  /api/v1/library/thumbnail?path=<absolute path>&width=<pixels>&height=<pixels>&mtime=<milliseconds>&v=<version>
 //      One picture for one media file: the shell's own thumbnail, or the file's nearest keyframe when the shell has
 //      none, built by the desktop-user agent and cached in the person's own
 //      `%LOCALAPPDATA%\CaptureEngine\webui_cache\thumbs` (agent_thumbnail_cache.h holds the key, the cap and the
 //      order).
-//      -> 200 image/png                       `Cache-Control: private, max-age=60` and `X-CE-Width`/`X-CE-Height`
+//      -> 200 image/png                       `X-CE-Width`/`X-CE-Height`, and a cache rule that depends on `v` (below)
 //      -> 200 image/jpeg                      the picture's own size, which is what the box below fits it into
 //      -> 404 {"error":"not_found"}           the agent refused: a file outside its roots, a link, a folder, a file
 //      that
@@ -39,11 +39,11 @@
 //      compares with the file (a disagreement is one log line, and the answer is always built for the file as it is),
 //      so a page cannot make an answer stale by sending an old one.
 //
-//      `Cache-Control: private, max-age=60`: the picture is immutable for the file it describes, but the address names
-//      the file's path rather than its version, so a re-recorded clip at the same path must not be shown from a browser
-//      cache forever. A minute is the window a grid can be redrawn in without asking again; a page that wants exactness
-//      appends its own `v=<mtime>` to the URL and gets a fresh entry per recording. `private` keeps a shared cache out
-//      of a per-session answer.
+//      `v` is the page's own word for the version of the file, and it is what decides how long a browser keeps the
+//      picture. Without it the address names only a path, a re-recorded clip can stand there tomorrow, and the answer
+//      is good for a minute (`kCacheControl`). With `v` equal to a `mtime` that is known, the address changes with the
+//      file, so the answer is kept for a day without asking again (`kVersionedCacheControl`). `private` keeps a shared
+//      cache out of a per-session answer, and the session prefix in the address ends the entry's use with the session.
 //
 // The agent's answers, mapped once (the same statuses the launch and Games routes map, with the one difference this
 // route needs): Refused is a 404, because every refusal the agent words for this op is about the file - it is not
@@ -82,6 +82,8 @@ inline constexpr std::string_view kWidthHeader = "X-CE-Width";
 inline constexpr std::string_view kHeightHeader = "X-CE-Height";
 // Private to this session and stale within a minute: the address names a file, and a file can be re-recorded.
 inline constexpr std::string_view kCacheControl = "private, max-age=60";
+// The same picture at an address that carries the file's version: it can never stand for another one.
+inline constexpr std::string_view kVersionedCacheControl = "private, max-age=86400, immutable";
 
 // The refusal codes the page branches on.
 inline constexpr std::string_view kNotFoundCode = "not_found";

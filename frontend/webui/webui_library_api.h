@@ -73,11 +73,16 @@
 //      `channels` or a `sampleRate` of 0 is the file naming none, `language` is the file's own tag or "und", and
 //      `title` is the file's own name for the track or "".
 //
-//  GET /api/v1/library/image?path=<utf-8 path>
+//  GET /api/v1/library/image?path=<utf-8 path>&v=<version>
 //      One picture's bytes, for the lightbox: a screenshot is shown at its own size, which the thumbnail route's
 //      bounded box cannot be. The desktop-user agent opens the file (`open_for_read`), the tray reads the handle it
 //      duplicates out of the agent's process, and the body is that read - so an elevated tray serves what the person at
 //      the desk could read and nothing more (invariant 3).
+//
+//      `v` is the page's own word for the version of the file (its write time and size). An address that carries one
+//      changes with the file, so the browser may keep the answer for an hour (`kVersionedImageCacheControl`): walking
+//      back and forth through screenshots, and the neighbours the full-size view asks for ahead of time, then cost one
+//      read each. Without it the answer is not stored, as every other answer of this header.
 //
 //        -> 200 image/png | image/jpeg | image/avif    the file's bytes, unrewritten
 //        -> 400 {"error":"invalid_request"}     no `path`, or one over kMaxPathBytes
@@ -193,9 +198,12 @@ constexpr int kMaxFolderPages = 16;
 constexpr size_t kMaxItems = 320;
 
 // One picture a person opens in the lightbox: the largest file this address will hold in one body and read in one
-// `ReadFile`, which is a 4K screenshot's worth with room to spare. A larger one is refused with its size rather than
-// cut.
-constexpr uint64_t kMaxImageBytes = 32ull * 1024ull * 1024ull;
+// `ReadFile`. An 8K screenshot is at most 7680 x 4320 x 3 bytes, about 95 MiB before PNG makes it smaller, so this is
+// room for any screenshot of today's displays and the same bound a media segment has. A larger one is refused with its
+// size rather than cut.
+constexpr uint64_t kMaxImageBytes = 128ull * 1024ull * 1024ull;
+constexpr std::string_view kVersionParameter = "v";
+constexpr std::string_view kVersionedImageCacheControl = "private, max-age=3600, immutable";
 
 // The container word `probe_media` answers is a demuxer's name ("mp4", "matroska"), so a bound of 32 printable bytes is
 // the whole of what this build carries: a longer one is two builds disagreeing, not a container.

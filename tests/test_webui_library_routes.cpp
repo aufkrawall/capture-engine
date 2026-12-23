@@ -464,6 +464,23 @@ TEST_F(LibraryFixture, APictureIsServedByteForByteWithTheTypeItsExtensionNames) 
     EXPECT_EQ(response.body, "jpeg bytes");
 }
 
+TEST_F(LibraryFixture, OnlyAPictureWithAVersionInItsAddressMayBeKeptByTheBrowser) {
+    // Revert: every step back and forth in the full-size view read the whole file again.
+    WriteFileBytes("shot.png", "png bytes");
+    agent.native_file = (base_ / "Pictures" / "shot.png").wstring();
+    const std::string path = std::string("path=") + Folder("Pictures") + "\\shot.png";
+    EXPECT_EQ(Get(kImageRoute, path).GetHeader("Cache-Control"), "") << "the server's no-store applies";
+    EXPECT_EQ(Get(kImageRoute, path + "&v=").GetHeader("Cache-Control"), "");
+    const auto kept = Get(kImageRoute, path + "&v=1765100000000-9");
+    EXPECT_EQ(kept.status, 200);
+    EXPECT_EQ(kept.GetHeader("Cache-Control"), library_api::kVersionedImageCacheControl);
+    EXPECT_EQ(kept.GetHeader("X-Content-Type-Options"), "nosniff");
+    EXPECT_NE(kept.GetHeader("Content-Security-Policy"), "");
+    // A refusal is never kept: the next request may find the file.
+    agent.open_status = AgentStatus::Refused;
+    EXPECT_EQ(Get(kImageRoute, path + "&v=1765100000000-9").GetHeader("Cache-Control"), "");
+}
+
 TEST_F(LibraryFixture, APathThatIsNoPictureIsRefusedBeforeTheAgentIsAsked) {
     for (const char* path : {"C:\\Pictures\\shot.txt", "C:\\Videos\\capture.mp4", "C:\\Pictures\\noextension"}) {
         const auto response = Get(kImageRoute, std::string("path=") + path);

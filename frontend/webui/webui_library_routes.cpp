@@ -669,6 +669,13 @@ void WebUiLibraryRoutes::HandleImage(const HttpRequest& request, HttpResponse& o
     }
     out.status = 200;
     out.SetHeader("Content-Type", content_type);
+    const std::string* version = FindParameter(pairs, kVersionParameter);
+    if (version != nullptr && !version->empty()) {
+        // A response that sets its cache rule is one the server leaves alone, so it takes the server's other headers
+        // here.
+        out.SetHeader("Cache-Control", kVersionedImageCacheControl);
+        ApplySecurityHeaders(out, /*cache_control_no_store=*/false, /*cache_control_immutable=*/false);
+    }
     out.body = std::move(body);
 }
 

@@ -27,6 +27,8 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 - **Crash reports from games say more about the cause:** the log now contains when the fault really happened and which modules led to it. Before, this information was often lost because the game only closed seconds later. For games with DLSS frame generation, the crash trace also lists which image buffers were last handed to Streamline.
 - **Library and Home pictures take a fraction of the space and load faster:** Windows often hands over a much larger picture than a tile needs, and it was stored as it came, about 650 KB each. Pictures are now stored at the size the page shows, sharp on scaled displays too, and as JPEG unless they are transparent. The large ones of earlier versions are removed by themselves. A detailed screenshot whose picture came out larger than 2 MB had none at all; it has one now.
 - **Library files without a picture are no longer tried again and again:** when neither Windows nor Capture Engine can make a picture of a file, that is remembered for ten minutes, or until the file changes.
+- **Going through screenshots in the Web UI no longer waits for each one:** the next and the previous picture are loaded ahead, and one you have already seen is not read from the disk or the network drive again. Screenshots up to 128 MB can be shown, enough for 8K; the limit was 32 MB.
+- **The Web UI keeps the pictures of the Library and Home for the whole session:** after a minute, every redraw used to ask for each visible picture again.
 
 ### Fixed
 

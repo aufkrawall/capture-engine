@@ -226,6 +226,19 @@ TEST_F(RouteTest, ServesTheCachedPictureWithItsType) {
     EXPECT_EQ(request.strings[0], Wire(base_ / "clip.mkv"));
 }
 
+TEST_F(RouteTest, KeepsAPictureLongerWhenTheAddressCarriesTheFilesVersion) {
+    // Revert: a minute after a page was drawn, every redraw asked the agent for every visible picture again.
+    const std::filesystem::path picture = WritePicture(Picture(320, 180, 64), cache_);
+    agent_.Succeed(AgentOp::Thumbnail, {320, 180, 64}, {Wire(picture), "png"});
+    const auto rule = [this](std::string_view extra) {
+        return std::string(
+            Exchange(Request("GET", kThumbnailRoute, Query(base_ / "clip.mkv", extra))).GetHeader("Cache-Control"));
+    };
+    EXPECT_EQ(rule("mtime=1234&v=1234"), ce::frontend::webui::thumbnail_api::kVersionedCacheControl);
+    for (const std::string_view extra : {"mtime=1234", "mtime=1234&v=1233", "mtime=0&v=0", "v=1234"})
+        EXPECT_EQ(rule(extra), ce::frontend::webui::thumbnail_api::kCacheControl) << extra;
+}
+
 TEST_F(RouteTest, ServesJpegWhenTheAgentSaysSo) {
     const std::filesystem::path picture = WritePicture(Picture(160, 90, 64), cache_);
     agent_.Succeed(AgentOp::Thumbnail, {160, 90, 64}, {Wire(picture), "jpeg"});

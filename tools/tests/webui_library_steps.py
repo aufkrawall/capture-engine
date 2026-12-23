@@ -332,6 +332,32 @@ class LibraryPageSteps:
         # llm-wiki/webui-library.md.
         self.library_close()
 
+    def test_8g2_the_full_size_view_asks_for_the_neighbours_ahead(self) -> None:
+        # A viewer of its own over four pictures whose addresses are recorded: the one on screen first, then the next
+        # one in the walking direction, then the one behind. Each address is asked for more than once because the
+        # browser's cache, not the page, is what keeps a picture (webui_library_api.h, `v`).
+        self.page.evaluate("""(() => {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 2;
+            const picture = canvas.toDataURL('image/png');
+            const view = window.__view = { asked: [] };
+            view.viewer = ce.libraryViewer.create({ title: item => item, address: item => {
+                if (view.asked.at(-1) !== item) view.asked.push(item);
+                return picture;
+            } });
+            document.body.append(view.viewer.root);
+            view.viewer.open(['a', 'b', 'c', 'd'], 'b', 1);
+        })()""")
+        asked = "window.__view.asked.join('')"
+        try:
+            self.page.wait_for(f"{asked} === 'bca'", "the picture, the next one and the one before")
+            self.page.evaluate("document.querySelector('.viewer[open] .viewer__button--after').click()")
+            self.page.wait_for(f"{asked} === 'bcacdb'", "the same again one further on")
+            self.page.evaluate("document.querySelector('.viewer[open] .viewer__button--before').click()")
+            self.page.wait_for(f"{asked} === 'bcacdbac'", "walking back, the one before comes first")
+        finally:
+            self.page.evaluate("window.__view.viewer.root.close(); window.__view.viewer.root.remove()")
+
     def test_8h_the_library_player_plays_seeks_and_switches_tracks_over_real_segments(self) -> None:
         # The replay tile is a real, decodable 12-second 160x96 H.264 + 2-track PCM Matroska recording backed by the
         # real AgentProbeMedia and AgentMediaSegment bodies. Driving it here pins the whole browser MSE pipeline end to

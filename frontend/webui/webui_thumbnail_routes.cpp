@@ -225,10 +225,13 @@ void WebUiThumbnailRoutes::Serve(const HttpRequest& request, HttpResponse& out) 
                                               : std::string(thumbnail_api::kJpegContentType));
     out.SetHeader(thumbnail_api::kWidthHeader, std::to_string(picture.width));
     out.SetHeader(thumbnail_api::kHeightHeader, std::to_string(picture.height));
-    // The picture is immutable for the file it describes, but the address names a file that can be re-recorded, so this
-    // is a short window rather than a long one; the rest of the answer's headers are the server's own set, applied here
-    // because a response that sets its cache rule is one the server leaves alone.
-    out.SetHeader("Cache-Control", thumbnail_api::kCacheControl);
+    // The picture is immutable for the file it describes. An address that carries the file's write time as its version
+    // changes with the file and can be kept; one without it names a path that can be re-recorded, so it gets a short
+    // window. The rest of the answer's headers are the server's own set, applied here because a response that sets its
+    // cache rule is one the server leaves alone.
+    const std::string* version = FindParameter(pairs, "v");
+    const bool versioned = mtime != 0 && version != nullptr && *version == std::to_string(mtime);
+    out.SetHeader("Cache-Control", versioned ? thumbnail_api::kVersionedCacheControl : thumbnail_api::kCacheControl);
     ApplySecurityHeaders(out, /*cache_control_no_store=*/false, /*cache_control_immutable=*/false);
     out.body = std::move(bytes);
 }
