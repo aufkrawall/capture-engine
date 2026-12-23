@@ -215,8 +215,9 @@ ms from `FindFirstFileW` (0 = none; 2026-12-09). The record has one writer and o
 `FormatListEntryRecord`/`ReadListEntryRecord` in `agent_protocol.h` (`AgentListEntry`): the library, benchmarks and
 diagnostics routes used to carry three hand-written parsers. One string per entry and `|`, which Windows forbids in a
 name, is what keeps the record unambiguous. A path op's refusal for a target that does not exist carries
-`AgentRefusalCode::NotFound` (field 0), which the Benchmarks listing answers as an empty, `missing` folder. A page is 1..15 entries, because the reply has one
-`kMaxStrings` bound and can never promise more than it can encode. An entry whose name cannot be written as UTF-8, or
+`AgentRefusalCode::NotFound` (field 0), which the Benchmarks listing answers as an empty, `missing` folder. A page is 1..255
+entries (`kMaxFolderPageEntries`; 15 until 2026-12-23): `kMaxStrings` is 256 for this op alone, a `static_assert` shows
+that a full page fits one frame, and `discover_games` (8) and `list_windows` (16) keep their bounds by name. An entry whose name cannot be written as UTF-8, or
 one that would carry the record's own `|`, is left out of the page while the cursor still moves past it: one
 unrepresentable name must not hide the rest of the folder, and field 1 is the records actually carried.
 
@@ -653,8 +654,11 @@ seeks to the keyframe at or before one second (`AVSEEK_FLAG_BACKWARD`, and the s
 seconds or one whose index was cut away), reads at most `kMaxDecodePackets` (240) packets for its first frame, converts
 it with swscale to BGRA and scales it to the box. The picture is then written by `EncodeImage` through WIC - the only
 PNG and JPEG encoder this build links, since FFmpeg is configured with `--disable-encoders` and no picture encoder -
-straight into the cache file, so a picture is never copied twice on its way in. PNG for the shell's picture (it may be
-transparent) and JPEG for the decoded frame (opaque, and a tenth of the bytes); `build_project.py` links `swscale` into
+straight into the cache file, so a picture is never copied twice on its way in. Whatever a producer
+answered is first scaled down to the box (`FitImageIntoBox`, WIC Fant), because the shell hands back the size it has
+stored: measured 2026-12-23, 191 of 201 entries for a 320x180 box were 768x432 or 1280x720 PNGs, about 650 KB each, and
+a PNG over `kMaxThumbnailImageBytes` (2 MiB) was refused on every request. PNG only for a shell picture with
+transparency (`ResolveTransparency`; alpha 0 everywhere means the provider wrote none), JPEG for everything else; `build_project.py` links `swscale` into
 the app for the conversion and `windowscodecs` was already there.
 
 Bounds, because a page can ask this op once per tile: the width is clamped to the four widths a tile is drawn at
@@ -670,10 +674,11 @@ The cache is `%LOCALAPPDATA%\CaptureEngine\webui_cache\thumbs` of the account th
 of `FOLDERID_LocalAppData`, with `%LOCALAPPDATA%` as a second attempt), capped at `kThumbnailCacheBytes` = 256 MiB. The
 key is the file's own identity and nothing the page said: the volume serial and file index from
 `GetFileInformationByHandle` on the admitted handle, the size, the write time in Unix milliseconds and the box, written
-out in the name as `<serial>_<index>_<size>_<mtime>_<w>x<h>.<ext>` so an entry says what it describes and cannot
-collide with another. A re-recorded clip is therefore a different entry, never a stale picture. The order is
+out in the name as `t2_<serial>_<index>_<size>_<mtime>_<w>x<h>.<ext>` so an entry says what it describes and cannot
+collide with another. `t2_` is the generation: it changes when one key stands for another picture, and the first sweep
+removes entries in the first builds' shape (no prefix) and nothing else it does not know. A re-recorded clip is therefore a different entry, never a stale picture. The order is
 least-recently-used: a hit writes the entry's own last write time, and the sweep removes the oldest first until the
-total fits - at most `kMaxThumbnailSweepEntries` (8192) entries per pass, half the cap when a pass met more, and the
+total fits - at most `kMaxThumbnailSweepEntries` (32768) entries per pass, half the cap when a pass met more, and the
 file the current answer names is never the one removed. A deletion that fails is counted and skipped, and a sweep
 writes one line naming the counts and no paths.
 
@@ -686,6 +691,9 @@ What a failure answers, and with which status - the tray maps these two apart, s
 - `Internal` (the tray's 502): `cache` (the folder could not be named, created or turned out to be a link - a cache that
   cannot be created is a refusal this body words, not an exception) and `encode` (the picture could not be written, or
   a path could not be described to the page).
+
+A file that gave no picture is remembered by the same key for `kNoPictureRetryMs` (ten minutes, at most 1024 files, in
+memory only), so a tile without a picture does not send it through the shell and the decoder on every redraw.
 
 A cache hit answers without the shell and without the decoder, and its size comes from the picture's own header
 (`ReadImageSize`: PNG's IHDR or the first JPEG frame header, read from at most 64 KiB), so a cached file that was deleted

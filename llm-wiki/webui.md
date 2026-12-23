@@ -653,7 +653,7 @@ names no settings-file key in the review, and still tells the person why; and a 
 recordings (`hook/metrics/benchmark_html_report.cpp`), and this page turns a folder of them into a comparison:
 
 - **The listing** - `GET api/v1/benchmarks` - is the report files of the folder `SettingsPaths::benchmark_dir` names,
-  paged out of the agent's `list_folder` at its own fifteen entries and at most nine pages, so a document carries 128
+  paged out of the agent's `list_folder` at its own page size and at most nine pages, so a document carries 128
   reports and a folder past that answers `truncated` instead of reading for longer. A record is kept when it is a file
   whose name ends in `.html` without case (`UPPER.HTML` is a report, `notes.txt` is not, and a folder named
   `folder.html` is not either). `available:false` is a runtime that answered no settings paths. The document names the

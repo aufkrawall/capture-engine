@@ -1,8 +1,8 @@
 # The Library page (web UI, slice 2)
 
 Status: built. The grid, the lightbox, the player and the seven routes described here are in the tree, and
-`llm-wiki/webui.md` carries the server, the shell and the other pages. Last verified: 2026-12-08 against the sources named
-here.
+`llm-wiki/webui.md` carries the server, the shell and the other pages. Last verified: 2026-12-23 (listing, grid, picture caching)
+against the sources named here; the rest 2026-12-08.
 
 ## What it is
 
@@ -18,7 +18,8 @@ contract it speaks: seven addresses, one listing document, and one status per ag
 | `frontend/webui/webui_library_routes.{h,cpp}` | the listing, the probe and the picture read: the paging out of `list_folder`, the probe's five fields, and one `ReadFile` of at most `kMaxImageBytes` from the handle the agent leased |
 | `frontend/webui/webui_library_actions.cpp` | the four mutations: the body they read, the name rules they apply, the path they join from the settings folder, and the sentence each agent answer becomes |
 | `frontend/webui/webui_library_internal.h` | the folder words, the name rules, the capture time the runtime writes into every name, the folder listing record and the one answer each agent status maps to - the two halves share all of it |
-| `frontend/webui/assets/js/library.js`, `assets/js/library_dialog.js`, `styles/library.css` | the page - the filter row, the grid, the tile's facts - and the lightbox's own markup |
+| `frontend/webui/assets/js/library.js`, `assets/js/library_dialog.js`, `styles/library.css` | the page - when a listing is read, which file is open - and the lightbox's own markup |
+| `frontend/webui/assets/js/library_grid.js`, `assets/js/library_item.js`, `assets/js/library_days.js` | the filter row, the day sections and the tiles, kept across listings and built on scroll; the wording of one record; the day groups |
 | `frontend/webui/assets/js/player.js` | the transport decision (`decide`, pure) and the MSE player that walks a file in bounded pieces |
 | `tests/test_webui_library_routes.cpp`, `tests/test_webui_library_actions.cpp` | the route rows, over `FakeRuntime` and a scripted `AgentLink` |
 | `tests/webui_library_browser_fixture.h`, `tools/tests/webui_library_steps.py` | the browser fixture's own three folders and the browser step that drives the page |
@@ -39,10 +40,18 @@ contract it speaks: seven addresses, one listing document, and one status per ag
   Screenshots, and a kind is the folder the file lives in: the replay folder defaults to the output folder, so the
   runtime's own `_replay` prefix is what tells a replay from a recording inside one folder, and two folders that name one
   directory are listed once (the comparison folds ASCII case and trailing separators).
-- **The listing** pages `list_folder` at the agent's own fifteen entries, one folder at a time, at most sixteen pages per
-  folder and 320 records in one document; past that the answer says `truncated` and the page says the folders hold more
-  than it lists. The order is the agent's (ordinal by name, which for a runtime name is chronological), and the page
-  keeps it.
+- **The listing** pages `list_folder` at the agent's own page size (255 entries), one folder at a time, up to 10,000
+  records in one document; past that the answer says `truncated` and the page says that older files are not listed. The
+  agent hands a folder out newest write first, and the document is newest first by capture time, else write time. There
+  is no stored index: a listing is one `FindFirstFile` walk per folder, which opens no media file, so a new capture costs
+  a walk and never a second look into the files already there. `?limit=` is Home's (six files, one page per folder).
+  Until 2026-12-23 a page was 15 entries and the document ended at 240 per folder and 320 in all.
+- **What a new listing changes on the page (2026-12-23, `js/library_grid.js`).** A tile is keyed by its path and stays the
+  same node while its record is the same, so a refresh or a change of the filter moves nothing, loads no picture again and
+  keeps the keyboard's focus. Tiles are built in lots of 120: an element below the last one is watched by an
+  `IntersectionObserver` and re-watched after every lot, because an observer reports a change and not a state. The count,
+  the filters and the full-size view's walk use the whole listing. Only the newest listing request is drawn (a recording
+  ends with two events), and returning to the browser tab reads the folders again.
 - **HDR pairs.** A screenshot is not always one file: with the combined colour policy the runtime publishes the 10-bit
   4:4:4 AVIF and the BT.709 SDR PNG of one capture under one shared name seed (`screenshot_encoding.cpp`), so the two
   differ only by extension. The listing joins them: the SDR PNG is the tile's own file - it is the one every machine can
@@ -97,10 +106,10 @@ contract it speaks: seven addresses, one listing document, and one status per ag
 Tests: `tests/test_webui_library_routes.cpp` pins the listing (three folders in one document with their kinds, leaves,
 sizes and capture times; a note, a folder and the second variant of a pair left out; one folder serving both video kinds
 by name; a name without a seed and one with a month 13 carrying no time; the cursor and page size the agent receives; the
-sixteen-page budget and its `truncated`; a frame that promises more records than it carries; every agent answer of the
+page budget and its `truncated`, a folder of 765 files, `limit`; a frame that promises more records than it carries; every agent answer of the
 listing with its own status; no settings paths at all), the probe (its five fields and one string, the document it
 becomes, a refusal, and three frames this build cannot read) and the picture read (its bytes and its type, an extension
-that is no picture, the 32 MiB bound, a refused open, no agent). `tests/test_webui_library_actions.cpp` pins the four
+that is no picture, the 128 MiB bound, a refused open, no agent). `tests/test_webui_library_actions.cpp` pins the four
 mutations: the exact two paths a rename sends, the nine spellings a mutation refuses without asking the agent at all, the
 recycle's bytes and the reveal's and the open's name, the agent's refusal reaching the page with no path in it, a missing
 settings folder, unreadable replies, and the router's own dispatch. Both run over `FakeRuntime` and a scripted `AgentLink`, so nothing
@@ -131,7 +140,10 @@ all: one PNG, which is what a screenshot shows today. Nothing here invents a sec
 Which tiles ask, and when, is `js/thumbnails.js` (2026-12-11): the preference `thumbnails` (`all`, `local` = not for items
 the listing marks `"network":true`, `off`), one request at a time, visible tiles first, and none while the lightbox plays.
 Several at once had let one slow share occupy both workers of `WebUiWorkerPool`, which the listing and the player need too.
-`agent_file_ops` keeps one folder reading per page walk instead of re-reading the folder for every page.
+`agent_file_ops` keeps one folder reading per page walk instead of re-reading the folder for every page. A tile may be
+attached as often as the page draws: one that waits, has its picture or was refused one is left alone, and
+`ce.thumbnails.retry()` (Refresh, a reconnect) lets the refused ones ask again. The box is 640x360 since 2026-12-23: a
+tile is 220 to 440 CSS pixels wide, so 320 would be soft on a scaled display.
 
 **A recording still being written (2026-12-12).** Home re-lists its recent captures on every `recording` event, so at a
 stop it listed the `capture_stage_` file and asked for its thumbnail while the media process finalized it; that read
@@ -168,10 +180,14 @@ the file and never an input, so a page cannot make
 an answer stale by sending an old one - the cache key is the file's own identity, size and time.
 
 The answer is the picture's bytes with `Content-Type: image/png` or `image/jpeg` (the agent's own type, `png` for a shell
-thumbnail that may be transparent and `jpeg` for a decoded frame), `Cache-Control: private, max-age=60` and the security
+thumbnail that is transparent and `jpeg` for everything else), a cache rule and the security
 headers every answer carries (`nosniff` in particular: a picture is never sniffed into something else). The cache rule is
-the one place this route departs from the API's `no-store`: the address names a file rather than a version, so a minute is
-the window a redraw may reuse, and a page that wants exactness after a re-record appends its own `v=<mtime>`. A route that
+where this route departs from the API's `no-store`: an address that carries `v` equal to a known `mtime` changes with the
+file, so it is kept for a day (`immutable`), and one without it names a path that can be re-recorded, so it gets a minute.
+`api/v1/library/image` follows the same idea: with `v` (write time and size, `imageUrl` in `js/library.js`) an hour,
+without it nothing. That cache is also what makes `js/library_viewer.js` look ahead: after the picture on screen it asks
+for the next one in the walking direction and then the one behind, one at a time. The session prefix is part of every
+address, so none of this outlives a session; the agent's cache does. A route that
 sets its own `Cache-Control` is one the server leaves alone (`webui_server.cpp`), so the route applies the rest of the
 header set itself.
 
@@ -277,10 +293,10 @@ Where to look when a recording will not play:
 `tests/test_webui_library_routes.cpp` pins the reading half: the listing (three folders in one document with their kinds,
 leaves, sizes and capture times; a note, a folder and the second variant of a pair left out; one folder serving both video
 kinds by name; a name without a seed and one with a month 13 carrying no time; the cursor and page size the agent
-receives; the sixteen-page budget and its `truncated`; a frame that promises more records than it carries; every agent
+receives; the page budget and its `truncated`, a folder of 765 files, `limit`; a frame that promises more records than it carries; every agent
 answer with its own status; no settings paths at all), the probe (its five fields and one string, the document it becomes,
 a refusal, and three frames this build cannot read) and the picture read (its bytes and its type, an extension that is no
-picture, the 32 MiB bound, a refused open, no agent).
+picture, the 128 MiB bound, a refused open, no agent).
 
 `tests/test_webui_library_actions.cpp` pins the four mutations: the exact two paths a rename sends, the nine spellings a
 mutation refuses without asking the agent at all, the recycle's bytes and the reveal's and the open's name, the agent's
@@ -352,7 +368,7 @@ the toast - is covered by the route suite's own fixture, not by a browser.
   have their own words: "A recording is using the camera" (409) while a recording or the replay buffer holds the
   device, and "No camera with that name is connected" (404) for a Camera row whose name or id matches no camera in
   the runtime's list.
-- **A picture over the bound.** `api/v1/library/image` reads at most 32 MiB and answers `413` with the file's own size
+- **A picture over the bound.** `api/v1/library/image` reads at most 128 MiB (an 8K screenshot; 32 until 2026-12-23) and answers `413` with the file's own size
   past that; the thumbnail route covers the tile either way, so a huge picture still has a picture on the grid.
 - **Pieces of a recording play from 0, or stall at every piece boundary.** Each piece comes from a fresh mp4 muxer, so
   `agent_media_segment.cpp` sets `frag_discont`, `use_editlist=0` and `avoid_negative_ts=make_non_negative`: without

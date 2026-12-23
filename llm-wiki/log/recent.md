@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-23 - The Library's caching: pictures at the tile's size, a grid that keeps its tiles, every file listed
+
+- Question: does a new capture make the gallery index or picture old files again? It never did (`webui-library.md`, "The listing"), but the page rebuilt every tile, and the picture cache held what the shell answered instead of what was asked for (`webui-agent.md`, thumbnail section, with the measured sizes).
+- Built (setup 0.1.7808, closing gate passed): scaling and JPEG in the agent (a detailed 4K screenshot: 19 KB), a memory for files without a picture, versioned browser caching, look-ahead in the full-size view, `js/library_grid.js`, pages of 255 entries and up to 10,000 files. Browser steps `test_8g2`..`8g4`.
+- **Pending on a real library:** the first Library visit rebuilds the pictures once (the old entries are removed); check their sharpness on a scaled display and how a folder with thousands of files on the NAS behaves. A screenshot of tens of MB was not tried in a browser.
+
 ### 2026-12-22 - NVENC beside a game that fills the GPU: encoder thread, own spatial AQ, single-pass `auto`
 
 - Question: why do AQ, multi-pass, lookahead and B-frames starve NVENC? Because some need a GPU turn per frame, and a full GPU grants as little as one per game frame. Table, locks and design: `nvenc-encoding.md` ("A game that fills the GPU").
