@@ -11,6 +11,8 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 - **Start with Windows and the other tray settings are in the Web UI:** autostart, administrator privileges, the elevation service and installing or removing the PawnIO sensor driver are under Settings > Hotkeys and startup, and the search finds them. The first-time setup offers the elevation service and PawnIO directly instead of sending you to the tray menu.
 - **Record the device Windows uses for calls:** the Web UI's device lists offer "Default communications device" for outputs and microphones, so voice chat on a headset can be recorded without naming the headset.
 
+- **GPU hotspot and VRAM temperature in the overlay:** two new options under Settings > Sensors in the Web UI (`gpu_hotspot_temperature` and `gpu_memory_temperature` in `config.ini`), off by default. They work on Radeon and GeForce cards without the PawnIO driver or administrator rights. A temperature the card does not report is not shown: NVIDIA no longer reports the hotspot on RTX 50 cards.
+
 ### Improved
 
 - **Spatial adaptive quantization no longer costs frames on NVIDIA:** Capture Engine now works out itself which parts of the picture get finer steps, in one small pass behind the colour conversion. NVIDIA's own analysis has to wait for the GPU for every frame: at 4K 120 fps with a 60 fps game filling the GPU, 332 of 600 AV1 frames were lost with it, and none are now. The picture quality is the same or slightly better. `custom_options=spatial-aq=1` still selects NVIDIA's own.

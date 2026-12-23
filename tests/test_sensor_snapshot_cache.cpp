@@ -20,6 +20,8 @@ HardwareSensorSnapshot Sample(uint32_t sequence = 7, uint64_t tickMs = 1000) {
     snapshot.gpuCoreClock = {2400.0f, true, "/gpu/0/clock/0"};
     snapshot.gpuMemoryClock = {17000.0f, true, "/gpu/0/clock/1"};
     snapshot.gpuVoltage = {0.89f, true, "/gpu/0/voltage/0"};
+    snapshot.gpuHotspotTemperature = {78.0f, true, "/gpu/0/temperature/7"};
+    snapshot.gpuMemoryTemperature = {84.0f, true, "/gpu/0/temperature/1"};
     snapshot.cpuMaxCoreClock = {4800.0f, true, "/cpu/0/clock/1"};
     return snapshot;
 }
@@ -45,6 +47,8 @@ TEST(SensorSnapshotCacheTest, DelayedPollingKeepsEveryValidatedReadingAndItsAcqu
         EXPECT_TRUE(snapshot.gpuCoreClock.valid);
         EXPECT_TRUE(snapshot.gpuMemoryClock.valid);
         EXPECT_TRUE(snapshot.gpuVoltage.valid);
+        EXPECT_TRUE(snapshot.gpuHotspotTemperature.valid);
+        EXPECT_TRUE(snapshot.gpuMemoryTemperature.valid);
         EXPECT_TRUE(snapshot.cpuMaxCoreClock.valid);
     }
     EXPECT_EQ(cache.Status(true, 31000, 10000), SnapshotStatus::Current);
@@ -107,6 +111,8 @@ TEST(SensorSnapshotCacheTest, PrivilegedRoundTripDoesNotExpireOrFreshenAnOverdue
         EXPECT_EQ(snapshot.sequence, 7u);
         EXPECT_EQ(snapshot.receivedTickMs, 1000u);
         EXPECT_EQ(broker.Status(true, now, 1000), SnapshotStatus::Delayed);
+        EXPECT_FLOAT_EQ(snapshot.gpuHotspotTemperature.value, 78.0f);
+        EXPECT_FLOAT_EQ(snapshot.gpuMemoryTemperature.value, 84.0f);
         char cpu[80]{};
         char gpu[80]{};
         ce::overlay_layout::FormatCpuMetricsValue(cpu, sizeof(cpu), 10, 100, snapshot.cpuTemperature.valid,

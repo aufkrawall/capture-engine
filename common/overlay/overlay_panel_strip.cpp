@@ -142,6 +142,33 @@ void DrawGpuCell(Composer& c, float x, const CellRows& rows, float) {
     GpuClocksLine(c.in, true).Draw(c, x, rows.detail, Size::Small);
 }
 
+// The GPU's extra temperatures: a cell of their own, because the band has two rows and the GPU cell fills both.
+bool GpuTemperaturesShown(const Composer& c) {
+    return c.Has(kRowGPU) && (c.in.gpu.hotspotC.Shown() || c.in.gpu.memoryTemperatureC.Shown());
+}
+Line LabeledTemperature(const char* label, const Reading& reading) {
+    Line line;
+    line.Add(Fmt("%s", label), Tone::GpuName);
+    line.Add(Degrees(reading), ReadingTone(reading), Fmt("100\xB0"));
+    return line;
+}
+float GpuTemperaturesCellWidth(const Composer& c) {
+    const bool hotspot = c.in.gpu.hotspotC.Shown();
+    float width = hotspot ? LabeledTemperature("Hotspot", c.in.gpu.hotspotC).Width(c, Size::Base) : 0.0f;
+    if (c.in.gpu.memoryTemperatureC.Shown())
+        width = (std::max)(width, LabeledTemperature("VRAM", c.in.gpu.memoryTemperatureC)
+                                      .Width(c, hotspot ? Size::Small : Size::Base));
+    return width;
+}
+void DrawGpuTemperaturesCell(Composer& c, float x, const CellRows& rows, float) {
+    const bool hotspot = c.in.gpu.hotspotC.Shown();
+    if (hotspot)
+        LabeledTemperature("Hotspot", c.in.gpu.hotspotC).Draw(c, x, rows.main, Size::Base);
+    if (c.in.gpu.memoryTemperatureC.Shown())
+        LabeledTemperature("VRAM", c.in.gpu.memoryTemperatureC)
+            .Draw(c, x, hotspot ? rows.detail : rows.main, hotspot ? Size::Small : Size::Base);
+}
+
 bool CpuShown(const Composer& c) {
     return c.Has(kRowCPU);
 }
@@ -274,6 +301,10 @@ float GpuCellHeight(const Composer& c) {
     const bool hasDetail = GpuClocksLine(c.in, true).Width(c, Size::Small) > 0.0f;
     return c.Pitch(Size::Base) + (hasDetail ? c.Pitch(Size::Small) : 0.0f);
 }
+float GpuTemperaturesCellHeight(const Composer& c) {
+    const bool both = c.in.gpu.hotspotC.Shown() && c.in.gpu.memoryTemperatureC.Shown();
+    return c.Pitch(Size::Base) + (both ? c.Pitch(Size::Small) : 0.0f);
+}
 float CpuCellHeight(const Composer& c) {
     const bool hasDetail = CpuClocksLine(c.in, true).Width(c, Size::Small) > 0.0f;
     return c.Pitch(Size::Base) + (hasDetail ? c.Pitch(Size::Small) : 0.0f);
@@ -291,12 +322,13 @@ float BenchmarkCellHeight(const Composer& c) {
     return c.Pitch(Size::Base) + (c.Has(kRowBenchmarkFPS) ? c.Pitch(Size::Small) : 0.0f);
 }
 
-constexpr std::array<CellKind, 10> kCells = {{
+constexpr std::array<CellKind, 11> kCells = {{
     {NotificationShown, NotificationCellWidth, NotificationCellHeight, DrawNotificationCell},
     {FpsShown, FpsCellWidth, FpsCellHeight, DrawFpsCell},
     {FgShown, FgCellWidth, FgCellHeight, DrawFgCell},
     {LowsShown, LowsCellWidth, LowsCellHeight, DrawLowsCell},
     {GpuShown, GpuCellWidth, GpuCellHeight, DrawGpuCell},
+    {GpuTemperaturesShown, GpuTemperaturesCellWidth, GpuTemperaturesCellHeight, DrawGpuTemperaturesCell},
     {CpuShown, CpuCellWidth, CpuCellHeight, DrawCpuCell},
     {MemoryShown, MemoryCellWidth, MemoryCellHeight, DrawMemoryCell},
     {GraphShown, GraphCellWidth, GraphCellHeight, DrawGraphCell},

@@ -32,19 +32,28 @@ bool SensorBrokerBackend::Start() {
     nextAttempt_ = GetTickCount64() + 5000;
     ce::elevation::SensorRequest request;
     request.pollIntervalMs = config_.pollIntervalMs;
-    const std::string* selectors[] = {&config_.cpuTemperature,  &config_.gpuTemperature, &config_.cpuPackagePower,
-                                      &config_.gpuPackagePower, &config_.gpuFan,         &config_.cpuCoreClock,
-                                      &config_.gpuCoreClock,    &config_.gpuMemoryClock, &config_.gpuVoltage};
     bool requested = false;
-    for (size_t index = 0; index < ce::elevation::kMetricCount; ++index) {
-        if (selectors[index]->size() >= request.selectors[index].size())
+    static_assert(ce::elevation::kMetricCount == policy::kSelectorCount);
+    for (size_t index = 0; index < policy::kSelectorCount; ++index) {
+        const std::string& selector = config_.*kSelectorFields[index];
+        if (selector.size() >= request.selectors[index].size())
             return false;
-        std::memcpy(request.selectors[index].data(), selectors[index]->data(), selectors[index]->size());
-        requested = requested || *selectors[index] != "off";
+        std::memcpy(request.selectors[index].data(), selector.data(), selector.size());
+        requested = requested || selector != "off";
     }
     if (!requested)
         return false;
     const bool connected = client_.Connect(ce::elevation::ControllerPid());
+    // An older installed service speaks a narrower sensor request. It is left alone, and the local backend keeps
+    // running instead of stopping for every attempt.
+    if (connected && !client_.SupportsSensorRequest()) {
+        client_.Disconnect();
+        if (!failureLogged_)
+            LogWarn("[Sensors:LHM] The installed elevation service is older than this build; using the local sensor "
+                    "backend");
+        failureLogged_ = true;
+        return false;
+    }
     if (connected)
         stopLocal_();
     if (!connected || !client_.Subscribe(request)) {

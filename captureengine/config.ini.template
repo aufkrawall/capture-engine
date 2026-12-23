@@ -642,6 +642,13 @@ cpu_core_clock=auto
 gpu_core_clock=auto
 gpu_memory_clock=auto
 gpu_voltage=auto
+; Two more GPU temperatures, off unless set to auto: the hottest spot of the chip
+; and the video memory. LibreHardwareMonitor reads them (never backend=native),
+; without a driver install or administrator rights, on Radeon and GeForce cards
+; that report them. NVIDIA no longer reports the hotspot on RTX 50 cards. A
+; temperature the card does not report is not shown.
+gpu_hotspot_temperature=off
+gpu_memory_temperature=off
 
 [DesktopOverlay]
 ; This small screen-corner window works without injection and is useful with WGC

@@ -107,6 +107,8 @@ void ApplySensors(const HardwareSensorsConfig& sensors, overlay_panel::Inputs& i
             reading = {};
     };
     keep(sensors.gpuTemperature, inputs.gpu.temperatureC);
+    keep(sensors.gpuHotspotTemperature, inputs.gpu.hotspotC);
+    keep(sensors.gpuMemoryTemperature, inputs.gpu.memoryTemperatureC);
     keep(sensors.gpuPackagePower, inputs.gpu.powerW);
     keep(sensors.gpuFan, inputs.gpu.fanRpm);
     keep(sensors.gpuCoreClock, inputs.gpu.coreMhz);

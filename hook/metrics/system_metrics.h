@@ -25,6 +25,8 @@ struct SystemMetrics {
     float gpuCoreClockMhz;
     float gpuMemoryClockMhz;
     float gpuCoreVoltageV;
+    float gpuHotspotTemperatureC;
+    float gpuMemoryTemperatureC;
     bool gpuUsageValid;     // True if gpuUsage is real
     bool vramUsageValid;    // True if vramUsed is real, including a valid zero
     bool cpuTemperatureValid;
@@ -37,6 +39,8 @@ struct SystemMetrics {
     bool gpuCoreClockValid;
     bool gpuMemoryClockValid;
     bool gpuCoreVoltageValid;
+    bool gpuHotspotTemperatureValid;
+    bool gpuMemoryTemperatureValid;
 };
 
 class SystemMetricsCollector {

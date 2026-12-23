@@ -66,6 +66,7 @@ TEST(ElevationProtocolTest, RefusesVersionsOpcodesSizesAndReplyErrorsInRequests)
 TEST(ElevationProtocolTest, AppendedOperationsAreAdvertisedAndCarryNoPayload) {
     EXPECT_NE(Capabilities{}.features & kConfigRestoreCapability, 0u);
     EXPECT_NE(Capabilities{}.features & kDisplayFlightTraceCapability, 0u);
+    EXPECT_NE(Capabilities{}.features & kGpuTemperatureSensorsCapability, 0u);
     Header header;
     header.sequence = 1;
     for (Operation operation :
@@ -316,6 +317,20 @@ TEST(ElevationProtocolTest, ServiceSamplesPreserveSequenceSelectorsAndAcquisitio
     EXPECT_FLOAT_EQ(message.snapshot.cpuMaxCoreClock.value, 5200.0f);
     EXPECT_EQ(message.snapshot.cpuMaxCoreClock.identifier, snapshot.cpuMaxCoreClock.identifier);
     EXPECT_FLOAT_EQ(message.snapshot.cpuCoreClock.value, 4800.0f);
+}
+
+TEST(ElevationProtocolTest, SensorRequestSelectorsReachTheMetricTheyName) {
+    SensorRequest request;
+    for (size_t index = 0; index < kMetricCount; ++index) {
+        const std::string selector = std::string("/") + ce::hardware_sensors::policy::kMetrics[index].key;
+        std::memcpy(request.selectors[index].data(), selector.data(), selector.size());
+    }
+    const HardwareSensorsConfig config = MakeSensorConfig(request);
+    EXPECT_EQ(config.cpuTemperature, "/cpu_temperature");
+    EXPECT_EQ(config.gpuFan, "/gpu_fan");
+    EXPECT_EQ(config.gpuVoltage, "/gpu_voltage");
+    EXPECT_EQ(config.gpuHotspotTemperature, "/gpu_hotspot_temperature");
+    EXPECT_EQ(config.gpuMemoryTemperature, "/gpu_memory_temperature");
 }
 
 TEST(ElevationProtocolTest, ConsumerTraceRightsAreReadOnlyAndIncludeRealtimeAccess) {

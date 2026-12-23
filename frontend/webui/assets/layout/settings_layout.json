@@ -2249,6 +2249,30 @@
                   }
                 },
                 {
+                  "key": "HardwareSensors.gpu_hotspot_temperature",
+                  "tier": "basic",
+                  "widget": "choice",
+                  "label": "GPU hotspot temperature",
+                  "help": "The hottest spot of the chip, read through LibreHardwareMonitor. GeForce RTX 50 cards do not report it.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
+                },
+                {
+                  "key": "HardwareSensors.gpu_memory_temperature",
+                  "tier": "basic",
+                  "widget": "choice",
+                  "label": "VRAM temperature",
+                  "help": "The graphics card's memory, read through LibreHardwareMonitor. Not every card reports it.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
+                },
+                {
                   "key": "HardwareSensors.cpu_package_power",
                   "tier": "expert",
                   "widget": "choice",

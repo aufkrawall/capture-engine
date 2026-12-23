@@ -32,52 +32,12 @@ constexpr size_t kCpuMaxCoreClock = policy::kCpuMaxCoreClockMetric;
 static_assert(policy::kMetricCount <= 32, "MetricMask holds one bit per metric");
 
 SensorValue& ValueOf(HardwareSensorSnapshot& snapshot, size_t metric) {
-    switch (metric) {
-        case 0:
-            return snapshot.cpuTemperature;
-        case 1:
-            return snapshot.gpuTemperature;
-        case 2:
-            return snapshot.cpuPackagePower;
-        case 3:
-            return snapshot.gpuPackagePower;
-        case 4:
-            return snapshot.gpuFan;
-        case 5:
-            return snapshot.cpuCoreClock;
-        case 6:
-            return snapshot.gpuCoreClock;
-        case 7:
-            return snapshot.gpuMemoryClock;
-        case 8:
-            return snapshot.gpuVoltage;
-        default:
-            return snapshot.cpuMaxCoreClock;
-    }
+    return snapshot.*kSnapshotFields[metric];
 }
 
 // The selector a metric follows; the fastest core has none of its own and follows the average's.
 std::string& SelectorOf(HardwareSensorsConfig& config, size_t metric) {
-    switch (metric) {
-        case 0:
-            return config.cpuTemperature;
-        case 1:
-            return config.gpuTemperature;
-        case 2:
-            return config.cpuPackagePower;
-        case 3:
-            return config.gpuPackagePower;
-        case 4:
-            return config.gpuFan;
-        case 6:
-            return config.gpuCoreClock;
-        case 7:
-            return config.gpuMemoryClock;
-        case 8:
-            return config.gpuVoltage;
-        default:
-            return config.cpuCoreClock;
-    }
+    return config.*kSelectorFields[metric == kCpuMaxCoreClock ? kCpuCoreClock : metric];
 }
 
 void SetValue(SensorValue& value, float reading, const std::string& identifier) {

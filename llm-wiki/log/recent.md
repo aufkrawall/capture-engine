@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-23 - GPU hotspot and VRAM temperature as opt-in overlay sensors (ABI 85)
+
+- `gpu_hotspot_temperature` and `gpu_memory_temperature`, off by default, in config.ini and on the Web UI's Sensors page; also in benchmark reports. Sources, names per vendor and the RTX 50 gap: `overlay-rendering.md`, "GPU hotspot and memory temperature".
+- The metric order's member and selector tables now exist once (`sensor_plugin.h`) instead of in seven lists.
+- **Pending on hardware:** the row in a game, the elevation service path in an installed build, and any Radeon.
+
 ### 2026-12-23 - The tray menu's setup items in the Web UI; B-frames without "Advanced"
 
 - Autostart, administrator privileges, the elevation service and PawnIO are on Settings -> Hotkeys and startup and in the first-run wizard, which used to send people to the tray (`elevation-and-startup.md`, "The Web UI's setup rows"). `Video.b_frames` and the NVENC/AMF `b_ref_mode` rows are basic now; `Streaming.b_frames` stays advanced.

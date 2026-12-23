@@ -3,7 +3,6 @@
 #include "sensor_snapshot_cache.h"
 #include "common/logging/log_meter.h"
 #include "common/logging/logging.h"
-#include <iterator>
 
 namespace ce::hardware_sensors {
 
@@ -22,13 +21,8 @@ public:
         const auto& snapshot = cache.Current();
         if (observation.status != SnapshotStatus::Unavailable) {
             observation.ageMs = nowMs - snapshot.receivedTickMs;
-            const SensorValue* values[] = {&snapshot.cpuTemperature,  &snapshot.gpuTemperature,
-                                           &snapshot.cpuPackagePower, &snapshot.gpuPackagePower,
-                                           &snapshot.gpuFan,          &snapshot.cpuCoreClock,
-                                           &snapshot.gpuCoreClock,    &snapshot.gpuMemoryClock,
-                                           &snapshot.gpuVoltage,      &snapshot.cpuMaxCoreClock};
-            for (size_t index = 0; index < std::size(values); ++index) {
-                if (values[index]->valid)
+            for (size_t index = 0; index < policy::kMetricCount; ++index) {
+                if ((snapshot.*kSnapshotFields[index]).valid)
                     observation.readableMask |= 1u << index;
             }
         }

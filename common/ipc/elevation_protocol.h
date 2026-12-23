@@ -18,7 +18,7 @@ inline constexpr wchar_t kTraceName[] = L"CE_DisplayTiming_Elevation";
 inline constexpr uint32_t kProtocolMagic = 0x31454543;
 inline constexpr uint32_t kProtocolVersion = 1;
 inline constexpr size_t kMaximumPayload = 4096;
-inline constexpr size_t kMetricCount = 9;
+inline constexpr size_t kMetricCount = 11;
 
 // AcquireTrace leases the shared session with the display-timing providers on;
 // AcquireProcessTrace leases it for process discovery alone. Appended values
@@ -65,10 +65,14 @@ inline constexpr uint32_t kProcessOnlyTraceCapability = 8;
 inline constexpr uint32_t kConfigRestoreCapability = 16;
 // The service understands StartDisplayFlightTrace/SealDisplayFlightTrace.
 inline constexpr uint32_t kDisplayFlightTraceCapability = 32;
+// SensorRequest carries the GPU hotspot and memory temperature selectors (11 instead of 9), and the sample line their
+// values.
+inline constexpr uint32_t kGpuTemperatureSensorsCapability = 64;
 struct Capabilities {
     uint32_t protocolVersion = kProtocolVersion;
     uint32_t features = kSensorCapability | kDisplayTraceCapability | kProcessOnlyTraceCapability |
-                        kConfigRestoreCapability | kDisplayFlightTraceCapability;
+                        kConfigRestoreCapability | kDisplayFlightTraceCapability |
+                        kGpuTemperatureSensorsCapability;
     uint32_t serverPid = 0;
     uint32_t controllerPid = 0;
 };

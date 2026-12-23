@@ -32,6 +32,9 @@ struct MetricDefinition {
     float maximum;
     const char* const* preferredNames;
     size_t preferredNameCount;
+    // Automatic selection takes a preferred name or nothing. A GPU has several temperatures, so the generic
+    // "highest reading" fallback would show the memory's as the hotspot of a card that reports no hotspot.
+    bool namedOnly = false;
 };
 
 namespace detail {
@@ -39,6 +42,9 @@ namespace detail {
 inline constexpr const char* kCpuTemperatureNames[] = {"CPU Package", "Core (Tctl/Tdie)", "CPU (Tctl/Tdie)",
                                                        "CPU Die (average)"};
 inline constexpr const char* kGpuTemperatureNames[] = {"GPU Core"};
+inline constexpr const char* kGpuHotspotTemperatureNames[] = {"GPU Hot Spot"};
+// NVIDIA reports the memory junction; AMD and Intel name the same reading "GPU Memory".
+inline constexpr const char* kGpuMemoryTemperatureNames[] = {"GPU Memory Junction", "GPU Memory"};
 inline constexpr const char* kCpuPackagePowerNames[] = {"CPU Package", "Package", "CPU PPT"};
 inline constexpr const char* kGpuPackagePowerNames[] = {"GPU Package", "GPU Board", "GPU Power"};
 inline constexpr const char* kGpuFanNames[] = {"GPU Fan"};
@@ -50,9 +56,9 @@ inline constexpr const char* kGpuVoltageNames[] = {"GPU Core Voltage", "GPU Core
 }  // namespace detail
 
 // Wire order of the CE_LHM_SAMPLE value/identifier pairs, declared once so the
-// bridge, the parser and the tests cannot drift apart. New metrics append: an
-// older reader meeting a longer line rejects it on field count instead of
-// misreading a shifted field.
+// bridge, the parser and the tests cannot drift apart. The metrics with a
+// selector come first. Every addition changes the field count, so an older
+// reader rejects the line instead of misreading a shifted field.
 inline constexpr MetricDefinition kMetrics[] = {
     {"cpu_temperature", "Temperature", MetricScope::Cpu, true, 250.0f, detail::kCpuTemperatureNames, 4},
     {"gpu_temperature", "Temperature", MetricScope::Gpu, true, 250.0f, detail::kGpuTemperatureNames, 1},
@@ -63,12 +69,16 @@ inline constexpr MetricDefinition kMetrics[] = {
     {"gpu_core_clock", "Clock", MetricScope::Gpu, true, 20000.0f, detail::kGpuCoreClockNames, 1},
     {"gpu_memory_clock", "Clock", MetricScope::Gpu, true, 20000.0f, detail::kGpuMemoryClockNames, 1},
     {"gpu_voltage", "Voltage", MetricScope::Gpu, true, 10.0f, detail::kGpuVoltageNames, 2},
+    {"gpu_hotspot_temperature", "Temperature", MetricScope::Gpu, true, 250.0f, detail::kGpuHotspotTemperatureNames, 1,
+     true},
+    {"gpu_memory_temperature", "Temperature", MetricScope::Gpu, true, 250.0f, detail::kGpuMemoryTemperatureNames, 2,
+     true},
     {"cpu_max_core_clock", "Clock", MetricScope::Cpu, true, 20000.0f, detail::kCpuCoreClockNames, 3},
 };
 
 inline constexpr size_t kCpuCoreClockMetric = 5;
-// The appended maximum follows cpu_core_clock; it has no separate selector.
-inline constexpr size_t kSelectorCount = 9;
+// The last metric, the maximum clock, follows cpu_core_clock; it has no separate selector.
+inline constexpr size_t kSelectorCount = 11;
 inline constexpr size_t kCpuMaxCoreClockMetric = kSelectorCount;
 
 inline constexpr size_t kMetricCount = sizeof(kMetrics) / sizeof(kMetrics[0]);
@@ -149,8 +159,10 @@ inline size_t SelectExact(const std::vector<SensorCandidate>& candidates, std::s
 //  3. the identifier selected last time, while it stays usable, so step 4
 //     cannot reselect a different unrecognized sensor every sample;
 //  4. the highest usable reading of the requested type.
+// A namedOnly metric stops after step 2.
 inline size_t SelectAutomatic(const std::vector<SensorCandidate>& candidates, const char* const* preferredNames,
-                              size_t preferredNameCount, bool rejectZero, std::string_view previousIdentifier) {
+                              size_t preferredNameCount, bool rejectZero, std::string_view previousIdentifier,
+                              bool namedOnly) {
     for (size_t preferred = 0; preferred < preferredNameCount; ++preferred) {
         for (size_t index = 0; index < candidates.size(); ++index) {
             if (EqualsIgnoreCase(candidates[index].name, preferredNames[preferred]) &&
@@ -176,6 +188,8 @@ inline size_t SelectAutomatic(const std::vector<SensorCandidate>& candidates, co
         if (selected != kNoSelection)
             return selected;
     }
+    if (namedOnly)
+        return kNoSelection;
     if (!previousIdentifier.empty()) {
         for (size_t index = 0; index < candidates.size(); ++index) {
             if (EqualsIgnoreCase(candidates[index].identifier, previousIdentifier) &&

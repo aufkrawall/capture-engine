@@ -13,7 +13,6 @@
 #include <cwchar>
 #include <filesystem>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -90,23 +89,8 @@ bool ParseSensorValue(std::string_view valueField, std::string_view identifierFi
     return true;
 }
 
-// Snapshot member for each CE_LHM_SAMPLE pair. The wire order, the maxima and
-// the zero-rejection rule live in sensor_selection_policy.h so the bridge, the
-// parser, and the tests read them from one declaration. New metrics append: an
-// older reader meeting a longer line rejects it on field count instead of
-// misreading a shifted field.
-constexpr SensorValue HardwareSensorSnapshot::* kSensorFields[] = {
-    &HardwareSensorSnapshot::cpuTemperature,  &HardwareSensorSnapshot::gpuTemperature,
-    &HardwareSensorSnapshot::cpuPackagePower, &HardwareSensorSnapshot::gpuPackagePower,
-    &HardwareSensorSnapshot::gpuFan,          &HardwareSensorSnapshot::cpuCoreClock,
-    &HardwareSensorSnapshot::gpuCoreClock,    &HardwareSensorSnapshot::gpuMemoryClock,
-    &HardwareSensorSnapshot::gpuVoltage,      &HardwareSensorSnapshot::cpuMaxCoreClock,
-};
-
-constexpr size_t kSensorFieldCount = std::size(kSensorFields);
-static_assert(kSensorFieldCount == policy::kMetricCount,
-              "Snapshot members and metric definitions must describe the same wire order");
-constexpr size_t kSampleFieldCount = 2 + kSensorFieldCount * 2;
+// One CE_LHM_SAMPLE pair per metric, in the wire order of sensor_selection_policy.h.
+constexpr size_t kSampleFieldCount = 2 + policy::kMetricCount * 2;
 
 bool IsProcessElevated() {
     HANDLE token = nullptr;
@@ -218,10 +202,10 @@ bool ParseBridgeMessage(std::string_view line, BridgeMessage& message) {
     if (!ce::TryParseUInt32(fields[1], sequence) || sequence == 0)
         return false;
     HardwareSensorSnapshot snapshot;
-    for (size_t index = 0; index < kSensorFieldCount; ++index) {
+    for (size_t index = 0; index < policy::kMetricCount; ++index) {
         const policy::MetricDefinition& metric = policy::kMetrics[index];
         if (!ParseSensorValue(fields[2 + index * 2], fields[3 + index * 2], metric.maximum, metric.rejectZero,
-                              snapshot.*kSensorFields[index])) {
+                              snapshot.*kSnapshotFields[index])) {
             return false;
         }
     }
@@ -246,10 +230,8 @@ struct LibreHardwareMonitorPlugin::Impl {
     }
 
     bool AnySensorRequested() const {
-        return config.cpuTemperature != "off" || config.gpuTemperature != "off" ||
-               config.cpuPackagePower != "off" || config.gpuPackagePower != "off" || config.gpuFan != "off" ||
-               config.cpuCoreClock != "off" || config.gpuCoreClock != "off" ||
-               config.gpuMemoryClock != "off" || config.gpuVoltage != "off";
+        return std::any_of(std::begin(kSelectorFields), std::end(kSelectorFields),
+                           [this](const auto selector) { return config.*selector != "off"; });
     }
 
     void Shutdown() {
@@ -371,20 +353,13 @@ struct LibreHardwareMonitorPlugin::Impl {
             return false;
         }
 
-        const std::array<const std::string*, 9> selectors = {
-            &config.cpuTemperature, &config.gpuTemperature, &config.cpuPackagePower, &config.gpuPackagePower,
-            &config.gpuFan,         &config.cpuCoreClock,   &config.gpuCoreClock,    &config.gpuMemoryClock,
-            &config.gpuVoltage,
-        };
-        static_assert(std::tuple_size_v<decltype(selectors)> == policy::kSelectorCount,
-                      "Configured selectors and metric definitions must describe the same wire order");
         std::vector<std::wstring> arguments = {
             std::wstring(kSensorBridgeCommand),
             std::wstring(kSensorBridgeShutdownEventOption) + eventName,
             std::wstring(kSensorBridgePollIntervalOption) + std::to_wstring(config.pollIntervalMs),
         };
         for (size_t metric = 0; metric < policy::kSelectorCount; ++metric)
-            arguments.push_back(MetricSelectorOption(metric) + Utf8ToWide(*selectors[metric]));
+            arguments.push_back(MetricSelectorOption(metric) + Utf8ToWide(config.*kSelectorFields[metric]));
 
         std::wstring commandLine = QuoteWindowsArgument(bridgeExecutable.wstring());
         for (const std::wstring& argument : arguments) {
@@ -457,32 +432,15 @@ struct LibreHardwareMonitorPlugin::Impl {
     }
 
     void LogSelectedSensors(const HardwareSensorSnapshot& next) {
-        const std::array<std::pair<const char*, const SensorValue*>, 10> values = {{
-            {"cpu_temperature", &next.cpuTemperature},
-            {"gpu_temperature", &next.gpuTemperature},
-            {"cpu_package_power", &next.cpuPackagePower},
-            {"gpu_package_power", &next.gpuPackagePower},
-            {"gpu_fan", &next.gpuFan},
-            {"cpu_core_clock", &next.cpuCoreClock},
-            {"gpu_core_clock", &next.gpuCoreClock},
-            {"gpu_memory_clock", &next.gpuMemoryClock},
-            {"gpu_voltage", &next.gpuVoltage},
-            {"cpu_max_core_clock", &next.cpuMaxCoreClock},
-        }};
-        const auto& prior = snapshot.Current();
-        const std::array<const SensorValue*, 10> previous = {
-            &prior.cpuTemperature, &prior.gpuTemperature, &prior.cpuPackagePower, &prior.gpuPackagePower,
-            &prior.gpuFan, &prior.cpuCoreClock, &prior.gpuCoreClock, &prior.gpuMemoryClock,
-            &prior.gpuVoltage, &prior.cpuMaxCoreClock,
-        };
-        for (size_t index = 0; index < values.size(); ++index) {
-            if (values[index].second->identifier == previous[index]->identifier)
+        for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
+            const SensorValue& value = next.*kSnapshotFields[metric];
+            const SensorValue& previous = snapshot.Current().*kSnapshotFields[metric];
+            if (value.identifier == previous.identifier)
                 continue;
-            if (values[index].second->valid) {
-                LogInfo("[Sensors:LHM] Selected %s=%s", values[index].first,
-                        values[index].second->identifier.c_str());
-            } else if (previous[index]->valid) {
-                LogInfo("[Sensors:LHM] %s became unavailable", values[index].first);
+            if (value.valid) {
+                LogInfo("[Sensors:LHM] Selected %s=%s", policy::kMetrics[metric].key, value.identifier.c_str());
+            } else if (previous.valid) {
+                LogInfo("[Sensors:LHM] %s became unavailable", policy::kMetrics[metric].key);
             }
         }
     }

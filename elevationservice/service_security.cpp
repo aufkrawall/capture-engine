@@ -74,11 +74,9 @@ HardwareSensorsConfig MakeSensorConfig(const SensorRequest& request) {
     HardwareSensorsConfig config;
     config.enabled = "on";
     config.pollIntervalMs = request.pollIntervalMs;
-    std::string* values[] = {&config.cpuTemperature,  &config.gpuTemperature, &config.cpuPackagePower,
-                             &config.gpuPackagePower, &config.gpuFan,         &config.cpuCoreClock,
-                             &config.gpuCoreClock,    &config.gpuMemoryClock, &config.gpuVoltage};
+    static_assert(kMetricCount == ce::hardware_sensors::policy::kSelectorCount);
     for (size_t index = 0; index < kMetricCount; ++index)
-        *values[index] = request.selectors[index].data();
+        config.*ce::hardware_sensors::kSelectorFields[index] = request.selectors[index].data();
     return config;
 }
 
@@ -88,18 +86,15 @@ SensorSample MakeSensorSample(const ce::hardware_sensors::HardwareSensorSnapshot
     if (!snapshot.sequence)
         return sample;
     std::string line = "CE_LHM_SAMPLE\t" + std::to_string(snapshot.sequence);
-    const ce::hardware_sensors::SensorValue* values[] = {
-        &snapshot.cpuTemperature, &snapshot.gpuTemperature, &snapshot.cpuPackagePower, &snapshot.gpuPackagePower,
-        &snapshot.gpuFan,         &snapshot.cpuCoreClock,   &snapshot.gpuCoreClock,    &snapshot.gpuMemoryClock,
-        &snapshot.gpuVoltage,     &snapshot.cpuMaxCoreClock};
-    for (const auto* value : values) {
-        if (!value->valid) {
+    for (const auto field : ce::hardware_sensors::kSnapshotFields) {
+        const ce::hardware_sensors::SensorValue& value = snapshot.*field;
+        if (!value.valid) {
             line += "\t-\t-";
             continue;
         }
         char number[64]{};
-        std::snprintf(number, sizeof(number), "%.9g", static_cast<double>(value->value));
-        line += "\t" + std::string(number) + "\t" + value->identifier;
+        std::snprintf(number, sizeof(number), "%.9g", static_cast<double>(value.value));
+        line += "\t" + std::string(number) + "\t" + value.identifier;
     }
     if (line.size() >= sample.line.size())
         return {};

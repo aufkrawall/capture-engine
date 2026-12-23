@@ -150,8 +150,9 @@ TEST(OverlaySettingsApplied, EverySettingAboutThePictureChangesIt) {
     EXPECT_EQ(checked, OtherValues().size()) << "a value above names a key the schema does not have";
 }
 
-// The sensors decide which readings the rows have, so a switched-off one leaves the picture like it leaves the game's.
-TEST(OverlaySettingsApplied, ASwitchedOffSensorLeavesThePicture) {
+// The sensors decide which readings the rows have, so a switched-off one leaves the picture like it leaves the game's,
+// and one that is off by default enters it.
+TEST(OverlaySettingsApplied, ASwitchedSensorEntersOrLeavesThePicture) {
     const std::set<std::string> notInThePicture = {"backend", "poll_interval_ms"};  // where a reading comes from, when
     const OverlayConfig overlay = LoaderOverlay("layout=list\n");
     const Picture all = Preview(overlay, {}, OverlayPreviewSample::Normal);
@@ -160,17 +161,17 @@ TEST(OverlaySettingsApplied, ASwitchedOffSensorLeavesThePicture) {
         if (std::strcmp(entry.section, "HardwareSensors") != 0 || notInThePicture.count(entry.key) != 0)
             continue;
         SCOPED_TRACE(entry.key);
-        const std::string off = "Off";
-        EXPECT_NE(Preview(overlay, {{"HardwareSensors", entry.key, off}}, OverlayPreviewSample::Normal).bytes,
+        const std::string other = std::strcmp(entry.default_text, "off") == 0 ? "Auto" : "Off";
+        EXPECT_NE(Preview(overlay, {{"HardwareSensors", entry.key, other}}, OverlayPreviewSample::Normal).bytes,
                   all.bytes);
-        EXPECT_EQ(Preview(overlay, {{"HardwareSensors", entry.key, off}, {"HardwareSensors", entry.key, std::nullopt}},
+        EXPECT_EQ(Preview(overlay, {{"HardwareSensors", entry.key, other}, {"HardwareSensors", entry.key, std::nullopt}},
                           OverlayPreviewSample::Normal)
                       .bytes,
                   all.bytes)
             << "a removed key is its default again";
         ++checked;
     }
-    EXPECT_EQ(checked, 10u);
+    EXPECT_EQ(checked, 12u);
 }
 
 TEST(OverlaySettingsApplied, AColorReachesItsOwnTextInEveryLayout) {

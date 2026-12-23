@@ -151,6 +151,7 @@ Line GpuDetailLine(const Inputs& in);  // mem clock, voltage, fan: the core cloc
 Line CpuDetailLine(const Inputs& in);  // peak core load and clock
 Line GpuClocksLine(const Inputs& in, bool withFan);  // "2910 / 17001 MHz", "0.920 V"
 Line CpuClocksLine(const Inputs& in, bool withPeak);  // "4191 / 4569 MHz"
+Line GpuTemperaturesLine(const Inputs& in);  // "hotspot 82", "VRAM 84" in degrees; empty unless one was read
 
 // Sections more than one layout shares. Each Draw takes the row's top and returns the next free y.
 float NotificationWidth(const Composer& c);

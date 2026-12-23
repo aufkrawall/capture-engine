@@ -23,7 +23,9 @@ constexpr size_t kCpuCoreClock = 5;
 constexpr size_t kGpuCoreClock = 6;
 constexpr size_t kGpuMemoryClock = 7;
 constexpr size_t kGpuVoltage = 8;
-constexpr size_t kCpuMaxCoreClock = 9;
+constexpr size_t kGpuHotspotTemperature = 9;
+constexpr size_t kGpuMemoryTemperature = 10;
+constexpr size_t kCpuMaxCoreClock = 11;
 
 constexpr MetricMask kNvmlMetrics =
     MetricBit(kGpuTemperature) | MetricBit(kGpuPackagePower) | MetricBit(kGpuCoreClock) | MetricBit(kGpuMemoryClock);
@@ -52,6 +54,27 @@ TEST(NativeSensorPlanTest, AutoReadsNativelyWhatAProviderServesAndBridgesTheRest
     EXPECT_EQ(bridge.cpuCoreClock, "off");
     EXPECT_EQ(bridge.cpuTemperature, "auto");
     EXPECT_EQ(bridge.gpuVoltage, "auto");
+}
+
+// NVML has neither the hotspot nor a GeForce card's memory temperature, so these two always come from the bridge.
+TEST(NativeSensorPlanTest, TheExtraGpuTemperaturesAreOffUntilAskedForAndThenBridged) {
+    HardwareSensorsConfig bridge;
+    HardwareSensorsConfig config = Config("auto");
+    SourcePlan plan = PlanSources(config, {kNvmlMetrics, kCpuClockMetrics}, &bridge);
+    EXPECT_EQ(plan.sources[kGpuHotspotTemperature], MetricSource::Off);
+    EXPECT_EQ(plan.sources[kGpuMemoryTemperature], MetricSource::Off);
+    config.gpuHotspotTemperature = "auto";
+    config.gpuMemoryTemperature = "/gpu-nvidia/0/temperature/3";
+    plan = PlanSources(config, {kNvmlMetrics, kCpuClockMetrics}, &bridge);
+    EXPECT_EQ(plan.sources[kGpuHotspotTemperature], MetricSource::Bridge);
+    EXPECT_EQ(plan.sources[kGpuMemoryTemperature], MetricSource::Bridge);
+    EXPECT_EQ(plan.sources[kGpuTemperature], MetricSource::Native);
+    EXPECT_EQ(bridge.gpuHotspotTemperature, "auto");
+    EXPECT_EQ(bridge.gpuMemoryTemperature, "/gpu-nvidia/0/temperature/3");
+    EXPECT_EQ(bridge.gpuTemperature, "off");
+    config.backend = "native";
+    plan = PlanSources(config, {kNvmlMetrics}, &bridge);
+    EXPECT_EQ(plan.sources[kGpuHotspotTemperature], MetricSource::Unavailable);
 }
 
 TEST(NativeSensorPlanTest, NoBridgeWhenEverythingRequestedIsNative) {

@@ -71,19 +71,23 @@ void OverlayAdapter::RenderContent(int viewportWidth, int viewportHeight, const 
         // overlay is the only place it was visible.
         char rowDigest[320];
         std::snprintf(
-            rowDigest, sizeof(rowDigest), "cpu='%s' gpu='%s' gpuClk='%s' cpuClk='%s' valid=%c%c%c%c%c%c%c%c%c%c",
+            rowDigest, sizeof(rowDigest),
+            "cpu='%s' gpu='%s' gpuClk='%s' cpuClk='%s' hotspot=%.0f vramTemp=%.0f valid=%c%c%c%c%c%c%c%c%c%c%c%c",
             cachedCpuMetricsText, cachedGpuMetricsText, cachedGpuClocksText, cachedCpuClocksText,
+            cachedSystemMetrics.gpuHotspotTemperatureC, cachedSystemMetrics.gpuMemoryTemperatureC,
             cachedSystemMetrics.gpuUsageValid ? 'G' : '-', cachedSystemMetrics.vramUsageValid ? 'V' : '-',
             cachedSystemMetrics.cpuTemperatureValid ? 'c' : '-', cachedSystemMetrics.gpuTemperatureValid ? 'g' : '-',
             cachedSystemMetrics.cpuPackagePowerValid ? 'p' : '-', cachedSystemMetrics.gpuPackagePowerValid ? 'P' : '-',
             cachedSystemMetrics.gpuFanValid ? 'f' : '-', cachedSystemMetrics.gpuCoreClockValid ? 'k' : '-',
-            cachedSystemMetrics.cpuCoreClockValid ? 'K' : '-', cachedSystemMetrics.cpuMaxCoreClockValid ? 'M' : '-');
+            cachedSystemMetrics.cpuCoreClockValid ? 'K' : '-', cachedSystemMetrics.cpuMaxCoreClockValid ? 'M' : '-',
+            cachedSystemMetrics.gpuHotspotTemperatureValid ? 'h' : '-',
+            cachedSystemMetrics.gpuMemoryTemperatureValid ? 'm' : '-');
         // Readability (the valid= mask and any row reading "--") is logged the moment it changes; the
         // values themselves move with every sensor update and repeat the [Sensors] summary, so a change
         // of values alone is logged at most once a minute.
         char rowValidity[sizeof(lastLoggedRowValidity)];
         std::snprintf(
-            rowValidity, sizeof(rowValidity), "%.10s%c%c%c%c", std::strrchr(rowDigest, '=') + 1,
+            rowValidity, sizeof(rowValidity), "%.12s%c%c%c%c", std::strrchr(rowDigest, '=') + 1,
             std::strstr(cachedCpuMetricsText, "--") ? 'x' : '.', std::strstr(cachedGpuMetricsText, "--") ? 'x' : '.',
             std::strstr(cachedGpuClocksText, "--") ? 'x' : '.', std::strstr(cachedCpuClocksText, "--") ? 'x' : '.');
         if (std::strcmp(rowDigest, lastLoggedRowDigest) != 0) {
@@ -185,6 +189,8 @@ void OverlayAdapter::FillPanelInputs(const OverlayConfig& cfg, const FrameLayout
     in.gpu.coreMhz = {sensors.gpuCoreClockValid, sensors.gpuCoreClockMhz};
     in.gpu.memoryMhz = {sensors.gpuMemoryClockValid, sensors.gpuMemoryClockMhz};
     in.gpu.voltageV = {sensors.gpuCoreVoltageValid, sensors.gpuCoreVoltageV};
+    in.gpu.hotspotC = {sensors.gpuHotspotTemperatureValid, sensors.gpuHotspotTemperatureC};
+    in.gpu.memoryTemperatureC = {sensors.gpuMemoryTemperatureValid, sensors.gpuMemoryTemperatureC};
     in.cpu.name = SystemMetricsCollector::Get().GetCPUName();
     in.cpu.load = sensors.cpuUsage;
     in.cpu.peakCoreLoad = sensors.cpuMaxCoreUsage;

@@ -31,7 +31,9 @@ inline bool HardwareSensorServiceConfigEquals(const AppConfig& lhs, const AppCon
            left.cpuPackagePower == right.cpuPackagePower && left.gpuPackagePower == right.gpuPackagePower &&
            left.gpuFan == right.gpuFan && left.cpuCoreClock == right.cpuCoreClock &&
            left.gpuCoreClock == right.gpuCoreClock && left.gpuMemoryClock == right.gpuMemoryClock &&
-           left.gpuVoltage == right.gpuVoltage;
+           left.gpuVoltage == right.gpuVoltage &&
+           left.gpuHotspotTemperature == right.gpuHotspotTemperature &&
+           left.gpuMemoryTemperature == right.gpuMemoryTemperature;
 }
 
 }  // namespace ce::engine

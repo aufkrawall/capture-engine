@@ -450,7 +450,8 @@ layer. Changing these paths requires relaunching the game.
 
 CPU/GPU temperature, package power, GPU fan speed, CPU/GPU core clock, GPU memory clock, and GPU core voltage can be
 added to the overlay through the bundled LibreHardwareMonitor bridge. `[HardwareSensors] enabled=auto` turns it on and
-every metric defaults to `auto`; a metric can instead name an exact LibreHardwareMonitor sensor ID or be `off`. A
+every metric defaults to `auto`, except the GPU hotspot and VRAM temperatures (`gpu_hotspot_temperature`,
+`gpu_memory_temperature`), which are `off` until set to `auto`; a metric can instead name an exact LibreHardwareMonitor sensor ID or be `off`. A
 sensor that cannot be read stays blank instead of showing zero. No LibreHardwareMonitor code enters the game.
 
 GPU sensors work out of the box. CPU temperature, package power, and core clock also need

@@ -24,7 +24,9 @@ on their own clock rows. CPU clocks show the average followed by the highest
 current physical core clock in parentheses. The automatic average uses only
 P-cores on hybrid CPUs and all readable physical cores on conventional CPUs;
 bus and effective clocks are excluded. Every metric defaults to auto in
-[HardwareSensors] and can be set to off or to an exact sensor identifier.
+[HardwareSensors] and can be set to off or to an exact sensor identifier. The
+GPU hotspot and GPU memory temperatures are the exception: they are off until
+gpu_hotspot_temperature or gpu_memory_temperature is set to auto.
 An exact CPU clock selector overrides the average; off hides both clock values.
 
 The bridge runs as a contained child owned by CaptureEngine's dedicated

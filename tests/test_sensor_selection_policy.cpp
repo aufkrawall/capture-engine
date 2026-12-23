@@ -35,18 +35,20 @@ size_t SelectFor(const std::vector<SensorCandidate>& candidates, const char* key
                  const std::string& previousIdentifier = std::string()) {
     const MetricDefinition& metric = MetricByKey(key);
     return SelectAutomatic(candidates, metric.preferredNames, metric.preferredNameCount, metric.rejectZero,
-                           previousIdentifier);
+                           previousIdentifier, metric.namedOnly);
 }
 
 }  // namespace
 
 TEST(SensorSelectionPolicyTest, MetricTableCoversTheWholeWireOrder) {
-    ASSERT_EQ(kMetricCount, 10u);
-    EXPECT_EQ(kSelectorCount, 9u);
+    ASSERT_EQ(kMetricCount, 12u);
+    EXPECT_EQ(kSelectorCount, 11u);
     EXPECT_STREQ(kMetrics[kCpuMaxCoreClockMetric].key, "cpu_max_core_clock");
     EXPECT_STREQ(kMetrics[0].key, "cpu_temperature");
     EXPECT_STREQ(kMetrics[4].key, "gpu_fan");
     EXPECT_STREQ(kMetrics[8].key, "gpu_voltage");
+    EXPECT_STREQ(kMetrics[9].key, "gpu_hotspot_temperature");
+    EXPECT_STREQ(kMetrics[10].key, "gpu_memory_temperature");
     // The fan is the only rail where a genuine zero must survive.
     for (size_t index = 0; index < kMetricCount; ++index) {
         SCOPED_TRACE(kMetrics[index].key);
@@ -112,6 +114,40 @@ TEST(SensorSelectionPolicyTest, KeepsAnUnrecognizedSensorItAlreadySelected) {
         MakeCandidate("Vendor Rail B", "/gpu-amd/0/voltage/8", 0.95f),
     };
     EXPECT_EQ(SelectFor(withDeadPrevious, "gpu_voltage", "/gpu-amd/0/voltage/7"), 1u);
+}
+
+// The names LibreHardwareMonitor 0.9.6 gives the temperatures of each vendor's cards.
+TEST(SensorSelectionPolicyTest, FindsTheHotspotAndMemoryTemperatureOfEveryVendor) {
+    const std::vector<SensorCandidate> geforce = {
+        MakeCandidate("GPU Core", "/gpu-nvidia/0/temperature/0", 61.0f),
+        MakeCandidate("GPU Hot Spot", "/gpu-nvidia/0/temperature/2", 74.0f),
+        MakeCandidate("GPU Memory Junction", "/gpu-nvidia/0/temperature/3", 86.0f),
+    };
+    EXPECT_EQ(SelectFor(geforce, "gpu_temperature"), 0u);
+    EXPECT_EQ(SelectFor(geforce, "gpu_hotspot_temperature"), 1u);
+    EXPECT_EQ(SelectFor(geforce, "gpu_memory_temperature"), 2u);
+    const std::vector<SensorCandidate> radeon = {
+        MakeCandidate("GPU Core", "/gpu-amd/0/temperature/0", 58.0f),
+        MakeCandidate("GPU Memory", "/gpu-amd/0/temperature/1", 80.0f),
+        MakeCandidate("GPU VR SoC", "/gpu-amd/0/temperature/4", 90.0f),
+        MakeCandidate("GPU Hot Spot", "/gpu-amd/0/temperature/7", 77.0f),
+    };
+    EXPECT_EQ(SelectFor(radeon, "gpu_hotspot_temperature"), 3u);
+    EXPECT_EQ(SelectFor(radeon, "gpu_memory_temperature"), 1u);
+}
+
+// A GeForce RTX 50 reports no hotspot. Any other temperature under that name would be a wrong reading, also when the
+// metric showed that sensor before.
+TEST(SensorSelectionPolicyTest, AMissingHotspotOrMemoryTemperatureIsNeverReplacedByAnotherSensor) {
+    const std::vector<SensorCandidate> rtx50 = {
+        MakeCandidate("GPU Core", "/gpu-nvidia/0/temperature/0", 61.0f),
+        MakeCandidate("GPU Memory Junction", "/gpu-nvidia/0/temperature/3", 86.0f),
+    };
+    EXPECT_EQ(SelectFor(rtx50, "gpu_hotspot_temperature"), kNoSelection);
+    EXPECT_EQ(SelectFor(rtx50, "gpu_hotspot_temperature", "/gpu-nvidia/0/temperature/3"), kNoSelection);
+    EXPECT_EQ(SelectFor(rtx50, "gpu_memory_temperature"), 1u);
+    const std::vector<SensorCandidate> coreOnly = {MakeCandidate("GPU Core", "/gpu-nvidia/0/temperature/0", 61.0f)};
+    EXPECT_EQ(SelectFor(coreOnly, "gpu_memory_temperature"), kNoSelection);
 }
 
 TEST(SensorSelectionPolicyTest, ZeroMeansUnreadableForEveryRailExceptTheFan) {

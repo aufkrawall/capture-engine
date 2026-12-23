@@ -26,12 +26,14 @@ constexpr const char* kFaceCameraPositionValues[] = {"top_left", "top_center", "
 constexpr const char* kFaceCameraShapeValues[] = {"rectangle", "rounded", "circle"};
 constexpr const char* kFaceCameraCropValues[] = {"fill", "stretch"};
 
-// The nine sensor selectors share one vocabulary: off, auto, or an exact LibreHardwareMonitor identifier.
+// The sensor selectors share one vocabulary: off, auto, or an exact LibreHardwareMonitor identifier.
 void AppendSensorSelectors(std::vector<SchemaEntry>* entries, uint32_t flags) {
     for (const char* key : {"cpu_temperature", "gpu_temperature", "cpu_package_power", "gpu_package_power",
                             "gpu_fan", "cpu_core_clock", "gpu_core_clock", "gpu_memory_clock", "gpu_voltage"}) {
         entries->push_back(Text("HardwareSensors", key, kSensorsSelector, flags));
     }
+    for (const char* key : {"gpu_hotspot_temperature", "gpu_memory_temperature"})
+        entries->push_back(Text("HardwareSensors", key, kSensorsExtraSelector, flags));
 }
 
 }  // namespace

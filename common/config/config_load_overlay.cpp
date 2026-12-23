@@ -224,7 +224,10 @@ void LoadOverlay(ConfigReader& reader, AppConfig& config) {
     config.hardwareSensors.gpuCoreClock = ParseHardwareSensorSelector(reader, "gpu_core_clock", "auto");
     config.hardwareSensors.gpuMemoryClock = ParseHardwareSensorSelector(reader, "gpu_memory_clock", "auto");
     config.hardwareSensors.gpuVoltage = ParseHardwareSensorSelector(reader, "gpu_voltage", "auto");
-
+    config.hardwareSensors.gpuHotspotTemperature =
+        ParseHardwareSensorSelector(reader, "gpu_hotspot_temperature", "off");
+    config.hardwareSensors.gpuMemoryTemperature =
+        ParseHardwareSensorSelector(reader, "gpu_memory_temperature", "off");
 }
 
 void LoadVideo(ConfigReader& reader, AppConfig& config) {

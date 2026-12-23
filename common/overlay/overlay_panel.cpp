@@ -285,6 +285,20 @@ Line GpuClocksLine(const Inputs& in, bool withFan) {
     return line;
 }
 
+Line GpuTemperaturesLine(const Inputs& in) {
+    Line line;
+    // The label has a slot of its own: List draws from the right, where a longer value would push it aside.
+    const auto add = [&line](const char* label, const Reading& reading) {
+        if (!reading.Shown())
+            return;
+        line.Add(Fmt("%s", label), Tone::Label);
+        line.Add(Degrees(reading), ReadingTone(reading), Fmt("100\xB0"));
+    };
+    add("hotspot", in.gpu.hotspotC);
+    add("VRAM", in.gpu.memoryTemperatureC);
+    return line;
+}
+
 Line CpuClocksLine(const Inputs& in, bool withPeak) {
     Line line;
     if (in.cpu.coreMhz.Shown() || in.cpu.peakCoreMhz.Shown())
@@ -561,7 +575,8 @@ float DrawWrappedHardware(Composer& c, float y, float width, bool gpu, Layout la
     y = line.DrawWrapped(c, c.left, y, width, Size::Base);
     const Line details = layout == Layout::Hero ? (gpu ? GpuDetailLine(c.in) : CpuDetailLine(c.in))
                                                : (gpu ? GpuClocksLine(c.in, true) : CpuClocksLine(c.in, true));
-    return details.DrawWrapped(c, c.left, y, width, Size::Small);
+    y = details.DrawWrapped(c, c.left, y, width, Size::Small);
+    return gpu ? GpuTemperaturesLine(c.in).DrawWrapped(c, c.left, y, width, Size::Small) : y;
 }
 
 float DrawWrappedFrame(Composer& c, float y, float width, bool list) {
@@ -603,6 +618,8 @@ void HardwareHistory::Apply(Inputs& in) {
         remember(in.gpu.memoryMhz, gpu_, 1u << 3);
         remember(in.gpu.voltageV, gpu_, 1u << 4);
         remember(in.gpu.fanRpm, gpu_, 1u << 5);
+        remember(in.gpu.hotspotC, gpu_, 1u << 6);
+        remember(in.gpu.memoryTemperatureC, gpu_, 1u << 7);
         if (in.gpu.temperatureC.Shown())
             columns_ |= kColumnTemperature;
         if (in.gpu.powerW.Shown())

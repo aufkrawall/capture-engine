@@ -84,6 +84,8 @@ Sample MakeNormal() {
     in.gpu.coreMhz = {true, 2910.0f};
     in.gpu.memoryMhz = {true, 17001.0f};
     in.gpu.voltageV = {true, 0.92f};
+    in.gpu.hotspotC = {true, 72.0f};
+    in.gpu.memoryTemperatureC = {true, 78.0f};
     in.cpu.name = "5700X";
     in.cpu.load = 14.0f;
     in.cpu.peakCoreLoad = 52.0f;
@@ -131,6 +133,8 @@ Sample MakeFrameGeneration() {
     in.gpu.coreMhz = {true, 2910.0f};
     in.gpu.memoryMhz = {true, 17001.0f};
     in.gpu.voltageV = {true, 0.92f};
+    in.gpu.hotspotC = {true, 72.0f};
+    in.gpu.memoryTemperatureC = {true, 78.0f};
     in.cpu.name = "5700X";
     in.cpu.load = 14.0f;
     in.cpu.peakCoreLoad = 52.0f;
@@ -172,6 +176,8 @@ Sample MakeEncoderOverload() {
     in.gpu.coreMhz = {true, 2910.0f};
     in.gpu.memoryMhz = {true, 17001.0f};
     in.gpu.voltageV = {true, 0.92f};
+    in.gpu.hotspotC = {true, 72.0f};
+    in.gpu.memoryTemperatureC = {true, 78.0f};
     in.cpu.name = "5700X";
     in.cpu.load = 96.0f;
     in.cpu.peakCoreLoad = 100.0f;

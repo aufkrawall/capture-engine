@@ -88,6 +88,8 @@ Inputs PreviewInputs(const char* state) {
         in.latencyMs = 62.4f;
         in.gpu.load = {true, 99.0f};
         in.gpu.temperatureC = {true, 84.0f};
+        in.gpu.hotspotC = {true, 97.0f};
+        in.gpu.memoryTemperatureC = {true, 94.0f};
         in.gpu.powerW = {true, 214.0f};
         in.gpu.fanRpm = {true, 2140.0f};
         in.cpu.load = 96.0f;

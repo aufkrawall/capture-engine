@@ -360,6 +360,8 @@ inline constexpr const char* kSensorsPollIntervalMsMax = "10000";
 inline constexpr const char* kSensorsBackend = "auto";
 // off, auto, or one exact LibreHardwareMonitor sensor identifier.
 inline constexpr const char* kSensorsSelector = "auto";
+// The GPU hotspot and memory temperatures are extras: nothing shows them until they are asked for.
+inline constexpr const char* kSensorsExtraSelector = "off";
 
 // ---- [DesktopOverlay] ----
 inline constexpr const char* kDesktopOverlayEnabled = "false";

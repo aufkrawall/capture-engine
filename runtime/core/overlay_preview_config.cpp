@@ -321,8 +321,8 @@ void ResolveOverlayPreviewConfig(const OverlayConfig& saved, const std::vector<c
 void ResolveSensorPreviewConfig(const HardwareSensorsConfig& saved,
                                 const std::vector<ce::runtime::SettingsEdit>& pending, HardwareSensorsConfig& out) {
     out = saved;
-    // Every value here is a word or a sensor's identifier; the preview only asks whether it says "off", and an absent
-    // key's default is "auto" for all of them.
+    // Every value here is a word or a sensor's identifier; the preview only asks whether it says "off".
+    const HardwareSensorsConfig defaults;
     const struct {
         const char* key;
         std::string HardwareSensorsConfig::* value;
@@ -335,15 +335,16 @@ void ResolveSensorPreviewConfig(const HardwareSensorsConfig& saved,
                 {"cpu_core_clock", &HardwareSensorsConfig::cpuCoreClock},
                 {"gpu_core_clock", &HardwareSensorsConfig::gpuCoreClock},
                 {"gpu_memory_clock", &HardwareSensorsConfig::gpuMemoryClock},
-                {"gpu_voltage", &HardwareSensorsConfig::gpuVoltage}};
+                {"gpu_voltage", &HardwareSensorsConfig::gpuVoltage},
+                {"gpu_hotspot_temperature", &HardwareSensorsConfig::gpuHotspotTemperature},
+                {"gpu_memory_temperature", &HardwareSensorsConfig::gpuMemoryTemperature}};
     for (const ce::runtime::SettingsEdit& edit : pending) {
         if (!ce::config_text::IniNamesEqual(edit.section, "HardwareSensors"))
             continue;
-        // A key taken back is its default again.
-        const std::string text = edit.value.has_value() ? SettingText(*edit.value) : std::string("auto");
         for (const auto& entry : keys) {
+            // A key taken back is its default again.
             if (ce::config_text::IniNamesEqual(edit.key, entry.key))
-                out.*entry.value = text;
+                out.*entry.value = edit.value.has_value() ? SettingText(*edit.value) : defaults.*entry.value;
         }
     }
 }

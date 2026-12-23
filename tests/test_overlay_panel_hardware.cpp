@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <iterator>
 
 #include "common/overlay/custom_overlay_cpu_raster_backend.h"
 #include "common/overlay/overlay_layout_policy.h"
@@ -24,6 +25,8 @@ Inputs HardwareInputs() {
     in.gpu.coreMhz = {true, 2910};
     in.gpu.memoryMhz = {true, 17001};
     in.gpu.voltageV = {true, 0.92f};
+    in.gpu.hotspotC = {true, 74};
+    in.gpu.memoryTemperatureC = {true, 86};
     in.cpu.name = "5700X";
     in.cpu.load = 14;
     in.cpu.peakCoreLoad = 52;
@@ -46,6 +49,8 @@ Inputs WithoutReadings(Inputs in) {
     in.gpu.coreMhz = {};
     in.gpu.memoryMhz = {};
     in.gpu.voltageV = {};
+    in.gpu.hotspotC = {};
+    in.gpu.memoryTemperatureC = {};
     in.cpu.temperatureC = {};
     in.cpu.powerW = {};
     in.cpu.coreMhz = {};
@@ -105,6 +110,74 @@ TEST(OverlayHardwareHistoryTest, MissingReadingsAndRecoveryKeepEveryLayoutInPlac
         }
         renderer.Shutdown();
     }
+}
+
+// Each extra GPU temperature shows by itself, in every layout, also when the panel has to wrap; without a reading the
+// panel is the one it was before these sensors existed.
+TEST(OverlayHardwareHistoryTest, TheExtraGpuTemperaturesShowInEveryLayoutOnlyWhenRead) {
+    CustomOverlay::CpuRasterBackend backend;
+    CustomOverlay::Renderer renderer;
+    ASSERT_TRUE(renderer.Initialize(&backend, 1.0f));
+    RendererMeasure measure(renderer);
+    const auto contains = [](const Scene& scene, const char* digits) { return FindText(scene, digits) != nullptr; };
+    for (const float maxWidth : {0.0f, 150.0f}) {
+        for (Layout layout : {Layout::Hero, Layout::List, Layout::Meters, Layout::Strip, Layout::StripVertical}) {
+            SCOPED_TRACE(static_cast<int>(layout));
+            SCOPED_TRACE(maxWidth);
+            for (const bool hotspot : {false, true}) {
+                for (const bool memory : {false, true}) {
+                    Inputs in = HardwareInputs();
+                    in.unit =
+                        static_cast<float>(renderer.GetTextMetrics(CustomOverlay::TextSize::Base).pixelSize) / 14.0f;
+                    in.maxWidth = maxWidth;
+                    if (!hotspot)
+                        in.gpu.hotspotC = {};
+                    if (!memory)
+                        in.gpu.memoryTemperatureC = {};
+                    HardwareHistory history;
+                    history.Apply(in);
+                    Scene scene;
+                    Build(layout, in, measure, scene);
+                    EXPECT_EQ(contains(scene, "74\xB0"), hotspot);
+                    EXPECT_EQ(contains(scene, "86\xB0"), memory);
+                    EXPECT_EQ(contains(scene, "otspot"), hotspot);
+                    for (const TextOp& text : scene.texts)
+                        EXPECT_LE(text.y, scene.height) << text.text;
+                }
+            }
+        }
+    }
+    renderer.Shutdown();
+}
+
+TEST(OverlayHardwareHistoryTest, TheExtraGpuTemperatureLabelsStayPutWhileTheirValuesChange) {
+    CustomOverlay::CpuRasterBackend backend;
+    CustomOverlay::Renderer renderer;
+    ASSERT_TRUE(renderer.Initialize(&backend, 1.0f));
+    RendererMeasure measure(renderer);
+    for (Layout layout : {Layout::Hero, Layout::List, Layout::Meters, Layout::Strip, Layout::StripVertical}) {
+        SCOPED_TRACE(static_cast<int>(layout));
+        Scene scenes[3];
+        const Reading readings[] = {{true, 9}, {true, 100}, {false, 0, true}};
+        for (size_t i = 0; i < std::size(readings); ++i) {
+            Inputs in = HardwareInputs();
+            in.unit = static_cast<float>(renderer.GetTextMetrics(CustomOverlay::TextSize::Base).pixelSize) / 14.0f;
+            in.gpu.hotspotC = readings[i];
+            in.gpu.memoryTemperatureC = readings[i];
+            Build(layout, in, measure, scenes[i]);
+        }
+        for (const char* label : {"otspot", "VRAM"}) {
+            const TextOp* first = FindText(scenes[0], label);
+            ASSERT_NE(first, nullptr) << label;
+            for (const Scene& scene : scenes) {
+                const TextOp* other = FindText(scene, label);
+                ASSERT_NE(other, nullptr) << label;
+                EXPECT_EQ(first->x, other->x) << label;
+                EXPECT_EQ(scene.width, scenes[0].width);
+            }
+        }
+    }
+    renderer.Shutdown();
 }
 
 TEST(OverlayHardwareHistoryTest, HiddenRowsAndANewRendererDoNotReserveUnreadableHardware) {

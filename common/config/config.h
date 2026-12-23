@@ -422,7 +422,8 @@ struct HardwareSensorsConfig {
     // identifier such as /gpu-nvidia/0/temperature/0. The bridge reports a
     // metric it cannot actually read as unavailable rather than as a zero, so
     // every selector can default to auto: without elevation LibreHardwareMonitor
-    // has no kernel driver and the CPU power/clock rails read exactly 0.
+    // has no kernel driver and the CPU power/clock rails read exactly 0. The two
+    // extra GPU temperatures are opt-in because they add text to the overlay.
     std::string cpuTemperature = "auto";
     std::string gpuTemperature = "auto";
     std::string cpuPackagePower = "auto";
@@ -432,6 +433,8 @@ struct HardwareSensorsConfig {
     std::string gpuCoreClock = "auto";
     std::string gpuMemoryClock = "auto";
     std::string gpuVoltage = "auto";
+    std::string gpuHotspotTemperature = "off";
+    std::string gpuMemoryTemperature = "off";
 };
 
 // [UI] The CaptureEngine window: the local page the tray icon opens. The ini keys are open_on_launch,

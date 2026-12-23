@@ -525,7 +525,7 @@ bool LibreHardwareMonitorSession::Sample(MetricReading* readings, std::string& f
         const size_t selected =
             automatic ? policy::SelectAutomatic(candidates, kMetrics[metric].preferredNames,
                                                 kMetrics[metric].preferredNameCount, kMetrics[metric].rejectZero,
-                                                impl_->previousIdentifiers[metric])
+                                                impl_->previousIdentifiers[metric], kMetrics[metric].namedOnly)
                       : policy::SelectExact(candidates, selector);
         if (selected == kNoSelection || !policy::IsReportableReading(candidates[selected], kMetrics[metric])) {
             impl_->previousIdentifiers[metric].clear();

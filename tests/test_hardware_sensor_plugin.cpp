@@ -33,8 +33,8 @@ TEST(HardwareSensorBridgeTest, ParsesCompleteAndUnavailableSamples) {
     ASSERT_TRUE(ce::hardware_sensors::ParseBridgeMessage(
         "CE_LHM_SAMPLE\t17\t58.25\t/cpu/0/temperature/0\t63\t/gpu-nvidia/0/temperature/0\t95.5\t"
         "/cpu/0/power/0\t241.5\t/gpu-nvidia/0/power/0\t1450\t/gpu-nvidia/0/fan/0\t4800\t/cpu/0/clock/1\t"
-        "2700\t/gpu-nvidia/0/clock/0\t810\t/gpu-nvidia/0/clock/4\t0.805\t/gpu-nvidia/0/voltage/0\t5300\t"
-        "/ce/cpu/clock/maximum",
+        "2700\t/gpu-nvidia/0/clock/0\t810\t/gpu-nvidia/0/clock/4\t0.805\t/gpu-nvidia/0/voltage/0\t"
+        "81.5\t/gpu-nvidia/0/temperature/2\t88\t/gpu-nvidia/0/temperature/3\t5300\t/ce/cpu/clock/maximum",
         message));
     ASSERT_EQ(message.kind, ce::hardware_sensors::BridgeMessageKind::Sample);
     EXPECT_EQ(message.snapshot.sequence, 17u);
@@ -54,9 +54,14 @@ TEST(HardwareSensorBridgeTest, ParsesCompleteAndUnavailableSamples) {
     EXPECT_FLOAT_EQ(message.snapshot.gpuMemoryClock.value, 810.0f);
     EXPECT_TRUE(message.snapshot.gpuVoltage.valid);
     EXPECT_FLOAT_EQ(message.snapshot.gpuVoltage.value, 0.805f);
+    EXPECT_TRUE(message.snapshot.gpuHotspotTemperature.valid);
+    EXPECT_FLOAT_EQ(message.snapshot.gpuHotspotTemperature.value, 81.5f);
+    EXPECT_EQ(message.snapshot.gpuHotspotTemperature.identifier, "/gpu-nvidia/0/temperature/2");
+    EXPECT_TRUE(message.snapshot.gpuMemoryTemperature.valid);
+    EXPECT_FLOAT_EQ(message.snapshot.gpuMemoryTemperature.value, 88.0f);
 
     ASSERT_TRUE(ce::hardware_sensors::ParseBridgeMessage(
-        "CE_LHM_SAMPLE\t18\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-", message));
+        "CE_LHM_SAMPLE\t18\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-", message));
     EXPECT_FALSE(message.snapshot.cpuTemperature.valid);
     EXPECT_FALSE(message.snapshot.gpuTemperature.valid);
     EXPECT_FALSE(message.snapshot.cpuPackagePower.valid);
@@ -66,14 +71,19 @@ TEST(HardwareSensorBridgeTest, ParsesCompleteAndUnavailableSamples) {
     EXPECT_FALSE(message.snapshot.gpuCoreClock.valid);
     EXPECT_FALSE(message.snapshot.gpuMemoryClock.valid);
     EXPECT_FALSE(message.snapshot.gpuVoltage.valid);
+    EXPECT_FALSE(message.snapshot.gpuHotspotTemperature.valid);
+    EXPECT_FALSE(message.snapshot.gpuMemoryTemperature.valid);
     EXPECT_FALSE(message.snapshot.cpuMaxCoreClock.valid);
 }
 
-TEST(HardwareSensorBridgeTest, BoundsTheMaximumClockAndRejectsTheOldNineMetricFormat) {
+TEST(HardwareSensorBridgeTest, BoundsTheMaximumClockAndRejectsTheOldTenMetricFormat) {
     std::string prefix = "CE_LHM_SAMPLE\t21";
     for (size_t index = 0; index < 9; ++index)
         prefix += "\t-\t-";
     ce::hardware_sensors::BridgeMessage message;
+    // Before the GPU hotspot and memory temperatures the maximum clock was the tenth pair, not the twelfth.
+    EXPECT_FALSE(ce::hardware_sensors::ParseBridgeMessage(prefix + "\t5000\t/ce/cpu/clock/maximum", message));
+    prefix += "\t-\t-\t-\t-";
     EXPECT_FALSE(ce::hardware_sensors::ParseBridgeMessage(prefix, message));
     for (const char* invalid : {"0", "-1", "20001", "nan", "inf", "-"}) {
         EXPECT_FALSE(
@@ -96,7 +106,7 @@ TEST(HardwareSensorBridgeTest, RejectsUnreadableZeroRailsButKeepsAStoppedFan) {
     ASSERT_TRUE(ce::hardware_sensors::ParseBridgeMessage(
         "CE_LHM_SAMPLE\t19\t-\t-\t41\t/gpu-nvidia/0/temperature/0\t-\t-\t180.25\t/gpu-nvidia/0/power/0\t"
         "0\t/gpu-nvidia/0/fan/1\t-\t-\t210\t/gpu-nvidia/0/clock/0\t810\t/gpu-nvidia/0/clock/4\t0.72\t"
-        "/gpu-nvidia/0/voltage/0\t-\t-",
+        "/gpu-nvidia/0/voltage/0\t-\t-\t-\t-\t-\t-",
         message));
     ASSERT_EQ(message.kind, ce::hardware_sensors::BridgeMessageKind::Sample);
     EXPECT_TRUE(message.snapshot.gpuFan.valid);
@@ -110,11 +120,13 @@ TEST(HardwareSensorBridgeTest, RejectsUnreadableZeroRailsButKeepsAStoppedFan) {
     EXPECT_TRUE(message.snapshot.gpuVoltage.valid);
 
     for (const char* line : {
-             "CE_LHM_SAMPLE\t20\t0\t/cpu/0/temperature/0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-",
-             "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t0\t/cpu/0/power/0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-",
-             "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t-\t-\t0\t/gpu-nvidia/0/power/0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-",
-             "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\t/amdcpu/0/clock/1\t-\t-\t-\t-\t-\t-\t-\t-",
-             "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\t/gpu-nvidia/0/voltage/0\t-\t-",
+             "CE_LHM_SAMPLE\t20\t0\t/cpu/0/temperature/0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-",
+             "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t0\t/cpu/0/power/0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-",
+             "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t-\t-\t0\t/gpu-nvidia/0/power/0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-",
+             "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\t/amdcpu/0/clock/1\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-",
+             "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\t/gpu-nvidia/0/voltage/0\t-\t-\t-\t-\t-\t-",
+             "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\t/gpu-nvidia/0/temperature/2\t-\t-\t-\t-",
+             "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\t/gpu-nvidia/0/temperature/3\t-\t-",
          }) {
         SCOPED_TRACE(line);
         EXPECT_FALSE(ce::hardware_sensors::ParseBridgeMessage(line, message));
@@ -123,7 +135,7 @@ TEST(HardwareSensorBridgeTest, RejectsUnreadableZeroRailsButKeepsAStoppedFan) {
 
     // The same zero on the fan is a real stopped-fan reading, not a rejection.
     ASSERT_TRUE(ce::hardware_sensors::ParseBridgeMessage(
-        "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t-\t-\t-\t-\t0\t/gpu-nvidia/0/fan/1\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-", message));
+        "CE_LHM_SAMPLE\t20\t-\t-\t-\t-\t-\t-\t-\t-\t0\t/gpu-nvidia/0/fan/1\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-", message));
     EXPECT_TRUE(message.snapshot.gpuFan.valid);
 }
 

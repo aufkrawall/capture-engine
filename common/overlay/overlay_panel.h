@@ -61,6 +61,8 @@ struct GpuValues {
     Reading coreMhz;
     Reading memoryMhz;
     Reading voltageV;
+    Reading hotspotC;
+    Reading memoryTemperatureC;
 };
 
 struct CpuValues {

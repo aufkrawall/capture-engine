@@ -258,7 +258,7 @@ private:
     // Last logged digest of the metric rows plus their validity flags, so a row
     // that alternates between a reading and "--" is visible in the log.
     char lastLoggedRowDigest[320] = "";  // last digest seen (logged or not), to count changes
-    char lastLoggedRowValidity[16] = "";
+    char lastLoggedRowValidity[20] = "";
     uint32_t rowDigestChanges = 0;
     ULONGLONG lastRowDigestLogMs = 0;
 

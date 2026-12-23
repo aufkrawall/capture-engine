@@ -8,6 +8,10 @@ namespace ce::elevation {
 class Client {
 public:
     bool Connect(uint32_t controllerPid);
+    // Whether the connected service reads this build's SensorRequest; an older one drops the connection on it.
+    bool SupportsSensorRequest() const {
+        return (features_ & kGpuTemperatureSensorsCapability) != 0;
+    }
     bool Subscribe(const SensorRequest& request);
     bool Sample(SensorSample& sample);
     bool AcquireTrace();

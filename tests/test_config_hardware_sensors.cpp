@@ -4,10 +4,10 @@
 
 #include <filesystem>
 
-// Every selector defaults to auto: the bridge now reports a metric it cannot
+// The selectors default to auto: the bridge now reports a metric it cannot
 // actually read as unavailable rather than as a zero, so an unreadable sensor
-// costs nothing but a hidden value.
-TEST_F(ConfigTest, HardwareSensorsDefaultEverySelectorToAuto) {
+// costs nothing but a hidden value. The two extra GPU temperatures are opt-in.
+TEST_F(ConfigTest, HardwareSensorsDefaultToAutoAndTheExtraGpuTemperaturesToOff) {
     WriteConfig("[Overlay]\nshow_cpu=true\nshow_gpu=true\n");
     AppConfig config;
     LoadConfig(tempConfigFile, config);
@@ -24,6 +24,8 @@ TEST_F(ConfigTest, HardwareSensorsDefaultEverySelectorToAuto) {
     EXPECT_EQ(config.hardwareSensors.gpuCoreClock, "auto");
     EXPECT_EQ(config.hardwareSensors.gpuMemoryClock, "auto");
     EXPECT_EQ(config.hardwareSensors.gpuVoltage, "auto");
+    EXPECT_EQ(config.hardwareSensors.gpuHotspotTemperature, "off");
+    EXPECT_EQ(config.hardwareSensors.gpuMemoryTemperature, "off");
 }
 
 // [HardwareSensors] backend chooses between the native providers and the LibreHardwareMonitor bridge.
@@ -50,6 +52,16 @@ TEST(HardwareSensorServicePolicyTest, ABackendChangeRestartsTheSensorService) {
         << "a backend change must restart the sensor service, or the old sources stay until the next launch";
 }
 
+TEST(HardwareSensorServicePolicyTest, SwitchingAnExtraGpuTemperatureRestartsTheSensorService) {
+    for (std::string HardwareSensorsConfig::* selector :
+         {&HardwareSensorsConfig::gpuHotspotTemperature, &HardwareSensorsConfig::gpuMemoryTemperature}) {
+        AppConfig previous{};
+        AppConfig current{};
+        current.hardwareSensors.*selector = "auto";
+        EXPECT_FALSE(ce::engine::HardwareSensorServiceConfigEquals(previous, current));
+    }
+}
+
 TEST_F(ConfigTest, HardwareSensorsAcceptModesIntervalsAndExactIdentifiers) {
     WriteConfig(
         "[HardwareSensors]\n"
@@ -63,7 +75,9 @@ TEST_F(ConfigTest, HardwareSensorsAcceptModesIntervalsAndExactIdentifiers) {
         "cpu_core_clock=/amdcpu/0/clock/1\n"
         "gpu_core_clock=off\n"
         "gpu_memory_clock=/gpu-nvidia/0/clock/4\n"
-        "gpu_voltage=auto\n");
+        "gpu_voltage=auto\n"
+        "gpu_hotspot_temperature=AUTO\n"
+        "gpu_memory_temperature=/gpu-amd/0/temperature/1\n");
     AppConfig config;
     LoadConfig(tempConfigFile, config);
 
@@ -78,6 +92,8 @@ TEST_F(ConfigTest, HardwareSensorsAcceptModesIntervalsAndExactIdentifiers) {
     EXPECT_EQ(config.hardwareSensors.gpuCoreClock, "off");
     EXPECT_EQ(config.hardwareSensors.gpuMemoryClock, "/gpu-nvidia/0/clock/4");
     EXPECT_EQ(config.hardwareSensors.gpuVoltage, "auto");
+    EXPECT_EQ(config.hardwareSensors.gpuHotspotTemperature, "auto");
+    EXPECT_EQ(config.hardwareSensors.gpuMemoryTemperature, "/gpu-amd/0/temperature/1");
 }
 
 TEST_F(ConfigTest, HardwareSensorsRejectUnsafeOrOutOfRangeValues) {
@@ -91,7 +107,8 @@ TEST_F(ConfigTest, HardwareSensorsRejectUnsafeOrOutOfRangeValues) {
         "gpu_package_power=/gpu/\xC3\xA4\n"
         "gpu_fan=auto\n"
         "cpu_core_clock=/amdcpu/0/clock/1;rm\n"
-        "gpu_voltage=\n");
+        "gpu_voltage=\n"
+        "gpu_hotspot_temperature=/gpu/0/temperature/7;rm\n");
     AppConfig config;
     LoadConfig(tempConfigFile, config);
 
@@ -105,6 +122,7 @@ TEST_F(ConfigTest, HardwareSensorsRejectUnsafeOrOutOfRangeValues) {
     EXPECT_EQ(config.hardwareSensors.gpuFan, "auto");
     EXPECT_EQ(config.hardwareSensors.cpuCoreClock, "auto");
     EXPECT_EQ(config.hardwareSensors.gpuVoltage, "auto");
+    EXPECT_EQ(config.hardwareSensors.gpuHotspotTemperature, "off");
 }
 
 TEST_F(ConfigTest, DefaultTemplateDocumentsEveryHardwareSensorControl) {
@@ -124,6 +142,8 @@ TEST_F(ConfigTest, DefaultTemplateDocumentsEveryHardwareSensorControl) {
              "gpu_core_clock=auto",
              "gpu_memory_clock=auto",
              "gpu_voltage=auto",
+             "gpu_hotspot_temperature=off",
+             "gpu_memory_temperature=off",
              "dedicated sensor service",
              "administrator",
          }) {

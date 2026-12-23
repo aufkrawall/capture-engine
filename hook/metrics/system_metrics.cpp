@@ -70,6 +70,8 @@ struct HostMetricsPublication {
     float gpuCoreClockMhz = 0.0f;
     float gpuMemoryClockMhz = 0.0f;
     float gpuCoreVoltageV = 0.0f;
+    float gpuHotspotTemperatureC = 0.0f;
+    float gpuMemoryTemperatureC = 0.0f;
     uint32_t validityMask = 0;
     uint32_t sourcePid = 0;
     LUID adapterLuid = {0, 0};
@@ -81,7 +83,8 @@ bool IsSaneHostMetricsPublication(const HostMetricsPublication& publication) {
         SYSTEM_METRIC_CPU_TEMPERATURE_VALID | SYSTEM_METRIC_GPU_TEMPERATURE_VALID |
         SYSTEM_METRIC_CPU_PACKAGE_POWER_VALID | SYSTEM_METRIC_GPU_PACKAGE_POWER_VALID | SYSTEM_METRIC_GPU_FAN_VALID |
         SYSTEM_METRIC_CPU_CORE_CLOCK_VALID | SYSTEM_METRIC_GPU_CORE_CLOCK_VALID | SYSTEM_METRIC_GPU_MEMORY_CLOCK_VALID |
-        SYSTEM_METRIC_GPU_VOLTAGE_VALID | SYSTEM_METRIC_CPU_MAX_CORE_CLOCK_VALID;
+        SYSTEM_METRIC_GPU_VOLTAGE_VALID | SYSTEM_METRIC_CPU_MAX_CORE_CLOCK_VALID |
+        SYSTEM_METRIC_GPU_HOTSPOT_TEMPERATURE_VALID | SYSTEM_METRIC_GPU_MEMORY_TEMPERATURE_VALID;
     if (!std::isfinite(publication.cpuUsage) || publication.cpuUsage < 0.0f || publication.cpuUsage > 100.0f ||
         !std::isfinite(publication.ramUsageGB) || publication.ramUsageGB < 0.0f ||
         publication.ramUsageGB > 1048576.0f || publication.maxCoreLoad > 100u ||
@@ -109,6 +112,16 @@ bool IsSaneHostMetricsPublication(const HostMetricsPublication& publication) {
     if ((publication.validityMask & SYSTEM_METRIC_GPU_TEMPERATURE_VALID) != 0 &&
         (!std::isfinite(publication.gpuTemperatureC) || publication.gpuTemperatureC <= 0.0f ||
          publication.gpuTemperatureC > 250.0f)) {
+        return false;
+    }
+    if ((publication.validityMask & SYSTEM_METRIC_GPU_HOTSPOT_TEMPERATURE_VALID) != 0 &&
+        (!std::isfinite(publication.gpuHotspotTemperatureC) || publication.gpuHotspotTemperatureC <= 0.0f ||
+         publication.gpuHotspotTemperatureC > 250.0f)) {
+        return false;
+    }
+    if ((publication.validityMask & SYSTEM_METRIC_GPU_MEMORY_TEMPERATURE_VALID) != 0 &&
+        (!std::isfinite(publication.gpuMemoryTemperatureC) || publication.gpuMemoryTemperatureC <= 0.0f ||
+         publication.gpuMemoryTemperatureC > 250.0f)) {
         return false;
     }
     if ((publication.validityMask & SYSTEM_METRIC_CPU_PACKAGE_POWER_VALID) != 0 &&
@@ -186,6 +199,8 @@ bool ReadHostMetricsPublication(SharedMemoryLayout* sharedMem, HostMetricsPublic
         publication.gpuCoreClockMhz = metrics.gpuCoreClockMhz.load(std::memory_order_relaxed);
         publication.gpuMemoryClockMhz = metrics.gpuMemoryClockMhz.load(std::memory_order_relaxed);
         publication.gpuCoreVoltageV = metrics.gpuCoreVoltageV.load(std::memory_order_relaxed);
+        publication.gpuHotspotTemperatureC = metrics.gpuHotspotTemperatureC.load(std::memory_order_relaxed);
+        publication.gpuMemoryTemperatureC = metrics.gpuMemoryTemperatureC.load(std::memory_order_relaxed);
         publication.adapterLuid.LowPart = static_cast<DWORD>(metrics.adapterLuidLow.load(std::memory_order_relaxed));
         publication.adapterLuid.HighPart = static_cast<LONG>(metrics.adapterLuidHigh.load(std::memory_order_relaxed));
         publication.validityMask = metrics.validityMask.load(std::memory_order_relaxed);
@@ -328,6 +343,10 @@ void SystemMetricsCollector::Initialize(int32_t luidLow, int32_t luidHigh) {
         current.gpuMemoryClockValid = false;
         current.gpuCoreVoltageV = 0.0f;
         current.gpuCoreVoltageValid = false;
+        current.gpuHotspotTemperatureC = 0.0f;
+        current.gpuHotspotTemperatureValid = false;
+        current.gpuMemoryTemperatureC = 0.0f;
+        current.gpuMemoryTemperatureValid = false;
         snprintf(cachedLuidPart, sizeof(cachedLuidPart), "luid_0x%08X_0x%08X", (unsigned int)luidHigh,
                  (unsigned int)luidLow);
 
@@ -450,6 +469,10 @@ bool SystemMetricsCollector::UpdateFromHost() {
     current.gpuMemoryClockMhz = current.gpuMemoryClockValid ? publication.gpuMemoryClockMhz : 0.0f;
     current.gpuCoreVoltageValid = (publication.validityMask & SYSTEM_METRIC_GPU_VOLTAGE_VALID) != 0;
     current.gpuCoreVoltageV = current.gpuCoreVoltageValid ? publication.gpuCoreVoltageV : 0.0f;
+    current.gpuHotspotTemperatureValid = (publication.validityMask & SYSTEM_METRIC_GPU_HOTSPOT_TEMPERATURE_VALID) != 0;
+    current.gpuHotspotTemperatureC = current.gpuHotspotTemperatureValid ? publication.gpuHotspotTemperatureC : 0.0f;
+    current.gpuMemoryTemperatureValid = (publication.validityMask & SYSTEM_METRIC_GPU_MEMORY_TEMPERATURE_VALID) != 0;
+    current.gpuMemoryTemperatureC = current.gpuMemoryTemperatureValid ? publication.gpuMemoryTemperatureC : 0.0f;
     return true;
 }
 

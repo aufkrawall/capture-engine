@@ -1,11 +1,13 @@
 #pragma once
 
+#include "common/config/config.h"
+#include "sensor_selection_policy.h"
+
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
-
-struct HardwareSensorsConfig;
 
 namespace ce::hardware_sensors {
 
@@ -27,10 +29,36 @@ struct HardwareSensorSnapshot {
     SensorValue gpuCoreClock;
     SensorValue gpuMemoryClock;
     SensorValue gpuVoltage;
+    SensorValue gpuHotspotTemperature;
+    SensorValue gpuMemoryTemperature;
     SensorValue cpuMaxCoreClock;
     uint32_t sequence = 0;
     uint64_t receivedTickMs = 0;
 };
+
+// The snapshot member and the configured selector behind each entry of policy::kMetrics, in that order. Everything that
+// walks the metrics (bridge launcher, parser, elevation service, native sources, diagnostics) reads these two tables.
+inline constexpr SensorValue HardwareSensorSnapshot::* kSnapshotFields[] = {
+    &HardwareSensorSnapshot::cpuTemperature,        &HardwareSensorSnapshot::gpuTemperature,
+    &HardwareSensorSnapshot::cpuPackagePower,       &HardwareSensorSnapshot::gpuPackagePower,
+    &HardwareSensorSnapshot::gpuFan,                &HardwareSensorSnapshot::cpuCoreClock,
+    &HardwareSensorSnapshot::gpuCoreClock,          &HardwareSensorSnapshot::gpuMemoryClock,
+    &HardwareSensorSnapshot::gpuVoltage,            &HardwareSensorSnapshot::gpuHotspotTemperature,
+    &HardwareSensorSnapshot::gpuMemoryTemperature,  &HardwareSensorSnapshot::cpuMaxCoreClock,
+};
+static_assert(std::size(kSnapshotFields) == policy::kMetricCount,
+              "Snapshot members and metric definitions must describe the same wire order");
+
+inline constexpr std::string HardwareSensorsConfig::* kSelectorFields[] = {
+    &HardwareSensorsConfig::cpuTemperature,       &HardwareSensorsConfig::gpuTemperature,
+    &HardwareSensorsConfig::cpuPackagePower,      &HardwareSensorsConfig::gpuPackagePower,
+    &HardwareSensorsConfig::gpuFan,               &HardwareSensorsConfig::cpuCoreClock,
+    &HardwareSensorsConfig::gpuCoreClock,         &HardwareSensorsConfig::gpuMemoryClock,
+    &HardwareSensorsConfig::gpuVoltage,           &HardwareSensorsConfig::gpuHotspotTemperature,
+    &HardwareSensorsConfig::gpuMemoryTemperature,
+};
+static_assert(std::size(kSelectorFields) == policy::kSelectorCount,
+              "Configured selectors and metric definitions must describe the same wire order");
 
 enum class BridgeMessageKind : uint8_t {
     Invalid = 0,

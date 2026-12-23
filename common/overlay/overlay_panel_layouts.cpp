@@ -271,7 +271,8 @@ float HwTableWidth(const Composer& c) {
         return 0.0f;
     float width = MaxNameWidth(c) + c.Px(kColumnGap) + SensorColumnsWidth(c, MeasureSensorColumns(c, true, true));
     if (c.Has(kRowGPU))
-        width = (std::max)(width, GpuDetailLine(c.in).Width(c, Size::Small));
+        width = (std::max)({width, GpuDetailLine(c.in).Width(c, Size::Small),
+                            GpuTemperaturesLine(c.in).Width(c, Size::Small)});
     if (c.Has(kRowCPU))
         width = (std::max)(width, CpuDetailLine(c.in).Width(c, Size::Small));
     return width;
@@ -312,6 +313,7 @@ float DrawHwTable(Composer& c, float y, float width) {
                         c.in.gpu.powerW);
         y += base;
         detail(GpuDetailLine(c.in));
+        detail(GpuTemperaturesLine(c.in));
     }
     if (c.Has(kRowCPU)) {
         const float baseline = c.Baseline(y, base);
@@ -446,7 +448,8 @@ float ListHwWidth(const Composer& c) {
                   (last > 0.0f ? c.Px(kColumnGap) + last : 0.0f);
     const float clocks = (std::max)(c.Has(kRowGPUClocks) ? GpuClocksLine(c.in, false).Width(c, Size::Base) : 0.0f,
                                     c.Has(kRowCPUClocks) ? CpuClocksLine(c.in, false).Width(c, Size::Base) : 0.0f);
-    return (std::max)(width, c.W("Clocks") + c.Px(kLabelGap) + clocks);
+    const float temperatures = c.Has(kRowGPU) ? GpuTemperaturesLine(c.in).Width(c, Size::Base) : 0.0f;
+    return (std::max)({width, c.W("Clocks") + c.Px(kLabelGap) + clocks, c.W("Temps") + c.Px(kLabelGap) + temperatures});
 }
 
 float DrawListChip(Composer& c, float y, float width, const char* name, const Reading& load, const Reading& temperature,
@@ -472,12 +475,12 @@ float DrawListChip(Composer& c, float y, float width, const char* name, const Re
     return y + pitch;
 }
 
-float DrawListClocks(Composer& c, float y, float width, const Line& line) {
+float DrawListReadings(Composer& c, float y, float width, const char* label, const Line& line) {
     if (width < ListHwWidth(c))
         return y;  // The wrapped hardware group already includes these readings.
     const float pitch = c.Pitch(Size::Base);
     const float baseline = c.Baseline(y, pitch);
-    c.Text(c.left, baseline, "Clocks", Size::Base, Tone::Label);
+    c.Text(c.left, baseline, label, Size::Base, Tone::Label);
     line.DrawRight(c, c.left + width, baseline, Size::Base);
     return y + pitch;
 }
@@ -568,7 +571,8 @@ float MetersHwWidth(const Composer& c) {
     const float gap = c.Px(kColumnGap);
     float width = MetersNameWidth(c) + gap + c.Px(kBarWidth) + gap + MetersValueAreaWidth(c);
     if (c.Has(kRowGPU))
-        width = (std::max)(width, GpuClocksLine(c.in, true).Width(c, Size::Small));
+        width = (std::max)({width, GpuClocksLine(c.in, true).Width(c, Size::Small),
+                            GpuTemperaturesLine(c.in).Width(c, Size::Small)});
     if (c.Has(kRowCPU))
         width = (std::max)(width, CpuClocksLine(c.in, true).Width(c, Size::Small));
     return width;
@@ -602,6 +606,12 @@ float DrawMetersHw(Composer& c, float y, float width) {
     const SensorColumns columns = MeasureSensorColumns(c, false, false);
     const Edges edges = ComputeEdges(c, right, columns);
 
+    const auto quiet = [&](const Line& line) {
+        if (!line.Empty()) {
+            line.Draw(c, c.left, c.Baseline(y, small, Size::Small), Size::Small);
+            y += small;
+        }
+    };
     const auto chip = [&](const char* name, Tone nameTone, const Reading& load, const Reading& temperature,
                           const Reading& power, float mark, const Line& detail) {
         const float baseline = c.Baseline(y, pitch);
@@ -609,14 +619,13 @@ float DrawMetersHw(Composer& c, float y, float width) {
         DrawBar(c, barX, baseline, barWidth, load.valid ? load.value : 0.0f, LoadReadingTone(load), mark);
         DrawSensorCells(c, columns, edges, baseline, load, Reading{}, temperature, power);
         y += pitch;
-        if (!detail.Empty()) {
-            detail.Draw(c, c.left, c.Baseline(y, small, Size::Small), Size::Small);
-            y += small;
-        }
+        quiet(detail);
     };
-    if (c.Has(kRowGPU))
+    if (c.Has(kRowGPU)) {
         chip(c.in.gpu.name, Tone::GpuName, c.in.gpu.load, c.in.gpu.temperatureC, c.in.gpu.powerW, -1.0f,
              GpuClocksLine(c.in, true));
+        quiet(GpuTemperaturesLine(c.in));
+    }
     if (c.Has(kRowCPU))
         chip(c.in.cpu.name, Tone::CpuName, CpuLoad(c.in), c.in.cpu.temperatureC, c.in.cpu.powerW, c.in.cpu.peakCoreLoad,
              CpuClocksLine(c.in, true));
@@ -698,13 +707,15 @@ void BuildList(Composer& c) {
         flow.Set(DrawListChip(c, flow.Y(), width, c.in.gpu.name, c.in.gpu.load, c.in.gpu.temperatureC, c.in.gpu.powerW,
                               true));
         if (c.Has(kRowGPUClocks))
-            flow.Set(DrawListClocks(c, flow.Y(), width, GpuClocksLine(c.in, false)));
+            flow.Set(DrawListReadings(c, flow.Y(), width, "Clocks", GpuClocksLine(c.in, false)));
+        if (const Line temperatures = GpuTemperaturesLine(c.in); !temperatures.Empty())
+            flow.Set(DrawListReadings(c, flow.Y(), width, "Temps", temperatures));
     }
     if (flow.Group(c.Has(kRowCPU))) {
         flow.Set(DrawListChip(c, flow.Y(), width, c.in.cpu.name, CpuLoad(c.in), c.in.cpu.temperatureC, c.in.cpu.powerW,
                               false));
         if (c.Has(kRowCPUClocks))
-            flow.Set(DrawListClocks(c, flow.Y(), width, CpuClocksLine(c.in, false)));
+            flow.Set(DrawListReadings(c, flow.Y(), width, "Clocks", CpuClocksLine(c.in, false)));
     }
     if (flow.Group(c.Has(kRowVRAM) || c.Has(kRowRAM))) {
         if (c.Has(kRowVRAM))

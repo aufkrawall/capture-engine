@@ -200,6 +200,8 @@ enum SharedSystemMetricsValidity : uint32_t {
     SYSTEM_METRIC_GPU_MEMORY_CLOCK_VALID = 1u << 10,
     SYSTEM_METRIC_GPU_VOLTAGE_VALID = 1u << 11,
     SYSTEM_METRIC_CPU_MAX_CORE_CLOCK_VALID = 1u << 12,
+    SYSTEM_METRIC_GPU_HOTSPOT_TEMPERATURE_VALID = 1u << 13,
+    SYSTEM_METRIC_GPU_MEMORY_TEMPERATURE_VALID = 1u << 14,
 };
 
 enum SharedSystemMetricsAdapterSource : uint32_t {
