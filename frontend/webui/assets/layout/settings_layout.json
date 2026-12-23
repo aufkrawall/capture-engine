@@ -281,7 +281,7 @@
                 },
                 {
                   "key": "Video.b_frames",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "number",
                   "label": "B-frames",
                   "help": "Frames the encoder may reorder for better compression, 0 to 4.",
@@ -499,10 +499,10 @@
                 },
                 {
                   "key": "NVENC.b_ref_mode",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "B-frames as reference",
-                  "help": "Automatic picks Middle when B-frames are used and the card supports it.",
+                  "help": "Only matters while B-frames are used. Automatic picks Middle when the card supports it.",
                   "value_labels": {
                     "auto": "Automatic",
                     "disabled": "Off",
@@ -643,7 +643,7 @@
                 },
                 {
                   "key": "AMF.b_ref_mode",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "B-frames as reference",
                   "help": "H.264 only, and only while B-frames are used.",

@@ -119,6 +119,18 @@ TEST_F(SettingsFieldsTest, EveryFormatHasARuleOnThePage) {
     EXPECT_GT(formatted, 50u);
 }
 
+// B-frames and what may refer to them are everyday encoder choices: no row of them waits behind the Advanced switch.
+TEST_F(SettingsFieldsTest, BFramesAndTheirReferenceModeAreNoAdvancedSettings) {
+    for (const char* key : {"Video.b_frames", "NVENC.b_ref_mode", "AMF.b_ref_mode"}) {
+        const LayoutRow* row = layout_.FindRow(key);
+        ASSERT_NE(nullptr, row) << key;
+        EXPECT_FALSE(row->expert) << key;
+    }
+    const LayoutRow* reference = layout_.FindRow("NVENC.b_ref_mode");
+    for (const char* value : {"auto", "disabled", "middle", "each"})
+        EXPECT_NE(value, reference->LabelFor(value)) << value << " has no words";
+}
+
 // The two fields of the report this rule comes from, and the condition that hides a depth no codec reads.
 TEST_F(SettingsFieldsTest, BitrateIsANumberAndBitDepthIsAList) {
     for (const char* key : {"Video.bitrate", "Video.max_bitrate"}) {
