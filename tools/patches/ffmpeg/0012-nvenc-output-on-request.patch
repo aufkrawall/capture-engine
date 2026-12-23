@@ -1,0 +1,97 @@
+diff --git a/libavcodec/nvenc.c b/libavcodec/nvenc.c
+index 3b08ee1..770fbe3 100644
+--- a/libavcodec/nvenc.c
++++ b/libavcodec/nvenc.c
+@@ -3584,7 +3584,7 @@ static int nvenc_send_frame(AVCodecContext *avctx, const AVFrame *frame)
+ int ff_nvenc_receive_packet(AVCodecContext *avctx, AVPacket *pkt)
+ {
+     NvencSurface *tmp_out_surf;
+-    int res, res2;
++    int res, res2, requested = 0;
+ 
+     NvencContext *ctx = avctx->priv_data;
+ 
+@@ -3595,18 +3595,24 @@ int ff_nvenc_receive_packet(AVCodecContext *avctx, AVPacket *pkt)
+ 
+     if (!frame->buf[0]) {
+         res = ff_encode_get_frame(avctx, frame);
+-        if (res < 0 && res != AVERROR_EOF)
++        requested = res == AVERROR(EAGAIN) && ctx->output_on_request;
++        if (res < 0 && res != AVERROR_EOF && !requested)
+             return res;
+     }
+ 
+-    res = nvenc_send_frame(avctx, frame);
+-    if (res < 0) {
+-        if (res != AVERROR(EAGAIN))
+-            return res;
+-    } else
+-        av_frame_unref(frame);
++    if (!requested) {
++        res = nvenc_send_frame(avctx, frame);
++        if (res < 0) {
++            if (res != AVERROR(EAGAIN))
++                return res;
++        } else {
++            av_frame_unref(frame);
++            if (ctx->output_on_request && !avctx->internal->draining)
++                return AVERROR(EAGAIN);
++        }
++    }
+ 
+-    if (output_ready(avctx, avctx->internal->draining)) {
++    if (output_ready(avctx, avctx->internal->draining || requested)) {
+         do {
+             /* The frame that shows a hidden one may still wait for its lookahead. */
+             if (av_fifo_read(ctx->output_surface_ready_queue, &tmp_out_surf, 1) < 0)
+diff --git a/libavcodec/nvenc.h b/libavcodec/nvenc.h
+index fa4e71b..3cb8fb0 100644
+--- a/libavcodec/nvenc.h
++++ b/libavcodec/nvenc.h
+@@ -203,6 +203,7 @@ typedef struct NvencContext
+     NvencSurface *surfaces;
+ 
+     /* picture_order: B-frames are reordered here instead of by NVENC */
++    int output_on_request;
+     int picture_order;
+     int own_order;
+     NvencSurface *order_group[NVENC_ORDER_MAX_GROUP]; /* display order, the last one becomes the anchor */
+diff --git a/libavcodec/nvenc_av1.c b/libavcodec/nvenc_av1.c
+index b48bfe0..5400ebd 100644
+--- a/libavcodec/nvenc_av1.c
++++ b/libavcodec/nvenc_av1.c
+@@ -148,6 +148,8 @@ static const AVOption options[] = {
+                                                             OFFSET(bitrate_reconfigs), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
+     { "bitrate_reconfig_failures", "Bitrate reconfigurations NVENC rejected",
+                                                             OFFSET(bitrate_reconfig_failures), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
++    { "output_on_request", "Wait for a packet only when one is asked for without a new frame, never while submitting",
++                                                            OFFSET(output_on_request), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
+     { "picture_order", "Reorder B-frames in the wrapper: NVENC does it with a copy of every frame on the 3D engine",
+                                                             OFFSET(picture_order), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
+     { "picture_order_active", "Whether the wrapper reorders B-frames",
+diff --git a/libavcodec/nvenc_h264.c b/libavcodec/nvenc_h264.c
+index 05d2877..83f81c8 100644
+--- a/libavcodec/nvenc_h264.c
++++ b/libavcodec/nvenc_h264.c
+@@ -132,6 +132,8 @@ static const AVOption options[] = {
+                                                             OFFSET(qmin),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "qmax",         "Specifies the maximum QP used for rate control",
+                                                             OFFSET(qmax),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
++    { "output_on_request", "Wait for a packet only when one is asked for without a new frame, never while submitting",
++                                                            OFFSET(output_on_request), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
+     { "picture_order", "Reorder B-frames in the wrapper: NVENC does it with a copy of every frame on the 3D engine",
+                                                             OFFSET(picture_order), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
+     { "picture_order_active", "Whether the wrapper reorders B-frames",
+diff --git a/libavcodec/nvenc_hevc.c b/libavcodec/nvenc_hevc.c
+index 49ca664..c3376f0 100644
+--- a/libavcodec/nvenc_hevc.c
++++ b/libavcodec/nvenc_hevc.c
+@@ -127,6 +127,8 @@ static const AVOption options[] = {
+                                                             OFFSET(qmin),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "qmax",         "Specifies the maximum QP used for rate control",
+                                                             OFFSET(qmax),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
++    { "output_on_request", "Wait for a packet only when one is asked for without a new frame, never while submitting",
++                                                            OFFSET(output_on_request), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
+     { "picture_order", "Reorder B-frames in the wrapper: NVENC does it with a copy of every frame on the 3D engine",
+                                                             OFFSET(picture_order), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
+     { "picture_order_active", "Whether the wrapper reorders B-frames",

@@ -227,6 +227,39 @@ and falls behind (measured on an RTX 5070 at 4K 120 fps). CaptureEngine computes
 the same kind of map with one small pass behind its colour conversion, whose
 result the encoder never has to wait for (`encoder_block_activity.h`).
 
+### 0011-nvenc-wrapper-picture-order.patch
+
+Adds the opt-in option `picture_order` to `h264_nvenc`, `hevc_nvenc` and
+`av1_nvenc`: the wrapper then puts B-frames into coding order itself
+(`enablePTD = 0`) and tells NVENC each picture's type, reference flags and display
+position. A group is submitted once its P-frame is there. A forced or due key frame
+ends the group before it, and a stream may end inside one. AV1's hidden frames get
+their show-existing calls and are packed into the temporal unit that shows them, as
+NVENC does it. The read-only `picture_order_active` says whether the option took
+effect: NVENC keeps the order with interlacing, multiview, intra refresh, temporal
+filtering, `lookahead_level`, `unidir_b` or more than four B-frames.
+
+**Problem:** NVENC reorders B-frames by copying every input picture on the 3D
+engine. NVIDIA does not document that copy; it shows up as one 3D job per frame in
+the kernel's per-engine statistics. While a game keeps the engine busy, every frame
+waits for its turn. Types, references and order are the ones NVENC chooses, so the
+stream is the same byte for byte (`tests/test_nvenc_picture_order.cpp`). The one
+exception is an AV1 frame that is alone in the last group before a key frame or the
+end: NVENC keeps other references for it, at about the same size.
+
+Rate-control lookahead works with it, but NVENC then no longer chooses the number of
+B-frames or extra intra frames from what it sees ahead.
+
+### 0012-nvenc-output-on-request.patch
+
+Adds the opt-in option `output_on_request` to the three NVENC encoders. FFmpeg asks
+an encoder for a packet inside `avcodec_send_frame`, and the wrapper waits there for
+the oldest encode once enough frames are in flight. With the option, sending a frame
+never waits; `avcodec_receive_packet` does, and also returns the packet of an earlier
+frame when no new one was sent. CaptureEngine's first pass
+(`encoder_first_pass.h`) needs that: its small encode has to run while the real
+encode of the frame before it is submitted.
+
 ## Applying Patches
 
 Patches are automatically applied by `build.py` during the FFmpeg build step.

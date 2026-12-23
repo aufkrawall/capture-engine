@@ -1,0 +1,631 @@
+diff --git a/libavcodec/nvenc.c b/libavcodec/nvenc.c
+index 8b1c9a0..3b08ee1 100644
+--- a/libavcodec/nvenc.c
++++ b/libavcodec/nvenc.c
+@@ -1733,6 +1733,24 @@ static void compute_dar(AVCodecContext *avctx, int *dw, int *dh) {
+     av_reduce(dw, dh, sw, sh, 1024 * 1024);
+ }
+ 
++static int nvenc_can_order_pictures(AVCodecContext *avctx)
++{
++    NvencContext *ctx = avctx->priv_data;
++
++    if (!ctx->picture_order)
++        return 0;
++#ifdef NVENC_HAVE_MVHEVC
++    if (ctx->multiview)
++        return 0;
++#endif
++    /* What needs NVENC's own picture type decision stays with it. */
++    return ctx->encode_config.frameIntervalP > 1 && ctx->encode_config.frameIntervalP <= NVENC_ORDER_MAX_GROUP &&
++           ctx->encode_config.gopLength > 1 && !ctx->intra_refresh && !ctx->unidir_b &&
++           !(avctx->flags & AV_CODEC_FLAG_INTERLACED_DCT) && ctx->tf_level <= 0 && ctx->lookahead_level <= 0 &&
++           (ctx->b_ref_mode == NV_ENC_BFRAME_REF_MODE_DISABLED || ctx->b_ref_mode == NV_ENC_BFRAME_REF_MODE_EACH ||
++            ctx->b_ref_mode == NV_ENC_BFRAME_REF_MODE_MIDDLE);
++}
++
+ static av_cold int nvenc_setup_encoder(AVCodecContext *avctx)
+ {
+     NvencContext *ctx = avctx->priv_data;
+@@ -1857,6 +1875,11 @@ static av_cold int nvenc_setup_encoder(AVCodecContext *avctx)
+                ctx->b_ref_mode == NV_ENC_BFRAME_REF_MODE_MIDDLE ? "middle" : "disabled");
+     }
+ 
++    ctx->own_order = nvenc_can_order_pictures(avctx);
++    ctx->init_encode_params.enablePTD = !ctx->own_order;
++    if (ctx->picture_order && ctx->encode_config.frameIntervalP > 1)
++        av_log(avctx, AV_LOG_VERBOSE, "B-frames are reordered by %s.\n", ctx->own_order ? "FFmpeg" : "NVENC");
++
+     nvenc_recalc_surfaces(avctx);
+ 
+     res = nvenc_setup_rate_control(avctx);
+@@ -2012,12 +2035,34 @@ static av_cold int nvenc_alloc_surface(AVCodecContext *avctx, int idx)
+     return 0;
+ }
+ 
++/* An output buffer for a call that only shows an AV1 frame coded earlier. */
++static av_cold int nvenc_alloc_show_surface(AVCodecContext *avctx, int idx)
++{
++    NvencContext *ctx = avctx->priv_data;
++    NV_ENCODE_API_FUNCTION_LIST *p_nvenc = &ctx->nvenc_dload_funcs.nvenc_funcs;
++    NvencSurface *surf = &ctx->surfaces[idx];
++    NV_ENC_CREATE_BITSTREAM_BUFFER alloc_out = { .version = NV_ENC_CREATE_BITSTREAM_BUFFER_VER };
++
++    NVENCSTATUS nv_status = p_nvenc->nvEncCreateBitstreamBuffer(ctx->nvencoder, &alloc_out);
++    if (nv_status != NV_ENC_SUCCESS)
++        return nvenc_print_error(avctx, nv_status, "CreateBitstreamBuffer failed");
++
++    surf->output_surface = alloc_out.bitstreamBuffer;
++    surf->show_only      = 1;
++    av_fifo_write(ctx->unused_show_queue, &surf, 1);
++
++    return 0;
++}
++
+ static av_cold int nvenc_setup_surfaces(AVCodecContext *avctx)
+ {
+     NvencContext *ctx = avctx->priv_data;
+     int i, res = 0, res2;
+ 
+-    ctx->surfaces = av_calloc(ctx->nb_surfaces, sizeof(*ctx->surfaces));
++    /* Every group of n frames has at most n / 2 hidden ones. */
++    ctx->nb_show_surfaces = ctx->own_order && avctx->codec->id == AV_CODEC_ID_AV1 ? ctx->nb_surfaces / 2 + 2 : 0;
++
++    ctx->surfaces = av_calloc(ctx->nb_surfaces + ctx->nb_show_surfaces, sizeof(*ctx->surfaces));
+     if (!ctx->surfaces)
+         return AVERROR(ENOMEM);
+ 
+@@ -2034,12 +2079,18 @@ static av_cold int nvenc_setup_surfaces(AVCodecContext *avctx)
+     if (!ctx->unused_surface_queue)
+         return AVERROR(ENOMEM);
+ 
+-    ctx->output_surface_queue = av_fifo_alloc2(ctx->nb_surfaces, sizeof(NvencSurface*), 0);
++    ctx->output_surface_queue = av_fifo_alloc2(ctx->nb_surfaces + ctx->nb_show_surfaces, sizeof(NvencSurface*), 0);
+     if (!ctx->output_surface_queue)
+         return AVERROR(ENOMEM);
+-    ctx->output_surface_ready_queue = av_fifo_alloc2(ctx->nb_surfaces, sizeof(NvencSurface*), 0);
++    ctx->output_surface_ready_queue = av_fifo_alloc2(ctx->nb_surfaces + ctx->nb_show_surfaces,
++                                                     sizeof(NvencSurface*), 0);
+     if (!ctx->output_surface_ready_queue)
+         return AVERROR(ENOMEM);
++    if (ctx->nb_show_surfaces) {
++        ctx->unused_show_queue = av_fifo_alloc2(ctx->nb_show_surfaces, sizeof(NvencSurface*), 0);
++        if (!ctx->unused_show_queue)
++            return AVERROR(ENOMEM);
++    }
+ 
+     res = nvenc_push_context(avctx);
+     if (res < 0)
+@@ -2049,6 +2100,10 @@ static av_cold int nvenc_setup_surfaces(AVCodecContext *avctx)
+         if ((res = nvenc_alloc_surface(avctx, i)) < 0)
+             goto fail;
+     }
++    for (i = 0; i < ctx->nb_show_surfaces; i++) {
++        if ((res = nvenc_alloc_show_surface(avctx, ctx->nb_surfaces + i)) < 0)
++            goto fail;
++    }
+ 
+ fail:
+     res2 = nvenc_pop_context(avctx);
+@@ -2092,6 +2147,14 @@ static av_cold int nvenc_setup_extradata(AVCodecContext *avctx)
+     return 0;
+ }
+ 
++static void nvenc_free_sei(NvencSurface *surf)
++{
++    for (int i = 0; i < surf->sei_count; i++)
++        av_freep(&surf->sei_data[i].payload);
++    av_freep(&surf->sei_data);
++    surf->sei_count = 0;
++}
++
+ av_cold int ff_nvenc_encode_close(AVCodecContext *avctx)
+ {
+     NvencContext *ctx               = avctx->priv_data;
+@@ -2115,6 +2178,10 @@ av_cold int ff_nvenc_encode_close(AVCodecContext *avctx)
+     av_fifo_freep2(&ctx->output_surface_ready_queue);
+     av_fifo_freep2(&ctx->output_surface_queue);
+     av_fifo_freep2(&ctx->unused_surface_queue);
++    av_fifo_freep2(&ctx->unused_show_queue);
++    av_freep(&ctx->hidden_data);
++    ctx->hidden_data_size = ctx->hidden_data_alloc = 0;
++    ctx->nb_order_group = ctx->nb_show_queued = 0;
+ 
+     if (ctx->frame_data_array) {
+         for (i = 0; i < ctx->frame_data_array_nb; i++)
+@@ -2133,7 +2200,8 @@ av_cold int ff_nvenc_encode_close(AVCodecContext *avctx)
+     }
+ 
+     if (ctx->surfaces) {
+-        for (i = 0; i < ctx->nb_surfaces; ++i) {
++        for (i = 0; i < ctx->nb_surfaces + ctx->nb_show_surfaces; ++i) {
++            nvenc_free_sei(&ctx->surfaces[i]);
+             if (!IS_HWACCEL(avctx->pix_fmt) && ctx->surfaces[i].input_surface)
+                 p_nvenc->nvEncDestroyInputBuffer(ctx->nvencoder, ctx->surfaces[i].input_surface);
+             av_frame_free(&ctx->surfaces[i].in_ref);
+@@ -2142,7 +2210,7 @@ av_cold int ff_nvenc_encode_close(AVCodecContext *avctx)
+         }
+     }
+     av_freep(&ctx->surfaces);
+-    ctx->nb_surfaces = 0;
++    ctx->nb_surfaces = ctx->nb_show_surfaces = 0;
+ 
+     av_frame_free(&ctx->frame);
+ 
+@@ -2674,6 +2742,48 @@ static int nvenc_retrieve_frame_data(AVCodecContext *avctx, NV_ENC_LOCK_BITSTREA
+     return res;
+ }
+ 
++/* An output that has no packet: a later one carries it. */
++#define NVENC_NO_PACKET 1
++
++/* picture_order, AV1: NVENC returns every coded frame on its own, while a
++ * packet is a temporal unit, one delimiter in front of the frames up to and
++ * including the shown one. */
++static int nvenc_pack_av1_output(AVCodecContext *avctx, AVPacket *pkt, const NvencSurface *surf,
++                                 const NV_ENC_LOCK_BITSTREAM *lock_params)
++{
++    static const uint8_t delimiter[2] = { 0x12, 0x00 };
++    NvencContext *ctx   = avctx->priv_data;
++    const uint8_t *data = lock_params->bitstreamBufferPtr;
++    size_t size         = lock_params->bitstreamSizeInBytes;
++    int res;
++
++    if (size >= sizeof(delimiter) && !memcmp(data, delimiter, sizeof(delimiter))) {
++        data += sizeof(delimiter);
++        size -= sizeof(delimiter);
++    }
++
++    if (surf->hidden) {
++        uint8_t *hidden = av_fast_realloc(ctx->hidden_data, &ctx->hidden_data_alloc, ctx->hidden_data_size + size);
++        if (!hidden)
++            return AVERROR(ENOMEM);
++        memcpy(hidden + ctx->hidden_data_size, data, size);
++        ctx->hidden_data       = hidden;
++        ctx->hidden_data_size += size;
++        return 0;
++    }
++
++    res = ff_get_encode_buffer(avctx, pkt, sizeof(delimiter) + ctx->hidden_data_size + size, 0);
++    if (res < 0)
++        return res;
++    memcpy(pkt->data, delimiter, sizeof(delimiter));
++    if (ctx->hidden_data_size)
++        memcpy(pkt->data + sizeof(delimiter), ctx->hidden_data, ctx->hidden_data_size);
++    memcpy(pkt->data + sizeof(delimiter) + ctx->hidden_data_size, data, size);
++    ctx->hidden_data_size = 0;
++
++    return 0;
++}
++
+ static int process_output_surface(AVCodecContext *avctx, AVPacket *pkt, NvencSurface *tmpoutsurf)
+ {
+     NvencContext *ctx = avctx->priv_data;
+@@ -2697,15 +2807,19 @@ static int process_output_surface(AVCodecContext *avctx, AVPacket *pkt, NvencSur
+         goto error;
+     }
+ 
+-    res = ff_get_encode_buffer(avctx, pkt, lock_params.bitstreamSizeInBytes, 0);
++    if (ctx->own_order && avctx->codec->id == AV_CODEC_ID_AV1) {
++        res = nvenc_pack_av1_output(avctx, pkt, tmpoutsurf, &lock_params);
++    } else {
++        res = ff_get_encode_buffer(avctx, pkt, lock_params.bitstreamSizeInBytes, 0);
++        if (res >= 0)
++            memcpy(pkt->data, lock_params.bitstreamBufferPtr, lock_params.bitstreamSizeInBytes);
++    }
+ 
+     if (res < 0) {
+         p_nvenc->nvEncUnlockBitstream(ctx->nvencoder, tmpoutsurf->output_surface);
+         goto error;
+     }
+ 
+-    memcpy(pkt->data, lock_params.bitstreamBufferPtr, lock_params.bitstreamSizeInBytes);
+-
+     nv_status = p_nvenc->nvEncUnlockBitstream(ctx->nvencoder, tmpoutsurf->output_surface);
+     if (nv_status != NV_ENC_SUCCESS) {
+         res = nvenc_print_error(avctx, nv_status, "Failed unlocking bitstream buffer, expect the gates of mordor to open");
+@@ -2713,7 +2827,7 @@ static int process_output_surface(AVCodecContext *avctx, AVPacket *pkt, NvencSur
+     }
+ 
+ 
+-    if (IS_HWACCEL(avctx->pix_fmt)) {
++    if (IS_HWACCEL(avctx->pix_fmt) && !tmpoutsurf->show_only) {
+         ctx->registered_frames[tmpoutsurf->reg_idx].mapped -= 1;
+         if (ctx->registered_frames[tmpoutsurf->reg_idx].mapped == 0) {
+             nv_status = p_nvenc->nvEncUnmapInputResource(ctx->nvencoder, ctx->registered_frames[tmpoutsurf->reg_idx].in_map.mappedResource);
+@@ -2731,6 +2845,13 @@ static int process_output_surface(AVCodecContext *avctx, AVPacket *pkt, NvencSur
+         tmpoutsurf->input_surface = NULL;
+     }
+ 
++    if (tmpoutsurf->hidden) {
++        ctx->frame_data_array[lock_params.outputDuration].avg_qp = lock_params.frameAvgQP;
++        return NVENC_NO_PACKET;
++    }
++    if (tmpoutsurf->show_only)
++        lock_params.frameAvgQP = ctx->frame_data_array[lock_params.outputDuration].avg_qp;
++
+     switch (lock_params.pictureType) {
+     case NV_ENC_PIC_TYPE_IDR:
+         pkt->flags |= AV_PKT_FLAG_KEY;
+@@ -2792,7 +2913,187 @@ static int output_ready(AVCodecContext *avctx, int flush)
+     nb_pending = av_fifo_can_read(ctx->output_surface_queue);
+     if (flush)
+         return nb_ready > 0;
+-    return (nb_ready > 0) && (nb_ready + nb_pending >= ctx->async_depth);
++    /* Frames of an incomplete group count, calls without a frame do not. */
++    return (nb_ready > 0) &&
++           (nb_ready + nb_pending + ctx->nb_order_group - ctx->nb_show_queued >= ctx->async_depth);
++}
++
++/* Needs the encoder's context pushed. */
++static int nvenc_submit_ordered(AVCodecContext *avctx, NvencSurface *surf, NV_ENC_PIC_PARAMS *pic_params)
++{
++    NvencContext *ctx = avctx->priv_data;
++    NV_ENCODE_API_FUNCTION_LIST *p_nvenc = &ctx->nvenc_dload_funcs.nvenc_funcs;
++    NVENCSTATUS nv_status = p_nvenc->nvEncEncodePicture(ctx->nvencoder, pic_params);
++
++    if (nv_status != NV_ENC_SUCCESS && nv_status != NV_ENC_ERR_NEED_MORE_INPUT)
++        return nvenc_print_error(avctx, nv_status, "EncodePicture failed!");
++
++    av_fifo_write(ctx->output_surface_queue, &surf, 1);
++    if (nv_status == NV_ENC_SUCCESS) {
++        while (av_fifo_read(ctx->output_surface_queue, &surf, 1) >= 0)
++            av_fifo_write(ctx->output_surface_ready_queue, &surf, 1);
++    }
++
++    return 0;
++}
++
++static int nvenc_submit_picture(AVCodecContext *avctx, NvencSurface *surf, NV_ENC_PIC_TYPE type,
++                                int reference, int hidden, int altref2)
++{
++    NV_ENC_PIC_PARAMS *pic = &surf->pic_params;
++    int res;
++
++    surf->hidden     = hidden;
++    pic->pictureType = type;
++    switch (avctx->codec->id) {
++    case AV_CODEC_ID_H264:
++        pic->codecPicParams.h264PicParams.displayPOCSyntax = 2 * surf->gop_pos;
++        pic->codecPicParams.h264PicParams.refPicFlag       = reference;
++        break;
++    case AV_CODEC_ID_HEVC:
++        pic->codecPicParams.hevcPicParams.displayPOCSyntax = surf->gop_pos;
++        pic->codecPicParams.hevcPicParams.refPicFlag       = reference;
++        break;
++#if CONFIG_AV1_NVENC_ENCODER
++    case AV_CODEC_ID_AV1:
++        pic->codecPicParams.av1PicParams.displayPOCSyntax = surf->gop_pos;
++        pic->codecPicParams.av1PicParams.refPicFlag       = reference;
++        pic->codecPicParams.av1PicParams.arfFrameFlag     = hidden && !altref2;
++        pic->codecPicParams.av1PicParams.arf2FrameFlag    = altref2;
++        break;
++#endif
++    default:
++        return AVERROR_BUG;
++    }
++
++    res = nvenc_submit_ordered(avctx, surf, pic);
++    nvenc_free_sei(surf);
++    return res;
++}
++
++/* AV1: the display slot of a frame coded earlier. NVENC keeps track of its
++ * references by this call, and its output is a show_existing_frame header. */
++static int nvenc_show_picture(AVCodecContext *avctx, const NvencSurface *shown)
++{
++#if CONFIG_AV1_NVENC_ENCODER
++    NvencContext *ctx = avctx->priv_data;
++    NV_ENC_PIC_PARAMS pic = shown->pic_params;
++    NvencSurface *surf;
++    int res;
++
++    if (av_fifo_read(ctx->unused_show_queue, &surf, 1) < 0)
++        return AVERROR_BUG;
++
++    pic.outputBitstream = surf->output_surface;
++    pic.encodePicFlags  = 0;
++    pic.qpDeltaMap      = NULL;
++    pic.qpDeltaMapSize  = 0;
++    memset(&pic.codecPicParams.av1PicParams, 0, sizeof(pic.codecPicParams.av1PicParams));
++    pic.codecPicParams.av1PicParams.displayPOCSyntax      = shown->gop_pos;
++    pic.codecPicParams.av1PicParams.overlayFrameFlag      = 1;
++    pic.codecPicParams.av1PicParams.showExistingFrameFlag = 1;
++
++    res = nvenc_submit_ordered(avctx, surf, &pic);
++    if (res < 0)
++        av_fifo_write(ctx->unused_show_queue, &surf, 1);
++    else
++        ctx->nb_show_queued++;
++    return res;
++#else
++    return AVERROR_BUG;
++#endif
++}
++
++/* Submits the waiting frames in coding order: the last one as the P-frame, the
++ * others as its B-frames. Types, references and order are the ones NVENC
++ * chooses itself, so the stream is the same bit for bit. */
++static int nvenc_submit_group(AVCodecContext *avctx)
++{
++    NvencContext *ctx = avctx->priv_data;
++    NvencSurface **group = ctx->order_group;
++    const int av1    = avctx->codec->id == AV_CODEC_ID_AV1;
++    const int nb_b   = ctx->nb_order_group - 1;
++    const int middle = ctx->b_ref_mode == NV_ENC_BFRAME_REF_MODE_MIDDLE && nb_b > 1;
++    const int all    = ctx->b_ref_mode == NV_ENC_BFRAME_REF_MODE_EACH ||
++                       (ctx->b_ref_mode == NV_ENC_BFRAME_REF_MODE_MIDDLE && nb_b == 1);
++    int first = -1; /* the B-frame coded ahead of the others */
++    int res, res2;
++
++    if (nb_b < 0)
++        return 0;
++    ctx->nb_order_group = 0;
++
++    if (middle && !av1)
++        first = nb_b / 2;
++    else if (middle && nb_b > 2)
++        first = 1;
++
++    res = nvenc_push_context(avctx);
++    if (res < 0)
++        return res;
++
++    res = nvenc_submit_picture(avctx, group[nb_b], NV_ENC_PIC_TYPE_P, 1, av1 && nb_b > 0, 0);
++    if (res >= 0 && first >= 0)
++        res = nvenc_submit_picture(avctx, group[first], NV_ENC_PIC_TYPE_B, 1, av1, av1);
++    for (int i = 0; res >= 0 && i < nb_b; i++) {
++        if (i == first)
++            res = av1 ? nvenc_show_picture(avctx, group[i]) : 0;
++        else /* AV1 with an even number of B-frames has one more reference */
++            res = nvenc_submit_picture(avctx, group[i], NV_ENC_PIC_TYPE_B,
++                                       all || (middle && av1 && ((nb_b == 2 && i == 1) || (nb_b == 4 && i == 2))),
++                                       0, 0);
++    }
++    if (res >= 0 && av1 && nb_b > 0)
++        res = nvenc_show_picture(avctx, group[nb_b]);
++
++    res2 = nvenc_pop_context(avctx);
++    return res < 0 ? res : res2;
++}
++
++/* Takes a frame in display order. A forced intra frame becomes an IDR frame. */
++static int nvenc_order_frame(AVCodecContext *avctx, NvencSurface *surf, const NV_ENC_PIC_PARAMS *pic_params,
++                             int sei_count)
++{
++    NvencContext *ctx = avctx->priv_data;
++    const uint32_t gop = ctx->encode_config.gopLength;
++    int key = !ctx->order_gop_pos || (gop != NVENC_INFINITE_GOPLENGTH && ctx->order_gop_pos >= gop) ||
++              (pic_params->encodePicFlags & (NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_FORCEINTRA));
++    int res, res2;
++
++    surf->pic_params = *pic_params;
++    /* The payloads belong to this frame now; its codec parameters point to the array. */
++    if (sei_count > 0) {
++        surf->sei_data     = ctx->sei_data;
++        surf->sei_count    = sei_count;
++        ctx->sei_data      = NULL;
++        ctx->sei_data_size = 0;
++    }
++    if (avctx->codec_descriptor->props & AV_CODEC_PROP_REORDER)
++        timestamp_queue_enqueue(ctx->timestamp_list, surf->pic_params.inputTimeStamp);
++
++    if (key) {
++        res = nvenc_submit_group(avctx);
++        if (res < 0)
++            return res;
++        ctx->order_gop_pos = 0;
++    }
++    surf->gop_pos = ctx->order_gop_pos++;
++
++    if (key) {
++        surf->pic_params.encodePicFlags |= NV_ENC_PIC_FLAG_FORCEIDR;
++        surf->pic_params.encodePicFlags &= ~NV_ENC_PIC_FLAG_FORCEINTRA;
++        res = nvenc_push_context(avctx);
++        if (res < 0)
++            return res;
++        res  = nvenc_submit_picture(avctx, surf, NV_ENC_PIC_TYPE_IDR, 1, 0, 0);
++        res2 = nvenc_pop_context(avctx);
++        return res < 0 ? res : res2;
++    }
++
++    ctx->order_group[ctx->nb_order_group++] = surf;
++    if (ctx->nb_order_group == ctx->encode_config.frameIntervalP || ctx->order_gop_pos == gop)
++        return nvenc_submit_group(avctx);
++    return 0;
+ }
+ 
+ static int prepare_sei_data_array(AVCodecContext *avctx, const AVFrame *frame)
+@@ -2972,8 +3273,8 @@ static void reconfig_encoder(AVCodecContext *avctx, const AVFrame *frame)
+         if (reconfig_bitrate) {
+             /* With dynamic bitrate support NVENC applies a new rate without
+              * a new GOP; callers that change it often opt out of the IDR. */
+-            params.resetEncoder = !ctx->idr_free_bitrate_change;
+-            params.forceIDR = !ctx->idr_free_bitrate_change;
++            params.resetEncoder = !ctx->idr_free_bitrate_change && !ctx->own_order;
++            params.forceIDR = !ctx->idr_free_bitrate_change && !ctx->own_order;
+ 
+             needs_encode_config = 1;
+             needs_reconfig = 1;
+@@ -3178,7 +3479,9 @@ static int nvenc_send_frame(AVCodecContext *avctx, const AVFrame *frame)
+         }
+ 
+ #ifdef NVENC_HAVE_HEVC_AND_AV1_MASTERING_METADATA
+-        res = nvenc_set_mastering_display_data(avctx, frame, &pic_params, &mastering_disp_info, &content_light_level);
++        res = nvenc_set_mastering_display_data(avctx, frame, &pic_params,
++                                               ctx->own_order ? &in_surf->mastering_disp_info : &mastering_disp_info,
++                                               ctx->own_order ? &in_surf->content_light_level : &content_light_level);
+         if (res < 0)
+             return res;
+ #endif
+@@ -3235,7 +3538,13 @@ static int nvenc_send_frame(AVCodecContext *avctx, const AVFrame *frame)
+             return res;
+ 
+         nvenc_codec_specific_pic_params(avctx, frame, &pic_params, ctx->sei_data, sei_count);
++
++        if (ctx->own_order)
++            return nvenc_order_frame(avctx, in_surf, &pic_params, sei_count);
+     } else {
++        res = nvenc_submit_group(avctx);
++        if (res < 0)
++            return res;
+         pic_params.encodePicFlags = NV_ENC_PIC_FLAG_EOS;
+     }
+ 
+@@ -3298,22 +3607,29 @@ int ff_nvenc_receive_packet(AVCodecContext *avctx, AVPacket *pkt)
+         av_frame_unref(frame);
+ 
+     if (output_ready(avctx, avctx->internal->draining)) {
+-        av_fifo_read(ctx->output_surface_ready_queue, &tmp_out_surf, 1);
++        do {
++            /* The frame that shows a hidden one may still wait for its lookahead. */
++            if (av_fifo_read(ctx->output_surface_ready_queue, &tmp_out_surf, 1) < 0)
++                return avctx->internal->draining ? AVERROR_BUG : AVERROR(EAGAIN);
+ 
+-        res = nvenc_push_context(avctx);
+-        if (res < 0)
+-            return res;
++            res = nvenc_push_context(avctx);
++            if (res < 0)
++                return res;
+ 
+-        res = process_output_surface(avctx, pkt, tmp_out_surf);
++            res = process_output_surface(avctx, pkt, tmp_out_surf);
+ 
+-        res2 = nvenc_pop_context(avctx);
+-        if (res2 < 0)
+-            return res2;
++            res2 = nvenc_pop_context(avctx);
++            if (res2 < 0)
++                return res2;
+ 
+-        if (res)
+-            return res;
++            if (res < 0)
++                return res;
+ 
+-        av_fifo_write(ctx->unused_surface_queue, &tmp_out_surf, 1);
++            if (tmp_out_surf->show_only)
++                ctx->nb_show_queued--;
++            av_fifo_write(tmp_out_surf->show_only ? ctx->unused_show_queue : ctx->unused_surface_queue,
++                          &tmp_out_surf, 1);
++        } while (res == NVENC_NO_PACKET);
+     } else if (avctx->internal->draining) {
+         return AVERROR_EOF;
+     } else {
+@@ -3329,6 +3645,7 @@ av_cold void ff_nvenc_encode_flush(AVCodecContext *avctx)
+ 
+     nvenc_send_frame(avctx, NULL);
+     av_fifo_reset2(ctx->timestamp_list);
++    ctx->order_gop_pos = 0;
+     ctx->output_frame_num = 0;
+     ctx->initial_delay_time = 0;
+ }
+diff --git a/libavcodec/nvenc.h b/libavcodec/nvenc.h
+index 1b7300e..fa4e71b 100644
+--- a/libavcodec/nvenc.h
++++ b/libavcodec/nvenc.h
+@@ -81,6 +81,9 @@ typedef void ID3D11Device;
+ #define NVENC_HAVE_CUDA_ARRAY_INPUT_SUPPORT
+ #endif
+ 
++/* An anchor and up to four B-frames. */
++#define NVENC_ORDER_MAX_GROUP 5
++
+ typedef struct NvencSurface
+ {
+     NV_ENC_INPUT_PTR input_surface;
+@@ -92,6 +95,19 @@ typedef struct NvencSurface
+ 
+     NV_ENC_OUTPUT_PTR output_surface;
+     NV_ENC_BUFFER_FORMAT format;
++
++    /* picture_order: everything EncodePicture needs, kept until the B-frame
++     * group is complete */
++    NV_ENC_PIC_PARAMS pic_params;
++#ifdef NVENC_HAVE_HEVC_AND_AV1_MASTERING_METADATA
++    MASTERING_DISPLAY_INFO mastering_disp_info;
++    CONTENT_LIGHT_LEVEL content_light_level;
++#endif
++    NV_ENC_SEI_PAYLOAD *sei_data;
++    int sei_count;
++    uint32_t gop_pos;
++    int hidden;    /* AV1: coded ahead of its display slot, no packet of its own */
++    int show_only; /* AV1: shows a hidden frame, no input and no coded picture */
+ } NvencSurface;
+ 
+ typedef struct NvencFrameData
+@@ -100,6 +116,8 @@ typedef struct NvencFrameData
+ 
+     void        *frame_opaque;
+     AVBufferRef *frame_opaque_ref;
++
++    uint32_t avg_qp; /* picture_order: of a hidden AV1 frame, for the packet that shows it */
+ } NvencFrameData;
+ 
+ typedef struct NvencDynLoadFunctions
+@@ -184,6 +202,19 @@ typedef struct NvencContext
+     int nb_surfaces;
+     NvencSurface *surfaces;
+ 
++    /* picture_order: B-frames are reordered here instead of by NVENC */
++    int picture_order;
++    int own_order;
++    NvencSurface *order_group[NVENC_ORDER_MAX_GROUP]; /* display order, the last one becomes the anchor */
++    int nb_order_group;
++    uint32_t order_gop_pos;
++    int nb_show_surfaces;         /* behind the nb_surfaces in surfaces[] */
++    AVFifo *unused_show_queue;
++    int nb_show_queued;
++    uint8_t *hidden_data;         /* coded AV1 frames waiting for the next shown one */
++    unsigned int hidden_data_alloc;
++    size_t hidden_data_size;
++
+     NvencFrameData *frame_data_array;
+     int frame_data_array_nb;
+     int frame_data_array_pos;
+diff --git a/libavcodec/nvenc_av1.c b/libavcodec/nvenc_av1.c
+index eae0342..b48bfe0 100644
+--- a/libavcodec/nvenc_av1.c
++++ b/libavcodec/nvenc_av1.c
+@@ -148,6 +148,10 @@ static const AVOption options[] = {
+                                                             OFFSET(bitrate_reconfigs), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
+     { "bitrate_reconfig_failures", "Bitrate reconfigurations NVENC rejected",
+                                                             OFFSET(bitrate_reconfig_failures), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
++    { "picture_order", "Reorder B-frames in the wrapper: NVENC does it with a copy of every frame on the 3D engine",
++                                                            OFFSET(picture_order), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
++    { "picture_order_active", "Whether the wrapper reorders B-frames",
++                                                            OFFSET(own_order), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 1, VE | AV_OPT_FLAG_READONLY },
+     { "qp_delta_map", "Apply the per-block QP deltas in AVFrame.opaque_ref (int8, raster order, one per coding block)",
+                                                             OFFSET(qp_delta_map), AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
+     { "qp_delta_map_frames", "Frames submitted with a QP delta map",
+diff --git a/libavcodec/nvenc_h264.c b/libavcodec/nvenc_h264.c
+index 763d193..05d2877 100644
+--- a/libavcodec/nvenc_h264.c
++++ b/libavcodec/nvenc_h264.c
+@@ -132,6 +132,10 @@ static const AVOption options[] = {
+                                                             OFFSET(qmin),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "qmax",         "Specifies the maximum QP used for rate control",
+                                                             OFFSET(qmax),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
++    { "picture_order", "Reorder B-frames in the wrapper: NVENC does it with a copy of every frame on the 3D engine",
++                                                            OFFSET(picture_order), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
++    { "picture_order_active", "Whether the wrapper reorders B-frames",
++                                                            OFFSET(own_order), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 1, VE | AV_OPT_FLAG_READONLY },
+     { "qp_delta_map", "Apply the per-block QP deltas in AVFrame.opaque_ref (int8, raster order, one per coding block)",
+                                                             OFFSET(qp_delta_map), AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
+     { "qp_delta_map_frames", "Frames submitted with a QP delta map",
+diff --git a/libavcodec/nvenc_hevc.c b/libavcodec/nvenc_hevc.c
+index 25358a1..49ca664 100644
+--- a/libavcodec/nvenc_hevc.c
++++ b/libavcodec/nvenc_hevc.c
+@@ -127,6 +127,10 @@ static const AVOption options[] = {
+                                                             OFFSET(qmin),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "qmax",         "Specifies the maximum QP used for rate control",
+                                                             OFFSET(qmax),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
++    { "picture_order", "Reorder B-frames in the wrapper: NVENC does it with a copy of every frame on the 3D engine",
++                                                            OFFSET(picture_order), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
++    { "picture_order_active", "Whether the wrapper reorders B-frames",
++                                                            OFFSET(own_order), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 1, VE | AV_OPT_FLAG_READONLY },
+     { "qp_delta_map", "Apply the per-block QP deltas in AVFrame.opaque_ref (int8, raster order, one per coding block)",
+                                                             OFFSET(qp_delta_map), AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
+     { "qp_delta_map_frames", "Frames submitted with a QP delta map",

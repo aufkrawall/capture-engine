@@ -36,6 +36,8 @@ class FfmpegCustomPatchTest(unittest.TestCase):
             PATCH_DIR / "0007-aac-nmr-bounded-frame-legality.patch",
             PATCH_DIR / "0009-nvenc-chroma-sample-location.patch",
             PATCH_DIR / "0010-nvenc-qp-delta-map.patch",
+            PATCH_DIR / "0011-nvenc-wrapper-picture-order.patch",
+            PATCH_DIR / "0012-nvenc-output-on-request.patch",
         ]
         targets = [
             Path("libavcodec/amfenc.c"),
@@ -95,7 +97,7 @@ class FfmpegCustomPatchTest(unittest.TestCase):
             )
             self.assertEqual(amfenc.count("amf_av1_hdr_mastering_units(frame, hdrmeta);"), 1)
             self.assertIn("Automatic B-reference mode", nvenc)
-            self.assertIn("params.forceIDR = !ctx->idr_free_bitrate_change;", nvenc)
+            self.assertIn("params.forceIDR = !ctx->idr_free_bitrate_change && !ctx->own_order;", nvenc)
             self.assertIn("max_qp_b is ignored in constant-QP mode", nvenc)
             self.assertIn("vui->chromaSampleLocationFlag = 1;", nvenc)
             self.assertIn("av1->chromaSamplePosition = 1;", nvenc)
@@ -196,6 +198,21 @@ class FfmpegCustomPatchTest(unittest.TestCase):
         self.assertIn("if (ctx->qp_delta_map)", added)
         self.assertIn("!ctx->qp_delta_map || !frame->opaque_ref || frame->opaque_ref->size != blocks", added)
         self.assertEqual(removed, [])
+
+    def test_nvenc_picture_order_patch_is_opt_in_for_all_three_codecs(self) -> None:
+        patch_text = (PATCH_DIR / "0011-nvenc-wrapper-picture-order.patch").read_text(encoding="utf-8")
+        added = added_patch_lines(patch_text)
+        # Without the option NVENC keeps deciding the picture types.
+        self.assertEqual(added.count("OFFSET(picture_order), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE }"), 3)
+        self.assertEqual(added.count("OFFSET(own_order), AV_OPT_TYPE_INT"), 3)
+        self.assertIn("if (!ctx->picture_order)", added)
+        self.assertIn("ctx->init_encode_params.enablePTD = !ctx->own_order;", added)
+
+    def test_nvenc_output_on_request_patch_is_opt_in(self) -> None:
+        patch_text = (PATCH_DIR / "0012-nvenc-output-on-request.patch").read_text(encoding="utf-8")
+        added = added_patch_lines(patch_text)
+        self.assertEqual(added.count("OFFSET(output_on_request), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE }"), 3)
+        self.assertIn("requested = res == AVERROR(EAGAIN) && ctx->output_on_request;", added)
 
     def test_rtmps_patch_forwards_low_latency_socket_policy(self) -> None:
         patch_text = (PATCH_DIR / "0003-rtmps-forward-tcp-nodelay.patch").read_text(
