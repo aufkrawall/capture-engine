@@ -39,7 +39,7 @@ public:
 
 private:
     // The listing, the probe and the picture read (webui_library_routes.cpp).
-    void HandleList(HttpResponse& out);
+    void HandleList(const HttpRequest& request, HttpResponse& out);
     void HandleInfo(const HttpRequest& request, HttpResponse& out);
     void HandleImage(const HttpRequest& request, HttpResponse& out);
     // The four mutations (webui_library_actions.cpp): the body they read, the path they join and the answer each agent

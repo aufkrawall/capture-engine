@@ -111,7 +111,9 @@ constexpr uint32_t kMaxPayloadBytes = 4u * 1024u * 1024u;  // 4 MiB, the whole f
 constexpr size_t kFramePrefixBytes = 4;
 constexpr size_t kFrameHeaderBytes = 12;  // request id, op, status, field count, string count
 constexpr size_t kMaxFields = 8;
-constexpr size_t kMaxStrings = 16;
+// The bound is list_folder's: a page of a folder is one string per entry, and a listing of a library with thousands of
+// files costs one round trip per page. Every other op has a bound of its own far below it.
+constexpr size_t kMaxStrings = 256;
 constexpr size_t kFieldBytes = 8;  // one field on the wire: a signed 64-bit value
 // 32767 UTF-16 code units - the longest Windows path - is at most 3 UTF-8 bytes each once it is UTF-8.
 constexpr uint32_t kMaxPathBytes = 3u * 32767u;
@@ -121,9 +123,15 @@ constexpr int64_t kPickDll = 2;
 constexpr uint32_t kMaxNameBytes = 1024;
 constexpr uint32_t kMaxNonceHexBytes = 64;
 constexpr uint32_t kMaxSentenceBytes = 1024;
-// A discover_games page carries two strings per game - the record and the display name - so the frame's own string
-// bound is what fixes the page size: eight games is the most one reply can promise, whatever its caller asks for.
-constexpr size_t kMaxGamePageEntries = kMaxStrings / 2;
+// How many entries one list_folder page carries: the reply's strings are the folder plus one entry record each. A record
+// holds one name (at most 255 UTF-16 units, 765 bytes) and three numbers, so a full page is about 250 KB at the most.
+constexpr int64_t kMaxFolderPageEntries = static_cast<int64_t>(kMaxStrings) - 1;
+// A discover_games page carries two strings per game - the record and the display name. A record may be as long as two
+// paths, so the frame's payload bound is what fixes the page size (the static_assert below): eight games is the most
+// one reply can promise, whatever its caller asks for.
+constexpr size_t kMaxGamePageEntries = 8;
+// How many programs one list_windows reply names, one string each.
+constexpr size_t kMaxWindowEntries = 16;
 // How many audio tracks probe_media reports, and therefore the largest track ordinal media_segment accepts: one number
 // for both rows, so a page can never be offered a track the segmenter refuses. A recording with more tracks than this
 // reports its first kMaxAudioTracks - truncated, not refused, because a page that can play seven of nine tracks is
@@ -157,11 +165,16 @@ static_assert(2 + kMaxAudioTracks <= kMaxStrings, "probe_media's reply must fit 
 constexpr uint32_t kMaxGameRecordBytes = 2 * kMaxPathBytes + kMaxNameBytes + 64;
 // A maximal page as arithmetic rather than as a check the body has to run: two strings per game, each a four-byte
 // length and at most kMaxGameRecordBytes of text, plus the envelope the reply's six fields need. Eight of those are far
-// inside kMaxPayloadBytes, so the string count - not the frame's cap - is what fixes a page, and no page this table
+// inside kMaxPayloadBytes, so no page this table
 // admits can ever be shortened to fit a frame.
 static_assert(kFrameHeaderBytes + 6 * kFieldBytes + kMaxGamePageEntries * 2 * (4 + kMaxGameRecordBytes) <=
                   kMaxPayloadBytes,
               "a maximal discover_games page must fit one frame");
+// The same for a full list_folder page: the canonical folder and one record per entry, each a name and three numbers.
+static_assert(kFrameHeaderBytes + 3 * kFieldBytes + (4 + kMaxPathBytes) +
+                      static_cast<size_t>(kMaxFolderPageEntries) * (4 + kMaxNameBytes + 64) <=
+                  kMaxPayloadBytes,
+              "a maximal list_folder page must fit one frame");
 // The per-launch nonce is 16 random bytes, so the --nonce argument is exactly 32 hex characters. Both ends check
 // that number: the tray generates it and the agent refuses a line that does not carry it.
 constexpr size_t kNonceBytes = 16;

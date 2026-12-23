@@ -127,7 +127,7 @@ constexpr AgentOpSpec kOpTable[] = {
     {AgentOp::DiscoverGames,
      "discover_games",
      {3, 3, 0, 0, 0, 0},
-     {6, 6, 0, kMaxStrings, 0, kMaxGameRecordBytes},
+     {6, 6, 0, 2 * kMaxGamePageEntries, 0, kMaxGameRecordBytes},
      "Finding installed games as the desktop user is not implemented in this build."},
     // FindGameExecutable: field 0 = flags (0 for now), string 0 = the folder to rank. Reply: field 0 = the ExeRule
     // code that chose the executable, string 0 = the executable, string 1 = the selector a profile's `process=` line
@@ -147,12 +147,12 @@ constexpr AgentOpSpec kOpTable[] = {
      {0, 0, 1, 1, 1, kMaxPathBytes},
      "Opening a file with its shell association as the desktop user is not implemented in this build."},
     // ListWindows: no field and no string. Reply: field 0 = the programs found, one string per listed program, the
-    // record agent_windows.h formats ("pid|executable|title"), at most kMaxStrings of them. The record
+    // record agent_windows.h formats ("pid|executable|title"), at most kMaxWindowEntries of them. The record
     // bound is agent_windows.h's kMaxWindowRecordBytes, written out here because that header includes this one.
     {AgentOp::ListWindows,
      "list_windows",
      {0, 0, 0, 0, 0, 0},
-     {1, 1, 0, kMaxStrings, 1, kMaxPathBytes + 2 * kMaxNameBytes + 64},
+     {1, 1, 0, kMaxWindowEntries, 1, kMaxPathBytes + 2 * kMaxNameBytes + 64},
      "Listing the programs on the desktop is not implemented in this build."},
 };
 

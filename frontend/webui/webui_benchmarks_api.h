@@ -85,14 +85,9 @@ constexpr uint64_t kMaxReportBytes = 8ull * 1024ull * 1024ull;
 // A name is bounded by the protocol's own bound, and by the same 1024 bytes the agent's other name-carrying records
 // use: a query that no report could satisfy is refused before the agent is asked anything.
 constexpr size_t kMaxNameBytes = agent::kMaxNameBytes;
-// The listing's bound: entries per page is the agent's own (kMaxStrings - 1, so a page can always be encoded), pages
-// is this route's, and the report count is what one document carries. Nine pages of fifteen entries is 135, enough
-// for the 128 reports with one page of slack; a folder past it answers `truncated` instead of reading for longer.
-constexpr int64_t kFolderPageEntries = 15;
-// A page is the agent's own bound: one string per entry plus the folder they came from (agent_protocol.h's
-// kMaxStrings).
-static_assert(static_cast<size_t>(kFolderPageEntries) == agent::kMaxStrings - 1,
-              "a folder page is one string per entry plus the folder they came from");
+// The listing's bound: entries per page is the agent's own, pages is this route's, and the report count is what one
+// document carries. A folder past either answers `truncated` instead of reading for longer.
+constexpr int64_t kFolderPageEntries = agent::kMaxFolderPageEntries;
 constexpr int kMaxFolderPages = 9;
 constexpr size_t kMaxListedReports = 128;
 

@@ -326,6 +326,27 @@ TEST_F(AgentFileOpsTest, ListFolderPagesTheEntriesInAStableOrder) {
     EXPECT_EQ(second.strings[0].find('|'), std::string::npos);
 }
 
+TEST_F(AgentFileOpsTest, ListFolderHandsOutAFullPageThatFitsOneFrame) {
+    // A library of thousands of files is listed page by page, so a page has to be large and still a frame the pipe
+    // carries. Revert: pages of 15 entries, and a library that ended after 16 of them.
+    const std::filesystem::path many = out_ / "many";
+    ASSERT_TRUE(std::filesystem::create_directories(many));
+    const std::string stem(100, 'n');  // long names, inside MAX_PATH below the temporary folder
+    for (int64_t index = 0; index <= kMaxFolderPageEntries; ++index)
+        ASSERT_TRUE(WriteBytes(many / (stem + std::to_string(index) + ".mp4"), "x"));
+    const auto ops = MakeOps();
+    const AgentFrame first =
+        ops->ListFolder(Request(AgentOp::ListFolder, {0, kMaxFolderPageEntries}, {Wire(many)}));
+    ExpectOk(first);
+    EXPECT_EQ(first.fields[1], kMaxFolderPageEntries);
+    EXPECT_EQ(first.fields[2], 1);
+    const AgentFrame second =
+        ops->ListFolder(Request(AgentOp::ListFolder, {first.fields[0], kMaxFolderPageEntries}, {Wire(many)}));
+    ExpectOk(second);
+    EXPECT_EQ(second.fields[1], 1);
+    EXPECT_EQ(second.fields[2], 0);
+}
+
 TEST_F(AgentFileOpsTest, ListFolderStartsWithTheNewestFile) {
     // Callers read a bounded number of pages, so the first page has to hold the files a person looks for.
     const auto age = [this](const char* name, int64_t days) {

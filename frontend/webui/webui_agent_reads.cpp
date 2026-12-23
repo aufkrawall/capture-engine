@@ -16,8 +16,7 @@
 namespace ce::frontend::webui {
 namespace {
 
-// A page is the agent's own bound: one string per entry plus the folder they came from.
-constexpr int64_t kPageEntries = static_cast<int64_t>(agent::kMaxStrings) - 1;
+constexpr int64_t kPageEntries = agent::kMaxFolderPageEntries;
 // How many pages one listing may take before it says it is cut.
 constexpr int kMaxPages = 16;
 

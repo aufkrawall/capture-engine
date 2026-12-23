@@ -195,7 +195,7 @@ TEST(WebUiAgentProtocol, RoundTripsEveryOpInBothDirections) {
 
 TEST(WebUiAgentProtocol, RoundTripsAPageOfEightGamesAndRefusesTheNinth) {
     // The page a discover_games reply carries: two strings per game - the record and the display name beside it - so
-    // eight games are the frame's own sixteen strings, and a ninth game is a frame this build must refuse rather than
+    // eight games are the op's own sixteen strings, and a ninth game is a frame this build must refuse rather than
     // send short. The records are the shape the body builds: five parts joined by '|'.
     AgentFrame page;
     page.request_id = 77;
@@ -207,7 +207,7 @@ TEST(WebUiAgentProtocol, RoundTripsAPageOfEightGamesAndRefusesTheNinth) {
         page.strings.push_back(exe + "|game.exe|steam|safe|EasyAntiCheat.exe");
         page.strings.push_back("Game " + std::to_string(index) + " | the | one");
     }
-    ASSERT_EQ(page.strings.size(), kMaxStrings);
+    ASSERT_EQ(page.strings.size(), 2 * kMaxGamePageEntries);
     for (const std::string& text : page.strings)
         ASSERT_LE(text.size(), kMaxGameRecordBytes);
 
@@ -582,7 +582,7 @@ TEST(WebUiAgentProtocol, ReadsAReplyLiteralThisBuildDidNotWrite) {
 
 TEST(WebUiAgentProtocol, TheCapsMatchTheDocumentedEnvelope) {
     EXPECT_EQ(kMaxFields, 8u);
-    EXPECT_EQ(kMaxStrings, 16u);
+    EXPECT_EQ(kMaxStrings, 256u);
     EXPECT_EQ(kMaxPayloadBytes, 4u * 1024u * 1024u);
     // Every op's declared counts stay inside the frame caps, so no table entry can describe a frame the reader
     // would refuse for its counts alone.

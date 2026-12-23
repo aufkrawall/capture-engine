@@ -151,7 +151,7 @@ inline constexpr std::string_view kStateListed = "listed";
 
 // How many games one document carries. The scan itself is bounded (discovery_budget.h), so a list longer than this is a machine whose stores name more games than a page shows at once; the
 // answer says `truncated` rather than leaving the page to believe it has the whole list. Each game costs at most
-// 8 * kMaxStrings bytes of write buffer below, and the loop that fills it asks the agent at most kMaxPages times.
+// a few hundred bytes of write buffer below, and the loop that fills it asks the agent at most kMaxPages times.
 inline constexpr size_t kMaxGames = 512;
 // The pages one document may take: a page carries at least one game, so kMaxGames pages cover the list, and the rest is
 // slack for a scan that another request replaced mid-read (each restart costs one request).

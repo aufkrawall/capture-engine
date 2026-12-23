@@ -60,10 +60,6 @@ namespace ce::frontend::agent {
 // reply needs plus a retry, and small enough that a page cannot use this op to park handles.
 constexpr size_t kMaxOpenFileLeases = 4;
 
-// How many entries one list_folder page carries. The reply's strings are the folder plus one entry record each, and
-// the frame's own string bound is kMaxStrings, so a page can never promise more than it can encode.
-constexpr int64_t kMaxFolderPageEntries = static_cast<int64_t>(kMaxStrings) - 1;
-
 // The shell steps and the roots, injected. A default-constructed struct has no roots, no shell steps and no log, which
 // is the state a test starts from; AgentFileOpsDefaults() fills in the product's own shell steps.
 struct AgentFileOpsOptions {
@@ -118,8 +114,8 @@ private:
 
     AgentFileOpsOptions options_;
     std::vector<AgentHandle> leases_;  // oldest first
-    // The folder a page walk is in, as its first page read it. A page is fifteen names, so reading the folder again for
-    // each would cost a share one whole enumeration per fifteen files, and a file that appeared in between would shift
+    // The folder a page walk is in, as its first page read it. Reading the folder again for each page
+    // would cost a share one whole enumeration per page, and a file that appeared in between would shift
     // the names the cursor counts.
     struct FolderWalk;
     std::unique_ptr<FolderWalk> walk_;

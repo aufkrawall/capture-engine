@@ -34,8 +34,6 @@
 
 namespace ce::frontend::agent {
 
-// One reply carries at most this many programs: one string each, the frame's own string bound.
-constexpr size_t kMaxWindowEntries = kMaxStrings;
 // One record: the process id, the executable, the title and two separators.
 constexpr uint32_t kMaxWindowRecordBytes = kMaxPathBytes + kMaxNameBytes + 64;
 static_assert(kFrameHeaderBytes + kFieldBytes + kMaxWindowEntries * (4 + kMaxWindowRecordBytes) <= kMaxPayloadBytes,

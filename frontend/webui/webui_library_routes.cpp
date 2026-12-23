@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -191,20 +192,38 @@ int64_t MomentOf(const Item& item) { return item.has_capture ? item.captured : i
 // name seed, so the pair differs only by its extension. The SDR PNG carries the pair, because it is the one every
 // machine can picture; a capture that published only the AVIF is its own record and keeps `has_pair` false.
 void PairHdrVariants(std::vector<Item>& pictures) {
+    std::unordered_map<std::string_view, Item*> variants;  // the HDR files nobody claimed yet, by their stem
     for (Item& picture : pictures) {
-        if (picture.hdr || picture.consumed)
-            continue;
-        for (Item& candidate : pictures) {
-            if (!candidate.hdr || candidate.consumed || candidate.stem != picture.stem)
-                continue;
-            picture.has_pair = true;
-            picture.pair_name = candidate.name;
-            picture.pair_path = candidate.path;
-            picture.pair_size = candidate.size;
-            candidate.consumed = true;
-            break;
-        }
+        if (picture.hdr)
+            variants.emplace(picture.stem, &picture);
     }
+    for (Item& picture : pictures) {
+        if (picture.hdr)
+            continue;
+        const auto found = variants.find(picture.stem);
+        if (found == variants.end())
+            continue;
+        Item& variant = *found->second;
+        picture.has_pair = true;
+        picture.pair_name = variant.name;
+        picture.pair_path = variant.path;
+        picture.pair_size = variant.size;
+        variant.consumed = true;
+        variants.erase(found);
+    }
+}
+
+// The `limit` of a listing, or kMaxItems without one. False for anything that is not a number from 1 to kMaxItems.
+bool ReadLimit(const HttpRequest& request, size_t& limit) {
+    limit = kMaxItems;
+    const std::vector<std::pair<std::string, std::string>> pairs = ParseQuery(request.query);
+    const std::string* text = FindParameter(pairs, kLimitParameter);
+    if (text == nullptr)
+        return true;
+    if (!detail::AllDigits(*text) || text->size() > 5)
+        return false;
+    limit = static_cast<size_t>(detail::Number(*text));
+    return limit >= 1 && limit <= kMaxItems;
 }
 
 void WriteItem(JsonWriter& writer, const Item& item) {
@@ -319,7 +338,7 @@ bool WebUiLibraryRoutes::Handle(const HttpRequest& request, std::string_view pat
             return true;
         }
         if (path == kListRoute)
-            HandleList(out);
+            HandleList(request, out);
         else if (path == kInfoRoute)
             HandleInfo(request, out);
         else
@@ -343,7 +362,16 @@ bool WebUiLibraryRoutes::Handle(const HttpRequest& request, std::string_view pat
     return true;
 }
 
-void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
+void WebUiLibraryRoutes::HandleList(const HttpRequest& request, HttpResponse& out) {
+    size_t limit = kMaxItems;
+    if (!ReadLimit(request, limit)) {
+        WriteFailure(out, 400, kInvalidRequestCode,
+                     "\"limit\" must be a number from 1 to " + std::to_string(kMaxItems) + ".");
+        return;
+    }
+    // The agent hands a folder out newest file first, so a caller that shows a few needs only the pages that hold them.
+    const int max_pages = (std::min)(
+        kMaxFolderPages, static_cast<int>((limit - 1) / static_cast<size_t>(kFolderPageEntries)) + 1);
     // The folders are the settings', never a query's: this address lists the three of them and cannot be pointed at
     // another.
     SettingsPaths paths;
@@ -394,7 +422,7 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
         int64_t cursor = 0;
         bool more = false;
         bool network = false;
-        for (int page = 0; page < kMaxFolderPages; ++page) {
+        for (int page = 0; page < max_pages; ++page) {
             std::vector<agent::AgentListEntry> entries;
             int64_t next = 0;
             bool refused = false;
@@ -481,8 +509,8 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
     }
     std::stable_sort(items.begin(), items.end(),
                      [](const Item& left, const Item& right) { return MomentOf(left) > MomentOf(right); });
-    if (items.size() > kMaxItems) {
-        items.resize(kMaxItems);
+    if (items.size() > limit) {
+        items.resize(limit);
         truncated = true;
     }
 

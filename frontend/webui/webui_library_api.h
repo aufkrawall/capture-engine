@@ -5,10 +5,12 @@
 // The Library page's own routes: the one place the routes (webui_library_routes.cpp, webui_library_actions.cpp) and the
 // page (assets/js/library.js) agree on (the web UI plan, section 13 slice 2 item 5).
 //
-//  GET /api/v1/library
+//  GET /api/v1/library?limit=<count>
 //      The media the three folders of the settings hold: `SettingsPaths::output_dir` (recordings),
 //      `replay_dir` (replays) and `screenshot_dir` (screenshots), each paged out of the desktop-user agent's
-//      `list_folder` at its own fifteen entries. No query names a folder, so this address cannot be pointed at one.
+//      `list_folder` at its own page size. No query names a folder, so this address cannot be pointed at one.
+//      `limit` is for a caller that shows only the newest few (Home): at most that many items, and of each folder only
+//      as many of its newest entries are read as that needs, in whole pages. Absent means every file up to the bounds.
 //
 //      {"available":true,"truncated":false,
 //       "items":[{"kind":"recordings","folder":"Videos",
@@ -36,7 +38,7 @@
 //      so the two files differ only by extension. The item's own name is the SDR PNG when both exist - it is the one
 //      every machine can picture - and the HDR AVIF is `pair`. A capture that published only the AVIF (the "preserve
 //      source" policy) is the item's own name and has no pair. `truncated` true means at least one folder holds more
-//      files than one document carries (`kMaxItems`) or than the agent's listing was read for (`kMaxFolderPages`); the
+//      files than one document carries (`kMaxItems`, or `limit`) or than the agent's listing was read for; the
 //      files left out are the oldest ones. `items` are newest first, by `capturedMs` or else `modifiedMs`, so a page
 //      that shows only a few takes the front of the list. `problem` is present when one folder could not be read and
 //      the files of the others are listed without it: a sentence for the page. `inProgress` is true for a file the
@@ -44,6 +46,7 @@
 //      stopping or being finalized - and absent otherwise: the page asks for no picture and no probe of it, and the
 //      file reappears under its final name once the runtime publishes it. A staging file found while nothing is being
 //      written is one a failed publication left behind, complete and listed like any other.
+//      -> 400 {"error":"invalid_request"}       a `limit` that is not a number from 1 to kMaxItems
 //      -> 501 {"error":"not_implemented"}       this build's agent has no folder listing
 //      -> 502 {"error":"library_unreadable"}    the agent answered a frame this route cannot read
 //      -> 503 {"error":"no_agent"}              no desktop-user agent is running to list it
@@ -189,13 +192,12 @@ constexpr size_t kMaxPathBytes = 32767 * 3;
 constexpr size_t kMaxBodyBytes = 8 * 1024;
 
 // The listing's budget: the agent's own page bound, this route's page count and the records one document carries. A
-// folder past it answers `truncated` instead of reading for longer - the agent re-enumerates the folder for every page,
-// so the cost of a listing is pages times entries.
-constexpr int64_t kFolderPageEntries = 15;
-static_assert(static_cast<size_t>(kFolderPageEntries) == agent::kMaxStrings - 1,
-              "a folder page is one string per entry plus the folder they came from");
-constexpr int kMaxFolderPages = 16;
-constexpr size_t kMaxItems = 320;
+// folder past it answers `truncated` instead of reading for longer. The agent reads a folder once per listing and hands
+// it out page by page, so ten thousand files are one enumeration and 40 round trips on this PC, and about 3 MB of JSON.
+constexpr int64_t kFolderPageEntries = agent::kMaxFolderPageEntries;
+constexpr size_t kMaxItems = 10000;
+constexpr int kMaxFolderPages = static_cast<int>(kMaxItems / static_cast<size_t>(kFolderPageEntries)) + 1;
+constexpr std::string_view kLimitParameter = "limit";
 
 // One picture a person opens in the lightbox: the largest file this address will hold in one body and read in one
 // `ReadFile`. An 8K screenshot is at most 7680 x 4320 x 3 bytes, about 95 MiB before PNG makes it smaller, so this is

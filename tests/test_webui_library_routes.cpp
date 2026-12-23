@@ -247,6 +247,59 @@ TEST_F(LibraryFixture, TheListingPagesWithTheAgentsOwnPageSizeAndStopsAtItsBudge
     EXPECT_EQ(static_cast<int>(endless_calls - videos_before), library_api::kMaxFolderPages);
 }
 
+TEST_F(LibraryFixture, EveryFileOfALargeFolderIsListedAndACallerMayAskForTheNewestFew) {
+    // Revert: the page ended after the 240 newest files of a folder and 320 in all, and Home read as much for its six.
+    std::vector<std::vector<std::string>> pages(3);
+    constexpr int64_t kNewest = 1765100000000;
+    int64_t written = kNewest;
+    for (std::vector<std::string>& page : pages) {
+        for (int64_t index = 0; index < library_api::kFolderPageEntries; ++index, --written)
+            page.push_back(Record("clip" + std::to_string(written) + ".mp4", 10, true, written));
+    }
+    Script("Videos", pages);
+    JsonValue body;
+    ce::frontend::webui::JsonLimits limits;
+    limits.max_bytes = 1024 * 1024;
+    limits.max_values = 100000;
+    ASSERT_TRUE(ce::frontend::webui::ParseJson(Get(kListRoute).body, body, limits).ok());
+    ASSERT_NE(body.Member("items"), nullptr);
+    EXPECT_EQ(body.Member("items")->items.size(), 3 * static_cast<size_t>(library_api::kFolderPageEntries));
+    EXPECT_FALSE(body.Member("truncated")->boolean);
+    EXPECT_EQ(agent.Count(AgentOp::ListFolder), 5u) << "three pages and the two empty folders";
+
+    agent.requests.clear();
+    body = ParseBody(Get(kListRoute, "limit=6"));
+    ASSERT_EQ(body.Member("items")->items.size(), 6u);
+    EXPECT_EQ(IntOf(body.Member("items")->items[0], "modifiedMs"), kNewest);
+    EXPECT_EQ(IntOf(body.Member("items")->items[5], "modifiedMs"), kNewest - 5);
+    EXPECT_TRUE(body.Member("truncated")->boolean);
+    EXPECT_EQ(agent.Count(AgentOp::ListFolder), 3u) << "one page of each folder holds the newest six";
+
+    agent.requests.clear();
+    for (const char* query : {"limit=0", "limit=", "limit=-1", "limit=six", "limit=10001", "limit=99999999999"}) {
+        const auto refused = Get(kListRoute, query);
+        EXPECT_EQ(refused.status, 400) << query;
+        EXPECT_EQ(ErrorCode(refused), "invalid_request") << query;
+    }
+    EXPECT_TRUE(agent.requests.empty());
+}
+
+TEST_F(LibraryFixture, EveryPictureOfALargeFolderFindsItsOwnHdrVariant) {
+    std::vector<std::string> page;
+    for (int index = 0; index < 100; ++index) {
+        page.push_back(Record("shot" + std::to_string(index) + ".avif", 1, true, 1000 + index));
+        page.push_back(Record("shot" + std::to_string(index) + ".png", 1, true, 1000 + index));
+    }
+    Script("Pictures", {page});
+    const JsonValue body = ParseBody(Get(kListRoute));
+    ASSERT_EQ(body.Member("items")->items.size(), 100u);
+    for (const JsonValue& item : body.Member("items")->items) {
+        const JsonValue* pair = item.Member("pair");
+        ASSERT_NE(pair, nullptr) << TextOf(item, "name");
+        EXPECT_EQ(TextOf(*pair, "name"), TextOf(item, "name").substr(0, TextOf(item, "name").size() - 4) + ".avif");
+    }
+}
+
 TEST_F(LibraryFixture, AFrameTheListingCannotReadIsItsOwnFailure) {
     // Three fields promise three entries and two arrive: a page that promises more records than it carries would make
     // this route read past its own bound.
