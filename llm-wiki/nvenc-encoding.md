@@ -328,11 +328,12 @@ again, matching dxgi_dup.
 
 RTX 5070, driver 621.47, HAGS on, 4K120 10-bit AV1 P5 VBR unless noted, beside a synthetic D3D12 load; CE's real
 `VideoEncoder` through `NvencRecordingTest.DISABLED_KeepsUpWithTheClockUnderLoad` (`CE_BENCH_*`). "Lost" is output slots
-without a frame. **Not yet measured in a real game.**
+without a frame. Real games so far only in the good state, see below.
 
 The PC has two scheduling states, machine-wide. *Good*: other processes get GPU turns inside a game frame. *Bad*: one
 turn per game frame; process class (even REALTIME), GPU thread priority and CUDA sessions do not change it. What
-switches it is unknown. All numbers here are from the bad state. So the question for every feature is how many GPU turns
+switches it is unknown; it was bad from about 21:55 to midnight on 2026-12-22 and good after a restart the next morning. The
+table is from the bad state. So the question for every feature is how many GPU turns
 it needs, not how much GPU time:
 
 | Setting | Turn needed | Lost at 60 game fps | at 30 | at 22 |
@@ -348,6 +349,12 @@ it needs, not how much GPU time:
 
 - **B-frames:** throughput is about `game fps x (b_frames + 1)`, so more B-frames cope better. Lookahead does not change
   it (177 / 85 / 0 / 0 of 480 at 30 fps). The planned "B-frames switch lookahead on" was therefore rejected.
+- **In the good state nothing starves, with the old code either:** P1 + 4 B (middle as reference) + lookahead 20 + own spatial AQ +
+  temporal AQ + qres beside a 45 fps load lost 0/600 with both builds (probe: qres 135-137 fps). Strange Brigade DX12, 4K120
+  10-bit full range, 0.1.7807, same settings: 13,920 of 13,920 frames at 96-140 game fps (session `20261223_102033`) and 25,606
+  of 25,606 at 49-85 fps with the GPU at 100% (`20261223_102944`); `blocked=0` throughout, `queue` peak 3 of 34, `sendAvg`
+  about 2.7 ms, `convWait` average 0.6 ms, once 11 ms. Every repeat was `DupSrc` (the game was slower than 120 fps).
+- **Telling the state from a log:** good is `convWait` far below one game frame; bad is a maximum near a whole game frame.
 - CE never lowers any of these settings by itself; the Web UI notes say what they cost.
 - **First frame:** a separate benchmark program hung for about 2 s in its first conversion under load. CE does not: the
   longest conversion wait, first second included, was 45 ms, and no recording lost a frame at its start. No warm-up exists.

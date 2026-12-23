@@ -5,8 +5,8 @@
 - Question: why do AQ, multi-pass, lookahead and B-frames starve NVENC? Because some need a GPU turn per frame, and a full GPU grants as little as one per game frame. Table, locks and design: `nvenc-encoding.md` ("A game that fills the GPU").
 - Built: the encoder thread with an elastic queue, spatial AQ computed by CE and handed over as a QP map (FFmpeg patch 0010), `multipass=auto` as a single pass, Web UI notes with the measured facts.
 - **Planned and rejected by measurement:** B-frames switching lookahead on (no effect; the number of B-frames decides), and a GPU warm-up before the first frame (CE has no such hang).
-- **Pending on hardware:** a real recording with `spatial_aq=true`, `lookahead=20`, `preset=p6` in a GPU-bound game: `[BlockActivity] N of N frames carried`, `blocked=0`, no new repeats. All numbers so far are from a synthetic load.
-- **Open:** what puts the PC into the "one turn per game frame" state; temporal AQ and multi-pass still need a turn per frame.
+- **Validated 2026-12-23 in the good scheduling state only:** two Strange Brigade recordings with every option on, no frame lost; the old code would have coped too (`nvenc-encoding.md`). **Pending on hardware:** a game recording while the PC is in the bad state.
+- **Open:** what puts the PC into the "one turn per game frame" state (a restart lies between the last bad and the first good probe, cause not proven); temporal AQ and multi-pass still need a turn per frame.
 
 ### 2026-12-22 - Review of that day's 15 commits: the HDR flag and four small points
 
