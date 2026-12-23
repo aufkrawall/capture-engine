@@ -360,6 +360,10 @@ it needs, not how much GPU time:
   the good state. NVENC load 77-81% in 10 s averages, single polls up to 94% (P1: 52-59%). Seconds with about 20 repeats
   averaged 77-79%, seconds with few 79-81%: repeats are encoded too, so game fps above 120 adds no encoder work. `sendAvg` was about
   3.6 ms on the encoder thread, 0.13 ms of hand-over on the capture thread.
+- **A full queue can come from the capture thread** (Fortnite, dxgi_dup, P3 with everything on, session `20261223_171345`): 111,579 of
+  111,579 frames in two recordings, but in the first 131 s of the second one `queue` peaked at 34 of 34 with `blocked=0`, `convWait` at most
+  7 ms and NVENC at 77-83%. The capture thread had stalled for up to 116 ms and then delivered the missed frames in one burst, which P3
+  with everything on (about 140 fps) only works off slowly. Look for `Slow loop iteration` first; cause: `wgc-capture.md`, privacy blackout.
 - **Telling the state from a log:** good is `convWait` far below one game frame; bad is a maximum near a whole game frame.
 - Until 2026-12-23 the benchmark ignored a preset, bitrate or encoder given to it (the config reader keeps a key's first value),
   so results labelled P6 or HEVC, also in the message of `3c7e2526`, were AV1 P5 at 125 Mbps. It now prints the settings it used.
