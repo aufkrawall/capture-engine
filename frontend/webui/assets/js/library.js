@@ -2,8 +2,9 @@
 // Copyright (c) 2026 aufkrawall
 
 // The Library page: recordings, replays and screenshots from the three settings folders as one grid with a filter row,
-// and a lightbox that plays or shows one file at a time (contract: frontend/webui/webui_library_api.h; markup:
-// js/library_dialog.js; playback: js/player.js; full-size picture view: js/library_viewer.js).
+// and a lightbox that plays or shows one file at a time (contract: frontend/webui/webui_library_api.h; the grid:
+// js/library_grid.js; the lightbox's markup: js/library_dialog.js; playback: js/player.js; full-size picture view:
+// js/library_viewer.js).
 //
 // Open outside (`open_external`) and Show in folder (`reveal`) stay separate; HDR screenshot pairs show the SDR PNG
 // with an AVIF toggle; multi-track recordings offer a track switcher over fragmented segments. Every string reaches
@@ -14,6 +15,14 @@
 
     const dom = ce.dom;
     const fmt = ce.format;
+    const pick = ce.libraryItem.pick;
+    const list = ce.libraryItem.list;
+    const number = ce.libraryItem.number;
+    const pairOf = ce.libraryItem.pairOf;
+    const stamp = ce.libraryItem.stamp;
+    const titleOf = ce.libraryItem.titleOf;
+    const kindWord = ce.libraryItem.kindWord;
+    const isPicture = ce.libraryItem.isPicture;
 
     const ROUTES = Object.freeze({
         list: 'api/v1/library',
@@ -28,13 +37,6 @@
     const MEDIA_ROUTE = 'api/v1/library/media?path=';
     const SEGMENT_ROUTE = 'api/v1/library/segment?path=';
 
-    const FILTERS = Object.freeze([
-        { id: 'all', label: 'All' },
-        { id: 'recordings', label: 'Recordings' },
-        { id: 'replays', label: 'Replays' },
-        { id: 'screenshots', label: 'Screenshots' }
-    ]);
-    const KIND_WORDS = Object.freeze({ recordings: 'Recording', replays: 'Replay', screenshots: 'Screenshot' });
     // The audio switcher: the mix every track is summed into, one entry per track the probe reported, and one for the
     // audio the file already holds - the three values the segment route takes for them (webui_media_api.h). The last one
     // is what an opened recording plays until somebody chooses otherwise, so the switcher has to be able to show it. A
@@ -57,57 +59,6 @@
 
     function banner(message) {
         if (ce.shell && typeof ce.shell.banner === 'function') ce.shell.banner(message);
-    }
-
-    function pick(value, name) {
-        const source = value && typeof value === 'object' ? value : {};
-        return typeof source[name] === 'string' ? source[name] : '';
-    }
-
-    function list(value, name) {
-        const source = value && typeof value === 'object' ? value : {};
-        return Array.isArray(source[name]) ? source[name] : [];
-    }
-
-    function number(value, name) {
-        const source = value && typeof value === 'object' ? value : {};
-        return typeof source[name] === 'number' && Number.isFinite(source[name]) ? source[name] : null;
-    }
-
-    function pairOf(item) {
-        const pair = item && typeof item.pair === 'object' && item.pair !== null ? item.pair : null;
-        return pair !== null && pick(pair, 'path') !== '' ? pair : null;
-    }
-
-    // The capture time the listing read out of the file's own name, in the person's own clock. A name without a seed has
-    // no time, and an em dash says so rather than a guess.
-    function stamp(ms) {
-        if (!Number.isFinite(ms)) return fmt.DASH;
-        const when = new Date(ms);
-        if (!Number.isFinite(when.getTime())) return fmt.DASH;
-        const pad = function (value) {
-            return String(value).padStart(2, '0');
-        };
-        return String(when.getFullYear()) + '-' + pad(when.getMonth() + 1) + '-' + pad(when.getDate()) + ' ' +
-            pad(when.getHours()) + ':' + pad(when.getMinutes());
-    }
-
-    // The name the runtime wrote is `<prefix>_<seed>.<ext>`, so the prefix is what a person calls the recording. A name
-    // without a seed is shown whole, because the page cannot tell which part of it means anything.
-    function titleOf(item) {
-        const name = pick(item, 'name');
-        if (name === '') return fmt.DASH;
-        const cut = name.search(/_[0-9]{8}T[0-9]{9}Z_p[0-9]+_s[0-9]+/);
-        return cut <= 0 ? name : name.slice(0, cut);
-    }
-
-    function kindWord(item) {
-        const kind = pick(item, 'kind');
-        return Object.prototype.hasOwnProperty.call(KIND_WORDS, kind) ? KIND_WORDS[kind] : 'File';
-    }
-
-    function isPicture(item) {
-        return pick(item, 'kind') === 'screenshots';
     }
 
     // The address of a picture's own bytes. The version - the write time the listing carries and the size - changes with
@@ -174,87 +125,6 @@
         return (Array.isArray(choices) ? choices : []).filter(function (entry) { return entry.value >= 0; }).length > 1;
     }
 
-    // The grid ------------------------------------------------------------------------------------------------
-
-    function buildGrid() {
-        const filters = dom.el('div', {
-            class: 'library__filters',
-            attrs: { role: 'radiogroup', 'aria-label': 'Which media' }
-        });
-        const buttons = FILTERS.map(function (filter) {
-            const button = dom.el('button', {
-                class: 'library__filter',
-                attrs: { type: 'button', role: 'radio', 'aria-checked': filter.id === 'all' ? 'true' : 'false' },
-                text: filter.label
-            });
-            filters.appendChild(button);
-            return { filter: filter, button: button };
-        });
-        const count = dom.el('p', { class: 'library__count' });
-        const problem = dom.el('p', { class: 'settings__notice', attrs: { role: 'status' }, hidden: true });
-        const grid = dom.el('div', { class: 'library__days' });
-        const empty = dom.el('p', { class: 'empty' });
-        const refresh = dom.el('button', {
-            class: 'button button--quiet',
-            attrs: { type: 'button', title: 'Read the folders again' },
-            text: 'Refresh'
-        });
-        const head = dom.el('header', { class: 'card__head' }, [
-            dom.el('h2', { class: 'card__title', text: 'Your media' }),
-            dom.el('div', { class: 'card__actions' }, [refresh])
-        ]);
-        const root = dom.el('article', { class: 'card library' }, [
-            head,
-            dom.el('div', { class: 'card__body' }, [filters, count, problem, empty, grid])
-        ]);
-        return {
-            root: root,
-            buttons: buttons,
-            grid: grid,
-            empty: empty,
-            count: count,
-            problem: problem,
-            refresh: refresh
-        };
-    }
-
-    // One tile: the agent's picture, the name the runtime wrote, and the facts the listing carries - when it was
-    // captured and how large it is - with what it is as a badge. A time the name does not carry is left out rather than
-    // shown as a dash, and the folder's name stays in the lightbox: on a tile it read as the game ("Fortnite" under a
-    // recording of another game that was saved into a folder of that name).
-    function buildTile(item, open) {
-        const thumb = dom.el('span', { class: 'library__thumb' }, [
-            ce.icons.create(isPicture(item) ? 'library' : 'recording')
-        ]);
-        ce.thumbnails.attach(thumb, item, 'library__image');
-        const facts = [stamp(ce.libraryDays.timeOf(item)), fmt.bytes(number(item, 'size'))];
-        const meta = dom.el('p', { class: 'library__meta' }, [
-            dom.el('span', {
-                text: facts.filter(function (fact) {
-                    return fact !== '' && fact !== fmt.DASH;
-                }).join(' · ')
-            })
-        ]);
-        // A file Capture Engine is still writing opens nothing: the listing shows it again under its final name.
-        const writing = item.inProgress === true;
-        return dom.el('button', {
-            class: 'library__tile',
-            attrs: { type: 'button', title: pick(item, 'name') },
-            on: {
-                click: function () {
-                    if (writing) toast('Capture Engine is still writing this file. It opens here once it is saved.');
-                    else open(item);
-                }
-            }
-        }, [
-            thumb,
-            dom.el('span', { class: 'library__name', text: titleOf(item) }),
-            meta,
-            dom.el('span', { class: 'badge' }, [ce.icons.create('folder'),
-                dom.el('span', { text: writing ? 'Being written' : kindWord(item) })])
-        ]);
-    }
-
     // The lightbox --------------------------------------------------------------------------------------------
 
     // One fact row, returned as the two nodes a <dl> takes.
@@ -266,11 +136,11 @@
 
     function mount(host) {
         let listing = null;
-        let filter = 'all';
         let openItem = null;
         let player = null;
         let busy = false;
         let destroyed = false;
+        let listRequest = 0;
         // The audio selection of the open file, read when a segment request is built: -1 is the audio the file already
         // holds, which is what a recording plays before anyone touches the switcher.
         const choice = { audio: -1 };
@@ -278,7 +148,20 @@
         // chosen track has to be told it: a player without a duration never asks for a piece.
         let openDurationMs = null;
 
-        const grid = buildGrid();
+        const grid = ce.libraryGrid.create({
+            open: function (item) {
+                // A file Capture Engine is still writing opens nothing: the listing shows it again under its final name.
+                if (item.inProgress === true) {
+                    toast('Capture Engine is still writing this file. It opens here once it is saved.');
+                } else {
+                    open(item);
+                }
+            },
+            refresh: function () {
+                ce.thumbnails.retry();
+                load();
+            }
+        });
         const dialog = ce.library.dialog.build({
             rename: function (value, sentence, button) {
                 if (openItem === null || busy) return;
@@ -379,11 +262,6 @@
             }
         });
 
-        function shownItems() {
-            const shown = list(listing, 'items').filter(matches);
-            return ce.libraryDays.group(shown).reduce(function (all, day) { return all.concat(day.items); }, []);
-        }
-
         function close() {
             openItem = null;
             resetStage();
@@ -427,7 +305,7 @@
                 attrs: { type: 'button', title: 'Show in full size', 'aria-label': 'Show in full size' },
                 on: { click: function () {
                     const path = pick(item, 'path');
-                    const pictures = shownItems().filter(isPicture);
+                    const pictures = grid.shown().filter(isPicture);
                     viewer.open(pictures, item, pictures.findIndex(function (one) { return pick(one, 'path') === path; }));
                 } }
             }, [picture]));
@@ -646,48 +524,6 @@
             });
         }
 
-        function matches(item) {
-            return filter === 'all' || pick(item, 'kind') === filter;
-        }
-
-        function render() {
-            dom.clear(grid.grid);
-            const items = list(listing, 'items');
-            const shown = items.filter(matches);
-            const available = listing && listing.available === true;
-            if (!available) {
-                dom.show(grid.grid, false);
-                dom.show(grid.empty, true);
-                grid.count.textContent = '';
-                grid.empty.textContent = pick(listing, 'message') || 'Capture Engine does not know where your media is.';
-                return;
-            }
-            const truncated = listing && listing.truncated === true;
-            dom.show(grid.empty, shown.length === 0);
-            dom.show(grid.grid, shown.length > 0);
-            grid.count.textContent = shown.length + (shown.length === 1 ? ' file' : ' files') +
-                (truncated ? ' - older files are not listed' : '');
-            grid.problem.textContent = pick(listing, 'problem');
-            dom.show(grid.problem, grid.problem.textContent !== '');
-            if (shown.length > 0) {
-                // One section per calendar day, newest first: the heading is what a person scans for ("yesterday's
-                // clip"), and a file without any time is listed last under its own heading.
-                ce.libraryDays.group(shown).forEach(function (day) {
-                    const tiles = dom.el('div', { class: 'library__grid' }, day.items.map(function (item) {
-                        return buildTile(item, open);
-                    }));
-                    grid.grid.appendChild(dom.el('section', { class: 'library__day', attrs: { 'data-day': day.key } }, [
-                        dom.el('h3', { class: 'library__day-title', text: day.label }),
-                        tiles
-                    ]));
-                });
-                return;
-            }
-            grid.empty.textContent = items.length === 0
-                ? 'Your folders hold no recordings, replays or screenshots yet.'
-                : 'No ' + filter + ' here. Choose All to see the rest.';
-        }
-
         function openPending() {
             const target = pendingOpenPath;
             pendingOpenPath = '';
@@ -698,40 +534,31 @@
             if (match) open(match);
         }
 
+        // A listing asked for later replaces one that is still on its way: a recording ends with two events, and the
+        // answer to the first would otherwise take the new file off the page again.
         function load() {
-            grid.refresh.disabled = true;
+            listRequest += 1;
+            const request = listRequest;
+            grid.busy(true);
+            const settle = function (document) {
+                if (destroyed || request !== listRequest) return false;
+                grid.busy(false);
+                listing = document;
+                grid.show(listing);
+                return true;
+            };
             ce.api.send('GET', ROUTES.list).then(function (result) {
-                if (destroyed) return;
-                grid.refresh.disabled = false;
                 if (result.ok) {
-                    listing = result.data || null;
-                    render();
-                    openPending();
+                    if (settle(result.data || null)) openPending();
                     return;
                 }
+                if (!settle({ available: false, message: result.message })) return;
                 pendingOpenPath = '';
-                listing = { available: false, message: result.message };
-                render();
                 if (result.status >= 400) banner(result.message);
             }, function () {
-                if (destroyed) return;
-                pendingOpenPath = '';
-                grid.refresh.disabled = false;
-                listing = { available: false, message: 'Capture Engine is not answering.' };
-                render();
+                if (settle({ available: false, message: 'Capture Engine is not answering.' })) pendingOpenPath = '';
             });
         }
-
-        grid.buttons.forEach(function (entry) {
-            entry.button.addEventListener('click', function () {
-                filter = entry.filter.id;
-                grid.buttons.forEach(function (other) {
-                    other.button.setAttribute('aria-checked', other.button === entry.button ? 'true' : 'false');
-                });
-                render();
-            });
-        });
-        grid.refresh.addEventListener('click', load);
 
         // A chosen track is a different recording to the agent, so the walk is re-opened: the picture is re-asked for in
         // pieces from the position the playhead reached, with the selection the switch names. Only a segment carries a
@@ -758,16 +585,26 @@
             if (data.phase === 'finalized' || data.phase === 'recovered') load();
         });
         const offConnection = ce.api.on('connection', function (state) {
-            if (state === 'live') load();
+            if (state !== 'live') return;
+            ce.thumbnails.retry();
+            load();
         });
 
-        render();
+        // A file another program wrote or removed announces nothing, so coming back to the tab looks again.
+        function onVisible() {
+            if (!document.hidden) load();
+        }
+        document.addEventListener('visibilitychange', onVisible);
+
+        grid.show(null);
         load();
 
         return {
             destroy: function () {
                 destroyed = true;
                 pendingOpenPath = '';
+                document.removeEventListener('visibilitychange', onVisible);
+                grid.destroy();
                 offScreenshot();
                 offReplay();
                 offRecording();

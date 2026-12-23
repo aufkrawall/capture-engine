@@ -45,6 +45,11 @@
     font-size: var(--text-meta);
 }
 
+/* Below the last tile while more are to come: what the grid watches to know that the end is near. */
+.library__more {
+    height: 1px;
+}
+
 /* The grid keeps its columns as wide as a tile wants and fills the row, so a wide window shows more media rather than
    larger pictures. */
 .library__days {

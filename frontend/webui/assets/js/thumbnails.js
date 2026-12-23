@@ -9,6 +9,8 @@
 // person does next - opening a recording, seeking, a refresh - waits behind one picture at the most, not behind a page
 // of them. A tile that scrolls away before its turn is not asked for.
 //
+// A tile may be attached as often as the page draws: one that waits, has its picture or was refused one is left alone.
+//
 // The `thumbnails` preference says which files get one: all, the ones on this PC's own drives ("local"), or none.
 
 (function (ce) {
@@ -25,7 +27,9 @@
     let mode = 'all';
     let held = false;
     let current = null;
-    let waiting = [];
+    const waiting = new Map();  // host -> its entry
+    const shown = new WeakSet();
+    let refused = new WeakSet();
     let observer = null;
 
     function url(item) {
@@ -43,25 +47,30 @@
     }
 
     function leave(entry) {
-        waiting = waiting.filter(function (other) { return other !== entry; });
+        waiting.delete(entry.host);
         if (observer) observer.unobserve(entry.host);
     }
 
     // The tiles of a page that is gone are dropped here, so a page has nothing to clean up.
     function next() {
         if (current || held) return;
-        waiting.filter(function (entry) { return !entry.host.isConnected && entry.seen; }).forEach(leave);
-        const entry = waiting.filter(function (candidate) { return candidate.visible; }).sort(function (left, right) {
+        waiting.forEach(function (gone) {
+            if (!gone.host.isConnected && gone.seen) leave(gone);
+        });
+        const entry = Array.from(waiting.values()).filter(function (candidate) {
+            return candidate.visible;
+        }).sort(function (left, right) {
             return left.host.compareDocumentPosition(right.host) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
         })[0];
         if (!entry) return;
         leave(entry);
         current = entry;
         const picture = dom.el('img', { class: entry.className, attrs: { alt: '', decoding: 'async' } });
-        function done(shown) {
+        function done(loaded) {
             if (current === entry) current = null;
+            (loaded ? shown : refused).add(entry.host);
             // A file the agent could not picture keeps the tile's icon: a broken-image mark is not a fact about the file.
-            if (shown) entry.host.insertBefore(picture, entry.before);
+            if (loaded) entry.host.insertBefore(picture, entry.before);
             next();
         }
         picture.addEventListener('load', function () { done(true); });
@@ -74,11 +83,10 @@
         if (!observer) {
             observer = new IntersectionObserver(function (changes) {
                 changes.forEach(function (change) {
-                    waiting.forEach(function (entry) {
-                        if (entry.host !== change.target) return;
-                        entry.seen = true;
-                        entry.visible = change.isIntersecting;
-                    });
+                    const entry = waiting.get(change.target);
+                    if (!entry) return;
+                    entry.seen = true;
+                    entry.visible = change.isIntersecting;
                 });
                 next();
             }, { root: document.getElementById('content'), rootMargin: '160px 0px' });
@@ -96,10 +104,16 @@
         },
         // Puts the item's picture into `host` when it is the tile's turn, before the child `before` (last without one).
         attach: function (host, item, className, before) {
-            if (!wanted(item)) return;
-            waiting.push({ host: host, item: item, className: className, before: before || null, seen: false,
+            if (!wanted(item) || shown.has(host) || refused.has(host) || waiting.has(host)) return;
+            if (current && current.host === host) return;
+            waiting.set(host, { host: host, item: item, className: className, before: before || null, seen: false,
                 visible: false });
             watch().observe(host);
+        },
+        // Tiles that were refused a picture may ask again the next time they are attached: somebody pressed Refresh, or
+        // the connection that refused them is a new one.
+        retry: function () {
+            refused = new WeakSet();
         },
         // While a file is open its player has the agent to itself.
         hold: function (on) {

@@ -550,6 +550,7 @@ sandbox.window = sandbox;
 // The page module reads these two at load time and nothing else: no DOM, no network, no clock.
 sandbox.ce = { dom: {}, format: {} };
 const context = vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library_item.js'), 'utf8'), context, { filename: 'library_item.js' });
 vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library.js'), 'utf8'), context, { filename: 'library.js' });
 const library = sandbox.ce.library;
 

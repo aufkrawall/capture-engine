@@ -484,7 +484,7 @@ const sandbox = {
             fps: function () { return '-'; }, text: function (s) { return s || '-'; }
         },
         icons: { create: function () { return makeNode('svg'); } },
-        thumbnails: { attach: function () {}, hold: function () {}, address: function () { return ''; } },
+        thumbnails: { attach: function () {}, retry: function () {}, hold: function () {}, address: function () { return ''; } },
         recordMenu: {
             build: function () {
                 return { toggle: makeNode('button'), menu: makeNode('div'), render: function () {} };
@@ -496,6 +496,12 @@ const sandbox = {
         libraryDays: {
             timeOf: function (i) { return i.capturedMs; },
             group: function (arr) { return [{ key: 'today', label: 'Today', items: arr }]; }
+        },
+        libraryGrid: {
+            create: function () {
+                return { root: makeNode('article'), show: function () {}, busy: function () {}, destroy: function () {},
+                         shown: function () { return items; } };
+            }
         },
         libraryViewer: { create: function () { return { root: makeNode('dialog'), open: function () {} }; } },
         library: {
@@ -509,7 +515,7 @@ const sandbox = {
             on: function () { return function () {}; },
             status: function () { return Promise.resolve({ ok: true, data: { state: 'running', recording: {} } }); },
             send: function (_m, url) {
-                if (url === 'api/v1/library') {
+                if (url.split('?')[0] === 'api/v1/library') {
                     return Promise.resolve({ ok: true, data: { available: true, items: items } });
                 }
                 return Promise.resolve({ ok: true, data: {} });
@@ -519,6 +525,7 @@ const sandbox = {
 };
 sandbox.window = sandbox;
 const context = vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library_item.js'), 'utf8'), context, { filename: 'library_item.js' });
 vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library.js'), 'utf8'), context, { filename: 'library.js' });
 vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/home.js'), 'utf8'), context, { filename: 'home.js' });
 

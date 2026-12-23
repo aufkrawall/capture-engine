@@ -126,10 +126,17 @@ class LibraryPageSteps:
             self.assertEqual(self.page.evaluate(asked), '["one","two"]', "the next one follows the first's answer")
             self.assertTrue(self.page.evaluate("window.__thumbs.tiles[0].tile.querySelector('img') !== null"))
             self.page.evaluate(answer.format("'error'"))
+            self.page.evaluate("window.__thumbs.attach('local')")
+            self.page.evaluate(settled)
             self.assertEqual(self.page.evaluate(asked), '["one","two"]',
                              "neither the network drive's file nor the tile below the window is asked for")
             self.page.evaluate("window.__thumbs.tiles[3].tile.scrollIntoView()")
             self.page.wait_for(f"{asked} === '[\"one\",\"two\",\"below\"]'", "the tile that scrolled into view")
+            self.page.evaluate(answer.format("'load'"))
+            # Attached again after a refresh: the tile that was refused a picture asks once more, the others have theirs.
+            self.page.evaluate("ce.thumbnails.retry(); window.__thumbs.attach('local');"
+                               " window.__thumbs.tiles[0].tile.scrollIntoView()")
+            self.page.wait_for(f"{asked} === '[\"one\",\"two\",\"below\",\"two\"]'", "the refused one again")
             self.page.evaluate(answer.format("'load'"))
         finally:
             self.page.evaluate("window.__thumbs.restore(); ce.thumbnails.setMode('all'); ce.thumbnails.hold(false)")
@@ -357,6 +364,110 @@ class LibraryPageSteps:
             self.page.wait_for(f"{asked} === 'bcacdbac'", "walking back, the one before comes first")
         finally:
             self.page.evaluate("window.__view.viewer.root.close(); window.__view.viewer.root.remove()")
+
+    def test_8g3_a_new_listing_changes_only_the_tiles_that_differ(self) -> None:
+        # A grid of its own over 500 records, so what is built, kept and moved can be told node by node.
+        self.page.evaluate("""(() => {
+            ce.thumbnails.setMode('all');
+            const real = { attach: ce.thumbnails.attach };
+            const record = n => ({ kind: n % 5 === 0 ? 'screenshots' : 'recordings', folder: 'Videos',
+                name: 'clip' + n + '.mp4', path: 'C:\\\\Videos\\\\clip' + n + '.mp4', size: 1000 + n,
+                modifiedMs: 1765100000000 + n * 3600000 });
+            const state = window.__grid = { record, attached: 0, opened: [], real };
+            ce.thumbnails.attach = () => { state.attached += 1; };
+            state.items = Array.from({ length: 500 }, (_, i) => record(500 - i));
+            state.grid = ce.libraryGrid.create({ open: item => state.opened.push(item.size), refresh: () => {} });
+            const page = document.querySelector('.page');
+            page.replaceChildren(state.grid.root);
+            state.show = items => state.grid.show({ available: true, truncated: false, items });
+            state.tiles = () => [...state.grid.root.querySelectorAll('.library__tile')];
+            state.names = () => state.tiles().map(t => t.querySelector('.library__name').textContent);
+            state.show(state.items);
+        })()""")
+        try:
+            state = "window.__grid"
+            self.page.wait_for(f"{state}.tiles().length >= 120", "the first lot")
+            built = self.page.evaluate(f"{state}.tiles().length")
+            self.assertLess(built, 500, "tiles are built as far as a person has come")
+            self.assertEqual(self.page.evaluate(f"{state}.grid.root.querySelector('.library__count').textContent"),
+                             "500 files", "the count speaks for the whole list")
+            self.assertEqual(self.page.evaluate(f"{state}.grid.shown().length"), 500)
+
+            # One file more, one gone and one changed: every other tile is the very node it was, focus included.
+            kept = self.page.evaluate("""(() => {
+                const s = window.__grid;
+                const before = new Map(s.tiles().map(t => [t.querySelector('.library__name').textContent, t]));
+                before.get('clip490.mp4').focus();
+                const items = s.items.filter(i => i.name !== 'clip498.mp4')
+                    .map(i => i.name === 'clip495.mp4' ? { ...i, size: 7 } : i);
+                const moved = [];
+                const watch = new MutationObserver(changes => changes.forEach(c => moved.push(
+                    ...[...c.addedNodes].filter(n => n.classList?.contains('library__tile')))));
+                watch.observe(s.grid.root, { childList: true, subtree: true });
+                s.show([s.record(501)].concat(items));
+                watch.takeRecords().forEach(c => moved.push(
+                    ...[...c.addedNodes].filter(n => n.classList?.contains('library__tile'))));
+                watch.disconnect();
+                const after = s.tiles();
+                return { first: s.names().slice(0, 7),
+                    fresh: after.filter(t => ![...before.values()].includes(t))
+                        .map(t => t.querySelector('.library__name').textContent),
+                    inserted: moved.map(t => t.querySelector('.library__name').textContent),
+                    focus: document.activeElement === before.get('clip490.mp4') };
+            })()""")
+            self.assertEqual(kept["first"], [f"clip{n}.mp4" for n in (501, 500, 499, 497, 496, 495, 494)])
+            self.assertEqual(set(kept["fresh"][:2]), {"clip501.mp4", "clip495.mp4"}, kept)
+            # The lot has a fixed length, so with one new and one gone nothing enters at its end; no tile moved.
+            self.assertEqual(sorted(kept["inserted"]), sorted(kept["fresh"]), "a tile that stayed was not moved")
+            self.assertTrue(kept["focus"], "the keyboard's focus stays where it was")
+
+            # A press opens the record of the newest listing.
+            self.page.evaluate(f"{state}.tiles()[5].click()")
+            self.assertEqual(self.page.evaluate(f"{state}.opened"), [7])
+
+            # The filter speaks for the whole list as well, and going back finds the same tiles.
+            self.page.evaluate("window.__grid.keep = window.__grid.tiles()[0]")
+            press = "[...{0}.grid.root.querySelectorAll('.library__filter')].find(b => b.textContent === '{1}').click()"
+            self.page.evaluate(press.format(state, "Screenshots"))
+            self.assertEqual(self.page.evaluate(f"{state}.grid.root.querySelector('.library__count').textContent"),
+                             "100 files")
+            self.page.evaluate(press.format(state, "All"))
+            self.assertTrue(self.page.evaluate(f"{state}.tiles()[0] === {state}.keep"), "the same tile again")
+
+            # Scrolling to the end builds the rest, lot by lot.
+            self.page.wait_for("(() => { const c = document.getElementById('content');"
+                               " c.scrollTop = c.scrollHeight; return window.__grid.tiles().length === 500; })()",
+                               "every tile at the end of the list")
+        finally:
+            self.page.evaluate("ce.thumbnails.attach = window.__grid.real.attach; window.__grid.grid.destroy();"
+                               " document.getElementById('content').scrollTop = 0; location.hash = '#home'")
+            self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
+
+    def test_8g4_the_page_shows_the_newest_listing_and_looks_again_on_return(self) -> None:
+        # Two listings on their way at once: the older answer arrives last and must not take the new file away again.
+        self.page.evaluate("""(() => {
+            ce.thumbnails.setMode('off');
+            const real = ce.api.send;
+            const held = window.__listing = { waiting: [], restore: () => { ce.api.send = real; } };
+            ce.api.send = (method, path, body) => path === 'api/v1/library'
+                ? new Promise(done => held.waiting.push(done)) : real(method, path, body);
+            held.answer = (at, names) => held.waiting[at]({ ok: true, data: { available: true, items: names.map(
+                name => ({ kind: 'recordings', folder: 'Videos', name, path: name, size: 1, modifiedMs: 5 })) } });
+            location.hash = '#library';
+        })()""")
+        names = "[...document.querySelectorAll('.library__name')].map(n => n.textContent).join()"
+        try:
+            self.page.wait_for("window.__listing.waiting.length === 1", "the first listing")
+            self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            self.page.wait_for("window.__listing.waiting.length === 2", "coming back to the tab reads it again")
+            self.page.evaluate("window.__listing.answer(1, ['new.mp4', 'old.mp4'])")
+            self.page.wait_for(f"{names} === 'new.mp4,old.mp4'", "the newer answer")
+            self.page.evaluate("window.__listing.answer(0, ['old.mp4'])")
+            self.page.evaluate("new Promise(done => setTimeout(done))")
+            self.assertEqual(self.page.evaluate(names), "new.mp4,old.mp4", "the older answer is not drawn")
+        finally:
+            self.page.evaluate("window.__listing.restore(); ce.thumbnails.setMode('all'); location.hash = '#home'")
+            self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
     def test_8h_the_library_player_plays_seeks_and_switches_tracks_over_real_segments(self) -> None:
         # The replay tile is a real, decodable 12-second 160x96 H.264 + 2-track PCM Matroska recording backed by the

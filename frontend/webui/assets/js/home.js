@@ -605,7 +605,7 @@
         function loadRecent() {
             recentRequest += 1;
             const request = recentRequest;
-            ce.api.send('GET', 'api/v1/library').then(function (result) {
+            ce.api.send('GET', 'api/v1/library?limit=' + RECENT_LIMIT).then(function (result) {
                 if (destroyed || !result.ok || request !== recentRequest) return;
                 const items = result.data && Array.isArray(result.data.items) ? result.data.items : [];
                 renderRecent(recent, items);

@@ -29,6 +29,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 - **Library files without a picture are no longer tried again and again:** when neither Windows nor Capture Engine can make a picture of a file, that is remembered for ten minutes, or until the file changes.
 - **Going through screenshots in the Web UI no longer waits for each one:** the next and the previous picture are loaded ahead, and one you have already seen is not read from the disk or the network drive again. Screenshots up to 128 MB can be shown, enough for 8K; the limit was 32 MB.
 - **The Web UI keeps the pictures of the Library and Home for the whole session:** after a minute, every redraw used to ask for each visible picture again.
+- **The Library stays still when something new arrives:** a new recording or screenshot adds its own tile, and all others keep their picture and place. Before, the whole page was rebuilt after every recording, screenshot and change of the filter, and all pictures disappeared for a moment. The page now also looks for new files when you come back to its browser tab, as Home does, and shows more tiles as you scroll.
 
 ### Fixed
 
