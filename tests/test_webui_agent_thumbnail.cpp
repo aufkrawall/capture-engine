@@ -719,6 +719,43 @@ TEST_F(AgentThumbnailTest, DecodesAKeyframeFromAPictureInAContainer) {
     EXPECT_EQ(kept.height, 36u);
 }
 
+TEST_F(AgentThumbnailTest, TheProductsOwnStepsStoreASmallJpegOfALargeScreenshot) {
+    // Windows' own thumbnail provider, the scaler and the encoder over a detailed 4K picture, which is the case the
+    // cache grew by up to 2 MB for.
+    ThumbnailImage image;
+    image.width = 3840;
+    image.height = 2160;
+    image.pixels.resize(static_cast<size_t>(image.width) * image.height * 4);
+    uint32_t noise = 1;
+    for (size_t index = 0; index < image.pixels.size(); index += 4) {
+        noise = noise * 1664525u + 1013904223u;
+        const size_t pixel = index / 4;
+        image.pixels[index] = static_cast<uint8_t>((pixel % image.width) / 15 + (noise >> 28));
+        image.pixels[index + 1] = static_cast<uint8_t>((pixel / image.width) / 9 + (noise >> 28));
+        image.pixels[index + 2] = static_cast<uint8_t>(noise >> 27);
+        image.pixels[index + 3] = 0xFF;
+    }
+    uint64_t written = 0;
+    std::string why;
+    ASSERT_TRUE(EncodeImage(image, /*png=*/true, (out_ / "shot.png").wstring(), written, why)) << why;
+    ThumbnailImage probe;
+    if (!ce::frontend::agent::ShellThumbnail((out_ / "shot.png").wstring(), 640, 360, probe, why))
+        GTEST_SKIP() << "this session has no thumbnail provider for PNG: " << why;
+    AgentThumbnailOptions options = ce::frontend::agent::AgentThumbnailDefaults(roots_);
+    options.cache_root = cache_.wstring();
+    AgentThumbnail body(std::move(options));
+    const AgentFrame reply = body.Thumbnail(Request(out_ / "shot.png", 640, 360));
+    ExpectOk(reply);
+    EXPECT_EQ(reply.fields[0], 640);
+    EXPECT_EQ(reply.fields[1], 360);
+    EXPECT_EQ(reply.strings[1], "jpeg");
+    EXPECT_LT(reply.fields[2], 200 * 1024) << "the shell answered " << probe.width << "x" << probe.height;
+    RecordProperty("shell_width", static_cast<int>(probe.width));
+    RecordProperty("bytes", static_cast<int>(reply.fields[2]));
+    std::printf("[ thumbnail] shell %ux%u, stored %lld bytes\n", probe.width, probe.height,
+                static_cast<long long>(reply.fields[2]));
+}
+
 TEST_F(AgentThumbnailTest, ShellThumbnailRefusesAFileThatIsNotThere) {
     ThumbnailImage out;
     std::string why;
