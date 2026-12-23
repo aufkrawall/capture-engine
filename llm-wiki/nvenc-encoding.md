@@ -492,6 +492,14 @@ four scenes with 0 and 4 B-frames, HEVC the same.
 - **Rejected:** the plain frame difference in place of the costs (no gain in motion), an offset for the whole frame from it (none).
 - The queue sends a frame once the next 4 are prepared (`EncoderSubmitQueueLimits::ahead`), so 4 more frames wait there; NVENC's kept 20 and more.
   Delay from hand-over to packet in the bad state at P4: about 90 ms, with NVENC's 170-340 ms and a queue that ran full in 2 of 4 runs.
+- **Tested 2026-12-23, not built: NVENC's motion-search mode as the source of the block costs**, for cards without block statistics.
+  `enableMEOnlyMode` for H.264 on the small frames, reference = the small frame before; `NV_ENC_H264_MV_DATA::mbCost` in place of `satdCost` at
+  the same scale. NVIDIA's table (Video Codec SDK 13.0 application note) lists it for every generation since Maxwell; not possible on a D3D12
+  device. RTX 5070, beside 30 and 15 game fps in the bad state: 0.42 ms per frame, 0.94 at most, only the session's first call waits for a GPU
+  turn, new textures do not. About 250 per second cost a 4K AV1 P3 encoder 2.5%, the small encode at 184 per second 5.4%.
+  PSNR against no lookahead, 60 Mbps, block statistics / motion search: AV1 +0.13 / +0.11 dB, still camera +0.17 / +0.23, cuts +0.11 / +0.09,
+  HEVC +0.11 / +0.10, H.264 +0.05 / +0.04; flat areas -0.10 to -0.29 / -0.04 to +0.18. FFmpeg cannot run the mode, so CE would need its own
+  NVENC session. `multipass=qres` keeps needing the small encode for the frame's size.
 - `lookahead=N` below 4 is honoured. Without block costs (before RTX 40) or with `rc-lookahead` in `custom_options` NVENC's runs, at the full depth.
 - AV1 show-existing repeats are no longer ruled out by lookahead then: CE's inserts no key frames.
 - Log: `CE computes the block QPs: .. lookahead=4`, at the end `lookahead: 2.97 uses per block` (1.00 means it found nothing to keep).
