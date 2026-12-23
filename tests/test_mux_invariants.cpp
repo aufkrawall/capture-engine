@@ -162,18 +162,46 @@ TEST(MuxInvariantTest, PacketTimelineTracksActualPacketEnd) {
     EXPECT_EQ(stats.firstStartUs, 0);
     EXPECT_EQ(stats.lastStartUs, 8333);
     EXPECT_EQ(stats.lastEndUs, 16667);
-    EXPECT_EQ(stats.maxForwardStartGapUs, 8333);
+    EXPECT_EQ(stats.gaps.LargestGapUs(), 8333);
 }
 
-TEST(MuxInvariantTest, PacketTimelineTracksLargestForwardPtsGap) {
+TEST(MuxInvariantTest, PacketTimelineFindsTheMissingFrameInDecodeOrder) {
     PacketTimelineStats stats;
     ObservePacketTimeline(stats, 0, 8333);
     ObservePacketTimeline(stats, 8333, 8333);
     ObservePacketTimeline(stats, 33333, 8333);
-    ObservePacketTimeline(stats, 25000, 8333);  // decode-order backtrack must not inflate the gap
+    ObservePacketTimeline(stats, 25000, 8333);
 
-    EXPECT_EQ(stats.maxForwardStartGapUs, 25000);
+    EXPECT_EQ(stats.gaps.LargestGapUs(), 16667) << "nothing is shown at 16667";
     EXPECT_EQ(stats.lastStartUs, 33333);
+}
+
+// HEVC and H.264 write each P-frame before the B-frames shown in front of it. That is no gap: such recordings used to
+// be reported as degraded although every frame was there.
+TEST(MuxInvariantTest, PacketTimelineTakesReorderedBFramesAsComplete) {
+    constexpr int64_t kTickUs = 10'000;
+    const auto largestGapTicks = [](int bFrames, int64_t missingSlot) {
+        PacketTimelineStats stats;
+        const auto observe = [&](int64_t slot) {
+            if (slot != missingSlot)
+                ObservePacketTimeline(stats, slot * kTickUs, kTickUs);
+        };
+        observe(0);
+        for (int64_t anchor = bFrames + 1; anchor < 500; anchor += bFrames + 1) {
+            observe(anchor);
+            observe(anchor - (bFrames + 1) / 2);  // the B-frame the others refer to
+            for (int64_t slot = anchor - bFrames; slot < anchor; ++slot) {
+                if (slot != anchor - (bFrames + 1) / 2)
+                    observe(slot);
+            }
+        }
+        return stats.gaps.LargestGapUs() / kTickUs;
+    };
+    for (int bFrames = 1; bFrames <= 4; ++bFrames) {
+        EXPECT_EQ(largestGapTicks(bFrames, -1), 1) << bFrames;
+        for (const int64_t missing : {7, 101, 102, 103, 104, 105})
+            EXPECT_EQ(largestGapTicks(bFrames, missing), 2) << bFrames << " missing " << missing;
+    }
 }
 
 TEST(MuxInvariantTest, PacketTimelineDetectsAudioPastMetadataTarget) {

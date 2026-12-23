@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <numeric>
@@ -276,6 +277,40 @@ inline int64_t ChoosePostMuxStreamStartUs(int64_t streamStartUs, bool hasStreamS
     return 0;
 }
 
+// Packets come in decode order: with B-frames a frame may follow others that are shown after it. More starts than any
+// encoder reorders wait here until they are compared in the order they are shown.
+class PresentationGapMeter {
+public:
+    void Observe(int64_t startUs) {
+        if (waiting_ == starts_.size())
+            Show(starts_[--waiting_]);
+        size_t at = waiting_++;  // latest first
+        for (; at > 0 && starts_[at - 1] < startUs; --at)
+            starts_[at] = starts_[at - 1];
+        starts_[at] = startUs;
+    }
+    // The longest distance between the starts of two frames shown one after the other.
+    int64_t LargestGapUs() const {
+        PresentationGapMeter rest = *this;
+        while (rest.waiting_ > 0)
+            rest.Show(rest.starts_[--rest.waiting_]);
+        return rest.largestUs_;
+    }
+
+private:
+    void Show(int64_t startUs) {
+        if (shown_)
+            largestUs_ = std::max(largestUs_, startUs - lastShownUs_);
+        lastShownUs_ = shown_ ? std::max(lastShownUs_, startUs) : startUs;
+        shown_ = true;
+    }
+    std::array<int64_t, 16> starts_{};
+    size_t waiting_ = 0;
+    bool shown_ = false;
+    int64_t lastShownUs_ = 0;
+    int64_t largestUs_ = 0;
+};
+
 struct PacketTimelineStats {
     bool seen = false;
     uint32_t packetCount = 0;
@@ -283,7 +318,7 @@ struct PacketTimelineStats {
     int64_t lastStartUs = 0;
     int64_t lastEndUs = 0;
     int64_t lastDecodedEndUs = 0;
-    int64_t maxForwardStartGapUs = 0;
+    PresentationGapMeter gaps;
     int64_t maxPacketDurationSamples = 0;
 };
 
@@ -298,14 +333,9 @@ inline void ObservePacketTimeline(PacketTimelineStats& stats, int64_t packetStar
     if (!stats.seen) {
         stats.seen = true;
         stats.firstStartUs = clampedStartUs;
-        stats.lastStartUs = clampedStartUs;
-    } else if (clampedStartUs >= stats.lastStartUs) {
-        stats.maxForwardStartGapUs = std::max(stats.maxForwardStartGapUs, clampedStartUs - stats.lastStartUs);
-        // Packet callbacks can be in decode order when B-frame reordering is
-        // active. Keep the monotonic PTS frontier; a backtrack must not make
-        // the next forward packet look like an artificial multi-tick gap.
-        stats.lastStartUs = clampedStartUs;
     }
+    stats.lastStartUs = std::max(stats.lastStartUs, clampedStartUs);
+    stats.gaps.Observe(clampedStartUs);
     stats.packetCount++;
     stats.lastEndUs = std::max(stats.lastEndUs, packetEndUs);
     stats.lastDecodedEndUs =

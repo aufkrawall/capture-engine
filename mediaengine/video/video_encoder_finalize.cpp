@@ -338,7 +338,7 @@ void VideoEncoder::LogPacketTimelineSummary(int64_t finalDurationUs) {
             ++videoStreamCount;
             validatedVideoPackets += timeline.packetCount;
             maxVideoEndUs = std::max(maxVideoEndUs, timeline.lastEndUs);
-            maxVideoPtsGapUs = std::max(maxVideoPtsGapUs, timeline.maxForwardStartGapUs);
+            maxVideoPtsGapUs = std::max(maxVideoPtsGapUs, timeline.gaps.LargestGapUs());
         } else if (st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
             ++audioStreamCount;
             if (minAudioEndUs == 0 || timeline.lastDecodedEndUs < minAudioEndUs) {

@@ -37,6 +37,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **HEVC and H.264 recordings with B-frames are no longer reported as degraded:** the check for missing frames took the order in which these files store B-frames for gaps, so the overlay and the log said "degraded" although every frame was there. A frame that is really missing is still found.
 - **Recordings by Windows Graphics Capture or desktop duplication stuttered while a game was loading:** with "Hide unfocused windows" on (`black_when_no_fullscreen_focus`), Capture Engine asked Windows for every frame whether the game is on the current virtual desktop. While a game keeps every processor core busy, as Fortnite does after its start, that answer can take 0.1 seconds and more, and the recording stood still until it came. It is now asked for on the side, and the picture stays black until the answer about a new window is there.
 - **Building from source no longer piles up old build records:** every `build.py` run left a folder in `build/verification`, thousands of them over time. Now the newest 100 and up to 30 older failed runs are kept.
 - **The unit tests no longer copy the whole toolchain next to them:** `tests/` collected every DLL of every toolchain version ever used (about 850 MB). It now holds only what `unit_tests.exe` needs, and older copies are removed.
