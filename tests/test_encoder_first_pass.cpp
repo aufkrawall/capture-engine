@@ -5,7 +5,9 @@
 #include <d3d11.h>
 #include <mmsystem.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
@@ -92,7 +94,7 @@ protected:
                                      device_.addressof(), nullptr, context_.addressof())) ||
             !bridge_.Create(device_.get(), &error))
             GTEST_SKIP() << "no hardware device " << error;
-        if (!pass_.Init(device_.get(), "av1_nvenc", DXGI_FORMAT_NV12, kWidth, kHeight, 120, &error))
+        if (!pass_.Init(device_.get(), "av1_nvenc", DXGI_FORMAT_NV12, kWidth, kHeight, settings_, &error))
             GTEST_SKIP() << error;
     }
     // Noise of `strength` in blocks of 8x8, so that it survives the shrinking.
@@ -122,11 +124,12 @@ protected:
         EXPECT_NE(small, nullptr);
         const uint64_t fence = bridge_.SignalWorkDone(context_.get());
         EXPECT_EQ(bridge_.Wait(fence, 5000), ce::media::EncoderDeviceBridge::WaitResult::Complete);
-        EXPECT_TRUE(pass_.Submit(small));
+        pass_.Submit(small);
         av_frame_free(&small);
-        return pass_.TakeOffset();
+        return pass_.Take().frameOffset;
     }
 
+    ce::media::EncoderFirstPass::Settings settings_{120, true, 0};
     ce::ComGuard<ID3D11Device> device_;
     ce::ComGuard<ID3D11DeviceContext> context_;
     ce::media::EncoderDeviceBridge bridge_;  // only for its fence
@@ -149,6 +152,72 @@ TEST_F(FirstPassOnNvenc, HardFramesGetACoarserQpAndEasyOnesAFinerOne) {
     EXPECT_EQ(pass_.Totals().failed, 0u);
 }
 
+class LookaheadOnNvenc : public FirstPassOnNvenc {
+protected:
+    LookaheadOnNvenc() {
+        settings_.framesAhead = 2;
+        settings_.frameOffsets = false;
+    }
+    void SetUp() override {
+        FirstPassOnNvenc::SetUp();
+        if (!IsSkipped() && pass_.FramesAhead() == 0)
+            GTEST_SKIP() << "this NVENC does not report block costs";
+    }
+    void Submit(const ce::ComGuard<ID3D11Texture2D>& picture) {
+        AVFrame* small = pass_.Draw(context_.get(), picture.get());
+        ASSERT_NE(small, nullptr);
+        ASSERT_EQ(bridge_.Wait(bridge_.SignalWorkDone(context_.get()), 5000),
+                  ce::media::EncoderDeviceBridge::WaitResult::Complete);
+        pass_.Submit(small);
+        av_frame_free(&small);
+    }
+    static double Mean(const std::vector<float>& values) {
+        return std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(std::max<size_t>(values.size(), 1));
+    }
+};
+
+TEST_F(LookaheadOnNvenc, SaysWhatTheNextFramesCouldNotPredict) {
+    const auto first = Picture(120, 1);
+    const auto other = Picture(120, 2);
+    Submit(first);
+    Submit(first);
+    Submit(other);
+    pass_.Submit(nullptr);  // a repeat of it
+    const ce::media::EncoderFirstPass::Forecast start = pass_.Take();
+    EXPECT_EQ(start.frameOffset, 0) << "only with multipass=qres";
+    EXPECT_EQ(start.following.columns, (kWidth + 63) / 64);
+    EXPECT_EQ(start.following.rows, (kHeight + 63) / 64);
+    ASSERT_EQ(start.following.frames.size(), 2u);
+    ASSERT_NE(start.following.frames[0], nullptr);
+    ASSERT_NE(start.following.frames[1], nullptr);
+    EXPECT_EQ(start.following.frames[0]->size(), static_cast<size_t>(start.following.columns * start.following.rows));
+    EXPECT_LT(Mean(*start.following.frames[0]) * 3.0, Mean(*start.following.frames[1]))
+        << "the same picture is predicted, another one is not";
+    const ce::media::EncoderFirstPass::Forecast second = pass_.Take();
+    ASSERT_EQ(second.following.frames.size(), 2u);
+    EXPECT_EQ(second.following.frames[0], start.following.frames[1]);
+    EXPECT_EQ(second.following.frames[1], nullptr) << "the repeat";
+    EXPECT_EQ(pass_.Take().following.frames.size(), 1u);
+    EXPECT_TRUE(pass_.Take().following.frames.empty());
+    EXPECT_TRUE(pass_.Take().following.frames.empty()) << "nothing submitted";
+    EXPECT_EQ(pass_.Totals().frames, 3u);
+}
+
+// Opening one while NVENC works held up the capture thread for up to 98 ms.
+TEST_F(FirstPassOnNvenc, TheTexturesAreOpenBeforeTheFirstFrame) {
+    const auto picture = Picture(40, 1);
+    std::vector<AVFrame*> held;
+    for (size_t index = 0; index < settings_.framesAtOnce; ++index)
+        held.push_back(pass_.Draw(context_.get(), picture.get()));
+    EXPECT_EQ(pass_.Totals().openedLate, 0u);
+    held.push_back(pass_.Draw(context_.get(), picture.get()));
+    EXPECT_EQ(pass_.Totals().openedLate, 1u) << "more at once than announced still works";
+    for (AVFrame*& frame : held) {
+        EXPECT_NE(frame, nullptr);
+        av_frame_free(&frame);
+    }
+}
+
 TEST_F(FirstPassOnNvenc, ResultsComeInTheOrderOfSubmission) {
     const auto still = Picture(40, 1);
     for (int index = 0; index < 20; ++index)
@@ -160,12 +229,12 @@ TEST_F(FirstPassOnNvenc, ResultsComeInTheOrderOfSubmission) {
     ASSERT_NE(second, nullptr);
     const uint64_t fence = bridge_.SignalWorkDone(context_.get());
     ASSERT_EQ(bridge_.Wait(fence, 5000), ce::media::EncoderDeviceBridge::WaitResult::Complete);
-    ASSERT_TRUE(pass_.Submit(first));
-    ASSERT_TRUE(pass_.Submit(second));
+    pass_.Submit(first);
+    pass_.Submit(second);
     av_frame_free(&first);
     av_frame_free(&second);
-    EXPECT_LE(pass_.TakeOffset(), 1);
-    EXPECT_EQ(pass_.TakeOffset(), 18);
+    EXPECT_LE(pass_.Take().frameOffset, 1);
+    EXPECT_EQ(pass_.Take().frameOffset, 18);
 }
 
 }  // namespace

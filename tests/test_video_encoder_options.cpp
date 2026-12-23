@@ -600,6 +600,35 @@ TEST(VideoEncoderOptionsTest, CustomOptionsAskForNvencsOwnRateWork) {
     EXPECT_EQ(wanted("cq=24"), "st-");
 }
 
+TEST(VideoEncoderOptionsTest, OwnLookaheadReplacesNvencsAtEveryRateControl) {
+    VideoConfig config = MakeBaseVideoConfig("hevc_nvenc");
+    const auto depth = [&](const char* lookahead, const char* rateControl = "vbr", const char* customOptions = "") {
+        config.lookahead = lookahead;
+        config.rateControl = rateControl;
+        config.customOptions = customOptions;
+        return ce::video::WantedOwnRateWork(config).lookahead;
+    };
+    EXPECT_EQ(depth("off"), 0);
+    EXPECT_EQ(depth("0"), 0);
+    EXPECT_EQ(depth("auto"), ce::video::kOwnLookaheadFrames);
+    EXPECT_EQ(depth("31"), ce::video::kOwnLookaheadFrames);
+    EXPECT_EQ(depth("2"), 2);
+    EXPECT_EQ(depth("nonsense"), 0) << "reported by the option plan";
+    EXPECT_EQ(depth("auto", "cq"), ce::video::kOwnLookaheadFrames);
+    EXPECT_EQ(depth("auto", "vbr", "rc-lookahead=8"), 0);
+
+    config.customOptions.clear();
+    config.lookahead = "20";
+    const ce::video::OwnRateWork wanted = ce::video::WantedOwnRateWork(config);
+    EXPECT_TRUE(wanted.Any());
+    const EncoderOptionPlan own = BuildEncoderOptionPlan(config, false, "420", false, wanted);
+    EXPECT_EQ(FindOptionValue(own.generatedOptions, "rc-lookahead").value_or(""), "0");
+    EXPECT_EQ(FindOptionValue(own.generatedOptions, "qp_delta_map").value_or(""), "1");
+    // Without block costs NVENC looks ahead as before.
+    const EncoderOptionPlan nvencs = BuildEncoderOptionPlan(config, false, "420", false, {});
+    EXPECT_EQ(FindOptionValue(nvencs.generatedOptions, "rc-lookahead").value_or(""), "20");
+}
+
 TEST(VideoEncoderOptionsTest, ASmallFirstPassNeedsABitrateToDistribute) {
     VideoConfig config = MakeBaseVideoConfig("av1_nvenc");
     config.multipass = "qres";

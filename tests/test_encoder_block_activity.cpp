@@ -11,6 +11,7 @@
 #include <cstring>
 #include <numeric>
 #include <random>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -65,10 +66,11 @@ TEST(EncoderBlockActivityTest, StrengthScalesAroundNvencsDefault) {
 using ce::media::BlockMeasurement;
 
 std::vector<int8_t> Deltas(const std::vector<BlockMeasurement>& blocks, size_t stride, const QpMapGrid& grid,
-                           const ce::media::AqWeights& weights, bool hasPrevious = false, int frameOffset = 0) {
+                           const ce::media::AqWeights& weights, bool hasPrevious = false, int frameOffset = 0,
+                           const ce::media::FollowingCosts& following = {}) {
     std::vector<int8_t> deltas(grid.Size());
     ce::media::BlocksToQpDeltas(blocks.data(), stride * sizeof(BlockMeasurement), grid, weights, hasPrevious, frameOffset,
-                                deltas.data());
+                                following, deltas.data());
     return deltas;
 }
 
@@ -93,6 +95,53 @@ TEST(EncoderBlockActivityTest, DeltasCentreOnTheFrameAndGiveFlatBlocksFinerSteps
     EXPECT_EQ(bounded[5], 113);
     EXPECT_EQ(bounded[0], -113);
     EXPECT_EQ(Deltas(wild, 4, grid, {7.5, 0.0}, false, 100)[5], 127);
+}
+
+using ce::media::FollowingCosts;
+
+std::shared_ptr<const std::vector<float>> Costs(std::vector<float> values) {
+    return std::make_shared<const std::vector<float>>(std::move(values));
+}
+
+TEST(EncoderBlockActivityTest, BlocksTheNextFramesStillUseGetFinerSteps) {
+    QpMapGrid grid;
+    grid.block = 64;
+    grid.columns = 2;
+    grid.rows = 1;
+    const std::vector<BlockMeasurement> blocks(2, {8.0f, 0.0f});
+    const ce::media::AqWeights weights = ce::media::AqWeightsFor("av1_nvenc", false, 0, false, true);
+    EXPECT_GT(weights.perUse, 0.0);
+    EXPECT_DOUBLE_EQ(ce::media::AqWeightsFor("av1_nvenc", true, 8, true).perUse, 0.0) << "only with lookahead";
+    // The left block is predicted without a rest, the right one not at all.
+    FollowingCosts following{2, 1, {Costs({0.0f, 100.0f})}};
+    EXPECT_EQ(Deltas(blocks, 2, grid, weights, false, 0, following), (std::vector<int8_t>{-6, 6}));
+    EXPECT_EQ(Deltas(blocks, 2, grid, weights, false, 3, following), (std::vector<int8_t>{-3, 9}));
+    // Three frames that use it count as four uses.
+    following.frames.assign(3, Costs({0.0f, 100.0f}));
+    EXPECT_EQ(Deltas(blocks, 2, grid, weights, false, 0, following), (std::vector<int8_t>{-12, 12}));
+    // Nothing gets through a frame that could not use the block.
+    following.frames = {Costs({100.0f, 100.0f}), Costs({0.0f, 100.0f}), Costs({0.0f, 100.0f})};
+    EXPECT_EQ(Deltas(blocks, 2, grid, weights, false, 0, following), (std::vector<int8_t>{0, 0}));
+    // A frame that shows the same picture again uses all that is left, here twice as much on the left.
+    following.frames = {Costs({0.0f, 100.0f}), nullptr, nullptr};
+    EXPECT_EQ(Deltas(blocks, 2, grid, weights, false, 0, following), (std::vector<int8_t>{-12, 12}));
+    following.frames = {nullptr};
+    EXPECT_EQ(Deltas(blocks, 2, grid, weights, false, 0, following), (std::vector<int8_t>{0, 0}));
+    // The last frame of a stream has nothing ahead.
+    following.frames.clear();
+    EXPECT_EQ(Deltas(blocks, 2, grid, weights, false, 0, following), (std::vector<int8_t>{0, 0}));
+}
+
+TEST(EncoderBlockActivityTest, SmallBlocksTakeTheCostOfTheirPlaceInTheFrame) {
+    QpMapGrid grid;
+    grid.block = 32;
+    grid.columns = 5;  // the last column lies past the cells of a frame that is not a multiple of 64
+    grid.rows = 3;
+    const std::vector<BlockMeasurement> blocks(15, {8.0f, 0.0f});
+    const FollowingCosts following{2, 1, {Costs({0.0f, 100.0f})}};
+    const std::vector<int8_t> deltas = Deltas(blocks, 5, grid, {0.0, 0.0, 10.0}, false, 0, following);
+    for (size_t index = 0; index < deltas.size(); ++index)
+        EXPECT_EQ(deltas[index] < 0, index % 5 < 2) << index;
 }
 
 TEST(EncoderBlockActivityTest, DetailThatStaysGetsFinerStepsThanDetailThatChanges) {

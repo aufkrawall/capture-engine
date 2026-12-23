@@ -8,12 +8,14 @@
 
 #include "encoder_first_pass_shader.h"
 #include "encoder_pool_frame.h"
+#include "encoder_submit_queue.h"
 #include "runtime_shader_compiler.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/dict.h>
 #include <libavutil/error.h>
+#include <libavutil/opt.h>
 }
 
 namespace ce::media {
@@ -28,6 +30,9 @@ constexpr double kSpike = 2.2;               // times the mean: a scene cut, no 
 constexpr double kMeanSeconds = 0.5;
 constexpr int kMinWidth = 160;               // NVENC's H.264 minimum is 145x49
 constexpr int kMinHeight = 64;
+constexpr int kCostBlock = 16;               // H.264's
+constexpr double kCostPixels = kCostBlock * kCostBlock;
+static_assert(FollowingCosts::kCell == kShrink * kCostBlock);
 
 template <typename T>
 void SafeRelease(T*& object) {
@@ -95,11 +100,14 @@ void EncoderFirstPass::Release() {
     av_packet_free(&packet_);
     av_buffer_unref(&frames_);
     for (Target& target : targets_) {
+        SafeRelease(target.chroma);
         SafeRelease(target.luma);
         SafeRelease(target.workTexture);
         SafeRelease(target.encoderTexture);
     }
     targets_.clear();
+    pending_.clear();
+    settings_ = {};
     SafeRelease(sampler_);
     SafeRelease(pixelShader_);
     SafeRelease(vertexShader_);
@@ -108,7 +116,7 @@ void EncoderFirstPass::Release() {
 }
 
 bool EncoderFirstPass::Init(ID3D11Device* workDevice, const char* encoderName, DXGI_FORMAT frameFormat, int width,
-                            int height, int fps, std::string* error) {
+                            int height, const Settings& settings, std::string* error) {
     Release();
     viewFormat_ = LumaViewFormat(frameFormat);
     const double perOctave = FirstPassQpPerOctave(encoderName);
@@ -122,7 +130,9 @@ bool EncoderFirstPass::Init(ID3D11Device* workDevice, const char* encoderName, D
         return false;
     workDevice->AddRef();
     workDevice_ = workDevice;
-    model_ = FirstPassRateModel(perOctave, fps);
+    settings_ = settings;
+    settings_.framesAtOnce = std::clamp<size_t>(settings.framesAtOnce, settings.framesAhead + 2, kMaxFramesAtOnce);
+    model_ = FirstPassRateModel(settings.frameOffsets ? perOctave : 0.0, settings.fps);
     summary_ = {};
     nextPts_ = 0;
 
@@ -146,14 +156,45 @@ bool EncoderFirstPass::Init(ID3D11Device* workDevice, const char* encoderName, D
         Release();
         return Fail(error, "first pass shaders", hr);
     }
-    if (!OpenCodec(fps, error)) {
+    if (!OpenCodec(error)) {
         Release();
         return false;
     }
+    WarmUp();
     return true;
 }
 
-bool EncoderFirstPass::OpenCodec(int fps, std::string* error) {
+// NVENC takes a turn on the 3D engine for the first encode of every texture. Take() waits for each frame, so while a
+// game fills the GPU every new texture cost a whole game frame, the frames piled up meanwhile and needed new textures in
+// turn: 34 of 37 waited 59 ms each beside 15 game fps. All of them submitted at once share one turn. They are opened on
+// CE's device before that: once NVENC works on them, opening one kept the capture thread for up to 98 ms. Waiting for
+// the results here, before the recording's first frame, gives the textures back to the pool, which would otherwise make
+// new ones for the first frames.
+void EncoderFirstPass::WarmUp() {
+    std::vector<AVFrame*> textures;
+    while (textures.size() < settings_.framesAtOnce) {
+        AVFrame* frame = av_frame_alloc();
+        if (!frame || GetEncoderPoolFrame(frames_, frame) < 0) {
+            av_frame_free(&frame);
+            break;
+        }
+        textures.push_back(frame);  // held until all are there: the pool would hand out the same one again
+        TargetFor(reinterpret_cast<ID3D11Texture2D*>(frame->data[0]));
+    }
+    size_t encoding = 0;
+    for (AVFrame*& frame : textures) {
+        frame->pts = nextPts_++;
+        encoding += avcodec_send_frame(codec_, frame) >= 0;
+        av_frame_free(&frame);
+    }
+    for (; encoding > 0; --encoding) {
+        if (avcodec_receive_packet(codec_, packet_) >= 0)
+            av_packet_unref(packet_);
+    }
+}
+
+bool EncoderFirstPass::OpenCodec(std::string* error) {
+    const int fps = std::max(settings_.fps, 1);
     const AVCodec* encoder = avcodec_find_encoder_by_name("h264_nvenc");
     AVBufferRef* device = WrapEncoderDevice(bridge_.EncoderDevice());
     if (device)
@@ -167,19 +208,22 @@ bool EncoderFirstPass::OpenCodec(int fps, std::string* error) {
     }
     codec->width = width_;
     codec->height = height_;
-    codec->time_base = {1, std::max(fps, 1)};
-    codec->framerate = {std::max(fps, 1), 1};
+    codec->time_base = {1, fps};
+    codec->framerate = {fps, 1};
     codec->pix_fmt = AV_PIX_FMT_D3D11;
     codec->sw_pix_fmt = AV_PIX_FMT_NV12;
     codec->max_b_frames = 0;
     codec->gop_size = kGopSize;
     codec->hw_frames_ctx = av_buffer_ref(frames_);
     AVDictionary* options = nullptr;
-    // The wait for a packet belongs into TakeOffset(): a submit must return while the encode runs (FFmpeg patch 0012).
+    // The wait for a packet belongs into Take(): a submit must return while the encode runs (FFmpeg patch 0012).
     av_dict_parse_string(&options,
-                         "preset=p1:tune=ll:rc=constqp:multipass=disabled:rc-lookahead=0:surfaces=8:output_on_request=1",
-                         "=", ":", 0);
+                         "preset=p1:tune=ll:rc=constqp:multipass=disabled:rc-lookahead=0:output_on_request=1", "=", ":",
+                         0);
     av_dict_set_int(&options, "qp", kPassQp, 0);
+    const size_t surfaces = settings_.framesAtOnce + 2;
+    av_dict_set_int(&options, "surfaces", static_cast<int64_t>(std::min(surfaces, kEncoderRegisteredFrames)), 0);
+    av_dict_set_int(&options, "block_costs", settings_.framesAhead > 0 ? 1 : 0, 0);
     const int result = avcodec_open2(codec, encoder, &options);
     const int opened = result >= 0 && av_dict_count(options) > 0 ? AVERROR_OPTION_NOT_FOUND : result;
     av_dict_free(&options);
@@ -191,15 +235,18 @@ bool EncoderFirstPass::OpenCodec(int fps, std::string* error) {
             *error = std::string("second NVENC session: ") + text;
         return false;
     }
+    int64_t costs = 0;
+    if (av_opt_get_int(codec->priv_data, "block_costs", 0, &costs) < 0 || costs == 0)
+        settings_.framesAhead = 0;
     codec_ = codec;
     return true;
 }
 
 // The render target of a pool texture, made once and kept with a reference on both sides.
-ID3D11RenderTargetView* EncoderFirstPass::TargetFor(ID3D11DeviceContext* context, ID3D11Texture2D* encoderTexture) {
-    for (const Target& target : targets_) {
+EncoderFirstPass::Target* EncoderFirstPass::TargetFor(ID3D11Texture2D* encoderTexture) {
+    for (Target& target : targets_) {
         if (target.encoderTexture == encoderTexture)
-            return target.luma;
+            return &target;
     }
     Target target;
     target.workTexture = bridge_.OpenOnWorkDevice(encoderTexture, nullptr);
@@ -208,33 +255,31 @@ ID3D11RenderTargetView* EncoderFirstPass::TargetFor(ID3D11DeviceContext* context
     D3D11_RENDER_TARGET_VIEW_DESC desc = {};
     desc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
     desc.Format = DXGI_FORMAT_R8G8_UNORM;
-    ID3D11RenderTargetView* chroma = nullptr;
-    HRESULT hr = workDevice_->CreateRenderTargetView(target.workTexture, &desc, &chroma);
+    HRESULT hr = workDevice_->CreateRenderTargetView(target.workTexture, &desc, &target.chroma);
     desc.Format = DXGI_FORMAT_R8_UNORM;
     if (SUCCEEDED(hr))
         hr = workDevice_->CreateRenderTargetView(target.workTexture, &desc, &target.luma);
-    if (SUCCEEDED(hr)) {
-        const float grey[] = {128.0f / 255.0f, 128.0f / 255.0f, 0.0f, 0.0f};
-        context->ClearRenderTargetView(chroma, grey);
-        encoderTexture->AddRef();
-        target.encoderTexture = encoderTexture;
-        targets_.push_back(target);
-    } else {
+    if (FAILED(hr)) {
+        SafeRelease(target.chroma);
         SafeRelease(target.luma);
         SafeRelease(target.workTexture);
+        return nullptr;
     }
-    SafeRelease(chroma);
-    return target.luma;
+    encoderTexture->AddRef();
+    target.encoderTexture = encoderTexture;
+    targets_.push_back(target);
+    return &targets_.back();
 }
 
 AVFrame* EncoderFirstPass::Draw(ID3D11DeviceContext* context, ID3D11Texture2D* frame) {
     if (!Active() || !context || !frame)
         return nullptr;
+    const size_t opened = targets_.size();
     AVFrame* small = av_frame_alloc();
-    ID3D11RenderTargetView* target =
-        small && GetEncoderPoolFrame(frames_, small) >= 0
-            ? TargetFor(context, reinterpret_cast<ID3D11Texture2D*>(small->data[0]))
-            : nullptr;
+    Target* target = small && GetEncoderPoolFrame(frames_, small) >= 0
+                         ? TargetFor(reinterpret_cast<ID3D11Texture2D*>(small->data[0]))
+                         : nullptr;
+    summary_.openedLate += targets_.size() - opened;
     D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc = {};
     viewDesc.Format = viewFormat_;
     viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
@@ -244,6 +289,11 @@ AVFrame* EncoderFirstPass::Draw(ID3D11DeviceContext* context, ID3D11Texture2D* f
         av_frame_free(&small);
         return nullptr;
     }
+    if (target->chroma) {
+        const float grey[] = {128.0f / 255.0f, 128.0f / 255.0f, 0.0f, 0.0f};
+        context->ClearRenderTargetView(target->chroma, grey);
+        SafeRelease(target->chroma);
+    }
     // Every pass on this context sets what it uses, so nothing is restored but the bindings of the frames.
     D3D11_VIEWPORT viewport = {};
     viewport.Width = static_cast<float>(width_);
@@ -252,7 +302,7 @@ AVFrame* EncoderFirstPass::Draw(ID3D11DeviceContext* context, ID3D11Texture2D* f
     context->RSSetState(nullptr);
     context->RSSetViewports(1, &viewport);
     context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
-    context->OMSetRenderTargets(1, &target, nullptr);
+    context->OMSetRenderTargets(1, &target->luma, nullptr);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->IASetInputLayout(nullptr);
     context->VSSetShader(vertexShader_, nullptr, 0);
@@ -268,34 +318,69 @@ AVFrame* EncoderFirstPass::Draw(ID3D11DeviceContext* context, ID3D11Texture2D* f
     return small;
 }
 
-bool EncoderFirstPass::Submit(AVFrame* smallFrame) {
-    if (!Active() || !smallFrame)
-        return false;
-    smallFrame->pts = nextPts_++;
-    const bool sent = avcodec_send_frame(codec_, smallFrame) >= 0;
-    summary_.failed += !sent;
-    return sent;
+void EncoderFirstPass::Submit(AVFrame* smallFrame) {
+    if (!Active())
+        return;
+    Pending frame;
+    if (smallFrame) {
+        smallFrame->pts = nextPts_++;
+        const int sent = avcodec_send_frame(codec_, smallFrame);
+        frame.encoding = sent >= 0;
+        if (sent < 0) {
+            ++summary_.failed;
+            summary_.lastError = sent;
+        }
+    }
+    pending_.push_back(std::move(frame));
 }
 
-int EncoderFirstPass::TakeOffset() {
+void EncoderFirstPass::Receive(Pending& frame) {
+    frame.encoding = false;
     const auto start = std::chrono::steady_clock::now();
     const int received = avcodec_receive_packet(codec_, packet_);
     const auto waitedUs = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
-    if (received < 0) {
-        ++summary_.failed;
-        return model_.LastOffset();
-    }
-    const double bits = 8.0 * packet_->size;
-    av_packet_unref(packet_);
-    const int offset = model_.OffsetFor(bits);
-    ++summary_.frames;
-    summary_.bits += bits;
-    summary_.lowestOffset = std::min(summary_.lowestOffset, offset);
-    summary_.highestOffset = std::max(summary_.highestOffset, offset);
     summary_.waitedUs += waitedUs;
     summary_.waitedMaxUs = std::max(summary_.waitedMaxUs, waitedUs);
-    return offset;
+    if (received < 0) {
+        ++summary_.failed;
+        summary_.lastError = received;
+        return;
+    }
+    frame.bits = 8.0 * packet_->size;
+    const size_t blocks = static_cast<size_t>((width_ + kCostBlock - 1) / kCostBlock) *
+                          static_cast<size_t>((height_ + kCostBlock - 1) / kCostBlock);
+    if (settings_.framesAhead > 0 && packet_->opaque_ref && packet_->opaque_ref->size == blocks * sizeof(uint32_t)) {
+        const auto* costs = reinterpret_cast<const uint32_t*>(packet_->opaque_ref->data);
+        auto perPixel = std::make_shared<std::vector<float>>(blocks);
+        std::transform(costs, costs + blocks, perPixel->begin(),
+                       [](uint32_t cost) { return static_cast<float>(cost / kCostPixels); });
+        frame.costs = std::move(perPixel);
+    }
+    av_packet_unref(packet_);
+    ++summary_.frames;
+    summary_.bits += frame.bits;
+}
+
+EncoderFirstPass::Forecast EncoderFirstPass::Take() {
+    Forecast forecast;
+    if (pending_.empty())
+        return forecast;
+    const size_t needed = std::min(pending_.size(), settings_.framesAhead + 1);
+    for (size_t index = 0; index < needed; ++index) {
+        if (pending_[index].encoding)
+            Receive(pending_[index]);
+    }
+    const double bits = pending_.front().bits;
+    forecast.frameOffset = bits > 0.0 ? model_.OffsetFor(bits) : model_.LastOffset();
+    summary_.lowestOffset = std::min(summary_.lowestOffset, forecast.frameOffset);
+    summary_.highestOffset = std::max(summary_.highestOffset, forecast.frameOffset);
+    pending_.pop_front();
+    forecast.following.columns = (width_ + kCostBlock - 1) / kCostBlock;
+    forecast.following.rows = (height_ + kCostBlock - 1) / kCostBlock;
+    for (size_t index = 0; index + 1 < needed; ++index)
+        forecast.following.frames.push_back(pending_[index].costs);
+    return forecast;
 }
 
 }  // namespace ce::media

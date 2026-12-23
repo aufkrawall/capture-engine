@@ -201,9 +201,13 @@ TEST_P(NvencRecordingTest, HoldsEveryOutputSlotExactlyOnce) {
     EXPECT_FALSE(log.Contains("WARNING: Unused encoder option")) << log.Text();
     if (nvenc.find("_aq=true") != std::string::npos) {
         // Every frame, not most of them: a readback right after the fence must not be refused.
-        EXPECT_TRUE(log.Contains("[OwnRateWork] CE computes the adaptive quantization")) << log.Text();
+        EXPECT_TRUE(log.Contains("[OwnRateWork] CE computes the block QPs")) << log.Text();
         EXPECT_TRUE(log.Contains("[OwnRateWork] 360 of 360 frames carried")) << log.Text();
     }
+    if (nvenc.find("lookahead=") != std::string::npos && !log.Contains("does not report what blocks cost"))
+        EXPECT_TRUE(log.Contains(nvenc.find("lookahead=2\n") != std::string::npos ? "lookahead=2, " : "lookahead=4, "))
+            << log.Text();
+    EXPECT_FALSE(log.Contains("[OwnRateWork] First pass:") && !log.Contains(" 0 failed")) << log.Text();
     if (nvenc.find("multipass=qres") != std::string::npos) {
         // A repeat shows a picture that was measured already.
         EXPECT_TRUE(log.Contains(GetParam().repeats ? "First pass: 240 frames, 0 failed" : "First pass: 360 frames, 0 failed"))
@@ -235,6 +239,9 @@ INSTANTIATE_TEST_SUITE_P(
                          "spatial_aq=true\ntemporal_aq=true\nmultipass=qres\n", true},
                     Case{"H264OwnEverything", "h264_nvenc", "b_frames=2\n",
                          "spatial_aq=true\ntemporal_aq=true\nmultipass=qres\n", true},
+                    Case{"Av1LookaheadAlone", "av1_nvenc", "", "lookahead=auto\n", true},
+                    Case{"HevcLookaheadCq", "hevc_nvenc", "rate_control=cq\nqp=28\n", "lookahead=2\n", false},
+                    Case{"H264LookaheadBFrames", "h264_nvenc", "b_frames=1\n", "lookahead=20\nmultipass=qres\n", true},
                     Case{"Av1FirstPassAlone", "av1_nvenc", "rate_control=cbr\n", "multipass=qres\n", false},
                     Case{"HevcTemporalAqAlone", "hevc_nvenc", "bit_depth=10\n", "temporal_aq=true\n", false},
                     Case{"HevcRepeats", "hevc_nvenc", "", "", true},

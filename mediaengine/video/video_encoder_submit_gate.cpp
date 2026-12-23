@@ -133,7 +133,7 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
         }
         DLL_Log("[EncoderBridge] Separate %s device unavailable (%s); the encoder shares CE's D3D11 device%s",
                 savedConfig.encoder.c_str(), reason.c_str(),
-                wantedOwn.Any() ? " and NVENC computes adaptive quantization and first pass itself" : "");
+                wantedOwn.Any() ? " and NVENC computes adaptive quantization, first pass and lookahead itself" : "");
         ReleaseEncoderFramesContexts();
     }
 
@@ -150,8 +150,8 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
     return true;
 }
 
-// Adaptive quantization and the first pass without NVENC's own work on the 3D
-// engine. What cannot run here, the option plan leaves to NVENC.
+// Adaptive quantization, the first pass and the lookahead without NVENC's own
+// work on the 3D engine. What cannot run here, the option plan leaves to NVENC.
 void VideoEncoder::StartOwnRateWork(const ce::video::OwnRateWork& wanted, ID3D11Texture2D* frameTexture,
                                     int framesWidth, int framesHeight) {
     D3D11_TEXTURE2D_DESC desc = {};
@@ -162,42 +162,58 @@ void VideoEncoder::StartOwnRateWork(const ce::video::OwnRateWork& wanted, ID3D11
                 reason.c_str());
     };
     std::string reason;
-    if (wanted.spatialAq || wanted.temporalAq) {
-        const ce::media::AqWeights weights =
-            ce::media::AqWeightsFor(encoder, wanted.spatialAq, savedConfig.aqStrength, wanted.temporalAq);
+    if (wanted.firstPass || wanted.lookahead > 0) {
+        ce::media::EncoderFirstPass::Settings settings;
+        settings.fps = savedConfig.fps;
+        settings.frameOffsets = wanted.firstPass;
+        settings.framesAhead = static_cast<size_t>(wanted.lookahead);
+        // The longest queue, the frame being converted and the one being encoded.
+        settings.framesAtOnce =
+            ce::media::ResolveSubmitQueueLimits(savedConfig.fps, 0, settings.framesAhead).max + 2;
+        const bool started =
+            firstPass.Init(d3d11Device, encoder, desc.Format, framesWidth, framesHeight, settings, &reason);
+        ownRateWork.firstPass = started && wanted.firstPass;
+        ownRateWork.lookahead = static_cast<int>(firstPass.FramesAhead());
+        if (wanted.firstPass && !started)
+            unavailable("first pass", reason);
+        if (wanted.lookahead > 0 && ownRateWork.lookahead == 0)
+            unavailable("lookahead", started ? "this GPU's NVENC does not report what blocks cost" : reason);
+    }
+    if (wanted.spatialAq || wanted.temporalAq || ownRateWork.lookahead > 0) {
+        const ce::media::AqWeights weights = ce::media::AqWeightsFor(
+            encoder, wanted.spatialAq, savedConfig.aqStrength, wanted.temporalAq, ownRateWork.lookahead > 0);
         if (blockActivity.Init(d3d11Device, encoder, desc.Format, framesWidth, framesHeight, weights, &reason)) {
             ownRateWork.spatialAq = wanted.spatialAq;
             ownRateWork.temporalAq = wanted.temporalAq;
             const ce::media::QpMapGrid grid = ce::media::QpMapGridFor(encoder, framesWidth, framesHeight);
-            DLL_Log("[OwnRateWork] CE computes the adaptive quantization: spatial=%d (strength=%d) temporal=%d, %dx%d "
-                    "blocks of %d, %.2f QP per doubling of a block's variance, %.2f per doubling of its change",
-                    wanted.spatialAq ? 1 : 0, savedConfig.aqStrength, wanted.temporalAq ? 1 : 0, grid.columns,
-                    grid.rows, grid.block, weights.perActivity, weights.perChange);
+            DLL_Log("[OwnRateWork] CE computes the block QPs: spatial=%d (strength=%d) temporal=%d lookahead=%d, %dx%d "
+                    "blocks of %d, %.2f QP per doubling of a block's variance, %.2f of its change, %.2f of its uses",
+                    wanted.spatialAq ? 1 : 0, savedConfig.aqStrength, wanted.temporalAq ? 1 : 0, ownRateWork.lookahead,
+                    grid.columns, grid.rows, grid.block, weights.perActivity, weights.perChange, weights.perUse);
         } else {
-            unavailable("adaptive quantization", reason);
+            unavailable("adaptive quantization or lookahead", reason);
+            ownRateWork.lookahead = 0;
         }
     }
-    if (wanted.firstPass) {
-        if (firstPass.Init(d3d11Device, encoder, desc.Format, framesWidth, framesHeight, savedConfig.fps, &reason)) {
-            ownRateWork.firstPass = true;
-            DLL_Log("[OwnRateWork] CE runs the first pass of multipass=qres: %dx%d in a second NVENC session, %.1f QP "
-                    "per doubling of a frame's size",
-                    firstPass.Width(), firstPass.Height(), ce::media::FirstPassQpPerOctave(encoder));
-        } else {
-            unavailable("first pass", reason);
-        }
-    }
+    if (!ownRateWork.firstPass && ownRateWork.lookahead == 0)
+        firstPass.Release();
+    if (firstPass.Active())
+        DLL_Log("[OwnRateWork] CE runs a first pass: %dx%d in a second NVENC session, %.1f QP per doubling of a "
+                "frame's size, %d frames ahead",
+                firstPass.Width(), firstPass.Height(),
+                ownRateWork.firstPass ? ce::media::FirstPassQpPerOctave(encoder) : 0.0, ownRateWork.lookahead);
 }
 
 void VideoEncoder::AttachQpMap(ce::media::QueuedEncoderFrame& entry) {
-    int frameOffset = 0;
-    if (firstPass.Active())
-        frameOffset = entry.firstPass ? firstPass.TakeOffset() : firstPass.LastOffset();
+    const ce::media::EncoderFirstPass::Forecast forecast =
+        firstPass.Active() ? firstPass.Take() : ce::media::EncoderFirstPass::Forecast{};
+    const int frameOffset = forecast.frameOffset;
     if (blockActivity.Active()) {
         const int measurement = std::exchange(entry.blockActivity, ce::media::EncoderBlockActivity::kNoMeasurement);
         {
             D3D11ScopedLock lock(instance.d3d11Mutex);
-            entry.frame->opaque_ref = blockActivity.TakeQpMap(d3d11Context, measurement, frameOffset);
+            entry.frame->opaque_ref =
+                blockActivity.TakeQpMap(d3d11Context, measurement, frameOffset, forecast.following);
         }
         if (entry.frame->opaque_ref)
             return;
@@ -269,10 +285,7 @@ void VideoEncoder::StartEncoderThread() {
                                       entry.logPacketDebug);
     };
     if (firstPass.Active()) {
-        callbacks.prepare = [this](ce::media::QueuedEncoderFrame& entry) {
-            if (entry.firstPass && !firstPass.Submit(entry.firstPass))
-                av_frame_free(&entry.firstPass);
-        };
+        callbacks.prepare = [this](ce::media::QueuedEncoderFrame& entry) { firstPass.Submit(entry.firstPass); };
     }
     callbacks.dropped = [this](const ce::media::QueuedEncoderFrame& entry,
                                ce::media::EncoderDeviceBridge::WaitResult wait, uint64_t waitedUs) {
@@ -291,7 +304,8 @@ void VideoEncoder::StartEncoderThread() {
                     ce::log_meter::SuppressedNote(log.suppressed).c_str());
         }
     };
-    submitQueue.Start(ce::media::ResolveSubmitQueueLimits(savedConfig.fps, encoderPipelineInFlight),
+    submitQueue.Start(ce::media::ResolveSubmitQueueLimits(savedConfig.fps, encoderPipelineInFlight,
+                                                          static_cast<size_t>(ownRateWork.lookahead)),
                       std::move(callbacks));
 }
 
@@ -353,18 +367,20 @@ void VideoEncoder::LogOwnRateWork() {
     if (!ownRateWork.Any() || !codecCtx ||
         av_opt_get_int(codecCtx->priv_data, "qp_delta_map_frames", 0, &mapped) < 0)
         return;
-    DLL_Log("[OwnRateWork] %lld of %llu frames carried CE's QP map (longest readback %lluus)",
+    DLL_Log("[OwnRateWork] %lld of %llu frames carried CE's QP map (longest readback %lluus, lookahead: %.2f uses per "
+            "block)",
             static_cast<long long>(mapped), static_cast<unsigned long long>(submitTelemetry.Submitted()),
-            static_cast<unsigned long long>(blockActivity.ReadbackMaxUs()));
+            static_cast<unsigned long long>(blockActivity.ReadbackMaxUs()), blockActivity.MeanUses());
     if (!firstPass.Active())
         return;
     const ce::media::EncoderFirstPass::Summary& pass = firstPass.Totals();
     const double frames = static_cast<double>(std::max<uint64_t>(pass.frames, 1));
-    DLL_Log("[OwnRateWork] First pass: %llu frames, %llu failed, %.1f KB on average, QP offsets %d..%d, waited %.0fus "
-            "on average and %lluus at most",
-            static_cast<unsigned long long>(pass.frames), static_cast<unsigned long long>(pass.failed),
+    DLL_Log("[OwnRateWork] First pass: %llu frames, %llu failed (last error %d), %.1f KB on average, QP offsets "
+            "%d..%d, waited %.0fus on average and %lluus at most, %zu textures opened late",
+            static_cast<unsigned long long>(pass.frames), static_cast<unsigned long long>(pass.failed), pass.lastError,
             pass.bits / 8.0 / 1024.0 / frames, pass.lowestOffset, pass.highestOffset,
-            static_cast<double>(pass.waitedUs) / frames, static_cast<unsigned long long>(pass.waitedMaxUs));
+            static_cast<double>(pass.waitedUs) / frames, static_cast<unsigned long long>(pass.waitedMaxUs),
+            pass.openedLate);
 }
 
 void VideoEncoder::DropPendingEncoderSubmits(const char* reason) {

@@ -453,7 +453,7 @@
                   "tier": "basic",
                   "widget": "choice",
                   "label": "Lookahead",
-                  "help": "How far the encoder looks ahead to spend its bitrate where it helps. Automatic uses 20 frames.",
+                  "help": "How far the encoder looks ahead to spend its bitrate where it helps. Automatic is the best choice: looking more than 4 frames ahead improves nothing.",
                   "format": "integer",
                   "unit": "frames",
                   "min": "1",
@@ -467,7 +467,7 @@
                     "off": [
                       "off"
                     ],
-                    "text": "Needs some GPU time and more video memory. It keeps up beside a game that fills the GPU, but can lose frames when that game runs at a very low frame rate."
+                    "text": "Takes some encoder speed. Graphics cards before the RTX 40 series also need GPU time and more video memory for it, and can lose frames beside a game that runs at a very low frame rate."
                   }
                 },
                 {

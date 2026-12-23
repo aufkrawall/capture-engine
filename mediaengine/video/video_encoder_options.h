@@ -76,10 +76,13 @@ struct OwnRateWork {
     bool spatialAq = false;   // encoder_block_activity.h
     bool temporalAq = false;  // the same
     bool firstPass = false;   // encoder_first_pass.h, for multipass=qres
+    int lookahead = 0;        // frames, from the same pass
     bool Any() const {
-        return spatialAq || temporalAq || firstPass;
+        return spatialAq || temporalAq || firstPass || lookahead > 0;
     }
 };
+// More frames ahead improve nothing (llm-wiki/nvenc-encoding.md "Own lookahead"), each keeps one more in video memory.
+inline constexpr int kOwnLookaheadFrames = 4;
 // What the configuration asks for. An option of the same purpose in custom_options asks for NVENC's own explicitly.
 OwnRateWork WantedOwnRateWork(const VideoConfig& config);
 

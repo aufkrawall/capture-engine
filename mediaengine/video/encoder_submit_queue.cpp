@@ -26,10 +26,12 @@ uint64_t ElapsedUs(Clock::time_point start) {
 
 }  // namespace
 
-EncoderSubmitQueueLimits ResolveSubmitQueueLimits(int fps, int64_t encoderPipelineFrames) {
+EncoderSubmitQueueLimits ResolveSubmitQueueLimits(int fps, int64_t encoderPipelineFrames, size_t framesAhead) {
     EncoderSubmitQueueLimits limits;
-    limits.base = DeferredSubmitDepth(fps);
-    const int64_t elastic = (static_cast<int64_t>(kElasticSubmitBudgetMs) * std::max(fps, 0) + 999) / 1000;
+    limits.ahead = framesAhead;
+    limits.base = DeferredSubmitDepth(fps) + framesAhead;
+    const int64_t elastic = (static_cast<int64_t>(kElasticSubmitBudgetMs) * std::max(fps, 0) + 999) / 1000 +
+                            static_cast<int64_t>(framesAhead);
     // One texture is being converted while the queue and the encoder are full.
     const int64_t registered = static_cast<int64_t>(kEncoderRegisteredFrames) - 1 - std::max<int64_t>(encoderPipelineFrames, 0);
     limits.max = std::max(limits.base, static_cast<size_t>(std::max<int64_t>(std::min(elastic, registered), 1)));
@@ -114,18 +116,19 @@ EncoderSubmitQueue::Window EncoderSubmitQueue::TakeWindow() {
     return taken;
 }
 
-void EncoderSubmitQueue::PrepareNext() {
-    QueuedEncoderFrame* next = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        // Push() only appends, which leaves references into the deque valid; only the worker takes entries out.
-        if (mode_ != Mode::Dropping && !frames_.empty())
-            next = &frames_.front();
-    }
-    if (!next || next->prepared || callbacks_.wait(next->fenceValue, 0) != WaitResult::Complete)
+// Without `wait` only a conversion that is already done.
+void EncoderSubmitQueue::Settle(QueuedEncoderFrame& frame, bool wait) {
+    if (frame.settled)
         return;
-    callbacks_.prepare(*next);
-    next->prepared = true;
+    const auto start = Clock::now();
+    const WaitResult result = callbacks_.wait(frame.fenceValue, wait ? kConversionTimeoutMs : 0);
+    if (!wait && result != WaitResult::Complete)
+        return;
+    frame.settled = true;
+    frame.conversion = result;
+    frame.conversionWaitUs = ElapsedUs(start);
+    if (result == WaitResult::Complete && callbacks_.prepare)
+        callbacks_.prepare(frame);
 }
 
 void EncoderSubmitQueue::Run() {
@@ -136,35 +139,35 @@ void EncoderSubmitQueue::Run() {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     DLL_Log("[EncoderQueue] Encoder thread started (%s): %zu frames always, up to %zu while video memory allows it",
             realtime.Description(), limits_.base, limits_.max);
-    bool conversionsLost = false;
+    bool conversionLost = false;  // the last one waited for
     std::unique_lock<std::mutex> lock(mutex_);
     while (true) {
-        work_.wait(lock, [&] { return !frames_.empty() || mode_ != Mode::Running; });
+        work_.wait(lock, [&] { return frames_.size() > limits_.ahead || mode_ != Mode::Running; });
         if (frames_.empty())
             break;
+        // Push() only appends, which leaves references into the deque valid; only this thread takes entries out.
+        const size_t needed = std::min(frames_.size(), limits_.ahead + 1);
+        for (size_t index = 0; index <= needed && index < frames_.size(); ++index) {
+            if (mode_ == Mode::Dropping || (mode_ == Mode::Draining && conversionLost))
+                break;
+            QueuedEncoderFrame& frame = frames_[index];
+            const bool settledBefore = frame.settled;
+            lock.unlock();
+            // One more than needed only matters to `prepare`.
+            if (index < needed || callbacks_.prepare)
+                Settle(frame, index < needed);
+            lock.lock();
+            if (frame.settled && !settledBefore)
+                conversionLost = frame.conversion != WaitResult::Complete;
+        }
         QueuedEncoderFrame entry = frames_.front();
         frames_.pop_front();
-        const bool stopping = mode_ != Mode::Running;
-        const bool discard = mode_ == Mode::Dropping || (stopping && conversionsLost);
+        const bool discard = !entry.settled || mode_ == Mode::Dropping;
         lock.unlock();
 
-        WaitResult result = WaitResult::Complete;
-        uint64_t waitedUs = 0;
-        bool sent = false;
-        if (!discard) {
-            const auto start = Clock::now();
-            result = callbacks_.wait(entry.fenceValue, kConversionTimeoutMs);
-            waitedUs = ElapsedUs(start);
-            conversionsLost = result != WaitResult::Complete;
-            if (result == WaitResult::Complete && callbacks_.prepare) {
-                if (!std::exchange(entry.prepared, true))
-                    callbacks_.prepare(entry);
-                PrepareNext();
-            }
-            sent = result == WaitResult::Complete && callbacks_.send(entry);
-        }
+        const bool sent = !discard && entry.conversion == WaitResult::Complete && callbacks_.send(entry);
         if (!sent)
-            callbacks_.dropped(entry, result, waitedUs);
+            callbacks_.dropped(entry, entry.conversion, entry.conversionWaitUs);
         av_frame_free(&entry.frame);
         av_frame_free(&entry.firstPass);
 
@@ -172,10 +175,10 @@ void EncoderSubmitQueue::Run() {
         --pending_;
         if (!sent && mode_ != Mode::Running)
             ++droppedWhileStopping_;
-        if (!discard) {
+        if (entry.settled) {
             ++window_.conversions;
-            window_.conversionWaitUs += waitedUs;
-            window_.conversionWaitMaxUs = std::max(window_.conversionWaitMaxUs, waitedUs);
+            window_.conversionWaitUs += entry.conversionWaitUs;
+            window_.conversionWaitMaxUs = std::max(window_.conversionWaitMaxUs, entry.conversionWaitUs);
         }
         room_.notify_one();
     }

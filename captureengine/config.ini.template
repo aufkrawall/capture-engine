@@ -302,8 +302,9 @@ split_encode=0
 qp=23
 ; lookahead is not a true/false switch:
 ; off guarantees lookahead is disabled.
-; auto enables a 20-frame depth;
-; or enter a value between 1-31 (capped at 31-b_frames).
+; auto enables it, or enter a value between 1-31 (capped at 31-b_frames).
+; On RTX 40 and newer CaptureEngine looks ahead itself, 4 frames at most: more never
+; improved the picture. Older cards use NVENC's own with the full depth (auto: 20).
 lookahead=off
 ; Spatial AQ spends more bits on flat areas such as sky or walls, where flaws are
 ; easiest to see. OBS combines this and temporal_aq in its single "Adaptive

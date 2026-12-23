@@ -115,7 +115,7 @@ TEST_F(ConfigTest, LoadDefaultsWhenFileMissing) {
     EXPECT_NE(generatedText.find("split_encode=0"), std::string::npos);
     EXPECT_NE(generatedText.find("1 requests splitting when multiple engines exist"), std::string::npos);
     EXPECT_NE(generatedText.find("lookahead=off"), std::string::npos);
-    EXPECT_NE(generatedText.find("auto enables a 20-frame depth"), std::string::npos);
+    EXPECT_NE(generatedText.find("auto enables it, or enter a value between 1-31"), std::string::npos);
     EXPECT_NE(generatedText.find("spatial_aq=false"), std::string::npos);
     EXPECT_NE(generatedText.find("temporal_aq=false"), std::string::npos);
     EXPECT_NE(generatedText.find("aq_strength=8"), std::string::npos);

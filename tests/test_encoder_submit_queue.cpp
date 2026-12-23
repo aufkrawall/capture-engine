@@ -180,6 +180,39 @@ TEST(EncoderSubmitQueueTest, AFrameNeverWaitsForThePreparationOfTheNextOne) {
     EXPECT_EQ(encoder.Dropped(), (std::vector<int64_t>{3}));
 }
 
+TEST(EncoderSubmitQueueTest, WithLookaheadAFrameIsSentOnceTheNextOnesArePrepared) {
+    FakeEncoder encoder;
+    EncoderSubmitQueue queue;
+    queue.Start({6, 6, 2}, encoder.PreparingCallbacks());
+    encoder.Complete(2);
+    for (int64_t number = 1; number <= 4; ++number)
+        queue.Push(Frame(number), kNoGrowth);
+    encoder.AwaitWaitFor(3);
+    EXPECT_EQ(encoder.Events(), "p1 p2 ") << "frame 3 is part of what frame 1 is judged by";
+    encoder.Complete(4);
+    encoder.AwaitSent(2);
+    EXPECT_EQ(encoder.Sent(), (std::vector<int64_t>{1, 2})) << "nothing has followed frame 4 yet";
+    EXPECT_EQ(queue.Pending(), 2u);
+    // The end of the recording is all that is ahead of the last frames.
+    EXPECT_EQ(queue.DrainAndStop(), 0u);
+    EXPECT_EQ(encoder.Events(), "p1 p2 p3 p4 s1 s2 s3 s4 ");
+}
+
+TEST(EncoderSubmitQueueTest, ALostConversionAheadLeavesTheFramesBeforeIt) {
+    FakeEncoder encoder;
+    EncoderSubmitQueue queue;
+    queue.Start({6, 6, 2}, encoder.PreparingCallbacks());
+    encoder.Complete(2);
+    for (int64_t number = 1; number <= 4; ++number)
+        queue.Push(Frame(number), kNoGrowth);
+    encoder.AwaitWaitFor(3);
+    std::thread gpuHangs([&] { encoder.LoseConversions(); });
+    queue.DrainAndStop();
+    gpuHangs.join();
+    EXPECT_EQ(encoder.Sent(), (std::vector<int64_t>{1, 2}));
+    EXPECT_EQ(encoder.Dropped(), (std::vector<int64_t>{3, 4}));
+}
+
 TEST(EncoderSubmitQueueTest, GrowsPastTheBaseOnlyWhileTheCallerAllowsIt) {
     FakeEncoder encoder;
     EncoderSubmitQueue queue;
@@ -307,6 +340,12 @@ TEST(EncoderSubmitQueueTest, LimitsFollowTheFrameRateAndTheEncodersOwnPipeline) 
     // Queue, encoder and the frame in conversion fit FFmpeg's registered textures.
     EXPECT_EQ(ResolveSubmitQueueLimits(240, 24).max, 39u);
     EXPECT_EQ(ResolveSubmitQueueLimits(120, 45).max, 18u);
+    // Frames that wait for the ones after them are no backlog.
+    const EncoderSubmitQueueLimits lookahead = ResolveSubmitQueueLimits(120, 12, 4);
+    EXPECT_EQ(lookahead.ahead, 4u);
+    EXPECT_EQ(lookahead.base, ce::media::DeferredSubmitDepth(120) + 4);
+    EXPECT_EQ(lookahead.max, 40u);
+    EXPECT_GT(ResolveSubmitQueueLimits(0, 500, 4).base, 4u) << "always enough for one frame to go on";
     // Never below the base, whatever is reported.
     for (const auto& [fps, pipeline] : {std::pair<int, int64_t>{120, 63}, {240, 500}, {0, 0}, {-1, -1}}) {
         const EncoderSubmitQueueLimits limits = ResolveSubmitQueueLimits(fps, pipeline);

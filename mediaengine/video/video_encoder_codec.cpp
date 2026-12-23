@@ -268,7 +268,8 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
         repeatInputs.fps = savedConfig.fps;
         repeatInputs.keyframeIntervalSeconds = savedConfig.keyframeInterval;
         repeatInputs.maxBFrames = optionPlan.maxBFrames;
-        repeatInputs.lookaheadActive = IsConfiguredNvencLookaheadActive(savedConfig.lookahead);
+        repeatInputs.lookaheadActive =
+            IsConfiguredNvencLookaheadActive(savedConfig.lookahead) && ownRateWork.lookahead == 0;
         for (const auto& option : optionPlan.customOptions)
             repeatInputs.customOptionKeys.push_back(option.key);
         av1Repeats.Configure(repeatInputs, codec, &opts);

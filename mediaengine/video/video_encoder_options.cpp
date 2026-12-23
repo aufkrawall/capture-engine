@@ -437,6 +437,10 @@ OwnRateWork WantedOwnRateWork(const VideoConfig& config) {
     wanted.temporalAq = config.temporalAq && !custom({"temporal-aq", "temporal_aq"});
     wanted.firstPass = CanonicalizeNvencMultipass(config.multipass) == std::optional<std::string>("qres") &&
                        (rateControl == "vbr" || rateControl == "cbr") && !custom({"multipass", "rc", "cq", "qp"});
+    if (!custom({"rc-lookahead", "rc_lookahead", "lookahead_level"})) {
+        const int depth = ResolveNvencLookaheadDepth(config.lookahead, 0, nullptr).value_or(0);
+        wanted.lookahead = std::min(depth, kOwnLookaheadFrames);
+    }
     return wanted;
 }
 }
@@ -554,7 +558,7 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
         if (!lookaheadDepth.has_value()) {
             AddError(&plan, "Unsupported NVENC lookahead value: " + config.lookahead);
         } else {
-            AddGeneratedOption(&plan, "rc-lookahead", std::to_string(*lookaheadDepth));
+            AddGeneratedOption(&plan, "rc-lookahead", own.lookahead > 0 ? "0" : std::to_string(*lookaheadDepth));
         }
 
         // Only the surface count is set: FFmpeg derives the in-flight depth

@@ -43,12 +43,16 @@ struct QueuedEncoderFrame {
     bool logPacketDebug = false;
     int blockActivity = -1;  // EncoderBlockActivity's measurement of this frame
     AVFrame* firstPass = nullptr;  // EncoderFirstPass's small version of it, owned
-    bool prepared = false;         // the queue's: `prepare` ran
+    // The queue's own: how the wait for the conversion ended, once it did.
+    bool settled = false;
+    EncoderDeviceBridge::WaitResult conversion = EncoderDeviceBridge::WaitResult::Complete;
+    uint64_t conversionWaitUs = 0;
 };
 
 struct EncoderSubmitQueueLimits {
     size_t base = 1;
     size_t max = 1;
+    size_t ahead = 0;  // a frame waits until this many after it are prepared as well
 };
 
 // `base` covers the usual conversion latency (DeferredSubmitDepth). `max` is
@@ -56,7 +60,7 @@ struct EncoderSubmitQueueLimits {
 // within the textures FFmpeg keeps registered with NVENC.
 inline constexpr int kElasticSubmitBudgetMs = 300;
 inline constexpr size_t kEncoderRegisteredFrames = 64;  // FFmpeg's MAX_REGISTERED_FRAMES
-EncoderSubmitQueueLimits ResolveSubmitQueueLimits(int fps, int64_t encoderPipelineFrames);
+EncoderSubmitQueueLimits ResolveSubmitQueueLimits(int fps, int64_t encoderPipelineFrames, size_t framesAhead = 0);
 
 // Whether `growthBytes` more video memory leave the process a tenth of its
 // budget. An unknown budget is no room: `base` always works.
@@ -71,9 +75,9 @@ public:
         std::function<bool(QueuedEncoderFrame& frame)> send;
         // A frame the encoder did not get. `wait` is Complete when send() refused it or it was discarded.
         std::function<void(const QueuedEncoderFrame& frame, WaitResult wait, uint64_t waitedUs)> dropped;
-        // Optional. Runs in order, once per frame whose conversion is done, before its send(). If the next frame is
-        // done as well, its turn comes before this frame's send(): work it starts on the encoder then overlaps the
-        // encode of this one.
+        // Optional. Runs in order, once per frame whose conversion is done, before its own send() and that of the
+        // `ahead` frames before it. If one more is done as well, its turn comes before this frame's send(): work it
+        // starts on the encoder then overlaps the encode of this one.
         std::function<void(QueuedEncoderFrame& frame)> prepare;
     };
     // A conversion that takes longer than this is lost with its GPU work. Long
@@ -120,7 +124,7 @@ public:
 private:
     enum class Mode : uint8_t { Running, Draining, Dropping };
     void Run();
-    void PrepareNext();
+    void Settle(QueuedEncoderFrame& frame, bool wait);
     size_t Stop(Mode mode);
 
     mutable std::mutex mutex_;

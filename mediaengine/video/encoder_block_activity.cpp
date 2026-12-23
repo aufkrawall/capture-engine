@@ -24,6 +24,10 @@ constexpr double kMaxActivityOffset = 15.0;
 constexpr double kMaxChangeOffset = 4.0;
 // Changes far below one 8-bit code are capture noise and rounding, not motion.
 constexpr double kChangeFloor = 2.5;
+// What a block costs the small first pass when nothing of it could be predicted, per 10-bit code of its deviation.
+// Measured at scene cuts.
+constexpr double kCostOfDetail = 0.5;
+constexpr double kCostFloor = 1.25;
 
 template <typename T>
 void SafeRelease(T*& object) {
@@ -71,6 +75,23 @@ double ChangeAgainstDetail(const BlockMeasurement& block) {
     return std::log2(block.change + kChangeFloor) - 0.5 * block.activity;
 }
 
+// How many frames use a block, itself included, as a power of two. A following frame uses as much of it as its
+// prediction saved: what is left over there against the most a block of this detail can cost.
+double LogUses(const BlockMeasurement& block, const QpMapGrid& grid, int x, int y, const FollowingCosts& following) {
+    const int column = std::min(x * grid.block / FollowingCosts::kCell, following.columns - 1);
+    const int row = std::min(y * grid.block / FollowingCosts::kCell, following.rows - 1);
+    const size_t cell = static_cast<size_t>(row) * static_cast<size_t>(following.columns) + static_cast<size_t>(column);
+    const double unpredicted = kCostOfDetail * std::exp2(0.5 * block.activity) + kCostFloor;
+    double kept = 1.0;
+    double uses = 1.0;
+    for (const auto& costs : following.frames) {
+        if (costs)
+            kept *= std::max(0.0, 1.0 - (*costs)[cell] / unpredicted);
+        uses += kept;
+    }
+    return std::log2(uses);
+}
+
 }  // namespace
 
 QpMapGrid QpMapGridFor(const char* encoderName, int width, int height) {
@@ -83,7 +104,7 @@ QpMapGrid QpMapGridFor(const char* encoderName, int width, int height) {
     return grid;
 }
 
-AqWeights AqWeightsFor(const char* encoderName, bool spatial, int aqStrength, bool temporal) {
+AqWeights AqWeightsFor(const char* encoderName, bool spatial, int aqStrength, bool temporal, bool lookahead) {
     // AV1's deltas count in steps of its 0..255 quantizer index, HEVC's and H.264's in QP (0..51). The spatial part does
     // as much for flat areas as NVENC's AQ at its default strength; H.264's small blocks differ more from each other.
     // The temporal part is where the picture gained most at the same bitrate (llm-wiki/nvenc-encoding.md).
@@ -95,28 +116,38 @@ AqWeights AqWeightsFor(const char* encoderName, bool spatial, int aqStrength, bo
     }
     if (block != 0 && temporal)
         weights.perChange = block == 64 ? 8.0 : block == 32 ? 1.0 : 0.5;
+    if (block != 0 && lookahead)
+        weights.perUse = block == 64 ? 12.0 : block == 32 ? 2.0 : 1.0;
     return weights;
 }
 
-void BlocksToQpDeltas(const BlockMeasurement* blocks, size_t rowPitch, const QpMapGrid& grid, const AqWeights& weights,
-                      bool hasPrevious, int frameOffset, int8_t* deltas) {
+double BlocksToQpDeltas(const BlockMeasurement* blocks, size_t rowPitch, const QpMapGrid& grid, const AqWeights& weights,
+                      bool hasPrevious, int frameOffset, const FollowingCosts& following, int8_t* deltas) {
     const auto row = [&](int index) {
         return reinterpret_cast<const BlockMeasurement*>(reinterpret_cast<const uint8_t*>(blocks) +
                                                          static_cast<size_t>(index) * rowPitch);
     };
     const double perChange = hasPrevious ? weights.perChange : 0.0;
+    const bool ahead = weights.perUse != 0.0 && !following.frames.empty() && following.columns > 0 && following.rows > 0;
+    std::vector<double> uses(ahead ? grid.Size() : 0);
     double activitySum = 0.0;
     double changeSum = 0.0;
+    double usesSum = 0.0;
+    size_t index = 0;
     for (int y = 0; y < grid.rows; ++y) {
         for (int x = 0; x < grid.columns; ++x) {
             activitySum += row(y)[x].activity;
             if (perChange != 0.0)
                 changeSum += ChangeAgainstDetail(row(y)[x]);
+            if (ahead)
+                usesSum += uses[index++] = LogUses(row(y)[x], grid, x, y, following);
         }
     }
     const double count = static_cast<double>(std::max<size_t>(grid.Size(), 1));
     const double meanActivity = activitySum / count;
     const double meanChange = changeSum / count;
+    const double meanUses = usesSum / count;
+    index = 0;
     for (int y = 0; y < grid.rows; ++y) {
         for (int x = 0; x < grid.columns; ++x) {
             const BlockMeasurement& block = row(y)[x];
@@ -125,9 +156,12 @@ void BlocksToQpDeltas(const BlockMeasurement* blocks, size_t rowPitch, const QpM
             if (perChange != 0.0)
                 delta += perChange *
                          std::clamp(ChangeAgainstDetail(block) - meanChange, -kMaxChangeOffset, kMaxChangeOffset);
+            if (ahead)
+                delta -= weights.perUse * (uses[index++] - meanUses);
             *deltas++ = static_cast<int8_t>(std::clamp<long>(std::lround(delta) + frameOffset, -127, 127));
         }
     }
+    return meanUses;
 }
 
 AVBufferRef* UniformQpMap(const QpMapGrid& grid, int delta) {
@@ -167,6 +201,8 @@ bool EncoderBlockActivity::Init(ID3D11Device* device, const char* encoderName, D
         return Fail(error, "unsupported encoder, size or frame format", E_INVALIDARG);
     weights_ = weights;
     readbackMaxUs_ = 0;
+    usesSum_ = 0.0;
+    mapped_ = 0;
     device->AddRef();
     device_ = device;
 
@@ -282,7 +318,8 @@ void EncoderBlockActivity::KeepAsPrevious(ID3D11ShaderResourceView* view, const 
     }
 }
 
-AVBufferRef* EncoderBlockActivity::TakeQpMap(ID3D11DeviceContext* context, int measurement, int frameOffset) {
+AVBufferRef* EncoderBlockActivity::TakeQpMap(ID3D11DeviceContext* context, int measurement, int frameOffset,
+                                             const FollowingCosts& following) {
     if (measurement == kNoMeasurement)
         return nullptr;
     Readback readback;
@@ -301,13 +338,20 @@ AVBufferRef* EncoderBlockActivity::TakeQpMap(ID3D11DeviceContext* context, int m
                                                   .count()));
     if (SUCCEEDED(hr)) {
         map = av_buffer_alloc(grid_.Size());
-        if (map)
-            BlocksToQpDeltas(static_cast<const BlockMeasurement*>(mapped.pData), mapped.RowPitch, grid_, weights_,
-                             readback.hasPrevious, frameOffset, reinterpret_cast<int8_t*>(map->data));
+        if (map) {
+            usesSum_ += BlocksToQpDeltas(static_cast<const BlockMeasurement*>(mapped.pData), mapped.RowPitch, grid_,
+                                         weights_, readback.hasPrevious, frameOffset, following,
+                                         reinterpret_cast<int8_t*>(map->data));
+            ++mapped_;
+        }
         context->Unmap(readback.texture, 0);
     }
     Discard(measurement);
     return map;
+}
+
+double EncoderBlockActivity::MeanUses() const {
+    return mapped_ > 0 ? std::exp2(usesSum_ / static_cast<double>(mapped_)) : 1.0;
 }
 
 void EncoderBlockActivity::Discard(int measurement) {

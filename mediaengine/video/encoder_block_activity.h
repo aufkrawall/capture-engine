@@ -1,6 +1,7 @@
 #pragma once
 
-// CE's own adaptive quantization for NVENC, spatial and temporal.
+// CE's own adaptive quantization for NVENC, spatial and temporal, and the map
+// its lookahead ends in.
 //
 // NVENC computes its AQ on the 3D/compute engine for every frame, and the
 // encode waits for it. While a game fills the GPU that turn comes late or once
@@ -11,7 +12,9 @@
 // stays, because the following frames are predicted from it. So CE measures
 // both in one small draw right behind the frame's conversion, in the same GPU
 // turn, and hands NVENC finished per-block QP deltas (FFmpeg patch 0010), which
-// cost no GPU turn.
+// cost no GPU turn. With the costs of the next frames (encoder_first_pass.h)
+// blocks they still use get finer steps as well: NVENC's lookahead without its
+// work on the 3D engine.
 //
 // Measure() runs on the capture thread, TakeQpMap() on the encoder thread once
 // the frame's fence is complete, both under the caller's lock on the context.
@@ -20,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -44,19 +48,30 @@ QpMapGrid QpMapGridFor(const char* encoderName, int width, int height);
 struct AqWeights {
     double perActivity = 0.0;  // per doubling of a block's variance
     double perChange = 0.0;    // per doubling of a block's change against what its detail allows
+    double perUse = 0.0;       // per doubling of the frames that use a block, itself included
 };
 // `aqStrength` is NVENC's scale for the spatial part (1..15, 8 is its default; 0 chooses the default). NVENC has none
-// for the temporal part.
-AqWeights AqWeightsFor(const char* encoderName, bool spatial, int aqStrength, bool temporal);
+// for the temporal part and the lookahead.
+AqWeights AqWeightsFor(const char* encoderName, bool spatial, int aqStrength, bool temporal, bool lookahead = false);
 
 struct BlockMeasurement {
     float activity;  // mean log2 variance
     float change;    // mean absolute difference to the previous frame, 10-bit codes
 };
+// What prediction from the frame before left over in the next frames, per 64x64 pixels: mean absolute transformed
+// difference per pixel of the small first pass, whose prediction follows motion.
+struct FollowingCosts {
+    static constexpr int kCell = 64;
+    int columns = 0;
+    int rows = 0;
+    // In display order. nullptr: a frame that shows the same picture again, all of it used.
+    std::vector<std::shared_ptr<const std::vector<float>>> frames;
+};
 // Deltas around the frame's mean, so the rate control's own QP stays the average, plus `frameOffset` for all.
 // `blocks` holds grid.rows rows, `rowPitch` bytes apart. A frame without a predecessor has no change to go by.
-void BlocksToQpDeltas(const BlockMeasurement* blocks, size_t rowPitch, const QpMapGrid& grid, const AqWeights& weights,
-                      bool hasPrevious, int frameOffset, int8_t* deltas);
+// Returns the doublings of a block's uses, the frame's mean; 0 without a lookahead.
+double BlocksToQpDeltas(const BlockMeasurement* blocks, size_t rowPitch, const QpMapGrid& grid, const AqWeights& weights,
+                      bool hasPrevious, int frameOffset, const FollowingCosts& following, int8_t* deltas);
 
 // A map that moves the whole frame by `delta`, for AVFrame.opaque_ref. nullptr when out of memory.
 AVBufferRef* UniformQpMap(const QpMapGrid& grid, int delta);
@@ -92,12 +107,15 @@ public:
     }
     // The map for AVFrame.opaque_ref, owned by the caller. nullptr when there is none: the frame then encodes
     // without deltas.
-    AVBufferRef* TakeQpMap(ID3D11DeviceContext* context, int measurement, int frameOffset = 0);
+    AVBufferRef* TakeQpMap(ID3D11DeviceContext* context, int measurement, int frameOffset = 0,
+                           const FollowingCosts& following = {});
     void Discard(int measurement);
     // The longest TakeQpMap() waited for the finished measurement. Read it after the encoder thread ended.
     uint64_t ReadbackMaxUs() const {
         return readbackMaxUs_;
     }
+    // How many frames use a block on average, by the lookahead; 1 without one. Read it after the encoder thread ended.
+    double MeanUses() const;
 
 private:
     struct Readback {
@@ -119,7 +137,9 @@ private:
     AVFrame* previousOwner_ = nullptr;
     bool hasMeasured_ = false;
     bool measuredWithPrevious_ = false;  // what target_ holds
-    uint64_t readbackMaxUs_ = 0;  // encoder thread
+    uint64_t readbackMaxUs_ = 0;  // these three: encoder thread
+    double usesSum_ = 0.0;
+    uint64_t mapped_ = 0;
 
     std::mutex mutex_;  // readbacks_, free_: measured on one thread, taken on another
     std::vector<Readback> readbacks_;
