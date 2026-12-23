@@ -108,3 +108,28 @@ TEST(EncoderPoolFrameTest, FfmpegOverwritesAPresetFramesContextReference) {
     av_buffer_unref(&preset);  // only this test still knows it
     EXPECT_EQ(pool.Destroy(), 0u);
 }
+
+TEST(EncoderPoolFrameTest, PoolTexturesCanBeDrawnIntoAndGrowOnDemand) {
+    D3D11FramesPool pool;
+    if (!pool.Create())
+        GTEST_SKIP() << pool.failure;
+    AVBufferRef* device = ce::media::WrapEncoderDevice(pool.device);
+    ASSERT_NE(device, nullptr);
+    AVBufferRef* frames = ce::media::AllocateD3D11FramesContext(device, AV_PIX_FMT_NV12, 64, 64, 0,
+                                                                D3D11_BIND_SHADER_RESOURCE);
+    av_buffer_unref(&device);  // the frames keep it
+    ASSERT_NE(frames, nullptr);
+    AVFrame* first = av_frame_alloc();
+    AVFrame* second = av_frame_alloc();
+    ASSERT_GE(ce::media::GetEncoderPoolFrame(frames, first), 0);
+    ASSERT_GE(ce::media::GetEncoderPoolFrame(frames, second), 0);
+    EXPECT_NE(first->data[0], second->data[0]) << "a frame the encoder still reads is never handed out again";
+    D3D11_TEXTURE2D_DESC desc = {};
+    reinterpret_cast<ID3D11Texture2D*>(first->data[0])->GetDesc(&desc);
+    EXPECT_EQ(desc.Format, DXGI_FORMAT_NV12);
+    EXPECT_EQ(desc.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE),
+              static_cast<UINT>(D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE));
+    av_frame_free(&first);
+    av_frame_free(&second);
+    av_buffer_unref(&frames);
+}
