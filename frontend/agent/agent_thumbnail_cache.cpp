@@ -22,12 +22,37 @@ namespace {
 constexpr std::string_view kExtensions[] = {"png", "jpeg"};
 constexpr size_t kExtensionCount = 2;
 
+// What every entry of this build starts with. It changes when the same key stands for another picture, so an entry of an
+// earlier build is never answered: the first builds wrote the shell's picture at whatever size it came in, under a name
+// that started with the volume serial.
+constexpr std::string_view kEntryGeneration = "t2_";
+
+// An entry of an earlier build: the first builds' own shape - 8, 16, 16 and 16 hex digits, the box, and one of the two
+// extensions - and nothing else, so a file somebody else put into the folder is not taken for one.
+bool IsSupersededName(std::wstring_view name) {
+    size_t at = 0;
+    for (const size_t digits : {size_t{8}, size_t{16}, size_t{16}, size_t{16}}) {
+        for (size_t count = 0; count < digits; ++count, ++at) {
+            if (at >= name.size() || !((name[at] >= L'0' && name[at] <= L'9') || (name[at] >= L'a' && name[at] <= L'f')))
+                return false;
+        }
+        if (at >= name.size() || name[at++] != L'_')
+            return false;
+    }
+    const std::wstring_view rest = name.substr(at);
+    const size_t dot = rest.find(L'.');
+    if (dot == std::wstring_view::npos || rest.substr(0, dot).find_first_not_of(L"0123456789x") != std::wstring_view::npos)
+        return false;
+    return rest.substr(dot) == L".png" || rest.substr(dot) == L".jpeg";
+}
+
 // The file name of one entry. The key is written out rather than hashed: a name that says which file, which size and
 // which time it describes is one a person can read in Explorer and one that cannot collide with another entry, and a
 // hash would trade that for a few characters nobody needs. Only ASCII is written, so widening it cannot lose anything.
 std::wstring FileNameFor(const ThumbnailKey& key, std::string_view extension) {
     char text[160] = {};
-    std::snprintf(text, sizeof(text), "%08llx_%016llx_%016llx_%016llx_%ux%u.%.*s",
+    std::snprintf(text, sizeof(text), "%.*s%08llx_%016llx_%016llx_%016llx_%ux%u.%.*s",
+                  static_cast<int>(kEntryGeneration.size()), kEntryGeneration.data(),
                   static_cast<unsigned long long>(key.volume_serial & 0xFFFFFFFFull),
                   static_cast<unsigned long long>(key.file_index), static_cast<unsigned long long>(key.size_bytes),
                   static_cast<unsigned long long>(static_cast<uint64_t>(key.mtime_unix_ms)),
@@ -157,9 +182,22 @@ void ThumbnailCache::Commit(const std::wstring& path, uint64_t bytes) {
     Sweep(path);
 }
 
+void ThumbnailCache::RememberNoPicture(const ThumbnailKey& key, int64_t now_ms) {
+    std::erase_if(no_picture_, [&](const NoPicture& entry) { return entry.key == key || entry.until_ms <= now_ms; });
+    if (no_picture_.size() >= kMaxNoPictureEntries)
+        no_picture_.pop_front();
+    no_picture_.push_back({key, now_ms + kNoPictureRetryMs});
+}
+
+bool ThumbnailCache::HasNoPicture(const ThumbnailKey& key, int64_t now_ms) const {
+    return std::any_of(no_picture_.begin(), no_picture_.end(),
+                       [&](const NoPicture& entry) { return entry.key == key && entry.until_ms > now_ms; });
+}
+
 void ThumbnailCache::Sweep(const std::wstring& keep) {
     std::vector<SweepEntry> entries;
     uint64_t total = 0;
+    size_t superseded = 0;
     bool truncated = false;
     WIN32_FIND_DATAW data = {};
     const HANDLE search = FindFirstFileW(Join(root_, L"*").c_str(), &data);
@@ -173,6 +211,10 @@ void ThumbnailCache::Sweep(const std::wstring& keep) {
             }
             SweepEntry entry;
             entry.path = Join(root_, data.cFileName);
+            if (IsSupersededName(data.cFileName) && DeleteFileW(entry.path.c_str())) {
+                ++superseded;
+                continue;
+            }
             entry.bytes = SizeOf(data);
             entry.written = data.ftLastWriteTime;
             total += entry.bytes;
@@ -212,6 +254,8 @@ void ThumbnailCache::Sweep(const std::wstring& keep) {
     // store then sweeps again, which is how a folder that grew past the entry bound is worked down over several stores.
     estimate_bytes_ = truncated ? max_bytes_ : total;
     truncated_ = truncated;
+    if (superseded != 0 && log_)
+        log_(0, "thumbnail cache: removed " + std::to_string(superseded) + " picture(s) of an earlier build");
     if (removed == 0 && failed == 0)
         return;
     if (log_) {

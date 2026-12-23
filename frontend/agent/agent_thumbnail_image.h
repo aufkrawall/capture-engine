@@ -14,8 +14,8 @@
 // The shell first, and only a thumbnail: IShellItemImageFactory::GetImage is given SIIGBF_THUMBNAILONLY, so a file with
 // no thumbnail provider is answered with nothing rather than with its icon. An icon would be a picture of a file type
 // by way of the file's extension, which is the one thing a Library tile must not show as if it were a frame of the
-// recording. SIIGBF_BIGGERSIZEOK lets a provider return the size it already has instead of resampling twice, and
-// SIIGBF_RESIZETOFIT keeps the aspect the provider reports.
+// recording. SIIGBF_BIGGERSIZEOK lets a provider return the size it already has instead of resampling twice (the
+// body scales whatever arrives down to the box), and SIIGBF_RESIZETOFIT keeps the aspect the provider reports.
 //
 // The fallback decodes, and reads as little as it can: the nearest keyframe at or before one second (or the start, for
 // a clip shorter than two), the first frame the decoder produces for it, and no further packet once one has arrived.
@@ -23,10 +23,10 @@
 // read forever, and the reason it can seek at all is the recording's own index: a file whose index was cut away (the
 // crash-safe muxer's shape) still decodes from its first keyframe, which is the seek a zero target performs anyway.
 //
-// PNG for the shell's picture and JPEG for the decoded one: a shell thumbnail of an icon or a PNG asset carries
-// transparency, which only PNG keeps, while a decoded video frame is opaque and a JPEG of it is a tenth of the bytes -
-// and the cache this feeds is capped, so the smaller encoding is the one that fits more recordings. The choice is the
-// body's (it knows which producer answered); `png` here is which encoder to run, never a guess.
+// JPEG for every opaque picture and PNG for one with transparency, which only PNG keeps (a shell thumbnail of an icon
+// or of a picture with holes in it): a JPEG is a tenth of the bytes, and the cache this feeds is capped, so the smaller
+// encoding is the one that fits more recordings. The choice is the body's (it knows which producer answered, and
+// ResolveTransparency says what the pixels hold); `png` here is which encoder to run, never a guess.
 
 #include <cstdint>
 #include <string>
@@ -68,6 +68,16 @@ bool ShellThumbnail(const std::wstring& path, uint32_t box_width, uint32_t box_h
 // packet budget.
 bool DecodeKeyframe(const std::wstring& path, uint32_t box_width, uint32_t box_height, ThumbnailImage& out,
                     std::string& why);
+
+// Scales `image` down to fit the box with its own aspect, never up. A picture that already fits is left as it is. Both
+// producers may answer more than the box: the shell hands back the size it has stored, and written at that size one
+// 320-pixel tile cost 650 KB of cache (measured 2026-12-22) where the box's own size costs a few dozen.
+bool FitImageIntoBox(ThumbnailImage& image, uint32_t box_width, uint32_t box_height, std::string& why);
+
+// Whether any pixel lets the background through, which is what decides between PNG and JPEG. A picture whose alpha is 0
+// everywhere is one from a provider that wrote no alpha at all (a 24-bit bitmap in a 32-bit surface): it is opaque, and
+// its alpha is written as 255 here so no encoder reads it as an empty picture.
+bool ResolveTransparency(ThumbnailImage& image);
 
 // Writes `image` at `path`, PNG when `png` and JPEG otherwise, and answers its size on disk in `bytes`. False with
 // `why` when the file could not be written or the picture is not one the encoder takes.

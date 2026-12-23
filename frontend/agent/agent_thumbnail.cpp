@@ -205,6 +205,10 @@ AgentFrame AgentThumbnail::Thumbnail(const AgentFrame& request) {
         // A file that is there but carries no picture header is not an answer: the build below overwrites it, and a
         // cache entry that cannot be deleted is still one that can be replaced.
     }
+    constexpr std::string_view kNoPicture =
+        "Windows has no picture of this file and this build could not decode one.";
+    if (cache_.HasNoPicture(key, NowMs()))
+        return Refuse(request, AgentStatus::Refused, "no_picture", kNoPicture);
     ThumbnailImage image;
     std::string why;
     // A producer this build was not given is one that answered nothing: the body then takes the other path instead of
@@ -218,8 +222,8 @@ AgentFrame AgentThumbnail::Thumbnail(const AgentFrame& request) {
                 options_.log(
                     1, "op thumbnail: no picture - shell said \"" + shell_why + "\", decode said \"" + why + "\"");
             }
-            return Refuse(request, AgentStatus::Refused, "no_picture",
-                          "Windows has no picture of this file and this build could not decode one.");
+            cache_.RememberNoPicture(key, NowMs());
+            return Refuse(request, AgentStatus::Refused, "no_picture", kNoPicture);
         }
     }
     if (!image.valid()) {
@@ -227,12 +231,18 @@ AgentFrame AgentThumbnail::Thumbnail(const AgentFrame& request) {
             options_.log(1, "op thumbnail: a producer answered a picture with no pixels (" +
                                 std::to_string(image.width) + "x" + std::to_string(image.height) + ")");
         }
-        return Refuse(request, AgentStatus::Refused, "no_picture",
-                      "Windows has no picture of this file and this build could not decode one.");
+        cache_.RememberNoPicture(key, NowMs());
+        return Refuse(request, AgentStatus::Refused, "no_picture", kNoPicture);
     }
-    // The shell's picture may be transparent - an icon-backed provider, a PNG asset - so it is written as PNG; a
-    // decoded frame is opaque and JPEG is a tenth of its bytes, which the cap is what makes worth choosing.
-    const bool write_png = from_shell;
+    // Whatever a producer answered, what is stored fits the box.
+    if (!FitImageIntoBox(image, box_width, box_height, why)) {
+        if (options_.log)
+            options_.log(2, "op thumbnail: scaling failed: " + why);
+        return Refuse(request, AgentStatus::Internal, "scale", "The picture could not be scaled for the page.");
+    }
+    // Only a picture that lets the background through needs PNG - an icon-backed provider, a picture with holes in it.
+    // Everything else is a tenth of the bytes as JPEG. A decoded frame is opaque by construction.
+    const bool write_png = from_shell && ResolveTransparency(image);
     const std::wstring written_path = cache_.PathFor(key, write_png);
     if (written_path.empty())
         return Refuse(request, AgentStatus::Internal, "cache", "The thumbnail cache folder could not be named.");

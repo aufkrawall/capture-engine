@@ -17,9 +17,10 @@
     const dom = ce.dom;
 
     const ROUTE = 'api/v1/library/thumbnail?path=';
-    // The tile's picture box: one of the four widths the agent clamps to, and the box a 16:9 frame fits.
-    const WIDTH = 320;
-    const HEIGHT = 180;
+    // The tile's picture box: one of the four widths the agent clamps to, and the box a 16:9 frame fits. A tile is 220
+    // to 440 pixels wide, so this is what stays sharp on a display scaled to 150 or 200 %.
+    const WIDTH = 640;
+    const HEIGHT = 360;
 
     let mode = 'all';
     let held = false;

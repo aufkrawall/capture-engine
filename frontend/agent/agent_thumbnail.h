@@ -46,6 +46,7 @@
 //   - size: a negative width or a box whose height cannot be honoured;
 //   - too_large: the file is larger than kMaxProbeBytes, the same bound the media probe refuses on and for the same
 //     reason - a path naming something no recorder wrote is refused before a demuxer meets it;
+//   - scale: the picture could not be brought down to the box (AgentStatus::Internal);
 //   - no_picture: the shell has no thumbnail and the file has no frame this build decodes. Both reasons are logged, so
 //   a
 //     report says whether the shell answered nothing or a codec was missing;

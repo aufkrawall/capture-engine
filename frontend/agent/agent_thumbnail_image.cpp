@@ -386,6 +386,60 @@ bool DecodeKeyframe(const std::wstring& path, uint32_t box_width, uint32_t box_h
     return true;
 }
 
+bool FitImageIntoBox(ThumbnailImage& image, uint32_t box_width, uint32_t box_height, std::string& why) {
+    if (!image.valid() || box_width == 0 || box_height == 0) {
+        why = "the picture or its box has no size";
+        return false;
+    }
+    uint32_t width = 0;
+    uint32_t height = 0;
+    FitIntoBox(box_width, box_height, image.width, image.height, width, height);
+    if (width == image.width && height == image.height)
+        return true;
+    ComRef<IWICImagingFactory> factory;
+    HRESULT result =
+        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.PutTyped()));
+    ComRef<IWICBitmap> bitmap;
+    if (SUCCEEDED(result)) {
+        result = factory->CreateBitmapFromMemory(image.width, image.height, GUID_WICPixelFormat32bppPBGRA,
+                                                 image.width * 4, static_cast<UINT>(image.pixels.size()),
+                                                 image.pixels.data(), bitmap.PutTyped());
+    }
+    ComRef<IWICBitmapScaler> scaler;
+    if (SUCCEEDED(result))
+        result = factory->CreateBitmapScaler(scaler.PutTyped());
+    // Fant averages every source pixel a target pixel covers, so thin lines and text survive a large reduction.
+    if (SUCCEEDED(result))
+        result = scaler->Initialize(bitmap.get(), width, height, WICBitmapInterpolationModeFant);
+    ThumbnailImage scaled;
+    if (SUCCEEDED(result)) {
+        scaled.width = width;
+        scaled.height = height;
+        scaled.pixels.resize(static_cast<size_t>(width) * height * 4);
+        result = scaler->CopyPixels(nullptr, width * 4, static_cast<UINT>(scaled.pixels.size()), scaled.pixels.data());
+    }
+    if (FAILED(result)) {
+        why = "the picture could not be scaled (" + HexResult(result) + ")";
+        return false;
+    }
+    image = std::move(scaled);
+    return true;
+}
+
+bool ResolveTransparency(ThumbnailImage& image) {
+    bool any_visible = false;
+    bool any_translucent = false;
+    for (size_t index = 3; index < image.pixels.size(); index += 4) {
+        any_visible = any_visible || image.pixels[index] != 0;
+        any_translucent = any_translucent || image.pixels[index] != 0xFF;
+    }
+    if (any_visible)
+        return any_translucent;
+    for (size_t index = 3; index < image.pixels.size(); index += 4)
+        image.pixels[index] = 0xFF;
+    return false;
+}
+
 bool EncodeImage(const ThumbnailImage& image, bool png, const std::wstring& path, uint64_t& bytes, std::string& why) {
     bytes = 0;
     if (!image.valid()) {

@@ -25,6 +25,8 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 - **Maximum bitrate is easier to find:** it is directly below the bitrate in the Web UI without switching on "Advanced", and only shown for rate controls that use it.
 - **The log states the bitrate a recording really had:** at the end of each recording it compares the video track's average, its highest second and its highest ten seconds with the bitrate and maximum you set, so a short spike can be told from a maximum that is not kept. File properties cannot show this, because they also count the audio tracks.
 - **Crash reports from games say more about the cause:** the log now contains when the fault really happened and which modules led to it. Before, this information was often lost because the game only closed seconds later. For games with DLSS frame generation, the crash trace also lists which image buffers were last handed to Streamline.
+- **Library and Home pictures take a fraction of the space and load faster:** Windows often hands over a much larger picture than a tile needs, and it was stored as it came, about 650 KB each. Pictures are now stored at the size the page shows, sharp on scaled displays too, and as JPEG unless they are transparent. The large ones of earlier versions are removed by themselves. A detailed screenshot whose picture came out larger than 2 MB had none at all; it has one now.
+- **Library files without a picture are no longer tried again and again:** when neither Windows nor Capture Engine can make a picture of a file, that is remembered for ten minutes, or until the file changes.
 
 ### Fixed
 

@@ -197,6 +197,7 @@ struct Scripted {
     uint32_t shell_height = 180;
     uint32_t decode_width = 640;
     uint32_t decode_height = 360;
+    uint8_t shell_fill = 0x40;  // every byte of the shell's picture, its alpha included
     bool shell_answers = true;
     bool decode_answers = true;
     uint64_t picture_bytes = 96;
@@ -217,7 +218,7 @@ AgentThumbnailOptions OptionsOf(const AgentRoots& roots, const std::filesystem::
         }
         out.width = scripted.shell_width;
         out.height = scripted.shell_height;
-        out.pixels.assign(static_cast<size_t>(out.width) * out.height * 4, 0x40);
+        out.pixels.assign(static_cast<size_t>(out.width) * out.height * 4, scripted.shell_fill);
         return true;
     };
     options.decode = [&scripted](const std::wstring&, uint32_t width, uint32_t height, ThumbnailImage& out,
@@ -337,8 +338,9 @@ TEST_F(AgentThumbnailTest, FallsBackToTheKeyframeWhenTheShellHasNone) {
     AgentThumbnail options(OptionsOf(roots_, cache_, scripted));
     const AgentFrame reply = options.Thumbnail(Request(out_ / "clip.mp4", 320, 0));
     ExpectOk(reply);
-    EXPECT_EQ(reply.fields[0], 640);
-    EXPECT_EQ(reply.fields[1], 360);
+    // The scripted frame is 640x360; what is stored fits the box that was asked for.
+    EXPECT_EQ(reply.fields[0], 320);
+    EXPECT_EQ(reply.fields[1], 180);
     EXPECT_EQ(reply.strings[1], "jpeg");
     EXPECT_EQ(scripted.shell_calls, 1);
     EXPECT_EQ(scripted.decode_calls, 1);
@@ -351,6 +353,105 @@ TEST_F(AgentThumbnailTest, RefusesWhenNeitherProducerAnswers) {
     AgentThumbnail options(OptionsOf(roots_, cache_, scripted));
     ExpectRefused(options.Thumbnail(Request(out_ / "clip.mp4", 320, 0)), AgentStatus::Refused, "no picture");
     EXPECT_EQ(scripted.encode_calls, 0);
+}
+
+TEST_F(AgentThumbnailTest, DoesNotTryAFileWithoutAPictureAgainUntilItChangesOrTheTimeIsUp) {
+    // Revert: every redraw of the grid sent the same file through the shell and the decoder again.
+    Scripted scripted;
+    scripted.shell_answers = false;
+    scripted.decode_answers = false;
+    int64_t clock = 1000;
+    AgentThumbnailOptions options = OptionsOf(roots_, cache_, scripted);
+    options.now_ms = [&clock]() { return clock; };
+    AgentThumbnail body(std::move(options));
+    ExpectRefused(body.Thumbnail(Request(out_ / "clip.mp4", 320, 0)), AgentStatus::Refused, "no picture");
+    ExpectRefused(body.Thumbnail(Request(out_ / "clip.mp4", 320, 0)), AgentStatus::Refused, "no picture");
+    EXPECT_EQ(scripted.shell_calls, 1);
+    EXPECT_EQ(scripted.decode_calls, 1);
+    // Another file is not affected.
+    ExpectRefused(body.Thumbnail(Request(out_ / "second.mp4", 320, 0)), AgentStatus::Refused, "no picture");
+    EXPECT_EQ(scripted.shell_calls, 2);
+    // The file changed: it is another recording and is tried at once.
+    scripted.shell_answers = true;
+    ASSERT_TRUE(WriteBytes(out_ / "clip.mp4", "a longer recording, written again over the same name"));
+    ExpectOk(body.Thumbnail(Request(out_ / "clip.mp4", 320, 0)));
+    EXPECT_EQ(scripted.shell_calls, 3);
+    // The time is up: the other file gets another chance.
+    ExpectRefused(body.Thumbnail(Request(out_ / "second.mp4", 320, 0)), AgentStatus::Refused, "no picture");
+    EXPECT_EQ(scripted.shell_calls, 3);
+    clock += ce::frontend::agent::kNoPictureRetryMs;
+    ExpectOk(body.Thumbnail(Request(out_ / "second.mp4", 320, 0)));
+    EXPECT_EQ(scripted.shell_calls, 4);
+}
+
+TEST_F(AgentThumbnailTest, StoresTheShellsPictureAtTheBoxsSizeAndAsJpegUnlessItIsTransparent) {
+    // The shell answers the size it has, whatever was asked for. Revert: 1280x720 PNGs of up to 2 MB each were stored
+    // for a 320x180 tile, and one over 2 MB was refused on every request.
+    Scripted scripted;
+    scripted.shell_width = 1280;
+    scripted.shell_height = 720;
+    scripted.shell_fill = 0xFF;
+    AgentThumbnail body(OptionsOf(roots_, cache_, scripted));
+    const AgentFrame opaque = body.Thumbnail(Request(out_ / "clip.mp4", 640, 360));
+    ExpectOk(opaque);
+    EXPECT_EQ(opaque.fields[0], 640);
+    EXPECT_EQ(opaque.fields[1], 360);
+    EXPECT_EQ(opaque.strings[1], "jpeg");
+    // A provider that writes no alpha at all is opaque too; only a picture with holes in it needs PNG.
+    scripted.shell_fill = 0;
+    ASSERT_TRUE(WriteBytes(out_ / "no-alpha.mp4", "a third recording"));
+    EXPECT_EQ(body.Thumbnail(Request(out_ / "no-alpha.mp4", 640, 360)).strings.back(), "jpeg");
+    scripted.shell_fill = 0x40;
+    const AgentFrame translucent = body.Thumbnail(Request(out_ / "second.mp4", 640, 360));
+    ExpectOk(translucent);
+    EXPECT_EQ(translucent.fields[0], 640);
+    EXPECT_EQ(translucent.strings[1], "png");
+}
+
+TEST_F(AgentThumbnailTest, RemovesThePicturesOfAnEarlierBuildAndNothingElse) {
+    ASSERT_TRUE(std::filesystem::create_directories(cache_));
+    const std::filesystem::path old_png = cache_ / "1a2b3c4d_0001000000000abc_00000000000f4240_0000019b0f2e3d4c_320x180.png";
+    const std::filesystem::path old_jpeg =
+        cache_ / "1a2b3c4d_0001000000000abc_00000000000f4240_0000019b0f2e3d4c_640x360.jpeg";
+    const std::filesystem::path foreign = cache_ / "holiday_320x180.png";
+    for (const std::filesystem::path& path : {old_png, old_jpeg, foreign})
+        ASSERT_TRUE(WriteBytes(path, "bytes"));
+    Scripted scripted;
+    AgentThumbnail body(OptionsOf(roots_, cache_, scripted));
+    const AgentFrame reply = body.Thumbnail(Request(out_ / "clip.mp4", 320, 0));
+    ExpectOk(reply);
+    EXPECT_FALSE(std::filesystem::exists(old_png));
+    EXPECT_FALSE(std::filesystem::exists(old_jpeg));
+    EXPECT_TRUE(std::filesystem::exists(foreign));
+    // This build's own entry is not one of them, now or for the next session.
+    AgentThumbnail next(OptionsOf(roots_, cache_, scripted));
+    ExpectOk(next.Thumbnail(Request(out_ / "clip.mp4", 320, 0)));
+    EXPECT_EQ(scripted.shell_calls, 1);
+}
+
+TEST_F(AgentThumbnailTest, ScalingKeepsTheAspectAveragesAndNeverEnlarges) {
+    // Black and white columns, one pixel each: a scaler that picks a pixel answers black or white, one that averages
+    // answers grey.
+    ThumbnailImage image;
+    image.width = 64;
+    image.height = 32;
+    for (uint32_t index = 0; index < image.width * image.height; ++index) {
+        const uint8_t value = index % 2 == 0 ? 0 : 0xFF;
+        image.pixels.insert(image.pixels.end(), {value, value, value, 0xFF});
+    }
+    std::string why;
+    ThumbnailImage kept = image;
+    ASSERT_TRUE(ce::frontend::agent::FitImageIntoBox(kept, 640, 360, why)) << why;
+    EXPECT_EQ(kept.width, 64u);
+    EXPECT_EQ(kept.pixels, image.pixels);
+    ASSERT_TRUE(ce::frontend::agent::FitImageIntoBox(image, 16, 16, why)) << why;
+    EXPECT_EQ(image.width, 16u);
+    EXPECT_EQ(image.height, 8u);
+    ASSERT_TRUE(image.valid());
+    for (size_t index = 0; index < image.pixels.size(); index += 4) {
+        EXPECT_NEAR(image.pixels[index], 0x80, 24) << index;
+        EXPECT_EQ(image.pixels[index + 3], 0xFF) << index;
+    }
 }
 
 TEST_F(AgentThumbnailTest, ClampsTheBoxToTheAllowedWidths) {

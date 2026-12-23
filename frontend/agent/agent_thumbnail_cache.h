@@ -25,6 +25,7 @@
 //     of its own making.
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
 
@@ -35,9 +36,14 @@ namespace ce::frontend::agent {
 // files holds the same bound, and webui_thumbnail_api.h asserts the two agree.
 constexpr uint64_t kThumbnailCacheBytes = 256ull * 1024ull * 1024ull;
 constexpr uint64_t kMaxThumbnailImageBytes = 2ull * 1024ull * 1024ull;
-// The entries one deletion pass examines. A cache of 256 MiB holds a few thousand pictures of this size, so this covers
-// it; a folder that grew past it is swept down to half the cap instead, and the pass that follows continues the work.
-constexpr size_t kMaxThumbnailSweepEntries = 8192;
+// The entries one deletion pass examines. A cache of 256 MiB holds several thousand pictures of this size, so this
+// covers it; a folder that grew past it is swept down to half the cap instead, and the pass that follows continues the work.
+constexpr size_t kMaxThumbnailSweepEntries = 32768;
+// How long a file that gave no picture is not tried again, and how many such files are remembered. The memory is this
+// process's alone and is keyed like a picture, so a file that changes is tried at once; the time bounds how long a
+// passing failure (a share that hiccupped under the decoder) can cost a tile its picture.
+constexpr int64_t kNoPictureRetryMs = 10 * 60 * 1000;
+constexpr size_t kMaxNoPictureEntries = 1024;
 
 // `%LOCALAPPDATA%\CaptureEngine\webui_cache\thumbs` for the account this process runs as, or empty when that folder
 // cannot be named. Empty is not a failure here: the caller refuses with a sentence, and the route that serves these
@@ -52,6 +58,8 @@ struct ThumbnailKey {
     int64_t mtime_unix_ms = 0;
     uint32_t box_width = 0;
     uint32_t box_height = 0;
+
+    bool operator==(const ThumbnailKey&) const = default;
 };
 
 struct ThumbnailCacheOptions {
@@ -80,13 +88,23 @@ public:
     // Records one image the caller has just written and swept the folder back under its cap. `path` is never the file
     // that is removed: the picture a request just answered stays readable for the answer that names it.
     void Commit(const std::wstring& path, uint64_t bytes);
+    // Remembers that the file `key` names gave no picture, and answers whether that is still remembered at `now_ms`.
+    // Without it every redraw of a tile without a picture asked the shell and the decoder again.
+    void RememberNoPicture(const ThumbnailKey& key, int64_t now_ms);
+    bool HasNoPicture(const ThumbnailKey& key, int64_t now_ms) const;
     // The folder in use, empty when it could not be named.
     const std::wstring& root() const {
         return root_;
     }
 
 private:
-    // One pass over the folder: sums its entries and removes the oldest until the total fits the cap.
+    struct NoPicture {
+        ThumbnailKey key;
+        int64_t until_ms = 0;
+    };
+
+    // One pass over the folder: removes what an earlier build named and this one never reads again, sums the rest and
+    // removes the oldest until the total fits the cap.
     void Sweep(const std::wstring& keep);
     bool Touch(const std::wstring& path) const;
 
@@ -97,6 +115,7 @@ private:
     // folder walk: a store that does not push this over the cap costs one write and no enumeration.
     uint64_t estimate_bytes_ = 0;
     bool prepared_ = false;
+    std::deque<NoPicture> no_picture_;  // oldest first
     // The last sweep met more entries than it examines, so the next store sweeps again instead of trusting the
     // estimate.
     bool truncated_ = false;
