@@ -126,12 +126,11 @@ bool IsWindowOnCurrentVirtualDesktop(HWND hwnd) {
     // server. A pointer cached across that boundary then has a vtable in
     // unmapped memory, and the next call through it faults reading the vtable
     // slot rather than anywhere inside COM. That was a reproducible 0xC0000005,
-    // and it would equally hit the media process's privacy sampling, which
-    // queries this once per captured frame.
+    // and it would equally hit the media process's privacy sampling.
     //
     // Creating per call keeps the server alive for exactly as long as the
-    // reference is held. The cost is a warm class-cache lookup, well under the
-    // DWM round trip `IsWindowCloaked` already made above.
+    // reference is held. The cost is a warm class-cache lookup; the expensive
+    // part is the question itself, which the shell process answers.
     Microsoft::WRL::ComPtr<IVirtualDesktopManager> vdm;
     const HRESULT hr = CoCreateInstance(clsidVirtualDesktopManager, nullptr, CLSCTX_INPROC_SERVER,
                                         iidVirtualDesktopManager, reinterpret_cast<void**>(vdm.GetAddressOf()));
@@ -200,7 +199,10 @@ bool IsIgnoredShellWindow(HWND hwnd) {
 
 namespace {
 
-bool TryClassifyWindowFullscreenLike(HWND hwnd, HMONITOR* classifiedMonitor, bool* fullscreenLike) {
+// `onCurrentDesktop` is asked last, for a window that has passed everything Windows can tell at once.
+template <typename DesktopCheck>
+bool TryClassifyWindowFullscreenLike(HWND hwnd, const DesktopCheck& onCurrentDesktop, HMONITOR* classifiedMonitor,
+                                     bool* fullscreenLike) {
     if (classifiedMonitor) {
         *classifiedMonitor = nullptr;
     }
@@ -208,7 +210,7 @@ bool TryClassifyWindowFullscreenLike(HWND hwnd, HMONITOR* classifiedMonitor, boo
         *fullscreenLike = false;
     }
     if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd) || IsWindowCloaked(hwnd) ||
-        !IsWindowOnCurrentVirtualDesktop(hwnd) || IsIgnoredShellWindow(hwnd)) {
+        IsIgnoredShellWindow(hwnd)) {
         return false;
     }
 
@@ -223,7 +225,7 @@ bool TryClassifyWindowFullscreenLike(HWND hwnd, HMONITOR* classifiedMonitor, boo
     RECT clientRect = {};
     const bool haveWindowRect = GetWindowRect(hwnd, &windowRect) != FALSE;
     const bool haveClientRect = GetWindowClientRectInScreen(hwnd, clientRect);
-    if (!haveWindowRect && !haveClientRect) {
+    if ((!haveWindowRect && !haveClientRect) || !onCurrentDesktop(hwnd)) {
         return false;
     }
     if (classifiedMonitor) {
@@ -276,25 +278,38 @@ HWND NormalizeRootWindow(HWND hwnd) {
 
 bool IsWindowFullscreenLike(HWND hwnd) {
     bool fullscreenLike = false;
-    return TryClassifyWindowFullscreenLike(hwnd, nullptr, &fullscreenLike) && fullscreenLike;
+    return TryClassifyWindowFullscreenLike(hwnd, IsWindowOnCurrentVirtualDesktop, nullptr, &fullscreenLike) &&
+           fullscreenLike;
 }
 
-FullscreenFocusSnapshot CaptureStableFullscreenFocus() {
+FullscreenFocusSnapshot CaptureStableFullscreenFocus(VirtualDesktopWatch& desktop, ForegroundWindowSource foreground) {
     FullscreenFocusSnapshot snapshot;
-    const HWND firstForeground = NormalizeRootWindow(GetForegroundWindow());
+    const HWND firstForeground = NormalizeRootWindow(foreground());
+    HMONITOR monitor = nullptr;
+    bool fullscreenLike = false;
+    bool asked = false;
+    DesktopAnswer answer = DesktopAnswer::kPending;
+    const auto onCurrentDesktop = [&](HWND window) {
+        asked = true;
+        answer = desktop.Ask(window);
+        return answer == DesktopAnswer::kCurrent;
+    };
+    const bool classificationReliable =
+        TryClassifyWindowFullscreenLike(firstForeground, onCurrentDesktop, &monitor, &fullscreenLike);
+    const HWND secondForeground = NormalizeRootWindow(foreground());
+    // An answer counts only while its window stays in front without a gap.
+    if (!asked || firstForeground != secondForeground) {
+        desktop.Forget();
+    }
     if (!firstForeground) {
         return snapshot;
     }
-
-    HMONITOR monitor = nullptr;
-    bool fullscreenLike = false;
-    const bool classificationReliable = TryClassifyWindowFullscreenLike(firstForeground, &monitor, &fullscreenLike);
-    const HWND secondForeground = NormalizeRootWindow(GetForegroundWindow());
     snapshot.foregroundRoot = firstForeground;
     snapshot.monitor = monitor;
     snapshot.stable = firstForeground == secondForeground && monitor != nullptr;
     snapshot.fullscreenLike = snapshot.stable && fullscreenLike;
     snapshot.classificationReliable = snapshot.stable && classificationReliable;
+    snapshot.desktopPending = asked && answer == DesktopAnswer::kPending && firstForeground == secondForeground;
     return snapshot;
 }
 

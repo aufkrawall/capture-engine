@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <cstdint>
+#include <memory>
 #include "common/capture/screen_grab_privacy.h"
 #include "frame_submission.h"
 
@@ -13,6 +14,8 @@ public:
     void SetYuvFullRange(bool fullRange) { blackTexture_.SetYuvFullRange(fullRange); }
     void ResetSource();
     bool PrepareTexture(ID3D11Texture2D* referenceTexture);
+    // The focus right now, for every output frame; waits for no other process.
+    FullscreenFocusSnapshot CaptureFocus();
     // Warmup-phase focus tracking. Warmup frames are discarded, but the WGC/DXGI
     // look-ahead reservoir built during warmup survives the live handoff, so the
     // verified-focus interval must already be open when the first output frame is
@@ -44,6 +47,7 @@ private:
     struct FocusObservation {
         bool reliable = false;
         bool matchingFullscreen = false;
+        bool desktopPending = false;
         int64_t observationQpc = 0;
     };
 
@@ -55,6 +59,7 @@ private:
 
     FocusPrivacyGate gate_;
     BlackFrameTextureCache blackTexture_;
+    std::unique_ptr<VirtualDesktopWatch> desktopWatch_;  // while the gate is enabled
     bool repeatCacheIsBlack_ = false;
     HWND capturedMonitorWindow_ = nullptr;
     DWORD capturedMonitorPid_ = 0;

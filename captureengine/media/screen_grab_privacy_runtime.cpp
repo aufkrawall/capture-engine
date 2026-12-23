@@ -9,6 +9,7 @@ namespace ce::screen_grab_privacy {
 
 void ScreenGrabPrivacyRuntime::Reset(bool enabled) {
     gate_.Reset(enabled);
+    desktopWatch_ = enabled ? std::make_unique<VirtualDesktopWatch>() : nullptr;
     blackTexture_.Reset();
     repeatCacheIsBlack_ = false;
     capturedMonitorWindow_ = nullptr;
@@ -28,12 +29,17 @@ bool ScreenGrabPrivacyRuntime::PrepareTexture(ID3D11Texture2D* referenceTexture)
     return !gate_.IsEnabled() || blackTexture_.Prepare(referenceTexture);
 }
 
+FullscreenFocusSnapshot ScreenGrabPrivacyRuntime::CaptureFocus() {
+    return desktopWatch_ ? CaptureStableFullscreenFocus(*desktopWatch_) : FullscreenFocusSnapshot{};
+}
+
 ScreenGrabPrivacyRuntime::FocusObservation ScreenGrabPrivacyRuntime::SampleFocusObservation(
     HWND targetWindow, HMONITOR targetMonitor, bool stableCaptureTarget, const FullscreenFocusSnapshot& focus) {
     LARGE_INTEGER observationQpc = {};
     QueryPerformanceCounter(&observationQpc);
     FocusObservation observation;
     observation.observationQpc = observationQpc.QuadPart;
+    observation.desktopPending = focus.desktopPending;
     observation.reliable = stableCaptureTarget && focus.stable && focus.classificationReliable &&
                            IsCaptureTargetValid(targetWindow, targetMonitor);
     if (!observation.reliable) {
@@ -91,9 +97,10 @@ void ScreenGrabPrivacyRuntime::LogGateTransitions(const GateDecision& decision, 
     // Transition-only logging: each branch fires once per gate state change, so this
     // stays quiet even at full output rate.
     if (decision.enteredBlackout) {
-        const char* reason = decision.focusReacquired ? "awaiting-first-focus-verified-frame"
-                             : observation.reliable   ? "no-matching-fullscreen-focus"
-                                                      : "ambiguous-focus-or-target";
+        const char* reason = decision.focusReacquired     ? "awaiting-first-focus-verified-frame"
+                             : observation.reliable       ? "no-matching-fullscreen-focus"
+                             : observation.desktopPending ? "waiting-for-virtual-desktop-answer"
+                                                          : "ambiguous-focus-or-target";
         LogInfo(
             "[PrivacyBlackout] Entered: phase=%s reason=%s target=%s; output remains opaque black and audio/PTS "
             "continue unchanged",
@@ -197,13 +204,19 @@ void ScreenGrabPrivacyRuntime::LogSummary(int64_t qpcFrequency) const {
         qpcFrequency > 0 ? static_cast<int64_t>(gate_.ResumeWaitMaxQpc() * 1000000ull /
                                                static_cast<uint64_t>(qpcFrequency))
                          : 0;
+    // A slow answer costs the recording no frame any more, but shows how starved the PC was.
+    const VirtualDesktopWatch::Stats desktop =
+        desktopWatch_ ? desktopWatch_->Snapshot() : VirtualDesktopWatch::Stats{};
     LogInfo(
         "[PrivacyBlackout SUMMARY] entries=%llu blackFrames=%llu ambiguousObservations=%llu resumeWaitMaxUs=%lld "
-        "finalOutputBlack=%d waitingForSafeFrame=%d",
+        "finalOutputBlack=%d waitingForSafeFrame=%d desktopAnswers=%llu slowDesktopAnswers=%llu "
+        "longestDesktopAnswerUs=%u",
         static_cast<unsigned long long>(gate_.BlackoutEntries()),
         static_cast<unsigned long long>(gate_.BlackFrames()),
         static_cast<unsigned long long>(gate_.AmbiguousObservations()), static_cast<long long>(resumeWaitMaxUs),
-        gate_.LastOutputWasBlack() ? 1 : 0, gate_.IsWaitingForSafeFrame() ? 1 : 0);
+        gate_.LastOutputWasBlack() ? 1 : 0, gate_.IsWaitingForSafeFrame() ? 1 : 0,
+        static_cast<unsigned long long>(desktop.answers), static_cast<unsigned long long>(desktop.slowAnswers),
+        desktop.longestUs);
 }
 
 void ScreenGrabPrivacyRuntime::ResetMediaRepeatCache() {

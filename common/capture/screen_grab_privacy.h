@@ -3,6 +3,7 @@
 #include <d3d11.h>
 #include <windows.h>
 #include <cstdint>
+#include "common/capture/virtual_desktop_watch.h"
 
 namespace ce::screen_grab_privacy {
 
@@ -14,7 +15,10 @@ struct FullscreenFocusSnapshot {
     bool stable = false;
     bool fullscreenLike = false;
     bool classificationReliable = false;
+    bool desktopPending = false;  // not reliable only because the virtual desktop is not known yet
 };
+
+using ForegroundWindowSource = HWND(WINAPI*)();
 
 bool RectNearlyMatches(const RECT& lhs, const RECT& rhs, LONG tolerance = kFullscreenTolerancePx);
 bool IsFullscreenGeometry(const RECT* windowRect, const RECT* clientRect, const RECT& monitorRect,
@@ -23,9 +27,14 @@ bool GetWindowClientRectInScreen(HWND hwnd, RECT& rect);
 HWND NormalizeRootWindow(HWND hwnd);
 bool IsWindowFullscreenLike(HWND hwnd);
 bool IsWindowCloaked(HWND hwnd);
+// Waits for the shell, another process: never call it from a thread that has to keep up with frames
+// (VirtualDesktopWatch asks for those).
 bool IsWindowOnCurrentVirtualDesktop(HWND hwnd);
 bool IsIgnoredShellWindow(HWND hwnd);
-FullscreenFocusSnapshot CaptureStableFullscreenFocus();
+// Called for every output frame; waits for no other process. The snapshot is not reliable until `desktop` has an
+// answer about the window in front.
+FullscreenFocusSnapshot CaptureStableFullscreenFocus(VirtualDesktopWatch& desktop,
+                                                     ForegroundWindowSource foreground = &GetForegroundWindow);
 bool IsCaptureTargetValid(HWND targetWindow, HMONITOR targetMonitor);
 bool SnapshotMatchesCaptureTarget(const FullscreenFocusSnapshot& snapshot, HWND targetWindow, HMONITOR targetMonitor);
 

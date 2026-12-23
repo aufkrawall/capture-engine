@@ -1,10 +1,17 @@
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <iostream>
+#include <memory>
+#include <semaphore>
 #include <thread>
 #include <wrl/client.h>
 #include "common/capture/screen_grab_privacy.h"
+#include "common/platform/realtime_thread_task.h"
 #include "common/platform/runtime_process_identity.h"
 
 namespace privacy = ce::screen_grab_privacy;
@@ -456,4 +463,253 @@ TEST(ScreenGrabPrivacyTest, VirtualDesktopQuerySurvivesApartmentTeardownBetweenC
     worker.join();
 
     DestroyWindow(window);
+}
+
+namespace {
+
+// Stands in for the shell: every question waits until the test lets it be answered.
+struct ScriptedShell {
+    std::counting_semaphore<> entered{0};
+    std::counting_semaphore<> release{0};
+    std::atomic<bool> onCurrentDesktop{true};
+    std::atomic<HWND> lastWindow{nullptr};
+    std::atomic<int> questions{0};
+
+    privacy::VirtualDesktopWatch::Question Question() {
+        return [this](HWND window) {
+            lastWindow.store(window);
+            questions.fetch_add(1);
+            entered.release();
+            release.acquire();
+            return onCurrentDesktop.load();
+        };
+    }
+};
+
+std::atomic<uint64_t> g_watchNowMs{0};
+uint64_t WatchNowMs() {
+    return g_watchNowMs.load();
+}
+
+HWND g_foreground = nullptr;
+HWND WINAPI Foreground() {
+    return g_foreground;
+}
+
+HWND FakeWindow(uintptr_t value) {
+    return reinterpret_cast<HWND>(value);
+}
+
+// The answer is published by the watch's thread right after the shell returned.
+privacy::DesktopAnswer AnswerOtherThan(privacy::VirtualDesktopWatch& watch, HWND window,
+                                       privacy::DesktopAnswer previous) {
+    privacy::DesktopAnswer answer = watch.Ask(window);
+    while (answer == previous) {
+        std::this_thread::yield();
+        answer = watch.Ask(window);
+    }
+    return answer;
+}
+
+void WaitForAnswers(const privacy::VirtualDesktopWatch& watch, uint64_t count) {
+    while (watch.Snapshot().answers < count)
+        std::this_thread::yield();
+}
+
+}  // namespace
+
+TEST(VirtualDesktopWatchTest, AskingNeverWaitsForTheShell) {
+    g_watchNowMs = 1000;
+    ScriptedShell shell;
+    privacy::VirtualDesktopWatch watch(shell.Question(), WatchNowMs);
+
+    // The shell does not answer at all here; if a call waited for it, this test would never end.
+    EXPECT_EQ(watch.Ask(FakeWindow(1)), privacy::DesktopAnswer::kPending);
+    shell.entered.acquire();
+    for (int frame = 0; frame < 1000; ++frame) {
+        g_watchNowMs += 8;
+        ASSERT_EQ(watch.Ask(FakeWindow(1)), privacy::DesktopAnswer::kPending);
+    }
+    EXPECT_EQ(shell.questions.load(), 1) << "an open question is not asked again";
+
+    shell.release.release();
+    EXPECT_EQ(AnswerOtherThan(watch, FakeWindow(1), privacy::DesktopAnswer::kPending),
+              privacy::DesktopAnswer::kCurrent);
+    shell.release.release(4);
+}
+
+TEST(VirtualDesktopWatchTest, ARenewedQuestionKeepsTheOldAnswerUntilTheNewOneIsThere) {
+    g_watchNowMs = 1000;
+    ScriptedShell shell;
+    privacy::VirtualDesktopWatch watch(shell.Question(), WatchNowMs);
+    watch.Ask(FakeWindow(1));
+    shell.release.release();
+    ASSERT_EQ(AnswerOtherThan(watch, FakeWindow(1), privacy::DesktopAnswer::kPending),
+              privacy::DesktopAnswer::kCurrent);
+    shell.entered.acquire();
+
+    g_watchNowMs += privacy::VirtualDesktopWatch::kRefreshMs - 1;
+    EXPECT_EQ(watch.Ask(FakeWindow(1)), privacy::DesktopAnswer::kCurrent);
+    EXPECT_FALSE(shell.entered.try_acquire()) << "asked again too early";
+
+    shell.onCurrentDesktop = false;
+    g_watchNowMs += 1;
+    EXPECT_EQ(watch.Ask(FakeWindow(1)), privacy::DesktopAnswer::kCurrent);
+    shell.entered.acquire();
+    EXPECT_EQ(watch.Ask(FakeWindow(1)), privacy::DesktopAnswer::kCurrent) << "the shell has not answered yet";
+    shell.release.release();
+    EXPECT_EQ(AnswerOtherThan(watch, FakeWindow(1), privacy::DesktopAnswer::kCurrent),
+              privacy::DesktopAnswer::kOther);
+
+    // And back: a wrong answer during a desktop switch must not keep a recording black.
+    shell.onCurrentDesktop = true;
+    g_watchNowMs += privacy::VirtualDesktopWatch::kRefreshMs;
+    shell.release.release();
+    EXPECT_EQ(AnswerOtherThan(watch, FakeWindow(1), privacy::DesktopAnswer::kOther),
+              privacy::DesktopAnswer::kCurrent);
+    shell.release.release(4);
+}
+
+TEST(VirtualDesktopWatchTest, AnAnswerCountsOnlyForTheWindowItWasAskedAbout) {
+    g_watchNowMs = 1000;
+    ScriptedShell shell;
+    privacy::VirtualDesktopWatch watch(shell.Question(), WatchNowMs);
+    watch.Ask(FakeWindow(1));
+    shell.entered.acquire();
+
+    // Another window comes to the front while the first question is still open.
+    EXPECT_EQ(watch.Ask(FakeWindow(2)), privacy::DesktopAnswer::kPending);
+    shell.release.release();
+    shell.entered.acquire();
+    EXPECT_EQ(shell.lastWindow.load(), FakeWindow(2));
+    WaitForAnswers(watch, 1);
+    EXPECT_EQ(watch.Ask(FakeWindow(2)), privacy::DesktopAnswer::kPending) << "that was the answer about window 1";
+
+    shell.onCurrentDesktop = false;
+    shell.release.release();
+    EXPECT_EQ(AnswerOtherThan(watch, FakeWindow(2), privacy::DesktopAnswer::kPending),
+              privacy::DesktopAnswer::kOther);
+
+    // Out of the front for a moment: the old answer is void, even for the same window.
+    watch.Forget();
+    EXPECT_EQ(watch.Ask(FakeWindow(2)), privacy::DesktopAnswer::kPending);
+    shell.release.release(4);
+}
+
+TEST(VirtualDesktopWatchTest, CountsAnswersAndEndsWhileOneIsPending) {
+    g_watchNowMs = 1000;
+    ScriptedShell shell;
+    {
+        privacy::VirtualDesktopWatch watch(shell.Question(), WatchNowMs);
+        watch.Ask(FakeWindow(1));
+        shell.release.release();
+        WaitForAnswers(watch, 1);
+        EXPECT_EQ(watch.Snapshot().answers, 1u);
+        watch.Forget();
+        watch.Ask(FakeWindow(3));
+        shell.entered.acquire();
+        shell.entered.acquire();
+        shell.release.release();
+    }
+    EXPECT_EQ(shell.questions.load(), 2);
+}
+
+TEST(ScreenGrabPrivacyTest, TheFocusStaysUnreliableUntilTheVirtualDesktopIsKnown) {
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    const HWND window = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"Game", WS_POPUP | WS_VISIBLE, 0, 0,
+                                        GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), nullptr, nullptr,
+                                        instance, nullptr);
+    ASSERT_NE(window, nullptr);
+    if (privacy::IsWindowCloaked(window)) {
+        DestroyWindow(window);
+        GTEST_SKIP() << "no visible desktop in this session";
+    }
+    g_watchNowMs = 1000;
+    ScriptedShell shell;
+    {
+        privacy::VirtualDesktopWatch watch(shell.Question(), WatchNowMs);
+        g_foreground = window;
+        const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+
+        // The shell is silent: the call returns all the same, and the output stays black.
+        privacy::FullscreenFocusSnapshot focus = privacy::CaptureStableFullscreenFocus(watch, Foreground);
+        EXPECT_TRUE(focus.desktopPending);
+        EXPECT_FALSE(privacy::SnapshotMatchesCaptureTarget(focus, nullptr, monitor));
+
+        shell.release.release();
+        do {
+            focus = privacy::CaptureStableFullscreenFocus(watch, Foreground);
+        } while (focus.desktopPending);
+        EXPECT_TRUE(privacy::SnapshotMatchesCaptureTarget(focus, nullptr, monitor));
+
+        // Nothing in front for one frame, then the same window again: only a new answer may show it.
+        g_foreground = nullptr;
+        focus = privacy::CaptureStableFullscreenFocus(watch, Foreground);
+        EXPECT_FALSE(focus.desktopPending);
+        EXPECT_FALSE(focus.stable);
+        g_foreground = window;
+        focus = privacy::CaptureStableFullscreenFocus(watch, Foreground);
+        EXPECT_TRUE(focus.desktopPending);
+        EXPECT_FALSE(privacy::SnapshotMatchesCaptureTarget(focus, nullptr, monitor));
+
+        // The shell says it is on another desktop.
+        shell.onCurrentDesktop = false;
+        shell.release.release();
+        do {
+            focus = privacy::CaptureStableFullscreenFocus(watch, Foreground);
+        } while (focus.desktopPending);
+        EXPECT_FALSE(focus.classificationReliable);
+        EXPECT_FALSE(privacy::SnapshotMatchesCaptureTarget(focus, nullptr, monitor));
+        shell.release.release(4);
+    }
+    g_foreground = nullptr;
+    DestroyWindow(window);
+}
+
+// Not a pass/fail test: how long the check holds a capture thread, at 120 Hz and with the real shell. Fill the CPU with
+// something else, then: unit_tests.exe --gtest_also_run_disabled_tests --gtest_filter=*HoldsTheCaptureThread*
+TEST(ScreenGrabPrivacyBenchmark, DISABLED_HoldsTheCaptureThread) {
+    SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);  // as the media process
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    const HWND window = privacy::NormalizeRootWindow(GetForegroundWindow());
+    LARGE_INTEGER frequency = {};
+    QueryPerformanceFrequency(&frequency);
+    const auto nowMs = [&] {
+        LARGE_INTEGER value = {};
+        QueryPerformanceCounter(&value);
+        return static_cast<double>(value.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart);
+    };
+    privacy::VirtualDesktopWatch watch;
+    double watchedMax = 0.0;
+    double directMax = 0.0;
+    std::thread capture([&] {
+        const ce::platform::RealtimeThreadTask realtime(L"Pro Audio", AVRT_PRIORITY_HIGH);
+        const bool threadCom = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+        const HANDLE timer =
+            CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        for (int frame = 0; timer && frame < 8 * 120; ++frame) {
+            const double start = nowMs();
+            privacy::CaptureStableFullscreenFocus(watch);
+            const double watched = nowMs();
+            privacy::IsWindowOnCurrentVirtualDesktop(window);
+            const double direct = nowMs();
+            watchedMax = std::max(watchedMax, watched - start);
+            directMax = std::max(directMax, direct - watched);
+            LARGE_INTEGER wait = {};
+            wait.QuadPart = -83'333;
+            SetWaitableTimer(timer, &wait, 0, nullptr, nullptr, FALSE);
+            WaitForSingleObject(timer, 50);
+        }
+        if (timer)
+            CloseHandle(timer);
+        if (threadCom)
+            CoUninitialize();
+    });
+    capture.join();
+    const auto stats = watch.Snapshot();
+    std::cout << "{\"checkMaxMs\":" << watchedMax << ",\"directQuestionMaxMs\":" << directMax
+              << ",\"answers\":" << stats.answers << ",\"slowAnswers\":" << stats.slowAnswers
+              << ",\"longestAnswerMs\":" << stats.longestUs / 1000.0 << "}" << std::endl;
+    if (com)
+        CoUninitialize();
 }

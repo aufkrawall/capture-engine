@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-23 - The privacy check no longer waits for the shell on the capture thread
+
+- Fortnite over dxgi_dup stalled while it loaded: the virtual-desktop question of `black_when_no_fullscreen_focus` was asked per frame. `VirtualDesktopWatch` asks on its own thread now (`wgc-capture.md`, "Fullscreen-focus privacy blackout").
+- The encoder was not the cause: its queue filled from the bursts after each stall (`nvenc-encoding.md`).
+- **Pending on hardware:** Fortnite with P3 and everything on, recorded from its start on; expected are no `Slow loop iteration` warnings and a `slowDesktopAnswers` above 0.
+
 ### 2026-12-23 - GPU hotspot and VRAM temperature as opt-in overlay sensors (ABI 85)
 
 - `gpu_hotspot_temperature` and `gpu_memory_temperature`, off by default, in config.ini and on the Web UI's Sensors page; also in benchmark reports. Sources, names per vendor and the RTX 50 gap: `overlay-rendering.md`, "GPU hotspot and memory temperature".

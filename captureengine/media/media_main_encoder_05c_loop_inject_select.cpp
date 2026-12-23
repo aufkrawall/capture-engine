@@ -537,7 +537,7 @@ MediaEncoderSession::ScreenGrabPrivacyContext MediaEncoderSession::sampleScreenG
             captureBefore = cap.Shared();
         }
     }
-    context.focus = ce::screen_grab_privacy::CaptureStableFullscreenFocus();
+    context.focus = privacyRuntime.CaptureFocus();
     std::shared_ptr<WGCCapture> captureAfter;
     {
         const auto cap = MediaState().wgcCap.Read();

@@ -744,7 +744,11 @@ TEST(CaptureCoordinatorSourceTest, ScreenGrabPrivacyUsesOnlyPassiveWindowStateQu
     ASSERT_FALSE(runtime.empty());
     const std::string combined = policy + runtime;
 
-    EXPECT_NE(policy.find("GetForegroundWindow()"), std::string::npos);
+    EXPECT_NE(policy.find("NormalizeRootWindow(foreground())"), std::string::npos);
+    // Every output frame passes here on the capture thread; that question waits for another process.
+    EXPECT_NE(runtime.find("CaptureStableFullscreenFocus(*desktopWatch_)"), std::string::npos);
+    EXPECT_EQ(runtime.find("IsWindowOnCurrentVirtualDesktop"), std::string::npos);
+    EXPECT_EQ(runtime.find("IsWindowFullscreenLike"), std::string::npos);
     EXPECT_NE(policy.find("GetWindowRect("), std::string::npos);
     EXPECT_NE(policy.find("GetMonitorInfo("), std::string::npos);
     for (const char* forbidden :
