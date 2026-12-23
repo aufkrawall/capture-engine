@@ -355,6 +355,11 @@ it needs, not how much GPU time:
   10-bit full range, 0.1.7807, same settings: 13,920 of 13,920 frames at 96-140 game fps (session `20261223_102033`) and 25,606
   of 25,606 at 49-85 fps with the GPU at 100% (`20261223_102944`); `blocked=0` throughout, `queue` peak 3 of 34, `sendAvg`
   about 2.7 ms, `convWait` average 0.6 ms, once 11 ms. Every repeat was `DupSrc` (the game was slower than 120 fps).
+- **P3 with everything on also fits, with little to spare** (same game and settings, 0.1.7810, session `20261223_170125`, 96 to over
+  400 game fps, rapid scene changes): 15,764 of 15,764 frames, `blocked=0`, `queue` peak 3 of 34, `convWait` at most 2.6 ms, so again
+  the good state. NVENC load 77-81% in 10 s averages, single polls up to 94% (P1: 52-59%). Seconds with about 20 repeats
+  averaged 77-79%, seconds with few 79-81%: repeats are encoded too, so game fps above 120 adds no encoder work. `sendAvg` was about
+  3.6 ms on the encoder thread, 0.13 ms of hand-over on the capture thread.
 - **Telling the state from a log:** good is `convWait` far below one game frame; bad is a maximum near a whole game frame.
 - Until 2026-12-23 the benchmark ignored a preset, bitrate or encoder given to it (the config reader keeps a key's first value),
   so results labelled P6 or HEVC, also in the message of `3c7e2526`, were AV1 P5 at 125 Mbps. It now prints the settings it used.
