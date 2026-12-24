@@ -74,7 +74,10 @@ gets one GPU turn per game frame instead of several.
   CE's encoder or a waiting program killed). A game that crashes or is ended by force has the same shape. No event is logged.
 - **Nothing else is needed for it:** the second flip came at stock clocks (14,001 MHz memory; power limit 85%), with the tuning tool uninstalled and CE, Afterburner and RTSS
   not running; the third the same way at 100% power, 7 minutes after a restart, on the 4th kill of a series with no other rounds before it. So it
-  looks like chance per kill, about one in four, and like the scheduler in the NVIDIA driver, the GPU's firmware or Windows.
+  looks like chance per kill, about one in four.
+- **With HAGS off it did not happen:** 0 of 20 kills after a restart (at one in four 0.3% chance; against 3 of 12 with HAGS on p = 0.04). Waits beside the load stayed at
+  a median of 3.8-4.6 ms after every kill. Single outliers of 20-35 ms (about 1% of waits) belong to HAGS off, so judge the state by the median, not by
+  the longest wait. With HAGS on, the flips of 09:37 and 15:21 were confirmed by repeated checks, the one of 15:07 was read once (33 ms).
 - **A turn is about 1.5-2 ms of GPU time, however many submits it holds** (13 x 0.12 ms, 5 x 0.4 ms, 2-3 x 1.2 ms), then the
   game runs its whole frame. So CE gets about 2 ms x game fps per second: at 30 game fps 0.5 ms per frame of a 120 fps recording, at 15
   0.25 ms. Less GPU time per frame is what helps; a D3D12 compute queue, other priorities and process classes do not.
@@ -84,7 +87,7 @@ gets one GPU turn per game frame instead of several.
   of one process beside a 15 fps load, `nvlddmkm` logs 61 errors (153) in one second, one of them "UCodeReset TDR" (GPU firmware). The next run
   (three devices, started 09:49:41) never got past a driver query: the driver tore down other programs' GPU queues under one lock. 09:49:44 Windows
   resets a GPU engine; then bugcheck 0x119 (2, 0xC000000D), the driver refusing a command. CE was open in the tray without a capture.
-- **What is left to separate:** the same series of kills with HAGS off (20 without a flip would be 0.3% chance at one in four). Ruled out besides the list
+- **What is left to separate:** GPU firmware and driver from Windows' side of HAGS (a program cannot). Ruled out besides the list
   above: CE, overlay or RTSS modules in the test programs (dump: only Windows' and NVIDIA's) and a common Windows event at the three switches up to that
   morning. No WHEA error in 60 days. No newer driver than 621.47 and no matching known bug found; closest is an RTX 5090 stuck until a reboot
   after killed CUDA programs (Linux). **The crash is a separate question:** it happened with +3000 MHz on the memory and an undervolt curve and was not repeated.
