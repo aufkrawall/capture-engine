@@ -595,9 +595,20 @@ TEST(VideoEncoderOptionsTest, CustomOptionsAskForNvencsOwnRateWork) {
     EXPECT_EQ(wanted("zerolatency=1"), "stp");
     EXPECT_EQ(wanted("spatial-aq=1"), "-tp");
     EXPECT_EQ(wanted("Spatial_AQ=0"), "-tp");
+    EXPECT_EQ(wanted("aq-strength=15"), "-tp") << "a strength for NVENC's own";
     EXPECT_EQ(wanted("temporal-aq=1"), "s-p");
     EXPECT_EQ(wanted("multipass=qres"), "st-");
     EXPECT_EQ(wanted("cq=24"), "st-");
+    // A QP map raises lossless's QP of 0. Measured: HEVC files came out 13 % smaller, H.264 ones 19 %.
+    config.lookahead = "auto";
+    EXPECT_EQ(wanted("tune=lossless"), "---");
+    config.customOptions.clear();
+    config.tuning = "Lossless";
+    EXPECT_FALSE(ce::video::WantedOwnRateWork(config).Any());
+    const EncoderOptionPlan plan = BuildEncoderOptionPlan(config, false, "420", false, {});
+    EXPECT_EQ(FindOptionValue(plan.generatedOptions, "spatial-aq").value_or(""), "0") << "NVENC does not open with it";
+    EXPECT_EQ(FindOptionValue(plan.generatedOptions, "temporal-aq").value_or(""), "0");
+    EXPECT_TRUE(HasMessageContaining(plan.warnings, "left out with lossless"));
 }
 
 TEST(VideoEncoderOptionsTest, OwnLookaheadReplacesNvencsAtEveryRateControl) {

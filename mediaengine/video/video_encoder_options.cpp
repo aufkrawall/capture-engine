@@ -419,8 +419,21 @@ int ResolveAmfAsyncDepth(int fps) {
 }
 
 namespace ce::video {
+// Lossless is a constant QP of 0. A QP map raises it block by block, so the file would no longer be lossless, and
+// NVENC does not open with its own adaptive quantization.
+static bool IsLossless(const VideoConfig& config) {
+    std::vector<EncoderOption> customOptions;
+    std::string ignored;
+    ParseCustomOptions(config.customOptions, &customOptions, &ignored);
+    return CanonicalizeEnumValue(config.tuning) == "lossless" ||
+           std::any_of(customOptions.begin(), customOptions.end(), [](const EncoderOption& option) {
+               const std::string key = ToLowerAscii(option.key);
+               return (key == "tune" || key == "preset") && CanonicalizeEnumValue(option.value).starts_with("lossless");
+           });
+}
+
 OwnRateWork WantedOwnRateWork(const VideoConfig& config) {
-    if (ClassifyEncoder(config.encoder).backend != EncoderBackend::kNVENC)
+    if (ClassifyEncoder(config.encoder).backend != EncoderBackend::kNVENC || IsLossless(config))
         return {};
     std::vector<EncoderOption> customOptions;
     std::string ignored;
@@ -433,7 +446,7 @@ OwnRateWork WantedOwnRateWork(const VideoConfig& config) {
     };
     const std::string rateControl = CanonicalizeEnumValue(config.rateControl.empty() ? "vbr" : config.rateControl);
     OwnRateWork wanted;
-    wanted.spatialAq = config.spatialAq && !custom({"spatial-aq", "spatial_aq"});
+    wanted.spatialAq = config.spatialAq && !custom({"spatial-aq", "spatial_aq", "aq-strength", "aq_strength"});
     wanted.temporalAq = config.temporalAq && !custom({"temporal-aq", "temporal_aq"});
     wanted.firstPass = CanonicalizeNvencMultipass(config.multipass) == std::optional<std::string>("qres") &&
                        (rateControl == "vbr" || rateControl == "cbr") && !custom({"multipass", "rc", "cq", "qp"});
@@ -568,17 +581,22 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
             AddGeneratedOption(&plan, "surfaces", std::to_string(plan.nvencSurfaces));
         }
 
-        AddGeneratedOption(&plan, "spatial-aq", config.spatialAq && !own.spatialAq ? "1" : "0");
+        const bool lossless = IsLossless(config);
+        const bool spatialAq = config.spatialAq && !lossless;
+        const bool temporalAq = config.temporalAq && !lossless;
+        if (lossless && (config.spatialAq || config.temporalAq))
+            AddWarning(&plan, "adaptive quantization is left out with lossless: there is no quality to distribute");
+        AddGeneratedOption(&plan, "spatial-aq", spatialAq && !own.spatialAq ? "1" : "0");
         if (own.Any())
             AddGeneratedOption(&plan, "qp_delta_map", "1");
-        AddGeneratedOption(&plan, "temporal-aq", config.temporalAq && !own.temporalAq ? "1" : "0");
+        AddGeneratedOption(&plan, "temporal-aq", temporalAq && !own.temporalAq ? "1" : "0");
         if (config.aqStrength < 0 || config.aqStrength > 15) {
             AddError(&plan, "NVENC aq_strength must be between 0 and 15");
         } else if (config.aqStrength > 0 && own.spatialAq) {
             // Already in the deltas of the map.
-        } else if (config.aqStrength > 0 && config.spatialAq) {
+        } else if (config.aqStrength > 0 && spatialAq) {
             AddGeneratedOption(&plan, "aq-strength", std::to_string(config.aqStrength));
-        } else if (config.aqStrength > 0) {
+        } else if (config.aqStrength > 0 && !config.spatialAq) {
             AddWarning(&plan, "aq_strength is ignored when spatial_aq=false");
         }
 

@@ -248,6 +248,41 @@ INSTANTIATE_TEST_SUITE_P(
                     Case{"H264Repeats", "h264_nvenc", "", "", true}),
     [](const auto& info) { return std::string(info.param.name); });
 
+// Revert: CE's adaptive quantization raised the QP of 0 (HEVC 13 % smaller, H.264 19 %), and NVENC's own does not open.
+TEST(NvencRecordingOpenTest, LosslessStaysLosslessWithAdaptiveQuantization) {
+    for (const char* name : {"hevc_nvenc", "h264_nvenc"}) {
+        if (!EncoderOpens(name))
+            continue;
+        Source source;
+        ASSERT_TRUE(source.Create(640, 360, 6));
+        size_t bytes[2] = {};
+        for (const bool aq : {false, true}) {
+            EngineLog log;
+            ce::test_support::ScopedTestDirectory directory("nvenc_lossless");
+            const VideoConfig config = ConfigFor(
+                directory.path(), std::string("[Video]\nfps=120\nbitrate=20Mbps\nencoder=") + name +
+                                      "\n[NVENC]\ntuning=lossless\n" +
+                                      (aq ? "spatial_aq=true\ntemporal_aq=true\n" : "") + "[Output]\ncontainer=mkv\n");
+            ASSERT_EQ(config.tuning, "lossless");
+            ASSERT_EQ(config.spatialAq, aq);
+            MediaEngineInstance instance;
+            VideoEncoder encoder(instance);
+            ASSERT_TRUE(encoder.Init(config, 0, 0, kFps, [&](AVPacket* packet) { encoder.WriteFrame(packet); }));
+            ASSERT_TRUE(encoder.Start()) << log.Text();
+            for (int64_t slot = 0; slot < 30; ++slot) {
+                ASSERT_TRUE(encoder.EncodeFrameD3D11(source.pictures[static_cast<size_t>(slot) % 6].get(), SlotUs(slot),
+                                                     source.width, source.height, false, 0, 0, true))
+                    << name << " slot " << slot << "\n" << log.Text();
+            }
+            encoder.Stop();
+            const VideoTrack video = ReadVideo(encoder.PublishedOutputPath(), kFps);
+            ASSERT_EQ(video.slots.size(), 30u) << log.Text();
+            bytes[aq ? 1 : 0] = video.bytes;
+        }
+        EXPECT_EQ(bytes[0], bytes[1]) << name;
+    }
+}
+
 std::string Environment(const char* name, const char* fallback) {
     char* value = nullptr;
     size_t length = 0;
