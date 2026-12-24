@@ -5,7 +5,7 @@
 // The Library page's thumbnail contract: the one place the route (webui_thumbnail_routes.cpp) and the page
 // (assets/js/library.js) agree on, as webui_camera_api.h does for the camera preview.
 //
-//  GET  /api/v1/library/thumbnail?path=<absolute path>&width=<pixels>&height=<pixels>&mtime=<milliseconds>&v=<version>
+//  GET  /api/v1/library/thumbnail?path=<absolute path>&width=<pixels>&height=<pixels>&mtime=<milliseconds>&v=<version>&retry=1
 //      One picture for one media file: the shell's own thumbnail, or the file's nearest keyframe when the shell has
 //      none, built by the desktop-user agent and cached in the person's own
 //      `%LOCALAPPDATA%\CaptureEngine\webui_cache\thumbs` (agent_thumbnail_cache.h holds the key, the cap and the
@@ -44,6 +44,9 @@
 //      is good for a minute (`kCacheControl`). With `v` equal to a `mtime` that is known, the address changes with the
 //      file, so the answer is kept for a day without asking again (`kVersionedCacheControl`). `private` keeps a shared
 //      cache out of a per-session answer, and the session prefix in the address ends the entry's use with the session.
+//
+//      `retry=1` is somebody pressing Refresh: a file the agent remembers as having no picture is looked at again
+//      instead of being refused from memory for ten minutes. Anything else is no retry.
 //
 // The agent's answers, mapped once (the same statuses the launch and Games routes map, with the one difference this
 // route needs): Refused is a 404, because every refusal the agent words for this op is about the file - it is not

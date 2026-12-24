@@ -93,7 +93,8 @@ class LibraryPageSteps:
             ce.dom.el = (tag, options, children) => {
                 const node = real(tag, options, children);
                 if (tag === 'img') Object.defineProperty(node, 'src', { set: url => window.__thumbs.asked.push({
-                    path: new URL(url, location.href).searchParams.get('path'), node }) });
+                    path: new URL(url, location.href).searchParams.get('path'),
+                    retry: new URL(url, location.href).searchParams.get('retry'), node }) });
                 return node;
             };
         })()""")
@@ -137,6 +138,8 @@ class LibraryPageSteps:
             self.page.evaluate("ce.thumbnails.retry(); window.__thumbs.attach('local');"
                                " window.__thumbs.tiles[0].tile.scrollIntoView()")
             self.page.wait_for(f"{asked} === '[\"one\",\"two\",\"below\",\"two\"]'", "the refused one again")
+            self.assertEqual(self.page.evaluate("JSON.stringify(window.__thumbs.asked.map(a => a.retry))"),
+                             '[null,null,null,"1"]', "only the refused one makes the agent look again")
             self.page.evaluate(answer.format("'load'"))
         finally:
             self.page.evaluate("window.__thumbs.restore(); ce.thumbnails.setMode('all'); ce.thumbnails.hold(false)")

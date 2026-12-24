@@ -41,8 +41,8 @@ public:
 private:
     void Serve(const HttpRequest& request, HttpResponse& out);
     // Asks the agent for one picture: true with the Ok reply in `reply`, false with the refusal already in `out`.
-    bool AskAgent(std::string_view path, uint32_t width, uint32_t height, int64_t mtime, agent::AgentFrame& reply,
-                  HttpResponse& out);
+    bool AskAgent(std::string_view path, uint32_t width, uint32_t height, int64_t mtime, bool look_again,
+                  agent::AgentFrame& reply, HttpResponse& out);
 
     RuntimeFacade& runtime_;
     std::wstring cache_root_;

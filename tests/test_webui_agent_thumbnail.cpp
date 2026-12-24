@@ -371,6 +371,15 @@ TEST_F(AgentThumbnailTest, DoesNotTryAFileWithoutAPictureAgainUntilItChangesOrTh
     // Another file is not affected.
     ExpectRefused(body.Thumbnail(Request(out_ / "second.mp4", 320, 0)), AgentStatus::Refused, "no picture");
     EXPECT_EQ(scripted.shell_calls, 2);
+    // Somebody pressed Refresh. Revert: it changed nothing for ten minutes.
+    AgentFrame again = Request(out_ / "clip.mp4", 320, 0);
+    again.fields.push_back(0);
+    ExpectRefused(body.Thumbnail(again), AgentStatus::Refused, "no picture");
+    EXPECT_EQ(scripted.shell_calls, 2);
+    again.fields.back() = 1;
+    ExpectRefused(body.Thumbnail(again), AgentStatus::Refused, "no picture");
+    EXPECT_EQ(scripted.shell_calls, 3);
+    scripted.shell_calls = 2;
     // The file changed: it is another recording and is tried at once.
     scripted.shell_answers = true;
     ASSERT_TRUE(WriteBytes(out_ / "clip.mp4", "a longer recording, written again over the same name"));

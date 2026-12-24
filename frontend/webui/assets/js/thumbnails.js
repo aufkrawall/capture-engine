@@ -29,7 +29,8 @@
     let current = null;
     const waiting = new Map();  // host -> its entry
     const shown = new WeakSet();
-    let refused = new WeakSet();
+    const refused = new WeakMap();  // host -> the round it was refused in
+    let round = 0;
     let observer = null;
 
     function url(item) {
@@ -51,6 +52,11 @@
         if (observer) observer.unobserve(entry.host);
     }
 
+    // The agent remembers a file without a picture for ten minutes; a tile refused before Refresh asks it to look again.
+    function request(entry) {
+        return url(entry.item) + (refused.has(entry.host) ? '&retry=1' : '');
+    }
+
     // The tiles of a page that is gone are dropped here, so a page has nothing to clean up.
     function next() {
         if (current || held) return;
@@ -68,14 +74,15 @@
         const picture = dom.el('img', { class: entry.className, attrs: { alt: '', decoding: 'async' } });
         function done(loaded) {
             if (current === entry) current = null;
-            (loaded ? shown : refused).add(entry.host);
+            if (loaded) shown.add(entry.host);
+            else refused.set(entry.host, round);
             // A file the agent could not picture keeps the tile's icon: a broken-image mark is not a fact about the file.
             if (loaded) entry.host.insertBefore(picture, entry.before);
             next();
         }
         picture.addEventListener('load', function () { done(true); });
         picture.addEventListener('error', function () { done(false); });
-        picture.src = url(entry.item);
+        picture.src = request(entry);
     }
 
     function watch() {
@@ -104,7 +111,7 @@
         },
         // Puts the item's picture into `host` when it is the tile's turn, before the child `before` (last without one).
         attach: function (host, item, className, before) {
-            if (!wanted(item) || shown.has(host) || refused.has(host) || waiting.has(host)) return;
+            if (!wanted(item) || shown.has(host) || refused.get(host) === round || waiting.has(host)) return;
             if (current && current.host === host) return;
             waiting.set(host, { host: host, item: item, className: className, before: before || null, seen: false,
                 visible: false });
@@ -113,7 +120,7 @@
         // Tiles that were refused a picture may ask again the next time they are attached: somebody pressed Refresh, or
         // the connection that refused them is a new one.
         retry: function () {
-            refused = new WeakSet();
+            round += 1;
         },
         // While a file is open its player has the agent to itself.
         hold: function (on) {

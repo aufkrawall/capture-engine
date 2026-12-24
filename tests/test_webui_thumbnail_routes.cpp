@@ -260,6 +260,9 @@ TEST_F(RouteTest, AsksTheAgentForTheBoxThePageNamed) {
     EXPECT_EQ(request.fields[2], 1234) << "the time the listing knows travels as a hint";
     EXPECT_EQ(response.GetHeader(ce::frontend::webui::thumbnail_api::kWidthHeader), "640")
         << "the answer's own width, which is what the page lays out";
+    Exchange(Request("GET", kThumbnailRoute, Query(base_ / "clip.mkv") + "&retry=1"));
+    ASSERT_EQ(agent_.requests().back().fields.size(), 4u) << "Refresh makes the agent look again";
+    EXPECT_EQ(agent_.requests().back().fields[3], 1);
 }
 
 TEST_F(RouteTest, ARefusalAboutTheFileIsNotFound) {

@@ -203,8 +203,10 @@ void WebUiThumbnailRoutes::Serve(const HttpRequest& request, HttpResponse& out) 
         library_detail::WriteInProgress(out, log_, "thumbnail", *path);
         return;
     }
+    const std::string* retry = FindParameter(pairs, "retry");
+    const bool look_again = retry != nullptr && *retry == "1";
     AgentFrame reply;
-    if (!AskAgent(*path, width, height, mtime, reply, out))
+    if (!AskAgent(*path, width, height, mtime, look_again, reply, out))
         return;
     Picture picture;
     if (!ReadPicture(reply, picture)) {
@@ -237,7 +239,7 @@ void WebUiThumbnailRoutes::Serve(const HttpRequest& request, HttpResponse& out) 
 }
 
 bool WebUiThumbnailRoutes::AskAgent(std::string_view path, uint32_t width, uint32_t height, int64_t mtime,
-                                    AgentFrame& reply, HttpResponse& out) {
+                                    bool look_again, AgentFrame& reply, HttpResponse& out) {
     // Read per call and never kept (invariant 3): a link the session has dropped must not be reachable from here.
     AgentLink* agent = runtime_.Agent();
     if (agent == nullptr) {
@@ -249,6 +251,8 @@ bool WebUiThumbnailRoutes::AskAgent(std::string_view path, uint32_t width, uint3
     request.fields.push_back(static_cast<int64_t>(width));
     request.fields.push_back(static_cast<int64_t>(height));
     request.fields.push_back(mtime);
+    if (look_again)
+        request.fields.push_back(1);
     request.strings.emplace_back(path);
     reply = agent->Call(request);
     if (AgentStatusIsOk(static_cast<uint16_t>(reply.status)))

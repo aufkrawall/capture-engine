@@ -207,7 +207,8 @@ AgentFrame AgentThumbnail::Thumbnail(const AgentFrame& request) {
     }
     constexpr std::string_view kNoPicture =
         "Windows has no picture of this file and this build could not decode one.";
-    if (cache_.HasNoPicture(key, NowMs()))
+    const bool look_again = request.fields.size() > 3 && request.fields[3] != 0;
+    if (!look_again && cache_.HasNoPicture(key, NowMs()))
         return Refuse(request, AgentStatus::Refused, "no_picture", kNoPicture);
     ThumbnailImage image;
     std::string why;
