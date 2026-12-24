@@ -69,12 +69,12 @@ With HAGS on and a load that fills the GPU, Windows' or the driver's GPU schedul
 Machine-wide on the RTX 5070 (driver 621.47, HAGS, Windows 11 26300) until the next restart: beside a program that fills the GPU, every other program
 gets one GPU turn per game frame instead of several.
 
-- **Trigger, two controlled flips (2026-12-24):** a program that fills the GPU is killed. 2 of 8 such kills switched the state, once with another program's GPU
-  work waiting, once with nothing beside it. 18 rounds without such a kill never did (normal ends, programs that ended in the middle of their
-  GPU work, CE's encoder or a waiting program killed). A game that crashes or is ended by force has the same shape. No event is logged.
-- **Not needed for it:** the second flip came after a restart at stock clocks (14,001 MHz memory; power limit 85%), with the tuning tool uninstalled and CE, Afterburner
-  and RTSS not running. So it is the scheduler in the NVIDIA driver, the GPU's firmware or Windows. Open: whether it is chance per kill or needs the
-  rounds before it (both flips came late in the same sequence, which includes killed encoders; 3 kills right after the restart did nothing).
+- **Trigger, three controlled flips (2026-12-24):** a program that fills the GPU is killed. 3 of 12 such kills switched the state, with and without another program's
+  GPU work waiting. 18 rounds without such a kill never did (normal ends, programs that ended in the middle of their GPU work,
+  CE's encoder or a waiting program killed). A game that crashes or is ended by force has the same shape. No event is logged.
+- **Nothing else is needed for it:** the second flip came at stock clocks (14,001 MHz memory; power limit 85%), with the tuning tool uninstalled and CE, Afterburner and RTSS
+  not running; the third the same way at 100% power, 7 minutes after a restart, on the 4th kill of a series with no other rounds before it. So it
+  looks like chance per kill, about one in four, and like the scheduler in the NVIDIA driver, the GPU's firmware or Windows.
 - **A turn is about 1.5-2 ms of GPU time, however many submits it holds** (13 x 0.12 ms, 5 x 0.4 ms, 2-3 x 1.2 ms), then the
   game runs its whole frame. So CE gets about 2 ms x game fps per second: at 30 game fps 0.5 ms per frame of a 120 fps recording, at 15
   0.25 ms. Less GPU time per frame is what helps; a D3D12 compute queue, other priorities and process classes do not.
@@ -84,7 +84,7 @@ gets one GPU turn per game frame instead of several.
   of one process beside a 15 fps load, `nvlddmkm` logs 61 errors (153) in one second, one of them "UCodeReset TDR" (GPU firmware). The next run
   (three devices, started 09:49:41) never got past a driver query: the driver tore down other programs' GPU queues under one lock. 09:49:44 Windows
   resets a GPU engine; then bugcheck 0x119 (2, 0xC000000D), the driver refusing a command. CE was open in the tray without a capture.
-- **What is left to separate:** the trigger with HAGS off. First a series of kills alone after a restart, for its rate with HAGS on. Ruled out besides the list
+- **What is left to separate:** the same series of kills with HAGS off (20 without a flip would be 0.3% chance at one in four). Ruled out besides the list
   above: CE, overlay or RTSS modules in the test programs (dump: only Windows' and NVIDIA's) and a common Windows event at the three switches up to that
   morning. No WHEA error in 60 days. No newer driver than 621.47 and no matching known bug found; closest is an RTX 5090 stuck until a reboot
   after killed CUDA programs (Linux). **The crash is a separate question:** it happened with +3000 MHz on the memory and an undervolt curve and was not repeated.
