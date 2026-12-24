@@ -153,7 +153,7 @@ def main():
     os.chdir(script_dir)
     apply_workspace_temp_environment()
 
-    global DETAIL_LOG_FILE, LOG_FILE, VERIFICATION_FINAL_EXIT_CODE, CONCISE_OUTPUT, VERBOSE_COMMANDS
+    global DETAIL_LOG_FILE, LOG_FILE, VERIFICATION_FINAL_EXIT_CODE, CONCISE_OUTPUT, VERBOSE_COMMANDS, LIFE_SIGN
 
     args = sys.argv[1:]
     hold_machine_build_lock(args)
@@ -182,6 +182,10 @@ def main():
         except Exception:
             pass
 
+    LIFE_SIGN = LifeSign(
+        lambda text: log(text, life_sign=True), os.path.join(VERIFICATION_DIR, "step_times.json")
+    )
+    LIFE_SIGN.start()
     log("=== Starting Build ===")
 
     # Parse flags early for force rebuild

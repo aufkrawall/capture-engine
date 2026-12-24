@@ -40,6 +40,7 @@ def _commands(project_root: str, python_executable: str) -> List[tuple[str, List
         ("python_tool_self_test_launches", unittest_command("test_python_tool_self_tests")),
         ("build_resume_policy", unittest_command("test_build_resume")),
         ("build_tests_only_coverage", unittest_command("test_build_tests_only_coverage")),
+        ("life_sign", unittest_command("test_life_sign")),
         ("flow_failure_logs", unittest_command("test_flow_failure_logs")),
         ("verification_retention", unittest_command("test_verification_retention")),
         ("runtime_dll_sync", unittest_command("test_runtime_dll_sync")),

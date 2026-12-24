@@ -78,6 +78,7 @@ from tools.clang_tidy_cache import (
 )
 from tools.git_mirror import GitMirror, find_mirror_git
 from tools import toolchain_state
+from tools.life_sign import LifeSign
 from tools.machine_lock import MachineLock
 from tools.shared_cache import shared_cache_path
 from tools.source_download import source_archive_dir
@@ -430,6 +431,7 @@ VERIFICATION_DIR = os.path.join(ISOLATED_BUILD_ROOT or BUILD_DIR, "verification"
 VERBOSE_COMMANDS = False
 CONCISE_OUTPUT = False
 LOG_LOCK = threading.Lock()
+LIFE_SIGN: Optional[LifeSign] = None
 FAILURE_OUTPUT_TAIL_LINES = 80
 VERIFICATION_CONTEXT: Optional[Dict[str, Any]] = None
 _VERIFICATION_RECORD_LOCK = threading.Lock()
@@ -677,15 +679,22 @@ PACKAGES = [
 ]
 
 
-def log(msg: str, *, detail: bool = False) -> None:
+def log(msg: str, *, detail: bool = False, life_sign: bool = False) -> None:
     timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
     formatted = privacy_sanitize_log_text(f"[{timestamp}] {msg}")
-    if not (CONCISE_OUTPUT and detail and not VERBOSE_COMMANDS):
+    shown = not (CONCISE_OUTPUT and detail and not VERBOSE_COMMANDS)
+    if LIFE_SIGN and not life_sign:
+        if shown:
+            LIFE_SIGN.console_line(msg)
+        else:
+            LIFE_SIGN.detail_line()
+    if shown:
+        # Flushed: into a pipe or file the line would otherwise come minutes later, or never if the build is stopped.
         try:
-            print(formatted)
+            print(formatted, flush=True)
         except UnicodeEncodeError:
             encoding = sys.stdout.encoding or "utf-8"
-            print(formatted.encode(encoding, errors="replace").decode(encoding, errors="replace"))
+            print(formatted.encode(encoding, errors="replace").decode(encoding, errors="replace"), flush=True)
     with LOG_LOCK:
         if DETAIL_LOG_FILE:
             try:
