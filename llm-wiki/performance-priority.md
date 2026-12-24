@@ -70,7 +70,7 @@ Machine-wide on the RTX 5070 (driver 621.47, HAGS, Windows 11 26300) until the n
 gets one GPU turn per game frame instead of several.
 
 - **Trigger, seen once in a controlled test (2026-12-24):** the program that fills the GPU was killed while another program's GPU work waited behind it.
-  It did not flip after normal ends (2 rounds), programs that ended in the middle of their GPU work (2), CE's encoder killed while
+  It did not flip after normal ends (3 rounds), programs that ended in the middle of their GPU work (2), CE's encoder killed while
   recording (2), a waiting program killed (2) or the load killed with nothing beside it (3). A game that crashes or is ended by force while something
   records it has the same shape. No event is logged.
 - **A turn is about 1.5-2 ms of GPU time, however many submits it holds** (13 x 0.12 ms, 5 x 0.4 ms, 2-3 x 1.2 ms), then the
@@ -82,7 +82,7 @@ gets one GPU turn per game frame instead of several.
   of one process beside a 15 fps load, `nvlddmkm` logs 61 errors (153) in one second, one of them "UCodeReset TDR" (GPU firmware). The next run
   (three devices, started 09:49:41) never got past a driver query: the driver tore down other programs' GPU queues under one lock. 09:49:44 Windows
   resets a GPU engine; then bugcheck 0x119 (2, 0xC000000D), the driver refusing a command. CE was open in the tray without a capture.
-- **Cause open, software first** (the user's decision). For software: the state switches at one kind of action (1 of 1, against none of 11 rounds of other
+- **Cause open, software first** (the user's decision). For software: the state switches at one kind of action (1 of 1, against none of 12 rounds of other
   endings), nothing is logged at any of the three switches, turns stay regular, and a restart ended it both times that was checked. Ruled out: CE,
   overlay or RTSS modules in the test programs (dump: only Windows' and NVIDIA's), a CE process as the killed one, a common Windows event at the
   three switches. Not ruled out as a precondition: HAGS, and the user's tuning tool, whose service asks the driver every 2-3 s
