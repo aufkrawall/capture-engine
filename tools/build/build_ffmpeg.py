@@ -653,7 +653,9 @@ class FFmpegBuilder:
             "--enable-hwaccel=h264_d3d11va,hevc_d3d11va,av1_d3d11va",
         ]
 
+        log("[FFmpeg] Configuring (pins, patches or options changed)...")
         self.run(conf, cwd=build_dir, env=env)
+        log("[FFmpeg] Compiling...")
         self.run([make_exe, f"-j{cpu_count()}"], cwd=build_dir, env=env)
         self.remove_previous_ffmpeg_install()
         self.run([make_exe, "install"], cwd=build_dir, env=env)
