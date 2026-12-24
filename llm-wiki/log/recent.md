@@ -2,7 +2,7 @@
 
 ### 2026-12-24 - What starts the bad GPU state, and a crash of the PC while testing it
 
-- Killing a program that fills the GPU while another one's GPU work waits behind it starts the state; a turn in it is 1.5-2 ms of GPU time (`performance-priority.md`, "The bad GPU state").
+- Killing a program that fills the GPU can start the state (2 of 8 kills), also at stock clocks without the tuning tool or CE running; a turn in it is 1.5-2 ms of GPU time (`performance-priority.md`, "The bad GPU state").
 - It affects a whole recording, not only the start: beside 30 game fps CE loses nothing and NVENC's own work 1693 of 2400 frames; beside 15 fps CE loses frames too (`nvenc-encoding.md`).
 - The tests ended in bugcheck 0x119 after a GPU firmware reset. No more of them on this PC without the user's explicit yes.
 - **Next, without any load on the GPU:** less GPU time per frame for CE's conversion and block statistics.

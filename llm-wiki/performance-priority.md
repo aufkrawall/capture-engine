@@ -69,10 +69,12 @@ With HAGS on and a load that fills the GPU, Windows' or the driver's GPU schedul
 Machine-wide on the RTX 5070 (driver 621.47, HAGS, Windows 11 26300) until the next restart: beside a program that fills the GPU, every other program
 gets one GPU turn per game frame instead of several.
 
-- **Trigger, seen once in a controlled test (2026-12-24):** the program that fills the GPU was killed while another program's GPU work waited behind it.
-  It did not flip after normal ends (3 rounds), programs that ended in the middle of their GPU work (2), CE's encoder killed while
-  recording (2), a waiting program killed (2) or the load killed with nothing beside it (3). A game that crashes or is ended by force while something
-  records it has the same shape. No event is logged.
+- **Trigger, two controlled flips (2026-12-24):** a program that fills the GPU is killed. 2 of 8 such kills switched the state, once with another program's GPU
+  work waiting, once with nothing beside it. 18 rounds without such a kill never did (normal ends, programs that ended in the middle of their
+  GPU work, CE's encoder or a waiting program killed). A game that crashes or is ended by force has the same shape. No event is logged.
+- **Not needed for it:** the second flip came after a restart at stock clocks (14,001 MHz memory; power limit 85%), with the tuning tool uninstalled and CE, Afterburner
+  and RTSS not running. So it is the scheduler in the NVIDIA driver, the GPU's firmware or Windows. Open: whether it is chance per kill or needs the
+  rounds before it (both flips came late in the same sequence, which includes killed encoders; 3 kills right after the restart did nothing).
 - **A turn is about 1.5-2 ms of GPU time, however many submits it holds** (13 x 0.12 ms, 5 x 0.4 ms, 2-3 x 1.2 ms), then the
   game runs its whole frame. So CE gets about 2 ms x game fps per second: at 30 game fps 0.5 ms per frame of a 120 fps recording, at 15
   0.25 ms. Less GPU time per frame is what helps; a D3D12 compute queue, other priorities and process classes do not.
@@ -82,13 +84,10 @@ gets one GPU turn per game frame instead of several.
   of one process beside a 15 fps load, `nvlddmkm` logs 61 errors (153) in one second, one of them "UCodeReset TDR" (GPU firmware). The next run
   (three devices, started 09:49:41) never got past a driver query: the driver tore down other programs' GPU queues under one lock. 09:49:44 Windows
   resets a GPU engine; then bugcheck 0x119 (2, 0xC000000D), the driver refusing a command. CE was open in the tray without a capture.
-- **Cause open, software first** (the user's decision). For software: the state switches at one kind of action (1 of 1, against none of 12 rounds of other
-  endings), nothing is logged at any of the three switches, turns stay regular, and a restart ended it both times that was checked. Ruled out: CE,
-  overlay or RTSS modules in the test programs (dump: only Windows' and NVIDIA's), a CE process as the killed one, a common Windows event at the
-  three switches. Not ruled out as a precondition: HAGS, and the user's tuning tool, whose service asks the driver every 2-3 s
-  (only that routine at all three switches; stuck in the driver itself during the crash). Facts, not causes: +3000 MHz memory offset, undervolt curve; no
-  WHEA error in 60 days. No newer driver than 621.47 and no matching known bug found; closest is an RTX 5090 stuck until a reboot after killed
-  CUDA programs (Linux). **Missing tests, each with a restart:** the trigger alone again, with HAGS off, without the tuning service.
+- **What is left to separate:** the trigger with HAGS off. First a series of kills alone after a restart, for its rate with HAGS on. Ruled out besides the list
+  above: CE, overlay or RTSS modules in the test programs (dump: only Windows' and NVIDIA's) and a common Windows event at the three switches up to that
+  morning. No WHEA error in 60 days. No newer driver than 621.47 and no matching known bug found; closest is an RTX 5090 stuck until a reboot
+  after killed CUDA programs (Linux). **The crash is a separate question:** it happened with +3000 MHz on the memory and an undervolt curve and was not repeated.
 - **Rejected:** spreading CE's work over several devices to get more turns. Two programs waiting at once took turns with each other (2450
   instead of 200 pieces per second each) and held the game up for over 400 ms, and the crash came while this was tested within one program.
 
