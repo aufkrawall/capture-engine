@@ -184,3 +184,15 @@ TEST(GpuTurnMonitorTest, APauseIsNoSlowGame) {
     EXPECT_NEAR(windows.front().frameMs, 1000.0 / 30.0, 1.0);
     EXPECT_FALSE(windows.front().oneTurn);
 }
+
+// Times that never advance must not end in a division by zero that stays in the recording's totals.
+TEST(GpuTurnMonitorTest, ConversionsWithoutAnyTimeBetweenThemAreNotJudged) {
+    GpuTurnMonitor monitor;
+    for (int conversion = 0; conversion < 60; ++conversion)
+        monitor.Observe({kSecondUs, kSecondUs + 5000, 5000, conversion % 2 == 0});
+    const auto window = monitor.Observe({kSecondUs + GpuTurnMonitor::kWindowUs, kSecondUs * 9, 5000, true});
+    ASSERT_TRUE(window.has_value());
+    EXPECT_FALSE(window->judged);
+    EXPECT_EQ(monitor.Total().judged, 0u);
+    EXPECT_EQ(monitor.Total().highestWaitFrames, 0.0);
+}

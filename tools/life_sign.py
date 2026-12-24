@@ -8,6 +8,7 @@ counts as a step, so nothing has to be announced.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -109,8 +110,12 @@ class LifeSign:
         try:
             os.makedirs(directory, exist_ok=True)
             handle, temporary = tempfile.mkstemp(dir=directory, suffix=".tmp")
+        except OSError:
+            return  # only the "last time" is lost
+        try:
             with os.fdopen(handle, "w", encoding="utf-8") as file:
                 json.dump(self._times, file, indent=1)
             os.replace(temporary, self._times_path)
         except OSError:
-            pass  # only the "last time" is lost
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)

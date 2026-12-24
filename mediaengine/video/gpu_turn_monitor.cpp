@@ -74,7 +74,7 @@ void GpuTurnMonitor::Take(const Window& window) {
 GpuTurnMonitor::Window GpuTurnMonitor::Judge() const {
     Window window;
     window.conversions = waits_.size();
-    if (newFrames_ == 0)
+    if (newFrames_ == 0 || lastHandOverUs_ <= windowStartUs_)  // no length to measure a frame by
         return window;
     // Not the length of the window: a pause at its end is no slow game.
     const double frameUs = static_cast<double>(lastHandOverUs_ - windowStartUs_) / static_cast<double>(newFrames_);

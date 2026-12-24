@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from tools.life_sign import LifeSign, spoken_duration, step_key
 
@@ -78,6 +79,13 @@ class LifeSignTest(unittest.TestCase):
             self.sign.console_line("Building")
             self.wait(30)
         self.assertEqual(self.said, ["[still running, 30 s] Building"] * 4)
+
+    def test_a_locked_memory_leaves_no_temporary_file_behind(self) -> None:
+        self.sign.console_line("Building")
+        self.wait(40)
+        with mock.patch("os.replace", side_effect=PermissionError("in use")):
+            self.sign.console_line("Linking")
+        self.assertEqual(os.listdir(os.path.dirname(self.times)), [])
 
     def test_words(self) -> None:
         self.assertEqual(spoken_duration(59.6), "1 min 00 s")
