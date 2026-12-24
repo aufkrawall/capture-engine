@@ -528,6 +528,7 @@ that key's default and warns with the value and the accepted spellings (`tests/t
 - ABI 51 adds final-presented-output and expected-display timing metadata to each `FrameSlot`.
 - ABI 52 adds `OverlayConfig::showSystemLatency`.
 - ABI 84 turns the HDR flag into the process that presents HDR (`recording-output-paths.md`); the layout is unchanged.
+- ABI 86 (`SHARED_MEMORY_VERSION = 86`) adds `CaptureState::gpuSchedulingStuck` (media engine -> runtime status).
 - ABI 85 (`SHARED_MEMORY_VERSION = 85`) appends the GPU hotspot and GPU memory temperatures and their validity bits to `SharedSystemMetrics`.
 - ABI 80 (`SHARED_MEMORY_VERSION = 80`) adds the streaming start-intent flag; the layout is unchanged.
 - ABI 79 adds `OverlayConfig::captureIncludeThirdPartyOverlays` and `OverlayConfig::screenshotIncludeThirdPartyOverlays` (both default `true`), placed after `screenshotIncludeOverlay` and ahead of the display-element fields in `abi_constants_and_config.h`. The versioned mapping and event names move with the layout, so a hook or Vulkan layer built against ABI 78 shares no memory with this build instead of reading the new fields at the old offsets.
