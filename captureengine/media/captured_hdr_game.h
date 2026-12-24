@@ -31,6 +31,9 @@ private:
     uint64_t lastHdrMs_ = 0;
 };
 
+// Overlays cover the whole screen without hiding what is below them.
+bool IsSeeThroughWindow(HWND window);
+
 // Whether the topmost window that fills `monitor` belongs to `pid`. Keyboard focus does not matter, so a click on another
 // monitor changes nothing; a window laid over the game does.
 bool ProcessFillsMonitor(uint32_t pid, HMONITOR monitor);

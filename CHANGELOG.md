@@ -41,6 +41,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **SDR programs in front of an HDR game keep their brightness in SDR recordings of the screen:** some programs' windows are technically able to be transparent without being so. Such a window over the game was overlooked, and recorded too dark, as if it were the game.
 - **`encoder=auto` keeps Capture Engine's own lookahead and first pass when it has to switch encoders (NVIDIA):** when the first choice did not open for another reason, the next one was opened without them for the whole recording.
 - **`spatial_aq`, `temporal_aq`, `aq_strength` and `rc_lookahead` work in the custom encoder options (NVIDIA):** FFmpeg only knows them with a dash and ignored them, while Capture Engine had already left out its own work because of them. AV1 repeats also stay free with them.
 - **The log no longer fills up while recording with B-frames in H.264 or HEVC:** it warned dozens of times a second about "non-monotonic" packet times that were right, because these files store B-frames after the frames that follow them. Times that are really wrong are still reported, at most once a second.

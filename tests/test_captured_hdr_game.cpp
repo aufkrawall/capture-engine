@@ -55,3 +55,28 @@ TEST(CapturedHdrGameTest, NoProcessOrMonitorFillsNothing) {
     EXPECT_FALSE(ProcessFillsMonitor(0, MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY)));
     EXPECT_FALSE(ProcessFillsMonitor(GetCurrentProcessId(), nullptr));
 }
+
+// An SDR program over the HDR game is what the recording shows, also when its window is layered but opaque.
+TEST(CapturedHdrGameTest, OnlyALayeredWindowThatLetsSomethingThroughIsSeeThrough) {
+    // Never shown: only the styles and attributes count here.
+    const auto window = [](DWORD style) {
+        return CreateWindowExW(style, L"STATIC", L"", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr, GetModuleHandleW(nullptr),
+                               nullptr);
+    };
+    const HWND plain = window(0);
+    const HWND layered = window(WS_EX_LAYERED);
+    const HWND clickThrough = window(WS_EX_LAYERED | WS_EX_TRANSPARENT);
+    ASSERT_TRUE(plain && layered && clickThrough);
+    EXPECT_FALSE(IsSeeThroughWindow(plain));
+    EXPECT_TRUE(IsSeeThroughWindow(layered)) << "without attributes each pixel has its own alpha";
+    ASSERT_TRUE(SetLayeredWindowAttributes(layered, 0, 255, LWA_ALPHA));
+    EXPECT_FALSE(IsSeeThroughWindow(layered)) << "opaque";
+    ASSERT_TRUE(SetLayeredWindowAttributes(layered, 0, 200, LWA_ALPHA));
+    EXPECT_TRUE(IsSeeThroughWindow(layered));
+    ASSERT_TRUE(SetLayeredWindowAttributes(layered, RGB(255, 0, 255), 255, LWA_COLORKEY));
+    EXPECT_TRUE(IsSeeThroughWindow(layered));
+    ASSERT_TRUE(SetLayeredWindowAttributes(clickThrough, 0, 255, LWA_ALPHA));
+    EXPECT_TRUE(IsSeeThroughWindow(clickThrough)) << "an overlay that passes clicks on";
+    for (const HWND created : {plain, layered, clickThrough})
+        DestroyWindow(created);
+}

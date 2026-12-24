@@ -85,6 +85,7 @@ void VirtualDesktopWatch::Run() {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     while (WaitForSingleObject(wake_, INFINITE) == WAIT_OBJECT_0 && !stop_.load(std::memory_order_acquire)) {
         const uint64_t asked = asked_.load(std::memory_order_acquire);
+        // Sign-extended, not zero-extended: that is how Windows widens a 32-bit handle to 64 bits.
         const HWND window = static_cast<HWND>(LongToHandle(static_cast<LONG>(asked & 0xffffffffu)));
         const auto start = std::chrono::steady_clock::now();
         const DesktopAnswer answer = question_(window) ? DesktopAnswer::kCurrent : DesktopAnswer::kOther;

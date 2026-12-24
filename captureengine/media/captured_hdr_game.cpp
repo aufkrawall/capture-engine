@@ -24,11 +24,13 @@ bool CoversMonitor(HWND window, HMONITOR monitor) {
            (covered.bottom - covered.top) * 10 >= height * 9;
 }
 
-// Overlays cover the whole screen without hiding what is below them.
-bool IsSeeThrough(HWND window) {
-    constexpr LONG_PTR kOverlayStyles = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-    return (GetWindowLongPtrW(window, GWL_EXSTYLE) & kOverlayStyles) != 0 ||
-           ce::screen_grab_privacy::IsWindowCloaked(window) || ce::screen_grab_privacy::IsIgnoredShellWindow(window);
+// A layered window can still be opaque, as one is that offers a transparency setting nobody uses.
+bool IsLayeredSeeThrough(HWND window) {
+    BYTE alpha = 0;
+    DWORD flags = 0;
+    if (!GetLayeredWindowAttributes(window, nullptr, &alpha, &flags))
+        return true;  // each of its pixels has its own alpha (UpdateLayeredWindow)
+    return (flags & LWA_COLORKEY) != 0 || ((flags & LWA_ALPHA) != 0 && alpha < 255);
 }
 
 struct FillSearch {
@@ -47,7 +49,7 @@ BOOL CALLBACK VisitFromTheTop(HWND window, LPARAM parameter) {
         search.found = true;
         return FALSE;
     }
-    return IsSeeThrough(window) ? TRUE : FALSE;
+    return IsSeeThroughWindow(window) ? TRUE : FALSE;
 }
 
 bool FillsTheCapture(uint32_t pid) {
@@ -79,6 +81,13 @@ bool CapturedHdrGame::Observe(const Observation& now, uint64_t nowMs) {
         pid_ = 0;
     }
     return (before != 0) != (pid_ != 0);
+}
+
+bool IsSeeThroughWindow(HWND window) {
+    constexpr LONG_PTR kOverlayStyles = WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+    return (style & kOverlayStyles) != 0 || ((style & WS_EX_LAYERED) != 0 && IsLayeredSeeThrough(window)) ||
+           ce::screen_grab_privacy::IsWindowCloaked(window) || ce::screen_grab_privacy::IsIgnoredShellWindow(window);
 }
 
 bool ProcessFillsMonitor(uint32_t pid, HMONITOR monitor) {

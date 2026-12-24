@@ -596,6 +596,18 @@ TEST(VirtualDesktopWatchTest, AnAnswerCountsOnlyForTheWindowItWasAskedAbout) {
     shell.release.release(4);
 }
 
+// Handles are 32 bits wide and Windows sign-extends them, so one with its top bit set has to come back as the same HWND.
+TEST(VirtualDesktopWatchTest, AsksAboutTheSameHandleEvenWithItsTopBitSet) {
+    g_watchNowMs = 1000;
+    ScriptedShell shell;
+    privacy::VirtualDesktopWatch watch(shell.Question(), WatchNowMs);
+    const HWND window = static_cast<HWND>(LongToHandle(static_cast<LONG>(0x80010002u)));
+    watch.Ask(window);
+    shell.entered.acquire();
+    EXPECT_EQ(shell.lastWindow.load(), window);
+    shell.release.release(4);
+}
+
 TEST(VirtualDesktopWatchTest, CountsAnswersAndEndsWhileOneIsPending) {
     g_watchNowMs = 1000;
     ScriptedShell shell;
