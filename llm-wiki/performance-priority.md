@@ -99,6 +99,9 @@ gets one GPU turn per game frame instead of several.
   after two such windows in a row. A recording without repeats is not judged: one conversion per frame has one turn per frame in any state.
   `[GpuTurns]` logs each change and a total at the end of the recording. The overlay's advice to restart (`GpuSchedulingStuck`)
   needs HAGS on and an NVIDIA card (`RestartRestoresGpuTurns`). Nothing else depends on it: no setting, no scheduling.
+  The overlay says it once per recording. Home shows it until the PC restarts: `StuckGpuScheduling` (`runtime/core/`) keeps the finding in the
+  volatile key `HKCU\Software\CaptureEngine\UntilRestart`, which Windows drops at the restart (and at a sign-out, after which the next finding sets it again).
+  A later healthy verdict does not clear it, because a light scene looks healthy in the bad state too.
   In simulations it notices every stuck case from 10 to 75 game fps unless the encoder itself cannot keep up, and first blames a healthy
   scheduler at a typical wait of half a frame. AV1 recordings whose repeats are "show existing" packets hand over no repeats and are not judged either.
 - **Only D3D11 work tells the states apart:** a D3D12 direct queue of normal priority gets one turn per game frame in the good state too (HAGS off). A probe

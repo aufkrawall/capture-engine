@@ -82,11 +82,14 @@ void VideoEncoder::ObserveGpuTurn(const ce::media::QueuedEncoderFrame& entry) {
               : "");
     if (!stuck)
         return;
+    // The overlay says it once per recording; a light scene in between ends the state in the log only.
     if (auto publication = pSharedMem.Publish()) {
-        publication->runtimeState.notificationType.store(
-            static_cast<uint32_t>(OverlayNotificationType::GpuSchedulingStuck), std::memory_order_release);
-        publication->runtimeState.notificationExpiry.store(GetTickCount64() + kGpuSchedulingNoticeMs,
-                                                           std::memory_order_release);
+        CaptureState& state = publication->runtimeState;
+        if (state.gpuSchedulingStuck.exchange(1, std::memory_order_acq_rel) != 0)
+            return;
+        state.notificationType.store(static_cast<uint32_t>(OverlayNotificationType::GpuSchedulingStuck),
+                                     std::memory_order_release);
+        state.notificationExpiry.store(GetTickCount64() + kGpuSchedulingNoticeMs, std::memory_order_release);
     }
 }
 

@@ -5,6 +5,7 @@
 - `GpuTurnMonitor` judges CE's own conversions, logs `[GpuTurns]` and has the overlay advise a restart, with HAGS on an NVIDIA card only (`performance-priority.md`, "The bad GPU state").
 - It judges recordings with repeats only: a game as fast as the recording has one conversion and one turn per frame in any state.
 - `QueryHags` moved out of `windows_gpu_scheduling.cpp` into `common/platform/hags_query.*`, so mediaengine can ask without a DXGI import for the hook.
+- Home shows the finding until the PC restarts (API 2.5, shared memory 86): `StuckGpuScheduling` keeps it in a volatile registry key.
 - `hags-kill-repro` (own repository) kills a GPU-filling child process and measures with a D3D11 probe. A D3D12 probe called the good state bad: a D3D12 direct queue gets one turn per game frame in both.
 - **Pending on hardware:** the detection in the real bad state, and the reproduction with HAGS on. Both need the user's explicit yes.
 

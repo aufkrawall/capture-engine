@@ -14,6 +14,7 @@
 #include "runtime/core/output_volume.h"
 #include "runtime/core/runtime_telemetry.h"
 #include "runtime/core/session_readings.h"
+#include "runtime/core/stuck_gpu_scheduling.h"
 
 #include <algorithm>
 #include <cmath>
@@ -190,6 +191,8 @@ public:
             if (const uint32_t pid = memory->GetSourcePid(); pid != 0)
                 out.target = DescribeTarget(*memory, config, pid, nowMs);
         }
+        out.gpuSchedulingStuck = gpuScheduling_.Since(
+            memory && memory->runtimeState.gpuSchedulingStuck.load(std::memory_order_acquire) != 0);
         // The output volume is the runtime's own setting, so its free space is reported with or without a session. A
         // live-stream target names an ingest endpoint, not a folder: it has no volume to report.
         if (!ce::live_stream::IsLiveStreamTarget(config.video.outputDir))
@@ -249,6 +252,7 @@ private:
     Clock clock_;
     InjectMapping mapping_;
     SessionReadings session_;
+    StuckGpuScheduling gpuScheduling_;
     OutputVolume volume_;
     // The last hooked process's identity, resolved once per PID and kept cut to the snapshot's name fields.
     uint32_t identityPid_ = 0;
@@ -281,6 +285,7 @@ void Engine::PublishStatus() {
         status.recordingMode == publishedRecordingMode_ && status.recordingId == publishedRecordingId_ &&
         status.helpersReady == helpers && status.settingsRevision == settingsRevision_ &&
         status.finalizingCount == finalizing && status.streamingAvailable == streamingAvailable &&
+        status.gpuSchedulingStuck == sample.gpuSchedulingStuck &&
         SameReadings(status.recording, sample.recordings))
         return;
     status.recordingState = publishedRecordingState_;
@@ -291,6 +296,7 @@ void Engine::PublishStatus() {
     status.finalizingCount = finalizing;
     status.recording = sample.recordings;
     status.streamingAvailable = streamingAvailable;
+    status.gpuSchedulingStuck = sample.gpuSchedulingStuck;
     if (targetChanged)
         PublishTarget(shared_, sample.target);
     ++status.publication;

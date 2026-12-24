@@ -17,10 +17,11 @@
 
 namespace ce::engine {
 
-// One sample: the recording readings and the hooked target (pid 0 = nothing hooked).
+// One sample: the recording readings, the hooked target (pid 0 = nothing hooked) and what is wrong with the PC.
 struct TelemetrySample {
     RecordingReadings recordings;
     TargetSnapshot target;
+    bool gpuSchedulingStuck = false;  // stuck_gpu_scheduling.h
 };
 
 // How long the engine loop may sleep. Every turn publishes a status, so while a session is live the loop turns often

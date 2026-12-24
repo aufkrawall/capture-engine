@@ -97,6 +97,10 @@
     grid-column: 1 / -1;
 }
 
+.hero__notice {
+    grid-column: 1 / -1;
+}
+
 .hero__warnings {
     display: grid;
     gap: var(--space-2);

@@ -31,7 +31,7 @@ extern "C" {
 #endif
 
 #define CE_API_VERSION_MAJOR 2u
-#define CE_API_VERSION_MINOR 4u
+#define CE_API_VERSION_MINOR 5u
 #define CE_API_VERSION ((CE_API_VERSION_MAJOR << 16) | CE_API_VERSION_MINOR)
 
 typedef int32_t ce_status_t;
@@ -173,6 +173,11 @@ typedef struct ce_status_info {
     uint64_t output_free_bytes;      /* free space of the volume holding the active output folder */
     uint32_t streaming_available;    /* 0/1: streaming is set up, so CE_MODE_STREAM can start */
     uint32_t recording_audio_warnings; /* API 2.4: CE_AUDIO_WARNING_* bits; always 0 in an API 2.3 runtime */
+    /* API 2.5. 0/1: a recording found Windows' hardware-accelerated GPU scheduling stuck since the PC was started, as after
+     * a game that crashed or was ended by force. Recordings beside a demanding game can lose frames until the PC restarts,
+     * and nothing but a restart clears it. */
+    uint32_t gpu_scheduling_stuck;
+    uint32_t reserved0;
 } ce_status_info_t;
 
 /* Copies the fields that fit in out->struct_size (the caller's extent); out->struct_size itself is never written.

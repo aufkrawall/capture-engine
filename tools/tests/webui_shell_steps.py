@@ -116,6 +116,13 @@ class ShellPageSteps:
         self.click("Stop recording")
         self.page.wait_for(f"Boolean({BUTTON_JS}('Start recording'))", "the recording stopped")
         self.assertEqual(self.live(), {}, "the figures leave with the recording")
+        # Only a restart of the PC ends this one, so it stays without a recording.
+        self.page.wait_for("!document.querySelector('.hero__notice').hidden", "the stuck GPU scheduling")
+        self.assertIn("Restart the PC", self.page.evaluate("document.querySelector('.hero__notice').textContent"))
+        self.page.screenshot("4_gpu_scheduling_stuck")
+        self.send("telemetry off")
+        self.page.wait_for("document.querySelector('.hero__notice').hidden", "no notice without a finding")
+        self.send("telemetry on")
         self.send("recording live replay")
         self.page.wait_for("!document.querySelector('.meter-row').hidden && "
                            "document.querySelector('.meter__value').textContent === '38%'", "the replay meter")

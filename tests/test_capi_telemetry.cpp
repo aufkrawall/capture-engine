@@ -42,6 +42,7 @@ TelemetrySample SampleWithReadings() {
     sample.recordings.replayFillPermille = 250;
     sample.recordings.outputFreeBytes = 3ULL * 1024ULL * 1024ULL * 1024ULL;
     sample.recordings.audioWarnings = CE_AUDIO_WARNING_OUTPUT_MISSING | CE_AUDIO_WARNING_MICROPHONE_SILENT;
+    sample.gpuSchedulingStuck = true;
     return sample;
 }
 
@@ -64,6 +65,27 @@ TEST_F(CapiTelemetryTest, TheStatusReportsTheSampledReadings) {
     EXPECT_EQ(info.output_free_bytes, 3ULL * 1024ULL * 1024ULL * 1024ULL);
     EXPECT_EQ(info.streaming_available, 0u) << "streaming is not set up in these settings";
     EXPECT_EQ(info.recording_audio_warnings, CE_AUDIO_WARNING_OUTPUT_MISSING | CE_AUDIO_WARNING_MICROPHONE_SILENT);
+    EXPECT_EQ(info.gpu_scheduling_stuck, 1u);
+
+    // On its own it is news too: nothing else changes once the recording is over.
+    TelemetrySample healthy = SampleWithReadings();
+    healthy.gpuSchedulingStuck = false;
+    SetSample(healthy);
+    EXPECT_EQ(ReadStatus(rt).gpu_scheduling_stuck, 0u);
+}
+
+TEST_F(CapiTelemetryTest, AnApi24ExtentDoesNotReceiveTheGpuSchedulingField) {
+    ce_runtime_t* rt = CreateReady();
+    ASSERT_NE(rt, nullptr);
+    SetSample(SampleWithReadings());
+    constexpr uint32_t kApi24Extent = static_cast<uint32_t>(offsetof(ce_status_info_t, gpu_scheduling_stuck));
+    static_assert(kApi24Extent == 88, "an API 2.4 client's struct ends here");
+    ce_status_info_t info;
+    std::memset(&info, kCanary, sizeof(info));
+    info.struct_size = kApi24Extent;
+    ASSERT_EQ(ce_runtime_get_status(rt, &info), CE_OK);
+    EXPECT_NE(info.recording_audio_warnings, 0u);
+    EXPECT_TRUE(Untouched(info, kApi24Extent));
 }
 
 TEST_F(CapiTelemetryTest, AnApi22ExtentSeesOnlyTheApi22Fields) {

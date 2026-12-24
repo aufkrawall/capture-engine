@@ -230,10 +230,10 @@ TEST(SharedDefsTest, NameGeneratorsIncludeExpectedPidFormatting) {
 
     // Generated names live in the build's session namespace (session_namespace.h).
     EXPECT_EQ(std::wcscmp(sharedMemName, CE_SESSION_NAMESPACE L"SM_85_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(SHARED_MEM_DISCOVERY, CE_SESSION_NAMESPACE L"Disc_85"), 0);
+    EXPECT_EQ(std::wcscmp(SHARED_MEM_DISCOVERY, CE_SESSION_NAMESPACE L"Disc_86"), 0);
     EXPECT_EQ(std::wcscmp(shutdownEventName, CE_SESSION_NAMESPACE L"Shutdown_89ABCDEF"), 0);
     EXPECT_EQ(std::wcscmp(shmemName, CE_SESSION_NAMESPACE L"SHM_00ABCDEF"), 0);
-    EXPECT_EQ(std::wcscmp(hostStoppingEventName, CE_SESSION_NAMESPACE L"InjectHostStopping_85"), 0);
+    EXPECT_EQ(std::wcscmp(hostStoppingEventName, CE_SESSION_NAMESPACE L"InjectHostStopping_86"), 0);
     EXPECT_EQ(std::wcscmp(injectReactivateEventName, CE_SESSION_NAMESPACE L"InjectReactivate_85_1234ABCD"), 0);
     EXPECT_EQ(std::wcscmp(vulkanReactivateEventName, CE_SESSION_NAMESPACE L"VulkanReactivate_85_1234ABCD"), 0);
     EXPECT_EQ(std::wcscmp(injectDormantEventName, CE_SESSION_NAMESPACE L"InjectDormant_85_1234ABCD"), 0);
@@ -243,7 +243,7 @@ TEST(SharedDefsTest, NameGeneratorsIncludeExpectedPidFormatting) {
 // The shipped spellings that games, the Vulkan layer and installed peers open.
 TEST(SharedDefsTest, ProductSessionNamesKeepTheirShippedSpelling) {
     EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"SM_85_", L"Local\\CE_SM_85_");
-    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"Disc_85", L"Local\\CE_Disc_85");
+    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"Disc_86", L"Local\\CE_Disc_86");
     EXPECT_STREQ(CE_PRODUCT_SESSION_CLAIM_NAME, L"Local\\CaptureEngine_Instance_Mutex");
 }
 
@@ -251,8 +251,8 @@ TEST(SharedDefsTest, ProductSessionNamesKeepTheirShippedSpelling) {
 TEST(SharedDefsTest, TestBuildsNameSessionObjectsOutsideTheShippedNamespace) {
     wchar_t hostStopping[64]{};
     GenerateInjectHostStoppingEventName(hostStopping, std::size(hostStopping));
-    EXPECT_STRNE(SHARED_MEM_DISCOVERY, L"Local\\CE_Disc_85");
-    EXPECT_STRNE(hostStopping, L"Local\\CE_InjectHostStopping_85");
+    EXPECT_STRNE(SHARED_MEM_DISCOVERY, L"Local\\CE_Disc_86");
+    EXPECT_STRNE(hostStopping, L"Local\\CE_InjectHostStopping_86");
     EXPECT_STRNE(CE_SESSION_CLAIM_NAME, CE_PRODUCT_SESSION_CLAIM_NAME);
 }
 

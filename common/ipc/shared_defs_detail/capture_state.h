@@ -258,6 +258,9 @@ struct alignas(8) CaptureState {
     // What is wrong with the sound of the running recording (common/capture/recording_audio_warnings.h): media engine ->
     // the runtime's status, no hook.
     std::atomic<uint32_t> recordingAudioWarnings{0};
+    // 1 once this recording found Windows' GPU scheduling stuck (mediaengine/video/gpu_turn_monitor.h), until the next
+    // one starts: media engine -> the runtime's status, no hook.
+    std::atomic<uint32_t> gpuSchedulingStuck{0};
     std::atomic<bool> replayBufferTrimmedByCap{false};
     std::atomic<uint32_t> replaySaveSeq{0};
     std::atomic<int32_t> replaySaveStatus{0};

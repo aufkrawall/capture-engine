@@ -120,6 +120,8 @@ std::string WebUiRouter::BuildStatusJson(int64_t now_ms, std::optional<uint64_t>
     writer.Key("available");
     writer.Bool(status.streaming_available);
     writer.EndObject();
+    writer.Key("gpuSchedulingStuck");
+    writer.Bool(status.gpu_scheduling_stuck);
     writer.Key("finalizing");
     writer.Unsigned(status.finalizing_count);
     writer.Key("revision");

@@ -195,7 +195,16 @@
         const menu = ce.recordMenu.build(run);
         const hint = dom.el('p', { class: 'card__hint', hidden: true });
         const summary = ce.homeSummary.build();
+        // Stays until the PC restarts, recording or not.
+        const restart = dom.el('div', { class: 'hero__notice', attrs: { role: 'status' }, hidden: true }, [
+            dom.el('p', { class: 'hero__warning' }, [
+                ce.icons.create('alert'),
+                dom.el('span', { text: 'Restart the PC when you can: Windows\' GPU scheduling is stuck, probably since a ' +
+                    'game crashed or was ended by force. Until then, recordings can lose frames beside demanding games.' })
+            ])
+        ]);
         const hero = dom.el('article', { class: 'card hero' }, [
+            restart,
             dom.el('div', { class: 'hero__main' }, [
                 dom.el('span', { class: 'hero__eyebrow' }, [eyebrowDot, eyebrowText]),
                 title,
@@ -220,6 +229,7 @@
             keyHint: keyHint,
             menu: menu,
             live: live,
+            restart: restart,
             warnings: warnings,
             elapsed: elapsed,
             size: size,
@@ -347,6 +357,8 @@
         hero.bitrate.measured(fmt.bitrate(recording.bitrateKbps));
         hero.frames.measured(recording.mode === 'audio' ? fmt.DASH
             : fmt.framePair(recording.droppedFrames, recording.repeatedFrames));
+
+        dom.show(hero.restart, !closed && Boolean(status && status.gpuSchedulingStuck));
 
         const problems = closed ? [] : ce.homeSummary.audioWarnings(recording);
         dom.show(hero.warnings, problems.length !== 0);
