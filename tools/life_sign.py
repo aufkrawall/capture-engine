@@ -1,6 +1,6 @@
 """A life sign for the long steps of build.py.
 
-The console gets a line when a step begins, and some steps take minutes: an FFmpeg build about 18. A person or an agent
+The console gets a line when a step begins, and some steps take minutes: an FFmpeg build 4, the tests 6. A person or an agent
 who sees only the console cannot tell that from a hang, and may stop a healthy build. After 30 quiet seconds, and then
 once a minute, one short line says what is running, for how long, and how long it took the last time. Every console line
 counts as a step, so nothing has to be announced.

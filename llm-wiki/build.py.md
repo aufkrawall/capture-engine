@@ -290,9 +290,9 @@ Beside `tests/unit_tests.exe` only its PE import closure and the FFmpeg runtime 
 Console output is concise by default. `build.log` is the durable stage-summary/warning log; complete commands and successful/failed subprocess output go to `build/verification/<run>/build.details.log`, with bounded failure tails kept visible. `--verbose-commands` mirrors detail to the console for diagnosis. `--concise` remains accepted and is presentation-only: adding it, `--jobs`, or log-path overrides to an otherwise no-argument invocation cannot disable default-quality work.
 
 **Life sign** (2026-12-24, `tools/life_sign.py`): 30 s after the last console line, and then once a minute, one line says that the step still
-runs: `[still running, 1 min 30 s, took 17 min 50 s last time, 412 new detail lines] <step>`. Every console line counts as a step; the durations of
+runs: `[still running, 1 min 30 s, took 4 min 15 s last time, 412 new detail lines] <step>`. Every console line counts as a step; the durations of
 steps over 30 s are kept in `build/verification/step_times.json`, failed ones are not. Do not wrap `build.py` in a time limit: any change to
-the FFmpeg patches rebuilds FFmpeg (about 18 min) even in a `--tests-only` run. A filter on the output should let `still running` through.
+the FFmpeg patches rebuilds FFmpeg (about 4 min) even in a `--tests-only` run. A filter on the output should let `still running` through.
 Console lines are flushed, so they arrive at once in a pipe or file.
 
 Default quality mode currently:
