@@ -562,7 +562,7 @@ class SettingsPageSteps:
 
     def test_8p2_an_option_that_loads_the_gpu_says_so_while_it_is_on(self) -> None:
         maximum = '[data-key="Video.max_bitrate"]'
-        note = "document.querySelector('[data-key=\"NVENC.temporal_aq\"] .setting__load')"
+        note = "document.querySelector('[data-key=\"AMF.temporal_aq\"] .setting__load')"
         try:
             self.page.evaluate("location.hash = '#recording'")
             self.page.wait_for(f"Boolean(document.querySelector('{maximum} .number__input'))", "the maximum bitrate")
@@ -574,14 +574,14 @@ class SettingsPageSteps:
             self.assertTrue(self.page.evaluate(f"document.querySelector('{maximum}').hidden"), "CBR has no maximum")
             self.page.evaluate("ce.store.resetAll()")
 
-            self.page.evaluate("ce.store.set('Video.encoder', 'av1_nvenc')")
+            self.page.evaluate("ce.store.set('Video.encoder', 'av1_amf')")
             self.assertTrue(self.page.evaluate(f"{note}.hidden"), "nothing is said about an option that is off")
             for value, shown in (("true", True), ("false", False), ("true", True)):
-                self.page.evaluate(f"ce.store.set('NVENC.temporal_aq', '{value}')")
+                self.page.evaluate(f"ce.store.set('AMF.temporal_aq', '{value}')")
                 self.assertEqual(self.page.evaluate(f"!{note}.hidden"), shown, value)
-            self.assertIn("wait for the GPU", self.page.evaluate(f"{note}.textContent"))
+            self.assertIn("compute units", self.page.evaluate(f"{note}.textContent"))
             self.assertEqual(self.page.evaluate(f"{note}.querySelectorAll('.icon').length"), 1)
-            self.page.evaluate("ce.store.set('NVENC.lookahead', 'auto')")
+            self.page.evaluate("ce.store.set('AMF.lookahead', 'auto')")
             self.page.evaluate(f"{note}.scrollIntoView({{ block: 'center' }})")
             self.page.screenshot("8p2_load_notes")
             self.page.evaluate(f"document.querySelector('{maximum}').scrollIntoView({{ block: 'center' }})")
