@@ -72,7 +72,7 @@ private:
     size_t newFrames_ = 0;
     size_t turns_ = 0;
     std::vector<Wait> waits_;
-    int against_ = 0;  // windows in a row that contradict the verdict
+    int against_ = 0;  // judged windows in a row that contradict the verdict; one that is not judged ends the row
     bool oneTurn_ = false;
     Totals totals_;
 };

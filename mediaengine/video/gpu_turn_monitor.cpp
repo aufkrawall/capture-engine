@@ -55,8 +55,10 @@ std::optional<GpuTurnMonitor::Window> GpuTurnMonitor::Observe(const Conversion& 
 
 void GpuTurnMonitor::Take(const Window& window) {
     ++totals_.windows;
-    if (!window.judged)
+    if (!window.judged) {
+        against_ = 0;  // two bad moments with minutes of not knowing between them are no lasting state
         return;
+    }
     const double waitFrames = window.waitMs / window.frameMs;
     totals_.lowestWaitFrames = totals_.judged == 0 ? waitFrames : std::min(totals_.lowestWaitFrames, waitFrames);
     totals_.highestWaitFrames = std::max(totals_.highestWaitFrames, waitFrames);

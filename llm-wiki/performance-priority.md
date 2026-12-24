@@ -96,7 +96,7 @@ gets one GPU turn per game frame instead of several.
 
 - **CE notices it while recording** (`mediaengine/video/gpu_turn_monitor.*`, fed by the encoder thread): over windows of 5 s, about one GPU
   turn per new game frame although repeats ask for more, and a typical (median) wait of a conversion of at least 0.3 game frames (good state 0.14). The verdict changes
-  after two such windows in a row. A recording without repeats is not judged: one conversion per frame has one turn per frame in any state.
+  after two such windows in a row; one that cannot be judged ends the row, or two slow scenes far apart would count as a lasting state. A recording without repeats is not judged: one conversion per frame has one turn per frame in any state.
   `[GpuTurns]` logs each change and a total at the end of the recording. The overlay's advice to restart (`GpuSchedulingStuck`)
   needs HAGS on and an NVIDIA card (`RestartRestoresGpuTurns`). Nothing else depends on it: no setting, no scheduling.
   The overlay says it once per recording. Home shows it until the PC restarts: `StuckGpuScheduling` (`runtime/core/`) keeps the finding in the

@@ -163,6 +163,18 @@ TEST(GpuTurnMonitorTest, TheVerdictIsTakenBackOnceTheTurnsAreBack) {
     EXPECT_FALSE(bench.monitor.OneTurnPerFrame());
 }
 
+// A game that mostly runs as fast as the recording is judged only where it is slow, such as while it loads.
+TEST(GpuTurnMonitorTest, BadWindowsWithUnjudgedOnesBetweenThemAreNotInARow) {
+    Bench bench;
+    for (int slowScene = 0; slowScene < 3; ++slowScene) {
+        bench.Run({.gameFps = 30.0}, OneTurnPerFrame(30.0), 5);
+        bench.Run({.gameFps = 120.0}, OneTurnPerFrame(120.0), 20);
+        EXPECT_FALSE(bench.monitor.OneTurnPerFrame());
+    }
+    EXPECT_EQ(bench.monitor.Total().oneTurn, 3u) << "each of them was a bad one";
+    EXPECT_EQ(bench.monitor.Total().judged, 3u);
+}
+
 TEST(GpuTurnMonitorTest, APauseIsNoSlowGame) {
     Bench bench;
     bench.Run({}, Healthy(30.0, 0.14), 3);
