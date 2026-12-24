@@ -75,8 +75,8 @@ gets one GPU turn per game frame instead of several.
 - **Nothing else is needed for it:** the second flip came at stock clocks (14,001 MHz memory; power limit 85%), with the tuning tool uninstalled and CE, Afterburner and RTSS
   not running; the third the same way at 100% power, 7 minutes after a restart, on the 4th kill of a series with no other rounds before it. So it
   looks like chance per kill, about one in four.
-- **With HAGS off it did not happen:** 0 of 20 kills after a restart (at one in four 0.3% chance; against 3 of 12 with HAGS on p = 0.04). Waits beside the load stayed at
-  a median of 3.8-4.6 ms after every kill. Single outliers of 20-35 ms (about 1% of waits) belong to HAGS off, so judge the state by the median, not by
+- **With HAGS off it did not happen:** 0 of 60 kills after a restart (against 3 of 12 with HAGS on p = 0.004). Waits beside the load stayed at
+  a median of 3.8-4.8 ms after every kill. Single outliers of 20-35 ms (about 1% of waits) belong to HAGS off, so judge the state by the median, not by
   the longest wait. With HAGS on, the flips of 09:37 and 15:21 were confirmed by repeated checks, the one of 15:07 was read once (33 ms).
 - **A turn is about 1.5-2 ms of GPU time, however many submits it holds** (13 x 0.12 ms, 5 x 0.4 ms, 2-3 x 1.2 ms), then the
   game runs its whole frame. So CE gets about 2 ms x game fps per second: at 30 game fps 0.5 ms per frame of a 120 fps recording, at 15
