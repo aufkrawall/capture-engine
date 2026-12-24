@@ -15,7 +15,7 @@ namespace {
 constexpr uint32_t kLastFinalizationNotificationType =
     static_cast<uint32_t>(OverlayNotificationType::StreamingEndedAudioVideoDegraded);
 constexpr uint32_t kLastNotificationType =
-    static_cast<uint32_t>(OverlayNotificationType::MicrophoneSilent);
+    static_cast<uint32_t>(OverlayNotificationType::GpuSchedulingStuck);
 
 }  // namespace
 
@@ -47,7 +47,7 @@ TEST(OutputCompletionNotificationTest, OnlyProblemCompletionsAreWarnings) {
         const bool problem = text.find("degraded") != std::string::npos || text.find("failed") != std::string::npos ||
                              text.find("inactive") != std::string::npos ||
                              text.find("No injected game") != std::string::npos ||
-                             oc::IsLiveAudioWarning(static_cast<uint32_t>(type));
+                             oc::IsLiveWarning(static_cast<uint32_t>(type));
         EXPECT_EQ(completion.warning, problem) << text;
     }
 }
@@ -102,7 +102,7 @@ TEST(OutputCompletionNotificationTest, PseudoOverlayRoundTripKeepsEveryCompletio
     in.recordingNotifyUntilMs = in.nowMs + 7000;
     for (const OverlayNotificationType type : oc::kOutputCompletionNotificationTypes) {
         // Everything but a warning about the running recording waits until nothing records.
-        in.recordingState = oc::IsLiveAudioWarning(static_cast<uint32_t>(type))
+        in.recordingState = oc::IsLiveWarning(static_cast<uint32_t>(type))
                                 ? ce::recording_indicator::State::RecordingVideo
                                 : ce::recording_indicator::State::Idle;
         in.recordingNotification = ToPseudoRecordingNotification(static_cast<uint32_t>(type));

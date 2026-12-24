@@ -94,6 +94,17 @@ gets one GPU turn per game frame instead of several.
 - **Rejected:** spreading CE's work over several devices to get more turns. Two programs waiting at once took turns with each other (2450
   instead of 200 pieces per second each) and held the game up for over 400 ms, and the crash came while this was tested within one program.
 
+- **CE notices it while recording** (`mediaengine/video/gpu_turn_monitor.*`, fed by the encoder thread): over windows of 5 s, about one GPU
+  turn per new game frame although repeats ask for more, and a typical (median) wait of a conversion of at least 0.3 game frames (good state 0.14). The verdict changes
+  after two such windows in a row. A recording without repeats is not judged: one conversion per frame has one turn per frame in any state.
+  `[GpuTurns]` logs each change and a total at the end of the recording. The overlay's advice to restart (`GpuSchedulingStuck`)
+  needs HAGS on and an NVIDIA card (`RestartRestoresGpuTurns`). Nothing else depends on it: no setting, no scheduling.
+  In simulations it notices every stuck case from 10 to 75 game fps unless the encoder itself cannot keep up, and first blames a healthy
+  scheduler at a typical wait of half a frame. AV1 recordings whose repeats are "show existing" packets hand over no repeats and are not judged either.
+- **Only D3D11 work tells the states apart:** a D3D12 direct queue of normal priority gets one turn per game frame in the good state too (HAGS off). A probe
+  has to use D3D11, as CE's conversion does.
+- **Stand-alone reproduction for a report to NVIDIA:** `hags-kill-repro`, a repository of its own beside this one. Not run with HAGS on yet.
+
 **Limits:** This can prioritize CE's D3D11 work after WGC frames arrive, but it cannot force DWM/WGC to deliver frames on time. In `installed/captureengine/logs/sbwgc`, warmed WGC copy/convert was about 15 us while callback/source gaps reached tens to 100 ms, so the observed roughness was mostly upstream WGC delivery, not CE copy/encode priority.
 
 **Source anchors:**

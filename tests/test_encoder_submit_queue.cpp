@@ -151,6 +151,29 @@ TEST(EncoderSubmitQueueTest, SendsEveryFrameInOrderOnceItsConversionIsDone) {
     EXPECT_FALSE(queue.Running());
 }
 
+// GpuTurnMonitor goes by these two times.
+TEST(EncoderSubmitQueueTest, AFrameCarriesWhenItWasHandedOverAndWhenItsConversionWasDone) {
+    FakeEncoder encoder;
+    EncoderSubmitQueue::Callbacks callbacks = encoder.Callbacks();
+    std::vector<QueuedEncoderFrame> seen;
+    callbacks.send = [&seen, send = callbacks.send](QueuedEncoderFrame& entry) {
+        seen.push_back(entry);
+        return send(entry);
+    };
+    EncoderSubmitQueue queue;
+    queue.Start({4, 4}, std::move(callbacks));
+    queue.Push(Frame(1), kNoGrowth);
+    queue.Push(Frame(2), kNoGrowth);
+    encoder.AwaitWaitFor(1);
+    encoder.Complete(2);
+    EXPECT_EQ(queue.DrainAndStop(), 0u);
+    ASSERT_EQ(seen.size(), 2u);
+    EXPECT_GT(seen[0].handedOverUs, 0u);
+    EXPECT_GE(seen[1].handedOverUs, seen[0].handedOverUs);
+    EXPECT_GE(seen[0].conversionFinishedUs, seen[0].handedOverUs + seen[0].conversionWaitUs);
+    EXPECT_GE(seen[1].conversionFinishedUs, seen[0].conversionFinishedUs);
+}
+
 TEST(EncoderSubmitQueueTest, TheNextFrameIsPreparedBeforeThisOneIsSent) {
     FakeEncoder encoder;
     EncoderSubmitQueue queue;

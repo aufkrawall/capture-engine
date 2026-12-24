@@ -467,6 +467,8 @@ enum class OverlayNotificationType : uint32_t {
     MicrophoneMissing = 24,
     AudioOutputMissing = 25,
     MicrophoneSilent = 26,
+    // GPU scheduling gives CE one turn per game frame until the PC is restarted (mediaengine/video/gpu_turn_monitor.h).
+    GpuSchedulingStuck = 27,
 };
 
 enum class ScreenshotPixelFormat : uint32_t {

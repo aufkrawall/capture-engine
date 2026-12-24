@@ -1,6 +1,26 @@
 #include "video_encoder_internal.h"
 #include "video_encoder_options.h"
 
+#include <dxgi.h>
+#include <wrl/client.h>
+
+#include "common/platform/hags_query.h"
+
+namespace {
+
+constexpr uint64_t kGpuSchedulingNoticeMs = 10000;
+
+DXGI_ADAPTER_DESC AdapterOf(ID3D11Device* device) {
+    DXGI_ADAPTER_DESC description = {};
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    if (device && SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)))
+        adapter->GetDesc(&description);
+    return description;
+}
+
+}  // namespace
+
 // Once-per-second submit/receive timing of every encoder submit (inject,
 // screen-grab and repeat frames). inFlight=current/peak counts every frame CE
 // handed over against pipeline (the encoder's own depth): a peak at the depth
@@ -37,6 +57,46 @@ void VideoEncoder::LogEncoderTimingWindow() {
         static_cast<long long>(encoderPipelineInFlight), static_cast<unsigned long long>(window.pipelineFull),
         window.awaitingPacket, queueText);
     LogGpuMemory("periodic", false);
+}
+
+// On the encoder thread, for every frame whose conversion is done (gpu_turn_monitor.h). CE changes nothing by it: it
+// says what is wrong with the PC, and that a restart ends it, where that is known to be so.
+void VideoEncoder::ObserveGpuTurn(const ce::media::QueuedEncoderFrame& entry) {
+    const bool before = gpuTurns.OneTurnPerFrame();
+    const auto window =
+        gpuTurns.Observe({entry.handedOverUs, entry.conversionFinishedUs, entry.conversionWaitUs, entry.newFrame});
+    const bool now = gpuTurns.OneTurnPerFrame();
+    if (!window || now == before)
+        return;
+    const DXGI_ADAPTER_DESC adapter = AdapterOf(d3d11Device);
+    const ce::gpu_scheduling::HagsStatus hags = ce::gpu_scheduling::QueryHags(adapter.AdapterLuid).status;
+    const bool stuck = now && ce::gpu_scheduling::RestartRestoresGpuTurns(hags, adapter.VendorId);
+    DLL_Log(
+        "[GpuTurns] %s: a conversion typically waits %.1f ms of a %.1f ms game frame, %.2f GPU turns per game frame "
+        "(HAGS %s, vendor 0x%04X)%s",
+        now ? "WARNING: CE gets one GPU turn per game frame" : "CE gets several GPU turns per game frame again",
+        window->waitMs, window->frameMs, window->turnsPerFrame,
+        !hags.querySucceeded ? "unknown" : hags.enabled ? "on" : "off", adapter.VendorId,
+        stuck ? ". Windows' GPU scheduling is stuck, as after a game that crashed or was ended by force; restarting the "
+                "PC ends it"
+              : "");
+    if (!stuck)
+        return;
+    if (auto publication = pSharedMem.Publish()) {
+        publication->runtimeState.notificationType.store(
+            static_cast<uint32_t>(OverlayNotificationType::GpuSchedulingStuck), std::memory_order_release);
+        publication->runtimeState.notificationExpiry.store(GetTickCount64() + kGpuSchedulingNoticeMs,
+                                                           std::memory_order_release);
+    }
+}
+
+void VideoEncoder::LogGpuTurns() const {
+    const ce::media::GpuTurnMonitor::Totals& totals = gpuTurns.Total();
+    if (totals.windows == 0)
+        return;
+    DLL_Log("[GpuTurns] %zu of %zu windows judged, %zu with one GPU turn per game frame; a conversion typically waited "
+            "%.2f to %.2f of a game frame",
+            totals.judged, totals.windows, totals.oneTurn, totals.lowestWaitFrames, totals.highestWaitFrames);
 }
 
 // Reads the depth the encoder actually opened with: FFmpeg's NVENC wrapper

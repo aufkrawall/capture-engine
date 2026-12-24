@@ -26,7 +26,7 @@ using State = ri::State;
 // Every notification type the shared enum defines, so a value added later is covered here
 // instead of silently escaping the completeness checks.
 constexpr uint32_t kLastNotificationType =
-    static_cast<uint32_t>(OverlayNotificationType::MicrophoneSilent);
+    static_cast<uint32_t>(OverlayNotificationType::GpuSchedulingStuck);
 
 constexpr OverlayNotificationType kReplayNotificationTypes[] = {
     OverlayNotificationType::ReplaySaving,

@@ -20,6 +20,11 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+uint64_t NowUs() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count());
+}
+
 uint64_t ElapsedUs(Clock::time_point start) {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count());
 }
@@ -60,6 +65,7 @@ void EncoderSubmitQueue::Start(const EncoderSubmitQueueLimits& limits, Callbacks
 void EncoderSubmitQueue::Push(const QueuedEncoderFrame& frame, const std::function<bool()>& mayGrow) {
     std::unique_lock<std::mutex> lock(mutex_);
     frames_.push_back(frame);
+    frames_.back().handedOverUs = NowUs();
     ++pending_;
     window_.pendingPeak = std::max(window_.pendingPeak, pending_);
     work_.notify_one();
@@ -127,6 +133,7 @@ void EncoderSubmitQueue::Settle(QueuedEncoderFrame& frame, bool wait) {
     frame.settled = true;
     frame.conversion = result;
     frame.conversionWaitUs = ElapsedUs(start);
+    frame.conversionFinishedUs = NowUs();
     if (result == WaitResult::Complete && callbacks_.prepare)
         callbacks_.prepare(frame);
 }

@@ -49,6 +49,7 @@ enum class RecordingNotificationKind : uint8_t {
     MicrophoneMissing,
     AudioOutputMissing,
     MicrophoneSilent,
+    GpuSchedulingStuck,
 };
 
 // Pure, Windows-free decision for whether the controller-side pseudo-overlay should have
@@ -115,6 +116,7 @@ enum class OverlayTextKind : uint8_t {
     MicrophoneMissing,
     AudioOutputMissing,
     MicrophoneSilent,
+    GpuSchedulingStuck,
 };
 
 inline bool IsReplayNotificationKind(RecordingNotificationKind kind) {
@@ -132,9 +134,10 @@ inline bool IsReplayNotificationKind(RecordingNotificationKind kind) {
     }
 }
 
-inline bool IsLiveAudioWarningKind(RecordingNotificationKind kind) {
+inline bool IsLiveWarningKind(RecordingNotificationKind kind) {
     return kind == RecordingNotificationKind::MicrophoneMissing ||
-           kind == RecordingNotificationKind::AudioOutputMissing || kind == RecordingNotificationKind::MicrophoneSilent;
+           kind == RecordingNotificationKind::AudioOutputMissing || kind == RecordingNotificationKind::MicrophoneSilent ||
+           kind == RecordingNotificationKind::GpuSchedulingStuck;
 }
 
 // A replay clip notification belongs to the buffered session that produced it: it is shown
@@ -169,7 +172,7 @@ inline bool AllowsOverlayNotification(ce::recording_indicator::State state, Over
     if (ce::output_completion::IsReplayNotification(static_cast<uint32_t>(type))) {
         return AllowsReplayNotification(state);
     }
-    if (ce::output_completion::IsLiveAudioWarning(static_cast<uint32_t>(type))) {
+    if (ce::output_completion::IsLiveWarning(static_cast<uint32_t>(type))) {
         return ce::recording_indicator::IsRecording(state);
     }
     if (ce::output_completion::IsRecordingFinalizationNotification(static_cast<uint32_t>(type))) {
@@ -186,7 +189,7 @@ inline bool AllowsOverlayNotification(ce::recording_indicator::State state, Reco
     if (IsReplayNotificationKind(kind)) {
         return AllowsReplayNotification(state);
     }
-    if (IsLiveAudioWarningKind(kind)) {
+    if (IsLiveWarningKind(kind)) {
         return ce::recording_indicator::IsRecording(state);
     }
     if (kind == RecordingNotificationKind::None ||
@@ -255,6 +258,8 @@ inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in
                 return OverlayTextKind::AudioOutputMissing;
             case RecordingNotificationKind::MicrophoneSilent:
                 return OverlayTextKind::MicrophoneSilent;
+            case RecordingNotificationKind::GpuSchedulingStuck:
+                return OverlayTextKind::GpuSchedulingStuck;
             default:
                 break;
         }

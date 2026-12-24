@@ -267,6 +267,8 @@ TEST(NvencRecordingBenchmark, DISABLED_KeepsUpWithTheClockUnderLoad) {
         return "[" + std::string(name) + "]\n" + wanted + "\n" + defaults;
     };
     const int seconds = std::max(1, std::atoi(Environment("CE_BENCH_SECONDS", "10").c_str()));
+    // Slower than the recording: the slots between two pictures repeat the last one.
+    const int64_t gameFps = std::clamp(std::atoi(Environment("CE_BENCH_GAME_FPS", "120").c_str()), 1, kFps);
     Source source;
     ASSERT_TRUE(source.Create(3840, 2160, 12));
     EngineLog log;
@@ -321,8 +323,14 @@ TEST(NvencRecordingBenchmark, DISABLED_KeepsUpWithTheClockUnderLoad) {
             continue;
         }
         lostRun = 0;
-        ASSERT_TRUE(encoder.EncodeFrameD3D11(source.pictures[static_cast<size_t>(slot) % source.pictures.size()].get(),
-                                             SlotUs(slot), source.width, source.height, false, 0, 0, true));
+        const int64_t picture = slot * gameFps / kFps;
+        if (slot > 0 && picture == (slot - 1) * gameFps / kFps) {
+            ASSERT_TRUE(encoder.RepeatLastFrame(SlotUs(slot), true));
+        } else {
+            ASSERT_TRUE(
+                encoder.EncodeFrameD3D11(source.pictures[static_cast<size_t>(picture) % source.pictures.size()].get(),
+                                         SlotUs(slot), source.width, source.height, false, 0, 0, true));
+        }
         const double took = now() - begin;
         (slot == 0 ? firstCall : callMax) = std::max(slot == 0 ? firstCall : callMax, took);
         inFlightPeak = std::max(inFlightPeak, encoder.GetEncoderInFlightFrames());

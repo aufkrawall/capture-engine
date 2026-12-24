@@ -267,7 +267,8 @@ bool VideoEncoder::HandOffFrameToEncoder(AVFrame* frame, const ce::media::Av1Sub
     // The frame is accepted once handed over; if the encoder thread cannot send
     // it, that is logged there and leaves its hole to the CFR coverage check.
     submitTelemetry.OnAccepted();
-    submitQueue.Push({held, fenceValue, rates, label, logPacketDebug, activity, smallFrame},
+    submitQueue.Push({held, fenceValue, rates, label, logPacketDebug, activity, smallFrame,
+                      path != ce::media::gpu_stage::Path::Repeat},
                      [this] { return EncoderPoolMayGrow(); });
     return true;
 }
@@ -277,6 +278,7 @@ void VideoEncoder::StartEncoderThread() {
     callbacks.wait = [this](uint64_t fenceValue, DWORD timeoutMs) { return encoderBridge.Wait(fenceValue, timeoutMs); };
     const std::shared_ptr<AVPacket> packet(av_packet_alloc(), [](AVPacket* owned) { av_packet_free(&owned); });
     callbacks.send = [this, packet](ce::media::QueuedEncoderFrame& entry) {
+        ObserveGpuTurn(entry);
         if (ownRateWork.Any())
             AttachQpMap(entry);
         return packet && SendFrameNow(entry.frame, entry.rates, nullptr, entry.label, packet.get(), nullptr,
@@ -358,6 +360,7 @@ void VideoEncoder::FlushPendingEncoderSubmits(const char* reason) {
     DLL_Log("[EncoderQueue] Encoder thread ended at %s: %zu waiting frame(s) sent in %llums, %zu dropped", reason,
             pending - std::min(pending, dropped), static_cast<unsigned long long>(ElapsedUs(start) / 1000), dropped);
     LogOwnRateWork();
+    LogGpuTurns();
 }
 
 void VideoEncoder::LogOwnRateWork() {

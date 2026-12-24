@@ -26,3 +26,17 @@ TEST(GpuSchedulingPolicyTest, AutomaticPriorityFallsBackWhenQueryIsUnavailable) 
     status.supportState = HagsSupportState::kStable;
     EXPECT_STREQ(HagsSupportStateName(status.supportState), "stable");
 }
+
+// A restart is only advised where the state it ends is known to exist.
+TEST(GpuSchedulingPolicyTest, ARestartIsOnlyAdvisedWithHardwareSchedulingOnAnNvidiaCard) {
+    HagsStatus status;
+    status.querySucceeded = true;
+    status.enabled = true;
+    EXPECT_TRUE(RestartRestoresGpuTurns(status, 0x10DE));
+    EXPECT_FALSE(RestartRestoresGpuTurns(status, 0x1002));
+    status.enabled = false;
+    EXPECT_FALSE(RestartRestoresGpuTurns(status, 0x10DE));
+    status.enabled = true;
+    status.querySucceeded = false;
+    EXPECT_FALSE(RestartRestoresGpuTurns(status, 0x10DE));
+}

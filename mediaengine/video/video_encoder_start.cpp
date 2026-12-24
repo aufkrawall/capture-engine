@@ -220,6 +220,7 @@ void VideoEncoder::BeginDeferredRecording() {
     lastAssignedVideoPts = -1;
     lastFrameDeferred.store(false, std::memory_order_relaxed);
     submitTelemetry.Reset();
+    gpuTurns = {};
     if (repeatFrameTexture) {
         repeatFrameTexture->Release();
         repeatFrameTexture = nullptr;

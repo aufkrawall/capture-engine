@@ -43,10 +43,13 @@ struct QueuedEncoderFrame {
     bool logPacketDebug = false;
     int blockActivity = -1;  // EncoderBlockActivity's measurement of this frame
     AVFrame* firstPass = nullptr;  // EncoderFirstPass's small version of it, owned
+    bool newFrame = false;         // not a repeat of the one before
     // The queue's own: how the wait for the conversion ended, once it did.
     bool settled = false;
     EncoderDeviceBridge::WaitResult conversion = EncoderDeviceBridge::WaitResult::Complete;
     uint64_t conversionWaitUs = 0;
+    uint64_t handedOverUs = 0;          // both on the steady clock
+    uint64_t conversionFinishedUs = 0;  // or when the encoder thread found it finished
 };
 
 struct EncoderSubmitQueueLimits {

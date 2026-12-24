@@ -15,6 +15,7 @@
 #include "encoder_texture_export.h"
 #include "frame_scaler.h"
 #include "gpu_memory_breakdown.h"
+#include "gpu_turn_monitor.h"
 #include "video_encoder_options.h"
 #include "video_encoder_diagnostics.h"
 #include "common/capture/recording_memory.h"
@@ -335,6 +336,9 @@ private:
     void LogGpuMemory(const char* stage, bool force);
     uint64_t EncoderPoolTextureBytes();
     ce::media::EncoderSubmitTelemetry submitTelemetry;
+    ce::media::GpuTurnMonitor gpuTurns;  // the encoder thread's
+    void ObserveGpuTurn(const ce::media::QueuedEncoderFrame& entry);
+    void LogGpuTurns() const;
     ce::media::EncoderInputRetention encoderInputRetention;  // Media Foundation inputs until their packet
     ce::media::Av1ShowExistingSession av1Repeats;  // AV1 repeats without an encode (av1_show_existing_session.h)
     ce::media::AutoEncoderBinding autoEncoder;  // encoder=auto (video_encoder_auto.cpp)

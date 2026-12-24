@@ -43,4 +43,11 @@ inline const char* HagsSupportStateName(HagsSupportState state) {
     }
 }
 
+// The state in which other programs get one GPU turn per game frame (mediaengine/video/gpu_turn_monitor.h) and which only
+// a restart ends was only ever seen with hardware scheduling on an NVIDIA card. Elsewhere the advice would be a guess.
+inline bool RestartRestoresGpuTurns(const HagsStatus& status, uint32_t vendorId) {
+    constexpr uint32_t kVendorNvidia = 0x10DE;
+    return status.querySucceeded && status.enabled && vendorId == kVendorNvidia;
+}
+
 }  // namespace ce::gpu_scheduling
