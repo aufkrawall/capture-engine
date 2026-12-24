@@ -41,6 +41,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **`spatial_aq`, `temporal_aq`, `aq_strength` and `rc_lookahead` work in the custom encoder options (NVIDIA):** FFmpeg only knows them with a dash and ignored them, while Capture Engine had already left out its own work because of them. AV1 repeats also stay free with them.
 - **The log no longer fills up while recording with B-frames in H.264 or HEVC:** it warned dozens of times a second about "non-monotonic" packet times that were right, because these files store B-frames after the frames that follow them. Times that are really wrong are still reported, at most once a second.
 - **The Library list holds as many items as were asked for:** screenshots saved as both HDR and SDR are one item but two files, so a folder full of them could answer only half of the requested number.
 - **Lossless NVIDIA recordings with adaptive quantization are lossless again:** with `tuning=lossless` together with spatial or temporal adaptive quantization, multi-pass "Quarter resolution" or lookahead, some detail was lost although the file was meant to be lossless. Adaptive quantization is now left out with lossless, where it has nothing to distribute.

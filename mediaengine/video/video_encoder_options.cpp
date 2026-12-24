@@ -432,6 +432,13 @@ static bool IsLossless(const VideoConfig& config) {
            });
 }
 
+// These settings are spelled with an underscore in config.ini and with a dash in FFmpeg, which ignores any other spelling.
+static std::string NvencOptionName(const std::string& key) {
+    std::string name = ToLowerAscii(key);
+    std::replace(name.begin(), name.end(), '_', '-');
+    return name == "spatial-aq" || name == "temporal-aq" || name == "aq-strength" || name == "rc-lookahead" ? name : key;
+}
+
 OwnRateWork WantedOwnRateWork(const VideoConfig& config) {
     if (ClassifyEncoder(config.encoder).backend != EncoderBackend::kNVENC || IsLossless(config))
         return {};
@@ -440,17 +447,17 @@ OwnRateWork WantedOwnRateWork(const VideoConfig& config) {
     ParseCustomOptions(config.customOptions, &customOptions, &ignored);
     const auto custom = [&](std::initializer_list<const char*> keys) {
         return std::any_of(customOptions.begin(), customOptions.end(), [&](const EncoderOption& option) {
-            const std::string key = ToLowerAscii(option.key);
+            const std::string key = ToLowerAscii(NvencOptionName(option.key));
             return std::find(keys.begin(), keys.end(), key) != keys.end();
         });
     };
     const std::string rateControl = CanonicalizeEnumValue(config.rateControl.empty() ? "vbr" : config.rateControl);
     OwnRateWork wanted;
-    wanted.spatialAq = config.spatialAq && !custom({"spatial-aq", "spatial_aq", "aq-strength", "aq_strength"});
-    wanted.temporalAq = config.temporalAq && !custom({"temporal-aq", "temporal_aq"});
+    wanted.spatialAq = config.spatialAq && !custom({"spatial-aq", "aq-strength"});
+    wanted.temporalAq = config.temporalAq && !custom({"temporal-aq"});
     wanted.firstPass = CanonicalizeNvencMultipass(config.multipass) == std::optional<std::string>("qres") &&
                        (rateControl == "vbr" || rateControl == "cbr") && !custom({"multipass", "rc", "cq", "qp"});
-    if (!custom({"rc-lookahead", "rc_lookahead", "lookahead_level"})) {
+    if (!custom({"rc-lookahead", "lookahead_level"})) {
         const int depth = ResolveNvencLookaheadDepth(config.lookahead, 0, nullptr).value_or(0);
         wanted.lookahead = std::min(depth, kOwnLookaheadFrames);
     }
@@ -668,7 +675,8 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
         AddError(&plan, customOptionError);
     } else {
         for (const auto& option : customOptions) {
-            AddCustomOption(&plan, option.key, option.value);
+            const bool nvenc = kind.backend == EncoderBackend::kNVENC;
+            AddCustomOption(&plan, nvenc ? NvencOptionName(option.key) : option.key, option.value);
         }
     }
 

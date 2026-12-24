@@ -37,10 +37,10 @@ bool IsReferenceNeutralCustomOption(const std::string& key) {
         "preset",        "tune",       "level",       "tier",
         "profile",       "rc",         "b",           "maxrate",
         "bufsize",       "cq",         "qp",          "multipass",
-        "spatial-aq",    "spatial_aq", "aq-strength", "split_encode_mode",
-        "surfaces",      "delay",      "gpu",         "highbitdepth",
+        "spatial-aq",    "surfaces",   "aq-strength", "split_encode_mode",
+        "init_qpP",      "delay",      "gpu",         "highbitdepth",
         "weighted_pred", "s12m_tc",    "qmin",        "qmax",
-        "init_qpP",      "init_qpB",   "init_qpI",
+        "init_qpB",      "init_qpI",
     };
     return std::any_of(std::begin(kAllowed), std::end(kAllowed), [&](const char* allowed) { return key == allowed; });
 }

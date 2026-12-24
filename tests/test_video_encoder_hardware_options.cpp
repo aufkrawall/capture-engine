@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "mediaengine/video/av1_show_existing_session.h"
 #include "mediaengine/video/video_encoder_options.h"
 
 extern "C" {
@@ -635,5 +636,48 @@ TEST(VideoEncoderOptionsTest, GeneratedHardwareOptionsExistInBundledFfmpeg) {
                 << optionCase.label << " generated unsupported option '" << option.key << "=" << option.value
                 << "'";
         }
+    }
+}
+
+// config.ini spells these with an underscore. FFmpeg knows only the dash and ignored the option, while CE had already left
+// the work to NVENC because of it.
+TEST(VideoEncoderHardwareOptionsTest, NvencCustomOptionsTakeTheSpellingOfTheConfigFile) {
+    VideoConfig config;
+    config.encoder = "av1_nvenc";
+    config.customOptions = "spatial_aq=1:Temporal_AQ=1:aq_strength=10:rc_lookahead=8:split_encode_mode=2";
+    const EncoderOptionPlan plan = BuildEncoderOptionPlan(config, false, "420", false, {});
+    for (const char* encoder : {"av1_nvenc", "hevc_nvenc", "h264_nvenc"}) {
+        for (const EncoderOption& option : plan.customOptions) {
+            if (option.key != "split_encode_mode")  // not in H.264
+                EXPECT_TRUE(EncoderAcceptsOption(encoder, option)) << encoder << " " << option.key;
+        }
+    }
+    EXPECT_EQ(FindOptionValue(plan.customOptions, "aq-strength").value_or(""), "10");
+    EXPECT_EQ(FindOptionValue(plan.customOptions, "rc-lookahead").value_or(""), "8");
+    EXPECT_EQ(FindOptionValue(plan.customOptions, "split_encode_mode").value_or(""), "2") << "FFmpeg's own underscore";
+
+    config.encoder = "av1_amf";
+    config.customOptions = "aq_strength=1";
+    EXPECT_TRUE(FindOptionValue(BuildEncoderOptionPlan(config, false, "420", false, {}).customOptions, "aq_strength"))
+        << "other encoders have names of their own";
+}
+
+// Neither changes which frames refer to which, so AV1 repeats still go without an encode.
+TEST(VideoEncoderHardwareOptionsTest, AqStrengthInEitherSpellingKeepsAv1Repeats) {
+    const AVCodec* codec = avcodec_find_encoder_by_name("av1_nvenc");
+    if (!codec)
+        GTEST_SKIP() << "av1_nvenc is not built in";
+    for (const char* customOptions : {"aq-strength=10", "aq_strength=10", "spatial_aq=1"}) {
+        VideoConfig config;
+        config.encoder = "av1_nvenc";
+        config.customOptions = customOptions;
+        ce::media::Av1ShowExistingInputs inputs;
+        inputs.encoder = "av1_nvenc";
+        inputs.fps = 120;
+        inputs.keyframeIntervalSeconds = 2;
+        for (const EncoderOption& option : BuildEncoderOptionPlan(config, false, "420", false, {}).customOptions)
+            inputs.customOptionKeys.push_back(option.key);
+        const char* reason = ce::media::Av1ShowExistingIneligibleReason(inputs, codec);
+        EXPECT_EQ(reason, nullptr) << customOptions << ": " << (reason ? reason : "");
     }
 }
