@@ -77,14 +77,18 @@ gets one GPU turn per game frame instead of several.
   game runs its whole frame. So CE gets about 2 ms x game fps per second: at 30 game fps 0.5 ms per frame of a 120 fps recording, at 15
   0.25 ms. Less GPU time per frame is what helps; a D3D12 compute queue, other priorities and process classes do not.
 - **Ways back that failed:** loads that end by themselves, more kills, a real-time class load or program, 20 s without load. Only a restart helped.
-- **Do not repeat these tests on a PC in use.** After 12 minutes of them in the bad state the PC crashed at 09:49:38: 61 `nvlddmkm` 153 errors in one second, one
-  of them "UCodeReset TDR", then bugcheck 0x119 (2, 0xC000000D): Windows' GPU scheduler could not submit a command any more. The live dump
-  from 09:49:44 (0x141, engine timeout in `nvlddmkm`) has the two test programs in it: one spreading work over D3D11 devices, beside
-  a 15 fps load. CE was open in the tray; its log shows no capture or recording.
-- **Cause open.** The card ran with +3000 MHz on its memory (17,001 instead of 14,001 MHz) and an undervolt curve in all of these tests, so an unstable
-  GPU is not ruled out for the crash. For the state itself that is unlikely: it switches at one kind of action, works with regular turns, logs nothing
-  at the switch and ends with a restart, which points at the scheduler in driver, GPU firmware or Windows. No WHEA error in 60 days (it does not
-  cover video memory); single `nvlddmkm` 153 errors on nine other days. Missing: the trigger at stock clocks, and with HAGS off.
+- **Do not repeat these tests on a PC in use.** After 12 minutes of them in the bad state the PC crashed on 2026-12-24. Order, from the event log and the live dump
+  (`WATCHDOG-20261224-0949.dmp`, 0x141): 09:49:38.0, within about the first second of a benchmark that gave 120 jobs a second in turn to two D3D11 devices
+  of one process beside a 15 fps load, `nvlddmkm` logs 61 errors (153) in one second, one of them "UCodeReset TDR" (GPU firmware). The next run
+  (three devices, started 09:49:41) never got past a driver query: the driver tore down other programs' GPU queues under one lock. 09:49:44 Windows
+  resets a GPU engine; then bugcheck 0x119 (2, 0xC000000D), the driver refusing a command. CE was open in the tray without a capture.
+- **Cause open, software first** (the user's decision). For software: the state switches at one kind of action (1 of 1, against none of 11 rounds of other
+  endings), nothing is logged at any of the three switches, turns stay regular, and a restart ended it both times that was checked. Ruled out: CE,
+  overlay or RTSS modules in the test programs (dump: only Windows' and NVIDIA's), a CE process as the killed one, a common Windows event at the
+  three switches. Not ruled out as a precondition: HAGS, and the user's tuning tool, whose service asks the driver every 2-3 s
+  (only that routine at all three switches; stuck in the driver itself during the crash). Facts, not causes: +3000 MHz memory offset, undervolt curve; no
+  WHEA error in 60 days. No newer driver than 621.47 and no matching known bug found; closest is an RTX 5090 stuck until a reboot after killed
+  CUDA programs (Linux). **Missing tests, each with a restart:** the trigger alone again, with HAGS off, without the tuning service.
 - **Rejected:** spreading CE's work over several devices to get more turns. Two programs waiting at once took turns with each other (2450
   instead of 200 pieces per second each) and held the game up for over 400 ms, and the crash came while this was tested within one program.
 
