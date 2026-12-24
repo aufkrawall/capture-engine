@@ -78,8 +78,9 @@ gets one GPU turn per game frame instead of several.
   0.25 ms. Less GPU time per frame is what helps; a D3D12 compute queue, other priorities and process classes do not.
 - **Ways back that failed:** loads that end by themselves, more kills, a real-time class load or program, 20 s without load. Only a restart helped.
 - **Do not repeat these tests on a PC in use.** After 12 minutes of them in the bad state the PC crashed at 09:49:38: 61 `nvlddmkm` 153 errors in one second, one
-  of them "UCodeReset TDR", then bugcheck 0x119 (2, 0xC000000D): Windows' GPU scheduler could not submit a command any more. Running was a
-  benchmark that spread work over one or two D3D11 devices beside a 15 fps load. CE was not running.
+  of them "UCodeReset TDR", then bugcheck 0x119 (2, 0xC000000D): Windows' GPU scheduler could not submit a command any more. The live dump
+  from 09:49:44 (0x141, engine timeout in `nvlddmkm`) has the two test programs in it: one spreading work over D3D11 devices, beside
+  a 15 fps load. CE was open in the tray; its log shows no capture or recording.
 - **Rejected:** spreading CE's work over several devices to get more turns. Two programs waiting at once took turns with each other (2450
   instead of 200 pieces per second each) and held the game up for over 400 ms, and the crash came while this was tested within one program.
 
