@@ -500,7 +500,7 @@ private:
     std::atomic<uint32_t> nonMonotonicPtsCount{0};
     std::vector<ce::mux::PacketTimelineStats> writtenPacketTimelines;
     ce::mux::WrittenBitrateMeter videoBitrate;
-    int64_t lastQueuedVideoPts = AV_NOPTS_VALUE;
+    ce::mux::PacketOrderCheck videoPacketOrder;
     int audioWriteLogCount = 0;
     std::atomic<int64_t> lastMuxerVideoPtsUs{0};
 

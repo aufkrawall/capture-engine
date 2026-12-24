@@ -240,22 +240,26 @@ void VideoEncoder::WriteFrame(AVPacket* pkt) {
 
     // Track authoritative encoded video duration from packet timeline.
     if (pkt->stream_index == stream->index) {
-        if (pkt->pts < 0 || pkt->dts < 0) {
-            negativePtsCount.fetch_add(1, std::memory_order_relaxed);
-        }
-        int64_t packetTimelinePts = (pkt->pts != AV_NOPTS_VALUE) ? pkt->pts : pkt->dts;
-        if (lastQueuedVideoPts != AV_NOPTS_VALUE && packetTimelinePts != AV_NOPTS_VALUE &&
-            packetTimelinePts < lastQueuedVideoPts) {
-            nonMonotonicPtsCount.fetch_add(1, std::memory_order_relaxed);
-            DLL_Log("[VideoEncoder] WARNING: non-monotonic packet pts prev=%lld cur=%lld dur=%lld",
-                    static_cast<long long>(lastQueuedVideoPts), static_cast<long long>(packetTimelinePts),
-                    static_cast<long long>(pkt->duration));
-        }
-        if (packetTimelinePts != AV_NOPTS_VALUE) {
-            lastQueuedVideoPts = packetTimelinePts;
-        }
         int64_t packetPts = (pkt->pts != AV_NOPTS_VALUE) ? pkt->pts : pkt->dts;
-        if (packetPts != AV_NOPTS_VALUE) {
+        if (packetPts == AV_NOPTS_VALUE) {
+            negativePtsCount.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            const bool reordered = codecCtx->max_b_frames > 0 || codecCtx->has_b_frames > 0;
+            const ce::mux::PacketOrderCheck::Verdict order = videoPacketOrder.Observe(packetPts, pkt->dts, reordered);
+            if (order.negative) {
+                negativePtsCount.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (order.backwards) {
+                nonMonotonicPtsCount.fetch_add(1, std::memory_order_relaxed);
+                const auto log =
+                    diagnostics.packetOrderLog.Observe(ce::log_meter::FieldKey(reordered ? 1 : 0), GetTickCount64());
+                if (log) {
+                    DLL_Log("[VideoEncoder] WARNING: non-monotonic packet %s prev=%lld cur=%lld dur=%lld%s",
+                            reordered ? "dts" : "pts", static_cast<long long>(order.previous),
+                            static_cast<long long>(order.current), static_cast<long long>(pkt->duration),
+                            ce::log_meter::SuppressedNote(log.suppressed).c_str());
+                }
+            }
             int64_t packetDuration = pkt->duration;
             if (packetDuration <= 0) {
                 packetDuration = av_rescale_q(1, codec_tb, st->time_base);

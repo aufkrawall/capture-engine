@@ -223,6 +223,7 @@ TEST_P(NvencRecordingTest, HoldsEveryOutputSlotExactlyOnce) {
     if (std::string(GetParam().video).find("b_frames=") != std::string::npos)
         EXPECT_TRUE(log.Contains("B-frames are put into coding order by FFmpeg")) << log.Text();
     EXPECT_FALSE(encoder.WasLastOutputDegraded()) << log.Text();
+    EXPECT_FALSE(log.Contains("non-monotonic packet")) << log.Text();
     // Its lines go where the recording's log goes.
     EXPECT_TRUE(log.Contains("[EncoderQueue] Encoder thread started"));
     const VideoTrack video = ReadVideo(encoder.PublishedOutputPath(), kFps);

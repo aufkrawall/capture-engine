@@ -119,7 +119,7 @@ void VideoEncoder::CleanupResources() {
     packetDurationClampCount.store(0, std::memory_order_relaxed);
     negativePtsCount.store(0, std::memory_order_relaxed);
     nonMonotonicPtsCount.store(0, std::memory_order_relaxed);
-    lastQueuedVideoPts = AV_NOPTS_VALUE;
+    videoPacketOrder.Reset();
     lastAssignedVideoPts = -1;
     submitTelemetry.Reset();
     qsvSurfaceMappingLogged = false;

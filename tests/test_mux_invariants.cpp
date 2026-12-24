@@ -204,6 +204,28 @@ TEST(MuxInvariantTest, PacketTimelineTakesReorderedBFramesAsComplete) {
     }
 }
 
+// Every recording with B-frames in H.264 or HEVC used to log 30-40 warnings a second about times that were right.
+TEST(MuxInvariantTest, ReorderedPacketsAreJudgedByTheirDecodeTimes) {
+    ce::mux::PacketOrderCheck order;
+    const int64_t pts[] = {0, 3, 1, 2, 6, 4, 5};
+    for (int64_t packet = 0; packet < 7; ++packet) {
+        const auto verdict = order.Observe(pts[packet], packet - 1, true);
+        EXPECT_FALSE(verdict.backwards) << packet;
+        EXPECT_FALSE(verdict.negative) << "the first decode time lies before zero: " << packet;
+    }
+    const auto verdict = order.Observe(9, 4, true);
+    EXPECT_TRUE(verdict.backwards) << "a decode time that steps back is wrong in any stream";
+    EXPECT_EQ(verdict.previous, 5);
+    EXPECT_EQ(verdict.current, 4);
+    EXPECT_TRUE(order.Observe(-1, 7, true).negative);
+
+    order.Reset();
+    EXPECT_FALSE(order.Observe(0, 0, false).backwards) << "a new recording starts over";
+    EXPECT_FALSE(order.Observe(2, 2, false).backwards);
+    EXPECT_TRUE(order.Observe(1, 3, false).backwards) << "without B-frames the shown times have to advance";
+    EXPECT_TRUE(order.Observe(3, -1, false).negative);
+}
+
 TEST(MuxInvariantTest, PacketTimelineDetectsAudioPastMetadataTarget) {
     PacketTimelineStats stats;
     ObservePacketTimeline(stats, 102485333, 85333);

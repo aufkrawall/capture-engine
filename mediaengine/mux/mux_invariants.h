@@ -311,6 +311,35 @@ private:
     int64_t largestUs_ = 0;
 };
 
+// Whether the encoder's packets come in the order a muxer needs. With reordering (B-frames) the presentation times step
+// back at every group by design, and the first decode times lie before zero; only the decode times have to advance then.
+class PacketOrderCheck {
+public:
+    struct Verdict {
+        bool negative = false;
+        bool backwards = false;
+        int64_t previous = 0;  // of the clock that went backwards
+        int64_t current = 0;
+    };
+    Verdict Observe(int64_t pts, int64_t dts, bool reordered) {
+        Verdict verdict;
+        verdict.negative = pts < 0 || (!reordered && dts < 0);
+        verdict.current = reordered ? dts : pts;
+        verdict.previous = seen_ ? last_ : verdict.current;
+        verdict.backwards = verdict.current < verdict.previous;
+        last_ = verdict.current;
+        seen_ = true;
+        return verdict;
+    }
+    void Reset() {
+        *this = {};
+    }
+
+private:
+    bool seen_ = false;
+    int64_t last_ = 0;
+};
+
 struct PacketTimelineStats {
     bool seen = false;
     uint32_t packetCount = 0;
