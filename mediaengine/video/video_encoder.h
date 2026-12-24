@@ -345,6 +345,9 @@ private:
     bool ResolveAutoEncoder(const char* site, bool retireCurrent = false);
     bool ReinitWithSavedConfig(int frameWidth, int frameHeight);  // internal Init keeping autoEncoder
     bool EnsureDeviceOnce();
+    bool ReplaceVideoCodecContext(const AVCodec* codec, const char* site);
+    bool GiveUpMotionSearchForOpen();
+    bool motionSearchGivenUp = false;  // this recording's encoder did not open beside firstPass
 
     // Raw pointers for D3D11 Interop
     ID3D11Device5* d3d11Device;

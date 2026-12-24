@@ -69,13 +69,17 @@ bool VideoEncoder::ResolveAutoEncoder(const char* site, bool retireCurrent) {
     savedConfig.encoder = resolution.encoder;
     if (!codecCtx)
         return true;  // Start() or a later EnsureDevice allocates it by name
-    // Pools and the Quick Sync derivation belong to the previous encoder's
-    // route (bridge device or CE's); EnsureDevice rebuilds them for this one.
+    return ReplaceVideoCodecContext(codec, site);
+}
+
+// Pools and the Quick Sync derivation belong to the previous attempt's route
+// (bridge device or CE's); EnsureDevice rebuilds them for the new context.
+bool VideoEncoder::ReplaceVideoCodecContext(const AVCodec* codec, const char* site) {
     FreeVideoCodecContext();
     ReleaseEncoderFramesContexts();
-    codecCtx = avcodec_alloc_context3(codec);
+    codecCtx = codec ? avcodec_alloc_context3(codec) : nullptr;
     if (!codecCtx) {
-        DLL_Log("[EncoderAuto] %s: failed to allocate the %s codec context", site, resolution.encoder.c_str());
+        DLL_Log("[VideoEncoder] %s: failed to allocate the %s codec context", site, savedConfig.encoder.c_str());
         return false;
     }
     return true;
@@ -88,9 +92,11 @@ bool VideoEncoder::ResolveAutoEncoder(const char* site, bool retireCurrent) {
 // survives instead. Only a new recording's Init starts a fresh binding.
 bool VideoEncoder::ReinitWithSavedConfig(int frameWidth, int frameHeight) {
     const ce::media::AutoEncoderBinding binding = autoEncoder;
+    const bool withoutMotionSearch = motionSearchGivenUp;
     const bool ok =
         Init(savedConfig, frameWidth, frameHeight, savedConfig.fps ? savedConfig.fps : 60, onPacket);
     autoEncoder = binding;
+    motionSearchGivenUp = withoutMotionSearch;
     if (!autoEncoder.request.empty())
         DLL_Log("[EncoderAuto] reinit: request=%s kept with encoder=%s resolved=%d excluded=%zu ok=%d",
                 autoEncoder.request.c_str(), savedConfig.encoder.c_str(), autoEncoder.resolved ? 1 : 0,
@@ -104,9 +110,11 @@ bool VideoEncoder::EnsureDevice() {
             return true;
         // Only a failed hardware open (codecOpenFailed) before the stream was
         // committed to the container is retried; configuration errors fail the
-        // same way for every candidate. Each retry excludes one candidate, so
-        // this ends with the list.
-        if (!codecOpenFailed || stream || !ResolveAutoEncoder("open-failed", true))
+        // same way for every candidate. The motion search is given up once and
+        // each other retry excludes one candidate, so this ends with the list.
+        if (!codecOpenFailed || stream)
+            return false;
+        if (!GiveUpMotionSearchForOpen() && !ResolveAutoEncoder("open-failed", true))
             return false;
         codecOpenFailed = false;
     }

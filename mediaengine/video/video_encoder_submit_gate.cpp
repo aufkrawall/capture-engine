@@ -79,8 +79,12 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
     const AVPixelFormat swFormat = format.d3d11SwFormat;
     const bool wantsBridge =
         format.codecPixFmt != AV_PIX_FMT_QSV && ce::media::EncoderUsesSeparateDevice(savedConfig.encoder.c_str());
-    const ce::video::OwnRateWork wantedOwn =
+    ce::video::OwnRateWork wantedOwn =
         wantsBridge ? ce::video::WantedOwnRateWork(savedConfig) : ce::video::OwnRateWork{};
+    if (motionSearchGivenUp) {
+        wantedOwn.firstPass = false;
+        wantedOwn.lookahead = 0;
+    }
     auto createBridged = [&](std::string* reason) -> bool {
         if (!encoderBridge.Create(d3d11Device, reason))
             return false;
@@ -200,6 +204,19 @@ void VideoEncoder::StartOwnRateWork(const ce::video::OwnRateWork& wanted, ID3D11
                 "what is left of a frame, %d frames ahead",
                 firstPass.Width(), firstPass.Height(),
                 ownRateWork.firstPass ? ce::media::FirstPassQpPerOctave(encoder) : 0.0, ownRateWork.lookahead);
+}
+
+// The motion search is an NVENC session of its own, and drivers limit how many
+// a PC may have open. An encoder that does not open beside it is tried once more
+// without it, so that a recording is not lost to an extra.
+bool VideoEncoder::GiveUpMotionSearchForOpen() {
+    if (!firstPass.Active() || motionSearchGivenUp)
+        return false;
+    motionSearchGivenUp = true;
+    DLL_Log("[OwnRateWork] %s did not open beside CE's motion search; trying once more without it, NVENC does the "
+            "first pass and lookahead itself",
+            savedConfig.encoder.c_str());
+    return ReplaceVideoCodecContext(avcodec_find_encoder_by_name(savedConfig.encoder.c_str()), "motion-search");
 }
 
 void VideoEncoder::AttachQpMap(ce::media::QueuedEncoderFrame& entry) {

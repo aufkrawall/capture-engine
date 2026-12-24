@@ -38,6 +38,7 @@ bool VideoEncoder::Init(const VideoConfig& config, int frameWidth, int frameHeig
     this->onPacket = std::move(packetCallback);
     savedConfig = config;
     autoEncoder = {};
+    motionSearchGivenUp = false;
     if (ce::encoder_auto::IsAutoEncoderRequest(config.encoder)) {
         // Resolved once the encode GPU is known (ResolveAutoEncoder); until
         // then every name-derived decision sees a concrete, compiled-in name.

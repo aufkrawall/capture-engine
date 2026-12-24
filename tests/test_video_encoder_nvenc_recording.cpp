@@ -127,6 +127,13 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return text_.find(text) != std::string::npos;
     }
+    size_t Count(const std::string& text) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        size_t count = 0;
+        for (size_t at = text_.find(text); at != std::string::npos; at = text_.find(text, at + text.size()))
+            ++count;
+        return count;
+    }
     std::string Text() {
         std::lock_guard<std::mutex> lock(mutex_);
         return text_;
@@ -281,6 +288,29 @@ TEST(NvencRecordingOpenTest, LosslessStaysLosslessWithAdaptiveQuantization) {
         }
         EXPECT_EQ(bytes[0], bytes[1]) << name;
     }
+}
+
+// Revert: the motion search's extra NVENC session took the last one the driver allows and the recording failed.
+TEST(NvencRecordingOpenTest, TriesOnceMoreWithoutTheMotionSearch) {
+    if (!EncoderOpens("h264_nvenc"))
+        GTEST_SKIP() << "h264_nvenc unavailable on this GPU";
+    EngineLog log;
+    Source source;
+    ASSERT_TRUE(source.Create(1280, 720, 1));
+    ce::test_support::ScopedTestDirectory directory("nvenc_open_retry");
+    // Level 1 is far too low for this picture: an open that fails with and without the motion search.
+    const VideoConfig config = ConfigFor(
+        directory.path(), "[Video]\nfps=120\nbitrate=20Mbps\nencoder=h264_nvenc\ncustom_options=level=1\n[NVENC]\n"
+                          "lookahead=4\n[Output]\ncontainer=mkv\n");
+    MediaEngineInstance instance;
+    VideoEncoder encoder(instance);
+    ASSERT_TRUE(encoder.Init(config, 0, 0, kFps, [](AVPacket*) {}));
+    ASSERT_TRUE(encoder.Start()) << log.Text();
+    EXPECT_FALSE(encoder.PrepareFrameD3D11(source.pictures[0].get(), source.width, source.height, false));
+    EXPECT_EQ(log.Count("CE compares frames at"), 1u) << log.Text();
+    EXPECT_EQ(log.Count("trying once more without it"), 1u) << log.Text();
+    EXPECT_EQ(log.Count("Failed to open codec"), 2u) << log.Text();
+    encoder.Stop();
 }
 
 std::string Environment(const char* name, const char* fallback) {
