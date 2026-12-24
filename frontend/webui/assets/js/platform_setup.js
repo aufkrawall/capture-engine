@@ -132,17 +132,20 @@
         if (running !== '') return;
         running = item.id;
         outcome = null;
-        paintAll();
-        const started = await ce.api.send('POST', ROUTE, { action: item.actions[turnOn ? 0 : 1] });
-        const end = started.ok ? describeEnd(await ce.commands.wait(started.data && started.data.request, ANSWER_MS))
-            : { text: started.message, error: true };
-        outcome = end ? { id: item.id, text: end.text, error: end.error } : null;
-        // A person who left the rows while the action ran is told where they are now.
-        if (outcome && views.size === 0 && ce.shell) ce.shell.toast(outcome.text, outcome.error ? 'error' : 'info');
-        // The controls stay locked until the new state is known, so none of them shows the old one as an offer.
-        await refresh();
-        running = '';
-        paintAll();
+        try {
+            paintAll();
+            const started = await ce.api.send('POST', ROUTE, { action: item.actions[turnOn ? 0 : 1] });
+            const end = started.ok ? describeEnd(await ce.commands.wait(started.data && started.data.request, ANSWER_MS))
+                : { text: started.message, error: true };
+            outcome = end ? { id: item.id, text: end.text, error: end.error } : null;
+            // A person who left the rows while the action ran is told where they are now.
+            if (outcome && views.size === 0 && ce.shell) ce.shell.toast(outcome.text, outcome.error ? 'error' : 'info');
+            // The controls stay locked until the new state is known, so none of them shows the old one as an offer.
+            await refresh();
+        } finally {
+            running = '';  // whatever went wrong, the rows must not stay locked until the page is loaded again
+            paintAll();
+        }
     }
 
     function buildSwitch(item, id) {

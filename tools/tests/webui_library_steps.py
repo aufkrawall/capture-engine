@@ -140,7 +140,22 @@ class LibraryPageSteps:
             self.page.wait_for(f"{asked} === '[\"one\",\"two\",\"below\",\"two\"]'", "the refused one again")
             self.assertEqual(self.page.evaluate("JSON.stringify(window.__thumbs.asked.map(a => a.retry))"),
                              '[null,null,null,"1"]', "only the refused one makes the agent look again")
-            self.page.evaluate(answer.format("'load'"))
+            # Refresh while a picture is on its way: the answer belongs to the time before, so a refusal is asked again.
+            self.page.evaluate("(() => { const tile = window.__thumbs.tiles[0].tile.cloneNode(false);"
+                               " document.querySelector('.page').prepend(tile);"
+                               " window.__thumbs.late = { tile, item: { path: 'late', modifiedMs: 5 } };"
+                               " window.__thumbs.asked[3].node.dispatchEvent(new Event('load'));"
+                               " ce.thumbnails.attach(tile, window.__thumbs.late.item, 'x'); tile.scrollIntoView(); })()")
+            late = "window.__thumbs.asked.filter(a => a.path === 'late')"
+            self.page.wait_for(f"{late}.length === 1", "the late tile's picture")
+            self.page.evaluate("ce.thumbnails.retry(); ce.thumbnails.attach(window.__thumbs.late.tile,"
+                               " window.__thumbs.late.item, 'x')")
+            self.page.evaluate(answer.format("'error'"))
+            self.page.wait_for(f"{late}.length === 2", "the refused one again, without a second Refresh")
+            self.assertEqual(self.page.evaluate(f"{late}[1].retry"), "1")
+            self.page.evaluate(answer.format("'error'"))
+            self.page.evaluate(settled)
+            self.assertEqual(self.page.evaluate(f"{late}.length"), 2, "and only once")
         finally:
             self.page.evaluate("window.__thumbs.restore(); ce.thumbnails.setMode('all'); ce.thumbnails.hold(false)")
             self.page.evaluate("location.hash = '#home'")

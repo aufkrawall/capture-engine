@@ -502,6 +502,15 @@ class SettingsPageSteps:
             self._press("Uninstall anyway")
             shows("sensor_driver", "Not installed")
             self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error in the setup card")
+
+            # Even an error in the page itself must not leave every row locked until the page is loaded again.
+            self.page.evaluate("window.__realWait = ce.commands.wait;"
+                               " ce.commands.wait = () => { ce.commands.wait = window.__realWait;"
+                               " window.__waitFailed = true; throw new Error('test'); }")
+            self.page.evaluate(f"{row('autostart')}.querySelector('input').click()")
+            self.page.wait_for(f"window.__waitFailed && !{row('autostart')}.querySelector('input').disabled",
+                               "the rows unlock after an error")
+            self.page.evaluate("window.__ceErrors.length = 0")
         finally:
             self.page.evaluate("location.hash = '#home'")
 

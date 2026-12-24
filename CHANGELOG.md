@@ -41,6 +41,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **One press of "Refresh" is enough in the Library:** a picture that was being loaded at that moment and then failed was only tried again after a second press.
 - **SDR programs in front of an HDR game keep their brightness in SDR recordings of the screen:** some programs' windows are technically able to be transparent without being so. Such a window over the game was overlooked, and recorded too dark, as if it were the game.
 - **`encoder=auto` keeps Capture Engine's own lookahead and first pass when it has to switch encoders (NVIDIA):** when the first choice did not open for another reason, the next one was opened without them for the whole recording.
 - **`spatial_aq`, `temporal_aq`, `aq_strength` and `rc_lookahead` work in the custom encoder options (NVIDIA):** FFmpeg only knows them with a dash and ignored them, while Capture Engine had already left out its own work because of them. AV1 repeats also stay free with them.

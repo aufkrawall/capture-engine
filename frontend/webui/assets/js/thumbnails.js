@@ -71,13 +71,16 @@
         if (!entry) return;
         leave(entry);
         current = entry;
+        const asked = round;
         const picture = dom.el('img', { class: entry.className, attrs: { alt: '', decoding: 'async' } });
         function done(loaded) {
             if (current === entry) current = null;
             if (loaded) shown.add(entry.host);
-            else refused.set(entry.host, round);
+            else refused.set(entry.host, asked);
             // A file the agent could not picture keeps the tile's icon: a broken-image mark is not a fact about the file.
             if (loaded) entry.host.insertBefore(picture, entry.before);
+            // Refresh was pressed while this answer was on its way, and attached the tile in vain: it asks again now.
+            else if (asked !== round) ce.thumbnails.attach(entry.host, entry.item, entry.className, entry.before);
             next();
         }
         picture.addEventListener('load', function () { done(true); });
