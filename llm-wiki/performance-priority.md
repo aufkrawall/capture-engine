@@ -81,6 +81,10 @@ gets one GPU turn per game frame instead of several.
   of them "UCodeReset TDR", then bugcheck 0x119 (2, 0xC000000D): Windows' GPU scheduler could not submit a command any more. The live dump
   from 09:49:44 (0x141, engine timeout in `nvlddmkm`) has the two test programs in it: one spreading work over D3D11 devices, beside
   a 15 fps load. CE was open in the tray; its log shows no capture or recording.
+- **Cause open.** The card ran with +3000 MHz on its memory (17,001 instead of 14,001 MHz) and an undervolt curve in all of these tests, so an unstable
+  GPU is not ruled out for the crash. For the state itself that is unlikely: it switches at one kind of action, works with regular turns, logs nothing
+  at the switch and ends with a restart, which points at the scheduler in driver, GPU firmware or Windows. No WHEA error in 60 days (it does not
+  cover video memory); single `nvlddmkm` 153 errors on nine other days. Missing: the trigger at stock clocks, and with HAGS off.
 - **Rejected:** spreading CE's work over several devices to get more turns. Two programs waiting at once took turns with each other (2450
   instead of 200 pieces per second each) and held the game up for over 400 ms, and the crash came while this was tested within one program.
 
