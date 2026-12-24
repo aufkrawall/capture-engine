@@ -71,17 +71,19 @@ public:
         FollowingCosts following;
     };
 
-    EncoderFirstPass() = default;
+    EncoderFirstPass();  // with NvencMotionSearch
+    explicit EncoderFirstPass(std::unique_ptr<MotionSearch> search);
     ~EncoderFirstPass();
     EncoderFirstPass(const EncoderFirstPass&) = delete;
     EncoderFirstPass& operator=(const EncoderFirstPass&) = delete;
 
     // For frames of `frameFormat` (NV12 or P010) with D3D11_BIND_SHADER_RESOURCE on `workDevice`.
+    // False also when the motion search opens but not one search works.
     bool Init(ID3D11Device* workDevice, const char* encoderName, DXGI_FORMAT frameFormat, int width, int height,
               const Settings& settings, std::string* error);
     void Release();
     bool Active() const {
-        return search_.Active();
+        return search_->Active();
     }
     // The device of the small frames, nullptr while inactive.
     ID3D11Device* EncoderDevice() const {
@@ -137,7 +139,7 @@ private:
         std::shared_ptr<const std::vector<float>> costs;
     };
     bool CreateSmallFrames(std::string* error);
-    void WarmUp();
+    bool WarmUp();
     void Receive(Pending& frame);
     void CountFailure();
     Target* TargetFor(ID3D11Texture2D* encoderTexture);
@@ -155,7 +157,7 @@ private:
 
     AVBufferRef* frames_ = nullptr;
     Settings settings_;
-    NvencMotionSearch search_;  // from here on: encoder thread
+    std::unique_ptr<MotionSearch> search_;  // never null; from here on: encoder thread
     SmallFrame previous_;
     std::deque<Pending> pending_;
     FirstPassRateModel model_{0.0, 0};

@@ -95,12 +95,16 @@ int FirstPassRateModel::OffsetFor(double effort) {
     return last_;
 }
 
+EncoderFirstPass::EncoderFirstPass() : EncoderFirstPass(std::make_unique<NvencMotionSearch>()) {}
+
+EncoderFirstPass::EncoderFirstPass(std::unique_ptr<MotionSearch> search) : search_(std::move(search)) {}
+
 EncoderFirstPass::~EncoderFirstPass() {
     Release();
 }
 
 void EncoderFirstPass::Release() {
-    search_.Close();
+    search_->Close();
     pending_.clear();
     previous_.reset();
     av_buffer_unref(&frames_);
@@ -163,7 +167,11 @@ bool EncoderFirstPass::Init(ID3D11Device* workDevice, const char* encoderName, D
         Release();
         return false;
     }
-    WarmUp();
+    if (!WarmUp()) {
+        const int status = search_->LastError();
+        Release();
+        return Fail(error, "motion search opens but does not work, NVENC status", status);
+    }
     return true;
 }
 
@@ -174,25 +182,29 @@ bool EncoderFirstPass::CreateSmallFrames(std::string* error) {
     av_buffer_unref(&device);  // the frames keep it
     if (!frames_)
         return Fail(error, "small frames for NVENC", E_OUTOFMEMORY);
-    return search_.Open(bridge_.EncoderDevice(), width_, height_, settings_.framesAtOnce, error);
+    return search_->Open(bridge_.EncoderDevice(), width_, height_, settings_.framesAtOnce, error);
 }
 
 // Before the recording's first frame NVENC sees every texture once. The first search takes a turn on the 3D engine, and
 // opening a texture on CE's device while NVENC works kept the capture thread for up to 98 ms beside a full GPU.
-void EncoderFirstPass::WarmUp() {
+// False when no search worked: the caller then leaves the work to NVENC instead of recording without it.
+bool EncoderFirstPass::WarmUp() {
     std::vector<SmallFrame> textures;  // held until all are there: the pool would hand out the same one again
     while (textures.size() <= settings_.framesAtOnce) {  // one more: the reference of the oldest
         AVFrame* frame = av_frame_alloc();
         const bool taken = frame && GetEncoderPoolFrame(frames_, frame) >= 0;
-        textures.emplace_back(frame, FreeFrame);
+        SmallFrame texture(frame, FreeFrame);
         if (!taken || !TargetFor(TextureOf(*frame)))
-            return;
+            break;
+        textures.push_back(std::move(texture));
     }
     size_t searching = 0;
+    size_t worked = 0;
     for (size_t index = 1; index < textures.size(); ++index)
-        searching += search_.Start(TextureOf(*textures[index]), TextureOf(*textures[index - 1]));
+        searching += search_->Start(TextureOf(*textures[index]), TextureOf(*textures[index - 1]));
     for (; searching > 0; --searching)
-        search_.Finish(nullptr);
+        worked += search_->Finish(nullptr);
+    return worked > 0;
 }
 
 // The render target of a pool texture, made once and kept with a reference on both sides.
@@ -277,7 +289,7 @@ void EncoderFirstPass::Submit(AVFrame* smallFrame) {
         frame.picture = SmallFrame(av_frame_clone(smallFrame), FreeFrame);
         frame.reference = std::exchange(previous_, frame.picture);
         if (frame.picture && frame.reference) {
-            frame.searching = search_.Start(TextureOf(*frame.picture), TextureOf(*frame.reference));
+            frame.searching = search_->Start(TextureOf(*frame.picture), TextureOf(*frame.reference));
             if (!frame.searching)
                 CountFailure();
         }
@@ -287,13 +299,13 @@ void EncoderFirstPass::Submit(AVFrame* smallFrame) {
 
 void EncoderFirstPass::CountFailure() {
     ++summary_.failed;
-    summary_.lastError = search_.LastError();
+    summary_.lastError = search_->LastError();
 }
 
 void EncoderFirstPass::Receive(Pending& frame) {
     auto costs = std::make_shared<std::vector<float>>();
     const auto start = std::chrono::steady_clock::now();
-    const bool found = search_.Finish(costs.get()) && !costs->empty();
+    const bool found = search_->Finish(costs.get()) && !costs->empty();
     const auto waitedUs = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
     summary_.waitedUs += waitedUs;

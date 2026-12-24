@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-24 - Review of the day's commits: two rules that did not hold
+
+- `GpuTurnMonitor`: windows that cannot be judged did not end a row, so two slow scenes minutes apart could give the lasting restart advice. They end it now.
+- `EncoderFirstPass::Init()` ignored a warm-up in which no motion search worked; the recording then had neither CE's nor NVENC's first pass and lookahead. It fails now, and NVENC's take over. Tested with a stand-in for the driver (`MotionSearch`), not on a card that refuses.
+
 ### 2026-12-24 - CE notices the bad GPU state while recording; a stand-alone reproduction
 
 - `GpuTurnMonitor` judges CE's own conversions, logs `[GpuTurns]` and has the overlay advise a restart, with HAGS on an NVIDIA card only (`performance-priority.md`, "The bad GPU state").

@@ -20,7 +20,29 @@
 
 namespace ce::media {
 
-class NvencMotionSearch {
+// What EncoderFirstPass needs of it. A test takes the place of a driver that refuses.
+class MotionSearch {
+public:
+    MotionSearch() = default;
+    virtual ~MotionSearch() = default;
+    MotionSearch(const MotionSearch&) = delete;
+    MotionSearch& operator=(const MotionSearch&) = delete;
+
+    // For NV12 textures of that size on `device`, `atOnce` searches started and not finished at the most.
+    virtual bool Open(ID3D11Device* device, int width, int height, size_t atOnce, std::string* error) = 0;
+    virtual void Close() = 0;
+    virtual bool Active() const = 0;
+    // Starts a search and returns while it runs. Nothing may write to either texture until its Finish().
+    virtual bool Start(ID3D11Texture2D* picture, ID3D11Texture2D* reference) = 0;
+    // Waits for the oldest search. `costs`, which may be nullptr, gets NvencMotionSearch::Blocks(width) x
+    // Blocks(height) values, row by row: what is left of a block after prediction, as a mean difference per pixel in
+    // 8-bit steps.
+    virtual bool Finish(std::vector<float>* costs) = 0;
+    // NVENC's status of the last call that failed.
+    virtual int LastError() const = 0;
+};
+
+class NvencMotionSearch final : public MotionSearch {
 public:
     static constexpr int kBlock = 16;
     static constexpr int Blocks(int size) {
@@ -28,24 +50,16 @@ public:
     }
 
     NvencMotionSearch();
-    ~NvencMotionSearch();
-    NvencMotionSearch(const NvencMotionSearch&) = delete;
-    NvencMotionSearch& operator=(const NvencMotionSearch&) = delete;
+    ~NvencMotionSearch() override;
 
-    // For NV12 textures of that size on `device`, `atOnce` searches started and not finished at the most.
-    bool Open(ID3D11Device* device, int width, int height, size_t atOnce, std::string* error);
-    void Close();
-    bool Active() const {
+    bool Open(ID3D11Device* device, int width, int height, size_t atOnce, std::string* error) override;
+    void Close() override;
+    bool Active() const override {
         return session_ != nullptr;
     }
-
-    // Starts a search and returns while it runs. Nothing may write to either texture until its Finish().
-    bool Start(ID3D11Texture2D* picture, ID3D11Texture2D* reference);
-    // Waits for the oldest search. `costs`, which may be nullptr, gets Blocks(width) x Blocks(height) values, row by
-    // row: what is left of a block after prediction, as a mean difference per pixel in 8-bit steps.
-    bool Finish(std::vector<float>* costs);
-    // NVENC's status of the last call that failed.
-    int LastError() const {
+    bool Start(ID3D11Texture2D* picture, ID3D11Texture2D* reference) override;
+    bool Finish(std::vector<float>* costs) override;
+    int LastError() const override {
         return lastError_;
     }
 

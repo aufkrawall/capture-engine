@@ -521,7 +521,8 @@ pass. What a second pass can do is keep the bitrate steadier at scene cuts.
 - **Overlap:** the encoder queue prepares the next frame before it sends this one if its conversion is done (`Callbacks::prepare`), so a
   backlog never leaves NVENC idle.
 - **A D3D11 device of its own:** on the main encoder's device each result of the small encode came about 3 ms later and both got 2% slower.
-- **`WarmUp()`** shows NVENC every texture once before the first frame. It opens them on CE's device first: opened by the first `Draw()` instead, while
+- **`WarmUp()`** shows NVENC every texture once before the first frame. If not one of these searches works, `Init()` fails and NVENC's own first pass and lookahead
+  take over (`[OwnRateWork] Own ... unavailable`). It opens them on CE's device first: opened by the first `Draw()` instead, while
   NVENC worked, each held up the capture thread for up to 98 ms (2-4 slots lost at every start, now 0; the log's `N textures opened late` should be 0).
 - With `rate_control=cq` `qres` is left out with a warning in the log: same size, -0.03 dB, one GPU turn per frame. With `cqp` NVENC ignores it.
 - `multipass`, `rc`, `cq`, `qp`, `rc-lookahead`, `spatial-aq` or `temporal-aq` in `custom_options` ask for NVENC's own.

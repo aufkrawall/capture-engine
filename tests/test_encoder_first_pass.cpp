@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <string>
@@ -81,6 +82,58 @@ TEST(FirstPassRateModelTest, OnlyNvencEncodersHaveAStrength) {
     EXPECT_GT(ce::media::FirstPassQpPerOctave("h264_nvenc"), 0.0);
     EXPECT_EQ(ce::media::FirstPassQpPerOctave("av1_amf"), 0.0);
     EXPECT_EQ(ce::media::FirstPassQpPerOctave(nullptr), 0.0);
+}
+
+// A driver that offers the motion search. Needs no NVIDIA GPU.
+class DriverStandIn final : public ce::media::MotionSearch {
+public:
+    enum class Broken { Nothing, Start, Finish };
+    explicit DriverStandIn(Broken broken) : broken_(broken) {}
+
+    bool Open(ID3D11Device*, int, int, size_t, std::string*) override {
+        return open_ = true;
+    }
+    void Close() override {
+        open_ = false;
+    }
+    bool Active() const override {
+        return open_;
+    }
+    bool Start(ID3D11Texture2D*, ID3D11Texture2D*) override {
+        return broken_ != Broken::Start;
+    }
+    bool Finish(std::vector<float>*) override {
+        return broken_ != Broken::Finish;
+    }
+    int LastError() const override {
+        return broken_ == Broken::Nothing ? 0 : 8;
+    }
+
+private:
+    Broken broken_;
+    bool open_ = false;
+};
+
+// Such a pass did nothing for the whole recording, and NVENC's own did not take its place.
+TEST(FirstPassWarmUpTest, AMotionSearchThatOpensButDoesNotWorkIsRefused) {
+    ce::ComGuard<ID3D11Device> device;
+    ce::media::EncoderDeviceBridge bridge;
+    std::string error;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
+                                 device.addressof(), nullptr, nullptr)) ||
+        !bridge.Create(device.get(), &error))
+        GTEST_SKIP() << "no hardware device " << error;
+    using Broken = DriverStandIn::Broken;
+    for (const Broken broken : {Broken::Nothing, Broken::Start, Broken::Finish}) {
+        SCOPED_TRACE(static_cast<int>(broken));
+        error.clear();
+        ce::media::EncoderFirstPass pass(std::make_unique<DriverStandIn>(broken));
+        const bool works = pass.Init(device.get(), "av1_nvenc", DXGI_FORMAT_NV12, 1280, 720, {120, true, 0}, &error);
+        EXPECT_EQ(works, broken == Broken::Nothing) << error;
+        EXPECT_EQ(pass.Active(), works);
+        if (!works)
+            EXPECT_NE(error.find("0x00000008"), std::string::npos) << error;
+    }
 }
 
 class FirstPassOnNvenc : public testing::Test {
