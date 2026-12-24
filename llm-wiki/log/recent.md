@@ -1,5 +1,16 @@
 # llm-wiki Log
 
+### 2026-12-24 - Split encoding: engine count in the log, tests beside CE's own QP map and B-frame order
+
+- Question: can split encoding be expected to work with CE's own lookahead, AQ and B-frame order on a card with several NVENC engines? Nothing documented
+  speaks against it, nothing confirms it, and the RTX 5070 has one engine (`nvenc-encoding.md`, "Split encoding beside CE's own work").
+- **Not compiled or run when committed**, at the user's request. The next tests-only run has to show `NvencEnginesTest.*`, `NvencQpDeltaMapTest.*` and
+  `NvencPictureOrderTest.*` passing; then someone with a 4090 or 5090 can run the same three suites for the real answer.
+- Hardware run of 0.1.7823 (session `20261224_190903`), good GPU state: Heroes of the Storm by injection 185,408 of 185,408 frames and Fortnite by dxgi_dup
+  148,675 of 148,675, 4K120 AV1 P3 with everything on, `convWait` at most 9.7 and 22.0 ms, `blocked=0`, 0 searches failed, every frame with CE's QP map.
+- Heroes itself takes 27-33 ms for one frame every 88.7 s during a match (16 times in a row, slowly growing), 2-3 repeats each. Nothing CE logs has that period and
+  its own part of those frames is 0.2 ms, so most likely the game; a match without CE would prove it.
+
 ### 2026-12-24 - An outside review of three days' commits (`bdf6b6e9..60ecda9d`), checked claim by claim
 
 - True and fixed: a warning per reordered packet with H.264/HEVC B-frames (`PacketOrderCheck` in `mux_invariants.h`), opaque layered windows taken for

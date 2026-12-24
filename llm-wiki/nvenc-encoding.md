@@ -105,7 +105,8 @@ drivers, or another system condition caused it.
   remain compatibility inputs; `auto` retains the old driver-selected
   preset/tuning/resolution policy. Splitting can raise throughput enough to make
   slower presets real-time, at a small compression-efficiency cost from
-  independently encoded strip boundaries.
+  independently encoded strip boundaries. "Split encoding beside CE's own work"
+  below says what is known about the combination.
 - `spatial_aq` and `temporal_aq` are independent explicit booleans. CE computes
   the spatial one itself ("Own adaptive quantization" below); `aq_strength` 1-15
   scales it like NVENC's, 0 means 8. NVENC's own runs only without the encoder
@@ -229,6 +230,16 @@ rolling second was 14% and 19% above the maximum, both at the hard cut of return
 0.7% and 0.6%. So judge a rate control by `peak10s` (ten whole seconds; absent below 10 s), not by `peak1s`.
 
 Open: a user reports 88-89 for 80 Mbps. Encoder, clip length, frame rates and the line above decide which one it is.
+
+## Split encoding beside CE's own work (2026-12-24, never run on a GPU with several engines)
+
+- NVIDIA's guide (Video Codec SDK 13.0, 8.14) names what switches splitting off: HEVC weighted prediction, alpha layers, subframe
+  readback, output into video memory. It says nothing about QP delta maps, `enablePTD=0`, B-frames or lookahead, neither way.
+- The open question is the QP map: CE hands over one per frame, and the driver has to give each strip its own rows. A mistake there
+  costs quality without an error. `NvencQpDeltaMapTest.StripsOfASplitFrameFollowTheirOwnRows` and
+  `NvencPictureOrderTest.GivesTheStreamNvencMakesItselfWithSplitFramesToo` check it; with one engine they only cover the fallback.
+- Log, HEVC and AV1: `[VideoEncoder] NVENC engines=2 split_encoding: forced, 2 strips (asked in N ms)` (`nvenc_engines.h`). The count
+  comes from a session of its own that closes before the codec opens. **Pending:** the time that takes, not measured yet.
 
 ## Diagnostics and runtime validation
 

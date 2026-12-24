@@ -45,18 +45,29 @@ struct StreamSetup {
     int gop = 24;
     int forcedKey = -1;
     int newBitrateAt = -1;
+    int width = kWidth;
+    int height = kHeight;
 };
 
-void Fill(AVFrame* frame, int index) {
-    // A gradient that moves, over noise that stays: work for motion search and for the references.
+std::vector<uint8_t> Noise(size_t pixels) {
     std::mt19937 random(7);
-    for (int y = 0; y < kHeight; ++y) {
+    std::vector<uint8_t> noise(pixels);
+    for (uint8_t& pixel : noise)
+        pixel = static_cast<uint8_t>(random() & 15);
+    return noise;
+}
+
+void Fill(AVFrame* frame, int index, const std::vector<uint8_t>& noise) {
+    // A gradient that moves, over noise that stays: work for motion search and for the references.
+    size_t pixel = 0;
+    for (int y = 0; y < frame->height; ++y) {
         uint8_t* row = frame->data[0] + static_cast<ptrdiff_t>(y) * frame->linesize[0];
-        for (int x = 0; x < kWidth; ++x)
-            row[x] = static_cast<uint8_t>(60 + ((x + y + index * 5) & 0x7f) + (random() & 15));
+        for (int x = 0; x < frame->width; ++x)
+            row[x] = static_cast<uint8_t>(60 + ((x + y + index * 5) & 0x7f) + noise[pixel++]);
     }
-    for (int y = 0; y < kHeight / 2; ++y)
-        std::memset(frame->data[1] + static_cast<ptrdiff_t>(y) * frame->linesize[1], 118, kWidth);
+    for (int y = 0; y < frame->height / 2; ++y)
+        std::memset(frame->data[1] + static_cast<ptrdiff_t>(y) * frame->linesize[1], 118,
+                    static_cast<size_t>(frame->width));
 }
 
 Result Encode(const StreamSetup& setup, bool ownOrder) {
@@ -67,8 +78,8 @@ Result Encode(const StreamSetup& setup, bool ownOrder) {
         return result;
     }
     AVCodecContext* ctx = avcodec_alloc_context3(encoder);
-    ctx->width = kWidth;
-    ctx->height = kHeight;
+    ctx->width = setup.width;
+    ctx->height = setup.height;
     ctx->time_base = {1, 60};
     ctx->framerate = {60, 1};
     ctx->pix_fmt = AV_PIX_FMT_NV12;
@@ -103,15 +114,16 @@ Result Encode(const StreamSetup& setup, bool ownOrder) {
             av_packet_unref(packet);
         }
     };
+    const std::vector<uint8_t> noise = Noise(static_cast<size_t>(setup.width) * static_cast<size_t>(setup.height));
     for (int index = 0; index < setup.frames; ++index) {
         if (index == setup.newBitrateAt)
             ctx->bit_rate = 2'000'000;
         AVFrame* frame = av_frame_alloc();
         frame->format = AV_PIX_FMT_NV12;
-        frame->width = kWidth;
-        frame->height = kHeight;
+        frame->width = setup.width;
+        frame->height = setup.height;
         av_frame_get_buffer(frame, 0);
-        Fill(frame, index);
+        Fill(frame, index, noise);
         frame->pts = index;
         if (index == setup.forcedKey)
             frame->pict_type = AV_PICTURE_TYPE_I;
@@ -146,6 +158,31 @@ void ExpectCompleteTimeline(const Result& result, int frames) {
         EXPECT_EQ(shown[static_cast<size_t>(index)], index);
 }
 
+// `own`, in CE's order, against `driver`, in NVENC's.
+void ExpectSameStream(const StreamSetup& setup, const Result& own, const Result& driver) {
+    EXPECT_FALSE(driver.ownOrder);
+    EXPECT_TRUE(own.ownOrder);
+    ExpectCompleteTimeline(own, setup.frames);
+    ASSERT_EQ(own.packets.size(), driver.packets.size());
+    const bool av1 = std::string(setup.encoder) == "av1_nvenc";
+    for (size_t index = 0; index < own.packets.size(); ++index) {
+        const Packet& mine = own.packets[index];
+        const Packet& theirs = driver.packets[index];
+        EXPECT_EQ(mine.pts, theirs.pts) << "packet " << index;
+        EXPECT_EQ(mine.dts, theirs.dts) << "packet " << index;
+        EXPECT_EQ(mine.key, theirs.key) << "packet " << index;
+        // An AV1 frame alone in its last group may still be the very last one.
+        const bool alone = (mine.pts % setup.gop - 1) % (setup.bFrames + 1) == 0;
+        if (av1 && index + 1 == own.packets.size() && alone)
+            EXPECT_NEAR(static_cast<double>(mine.data.size()), static_cast<double>(theirs.data.size()),
+                        theirs.data.size() * 0.03)
+                << "packet " << index;
+        else
+            EXPECT_TRUE(mine.data == theirs.data) << "packet " << index << " of " << mine.data.size() << " and "
+                                                   << theirs.data.size() << " bytes";
+    }
+}
+
 class NvencPictureOrderTest : public testing::TestWithParam<const char*> {};
 
 TEST_P(NvencPictureOrderTest, GivesTheStreamNvencMakesItself) {
@@ -163,31 +200,36 @@ TEST_P(NvencPictureOrderTest, GivesTheStreamNvencMakesItself) {
             const Result own = Encode(setup, true);
             ASSERT_TRUE(own.unavailable.empty());
             ++compared;
-            EXPECT_FALSE(driver.ownOrder);
-            EXPECT_TRUE(own.ownOrder);
-            ExpectCompleteTimeline(own, setup.frames);
-            ASSERT_EQ(own.packets.size(), driver.packets.size());
-            const bool av1 = std::string(setup.encoder) == "av1_nvenc";
-            for (size_t index = 0; index < own.packets.size(); ++index) {
-                const Packet& mine = own.packets[index];
-                const Packet& theirs = driver.packets[index];
-                EXPECT_EQ(mine.pts, theirs.pts) << "packet " << index;
-                EXPECT_EQ(mine.dts, theirs.dts) << "packet " << index;
-                EXPECT_EQ(mine.key, theirs.key) << "packet " << index;
-                // Such a frame may still be the very last one.
-                const bool alone = (mine.pts % setup.gop - 1) % (bFrames + 1) == 0;
-                if (av1 && index + 1 == own.packets.size() && alone)
-                    EXPECT_NEAR(static_cast<double>(mine.data.size()), static_cast<double>(theirs.data.size()),
-                                theirs.data.size() * 0.03)
-                        << "packet " << index;
-                else
-                    EXPECT_TRUE(mine.data == theirs.data) << "packet " << index << " of " << mine.data.size() << " and "
-                                                           << theirs.data.size() << " bytes";
-            }
+            ExpectSameStream(setup, own, driver);
         }
     }
     if (compared == 0)
         GTEST_SKIP() << GetParam() << " has no B-frames on this GPU";
+}
+
+// With split encoding every NVENC engine codes a strip of the frame, in whatever order the pictures come. Constant QP,
+// because this is about types and references and not about how strips share a bitrate. A GPU with one engine never
+// splits: there this only shows that asking for it is harmless (NvencEnginesTest prints the number).
+TEST_P(NvencPictureOrderTest, GivesTheStreamNvencMakesItselfWithSplitFramesToo) {
+    const std::string codec = GetParam();
+    if (codec == "h264_nvenc")
+        GTEST_SKIP() << "H.264 is never split";
+    for (const int bFrames : {1, 4}) {
+        StreamSetup setup{GetParam(), bFrames, "middle"};
+        setup.extra = codec == "av1_nvenc" ? "rc=constqp:qp=120:split_encode_mode=forced"
+                                           : "rc=constqp:qp=30:split_encode_mode=forced";
+        setup.gop = bFrames == 1 ? 25 : 24;
+        setup.frames = 28;
+        setup.width = 3840;
+        setup.height = 2160;
+        SCOPED_TRACE(Describe(setup));
+        const Result driver = Encode(setup, false);
+        if (!driver.unavailable.empty())
+            GTEST_SKIP() << codec << " " << driver.unavailable;
+        const Result own = Encode(setup, true);
+        ASSERT_EQ(own.unavailable, "") << "NVENC refuses CE's order together with splitting";
+        ExpectSameStream(setup, own, driver);
+    }
 }
 
 TEST_P(NvencPictureOrderTest, ForcedKeyFramesEndTheGroupTheyInterrupt) {
