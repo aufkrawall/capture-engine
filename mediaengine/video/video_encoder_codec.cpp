@@ -1,5 +1,6 @@
 #include "video_encoder_internal.h"
 #include "mediaengine/engine/av_log_open_capture.h"
+#include "nvenc_engines.h"
 
 void TrimD3D11Residency(ID3D11Device* device, ID3D11DeviceContext* context, const char* label) {
     if (context) {
@@ -294,6 +295,12 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
         }
     }
 
+    const std::string codecName = codec->name;
+    const bool canSplit = codecName == "av1_nvenc" || codecName == "hevc_nvenc";
+    ce::media::NvencEngines nvencEngines;
+    if (canSplit)
+        nvencEngines = ce::media::QueryNvencEngines(encoderBridgeInUse ? encoderBridge.EncoderDevice() : d3d11Device);
+
     DLL_Log("[VideoEncoder] Opening Codec with options...");
     uint64_t localBefore = 0;
     uint64_t localAfter = 0;
@@ -341,6 +348,10 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
     }
 
     DLL_Log("[VideoEncoder] Codec Opened Successfully.");
+    int64_t splitMode = 0;
+    if (canSplit && av_opt_get_int(codecCtx->priv_data, "split_encode_mode", 0, &splitMode) >= 0) {
+        DLL_Log("[VideoEncoder] NVENC %s", ce::media::DescribeNvencEngines(nvencEngines, splitMode).c_str());
+    }
     int64_t ownPictureOrder = 0;
     if (codecCtx->max_b_frames > 0 &&
         av_opt_get_int(codecCtx->priv_data, "picture_order_active", 0, &ownPictureOrder) >= 0) {
