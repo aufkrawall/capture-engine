@@ -1,5 +1,12 @@
 # llm-wiki Log
 
+### 2026-12-24 - What starts the bad GPU state, and a crash of the PC while testing it
+
+- Killing a program that fills the GPU while another one's GPU work waits behind it starts the state; a turn in it is 1.5-2 ms of GPU time (`performance-priority.md`, "The bad GPU state").
+- It affects a whole recording, not only the start: beside 30 game fps CE loses nothing and NVENC's own work 1693 of 2400 frames; beside 15 fps CE loses frames too (`nvenc-encoding.md`).
+- The tests ended in bugcheck 0x119 after a GPU firmware reset. No more of them on this PC without the user's explicit yes.
+- **Next, without any load on the GPU:** less GPU time per frame for CE's conversion and block statistics.
+
 ### 2026-12-24 - NVENC's motion search in place of the small encode
 
 - Question: why is CE's lookahead limited to RTX 40 and newer? Because it took NVENC's block statistics. NVENC's motion-search mode, there since Maxwell, gives the same costs without an encode, so lookahead and `qres` now run on it on every card, with one extra session at half the encoder cost (`nvenc-encoding.md`, "Own lookahead" and "Multi-pass and the own first pass").

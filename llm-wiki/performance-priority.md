@@ -64,6 +64,25 @@ With HAGS on and a load that fills the GPU, Windows' or the driver's GPU schedul
 - Reproduced with a benchmark program outside the repository (two devices, 62 shared 4K textures, one conversion per 8.3 ms, beside a D3D12 load). RTX 5070, driver 621.47, Windows 11 26300.
 - A recording's log shows it as `convWait` near 2 s in `[VideoEncoder Timing]`, or `blocked` when the queue filled meanwhile.
 
+### The bad GPU state
+
+Machine-wide on the RTX 5070 (driver 621.47, HAGS, Windows 11 26300) until the next restart: beside a program that fills the GPU, every other program
+gets one GPU turn per game frame instead of several.
+
+- **Trigger, seen once in a controlled test (2026-12-24):** the program that fills the GPU was killed while another program's GPU work waited behind it.
+  It did not flip after normal ends (2 rounds), programs that ended in the middle of their GPU work (2), CE's encoder killed while
+  recording (2), a waiting program killed (2) or the load killed with nothing beside it (3). A game that crashes or is ended by force while something
+  records it has the same shape. No event is logged.
+- **A turn is about 1.5-2 ms of GPU time, however many submits it holds** (13 x 0.12 ms, 5 x 0.4 ms, 2-3 x 1.2 ms), then the
+  game runs its whole frame. So CE gets about 2 ms x game fps per second: at 30 game fps 0.5 ms per frame of a 120 fps recording, at 15
+  0.25 ms. Less GPU time per frame is what helps; a D3D12 compute queue, other priorities and process classes do not.
+- **Ways back that failed:** loads that end by themselves, more kills, a real-time class load or program, 20 s without load. Only a restart helped.
+- **Do not repeat these tests on a PC in use.** After 12 minutes of them in the bad state the PC crashed at 09:49:38: 61 `nvlddmkm` 153 errors in one second, one
+  of them "UCodeReset TDR", then bugcheck 0x119 (2, 0xC000000D): Windows' GPU scheduler could not submit a command any more. Running was a
+  benchmark that spread work over one or two D3D11 devices beside a 15 fps load. CE was not running.
+- **Rejected:** spreading CE's work over several devices to get more turns. Two programs waiting at once took turns with each other (2450
+  instead of 200 pieces per second each) and held the game up for over 400 ms, and the crash came while this was tested within one program.
+
 **Limits:** This can prioritize CE's D3D11 work after WGC frames arrive, but it cannot force DWM/WGC to deliver frames on time. In `installed/captureengine/logs/sbwgc`, warmed WGC copy/convert was about 15 us while callback/source gaps reached tens to 100 ms, so the observed roughness was mostly upstream WGC delivery, not CE copy/encode priority.
 
 **Source anchors:**

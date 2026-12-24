@@ -334,14 +334,10 @@ RTX 5070, driver 621.47, HAGS on, 4K120 10-bit AV1 P5 VBR unless noted, beside a
 `VideoEncoder` through `NvencRecordingTest.DISABLED_KeepsUpWithTheClockUnderLoad` (`CE_BENCH_*`). "Lost" is output slots
 without a frame. Real games so far only in the good state, see below.
 
-The PC has two scheduling states, machine-wide. *Good*: other processes get GPU turns inside a game frame. *Bad*: one
-turn per game frame; process class (even REALTIME), GPU thread priority and CUDA sessions do not change it. It was bad
-from about 21:55 on 2026-12-22 until the restart the next morning, and again from 22:05 on 2026-12-23. **Suspected switch:** both times it
-came right after a program was killed while the GPU was busy with its work (the test load), as a game that crashes or is ended by force would
-be; not proven, because only a restart brings the good state back. Killing more programs, a CUDA session or an idle GPU do not. NVIDIA's
-forum has a similar report for Blackwell (compute instead of games, only a restart or driver reinstall helps, not Win+Ctrl+Shift+B). The
-table is from the bad state. So the question for every feature is how many GPU turns
-it needs, not how much GPU time:
+The PC has two scheduling states, machine-wide. *Good*: other processes get GPU turns inside a game frame. *Bad*: one short
+turn per game frame. What starts it, what a turn holds and why not to provoke it again: `performance-priority.md`, "The bad
+GPU state". The table is from the bad state. So the question for every feature is how many GPU turns
+it needs, and only then how much GPU time (a turn holds 1.5-2 ms):
 
 | Setting | Turn needed | Lost at 60 game fps | at 30 | at 22 |
 |---|---|---|---|---|
@@ -380,6 +376,10 @@ it needs, not how much GPU time:
 
   The rows with CE's work are from 2026-12-23, when its first pass was a small encode with a warm-up; without the warm-up 21/480 and 75/480 at
   22 and 15 fps.
+  **Later in a recording, not only at its start** (20 s, 2026-12-24, 0.1.7817 with the motion search): at 30 fps CE's "all + lookahead" and plain lost
+  0 of 2400, NVENC's own work 1693 of 2400 all the way through. At 15 fps "all + CE's lookahead" now lost 846 of 2400; in 4-5 s runs both AQ + qres
+  lost about half, spatial AQ alone 35/600 and 70/480, plain, qres alone and 4 B alone none. That contradicts the 0/480 above; the
+  GPU priority is not the reason (same with five values), the rest is open. The limit is CE's own GPU time per frame.
 - **B-frames in NVENC's order:** throughput is about `game fps x (b_frames + 1)`, so more B-frames cope better. Lookahead does not change
   it (177 / 85 / 0 / 0 of 480 at 30 fps). The planned "B-frames switch lookahead on" was therefore rejected.
 - **In the good state nothing starves, with the old code either:** P5 + 4 B (middle as reference) + lookahead 20 + spatial AQ +
