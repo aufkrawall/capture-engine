@@ -314,6 +314,31 @@ TEST(NvencRecordingOpenTest, TriesOnceMoreWithoutTheMotionSearch) {
     encoder.Stop();
 }
 
+// Revert: once the motion search was given up for one encoder, encoder=auto opened every other one without it, although the
+// first had not opened without it either.
+TEST(NvencRecordingOpenTest, AutoGivesTheNextEncoderItsMotionSearchBack) {
+    if (!EncoderOpens("h264_nvenc") || !EncoderOpens("hevc_nvenc"))
+        GTEST_SKIP() << "needs two NVENC encoders";
+    EngineLog log;
+    Source source;
+    ASSERT_TRUE(source.Create(1280, 720, 1));
+    ce::test_support::ScopedTestDirectory directory("nvenc_auto_retry");
+    // The probe leaves custom options out, so every candidate is chosen and then fails its real open.
+    const VideoConfig config = ConfigFor(
+        directory.path(), "[Video]\nfps=120\nbitrate=20Mbps\nencoder=auto\ncustom_options=level=1\n[NVENC]\n"
+                          "lookahead=4\n[Output]\ncontainer=mkv\n");
+    MediaEngineInstance instance;
+    VideoEncoder encoder(instance);
+    ASSERT_TRUE(encoder.Init(config, 0, 0, kFps, [](AVPacket*) {}));
+    ASSERT_TRUE(encoder.Start()) << log.Text();
+    encoder.PrepareFrameD3D11(source.pictures[0].get(), source.width, source.height, false);
+    const size_t retired = log.Count("failed its real open");
+    ASSERT_GE(retired, 1u) << log.Text();
+    EXPECT_GE(log.Count("CE compares frames at"), 2u) << log.Text();
+    EXPECT_GE(log.Count("trying once more without it"), retired) << log.Text();
+    encoder.Stop();
+}
+
 std::string Environment(const char* name, const char* fallback) {
     char* value = nullptr;
     size_t length = 0;

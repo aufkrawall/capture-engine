@@ -134,6 +134,10 @@ bool NvencMotionSearch::Open(ID3D11Device* device, int width, int height, size_t
         }
         return false;
     };
+    if (!device || width <= 0 || height <= 0) {
+        lastError_ = NV_ENC_ERR_INVALID_PARAM;
+        return fail("device or size");
+    }
     auto session = std::make_unique<Session>();
     session->width = static_cast<uint32_t>(width);
     session->height = static_cast<uint32_t>(height);
@@ -246,11 +250,17 @@ bool NvencMotionSearch::Finish(std::vector<float>* costs) {
     lock.version = NV_ENC_LOCK_BITSTREAM_VER;
     lock.outputBitstream = search.vectors;
     const bool locked = Check(session.api.nvEncLockBitstream(session.encoder, &lock));
+    bool complete = locked;
     if (locked) {
-        if (costs) {
+        const size_t count = static_cast<size_t>(Blocks(static_cast<int>(session.width))) *
+                             static_cast<size_t>(Blocks(static_cast<int>(session.height)));
+        // A driver that states no size (0) is taken at its word that the search succeeded.
+        const bool tooShort =
+            lock.bitstreamSizeInBytes != 0 && lock.bitstreamSizeInBytes < count * sizeof(NV_ENC_H264_MV_DATA);
+        complete = Check(lock.bitstreamBufferPtr && !tooShort ? NV_ENC_SUCCESS : NV_ENC_ERR_GENERIC);
+        if (costs && complete) {
             const auto* blocks = static_cast<const NV_ENC_H264_MV_DATA*>(lock.bitstreamBufferPtr);
-            costs->resize(static_cast<size_t>(Blocks(static_cast<int>(session.width))) *
-                          static_cast<size_t>(Blocks(static_cast<int>(session.height))));
+            costs->resize(count);
             std::transform(blocks, blocks + costs->size(), costs->begin(), [](const NV_ENC_H264_MV_DATA& block) {
                 return static_cast<float>(block.mbCost) / kBlockPixels;
             });
@@ -259,7 +269,7 @@ bool NvencMotionSearch::Finish(std::vector<float>* costs) {
     }
     session.Unuse(search.picture);
     session.Unuse(search.reference);
-    return locked;
+    return complete;
 }
 
 }  // namespace ce::media

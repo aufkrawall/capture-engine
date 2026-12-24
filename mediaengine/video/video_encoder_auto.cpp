@@ -110,12 +110,15 @@ bool VideoEncoder::EnsureDevice() {
             return true;
         // Only a failed hardware open (codecOpenFailed) before the stream was
         // committed to the container is retried; configuration errors fail the
-        // same way for every candidate. The motion search is given up once and
-        // each other retry excludes one candidate, so this ends with the list.
+        // same way for every candidate. The motion search is given up once per
+        // candidate and each other retry excludes one, so this ends with the list.
         if (!codecOpenFailed || stream)
             return false;
-        if (!GiveUpMotionSearchForOpen() && !ResolveAutoEncoder("open-failed", true))
-            return false;
+        if (!GiveUpMotionSearchForOpen()) {
+            if (!ResolveAutoEncoder("open-failed", true))
+                return false;
+            motionSearchGivenUp = false;  // the last one did not open without it either: it was not the reason
+        }
         codecOpenFailed = false;
     }
 }

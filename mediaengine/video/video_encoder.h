@@ -347,7 +347,7 @@ private:
     bool EnsureDeviceOnce();
     bool ReplaceVideoCodecContext(const AVCodec* codec, const char* site);
     bool GiveUpMotionSearchForOpen();
-    bool motionSearchGivenUp = false;  // this recording's encoder did not open beside firstPass
+    bool motionSearchGivenUp = false;  // the encoder did not open beside firstPass
 
     // Raw pointers for D3D11 Interop
     ID3D11Device5* d3d11Device;

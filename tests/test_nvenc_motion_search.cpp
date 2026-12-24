@@ -86,6 +86,17 @@ TEST_F(NvencMotionSearchTest, WhatIsStillThereCostsNothingEvenWhereItMoved) {
     EXPECT_GT(Mean(costs, kColumns / 2 + 1, kColumns - 1), 10.0f) << "row by row, from the left";
 }
 
+TEST_F(NvencMotionSearchTest, RefusesASizeOrDeviceThatCannotBe) {
+    std::string error;
+    NvencMotionSearch search;
+    EXPECT_FALSE(search.Open(device_.get(), 0, kHeight, 2, &error));
+    EXPECT_FALSE(search.Open(device_.get(), kWidth, -1, 2, &error));
+    EXPECT_FALSE(search.Open(nullptr, kWidth, kHeight, 2, &error));
+    EXPECT_NE(error.find("device or size"), std::string::npos) << error;
+    EXPECT_NE(search.LastError(), 0);
+    EXPECT_FALSE(search.Active());
+}
+
 TEST_F(NvencMotionSearchTest, SeveralRunAtOnceAndFinishInOrder) {
     const auto first = Picture(1);
     const auto same = Picture(1);
