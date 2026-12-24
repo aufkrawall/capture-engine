@@ -142,7 +142,8 @@ the listing marks `"network":true`, `off`), one request at a time, visible tiles
 Several at once had let one slow share occupy both workers of `WebUiWorkerPool`, which the listing and the player need too.
 `agent_file_ops` keeps one folder reading per page walk instead of re-reading the folder for every page. A tile may be
 attached as often as the page draws: one that waits, has its picture or was refused one is left alone, and
-`ce.thumbnails.retry()` (Refresh, a reconnect) lets the refused ones ask again. The box is 640x360 since 2026-12-23: a
+`ce.thumbnails.retry()` (Refresh, a reconnect) lets the refused ones ask again, with `retry=1` because the agent remembers a file without a
+picture for ten minutes. The box is 640x360 since 2026-12-23: a
 tile is 220 to 440 CSS pixels wide, so 320 would be soft on a scaled display.
 
 **A recording still being written (2026-12-12).** Home re-lists its recent captures on every `recording` event, so at a

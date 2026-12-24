@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-24 - Review of three days' commits (`3a647273^..b7c16653`): five fixes
+
+- **Lossless was not lossless** with CE's own AQ, lookahead or first pass, and NVENC's own AQ does not open there; AQ is left out (`nvenc-encoding.md`, "Own adaptive quantization").
+- `aq-strength` in `custom_options` had no effect beside CE's own spatial AQ. It asks for NVENC's now.
+- The motion search could take the last NVENC session the driver allows, and the recording failed; the open is tried once more without it. Tested with an
+  encoder that never opens, not with the real limit.
+- Library: Refresh could not retry a file remembered as having no picture; `limit` counted an HDR and SDR pair as two items.
+
 ### 2026-12-24 - Review of the day's commits: two rules that did not hold
 
 - `GpuTurnMonitor`: windows that cannot be judged did not end a row, so two slow scenes minutes apart could give the lasting restart advice. They end it now.

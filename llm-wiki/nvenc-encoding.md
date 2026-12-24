@@ -470,6 +470,8 @@ frame's fence. It needs no statistics from NVENC, so it is the same on every GeF
   38.96 -> 39.55 / 41.19 -> 42.16. AV1 P5 is level with the prototype that used NVENC's block statistics (RTX 40 and newer only, dropped):
   b0 43.12 -> 43.13 / 49.19 -> 49.30, 4 B 42.87 -> 42.98 / 51.37 -> 51.58. That one was +0.2 / +0.4 above the driver's on a still camera, within
   +0.1 / -0.2 on a moving one.
+- **Not with lossless** (`tuning=lossless`, `tune`/`preset` in `custom_options`): the map raises the constant QP of 0, measured 13% smaller
+  HEVC and 19% smaller H.264 files with a delta of 8. NVENC does not open with its own AQ there, so the plan leaves AQ out with a warning.
 - NV12 and P010 only, which is all CE encodes. Costs about one game fps.
 - The readback is a plain `Map`: `D3D11_MAP_FLAG_DO_NOT_WAIT` refused one in twenty although the fence was complete.
   Longest wait under load 182 us.
@@ -525,7 +527,9 @@ pass. What a second pass can do is keep the bitrate steadier at scene cuts.
   take over (`[OwnRateWork] Own ... unavailable`). It opens them on CE's device first: opened by the first `Draw()` instead, while
   NVENC worked, each held up the capture thread for up to 98 ms (2-4 slots lost at every start, now 0; the log's `N textures opened late` should be 0).
 - With `rate_control=cq` `qres` is left out with a warning in the log: same size, -0.03 dB, one GPU turn per frame. With `cqp` NVENC ignores it.
-- `multipass`, `rc`, `cq`, `qp`, `rc-lookahead`, `spatial-aq` or `temporal-aq` in `custom_options` ask for NVENC's own.
+- **An encoder that does not open beside the motion search** (a session of its own; the driver limits how many a PC may have open) is tried once
+  more without it, and NVENC does both (`GiveUpMotionSearchForOpen`, `[OwnRateWork] .. did not open beside CE's motion search`).
+- `multipass`, `rc`, `cq`, `qp`, `rc-lookahead`, `spatial-aq`, `aq-strength` or `temporal-aq` in `custom_options` ask for NVENC's own.
 - Log: `[OwnRateWork] Motion search: N frames, F failed, .. QP offsets a..b, waited ..`; N is without the first frame and repeats.
 
 ## AV1 show-existing repeats (2026-10-17, implemented, hardware run pending)
