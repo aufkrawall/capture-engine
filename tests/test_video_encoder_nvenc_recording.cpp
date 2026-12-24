@@ -204,13 +204,13 @@ TEST_P(NvencRecordingTest, HoldsEveryOutputSlotExactlyOnce) {
         EXPECT_TRUE(log.Contains("[OwnRateWork] CE computes the block QPs")) << log.Text();
         EXPECT_TRUE(log.Contains("[OwnRateWork] 360 of 360 frames carried")) << log.Text();
     }
-    if (nvenc.find("lookahead=") != std::string::npos && !log.Contains("does not report what blocks cost"))
+    if (nvenc.find("lookahead=") != std::string::npos)
         EXPECT_TRUE(log.Contains(nvenc.find("lookahead=2\n") != std::string::npos ? "lookahead=2, " : "lookahead=4, "))
             << log.Text();
-    EXPECT_FALSE(log.Contains("[OwnRateWork] First pass:") && !log.Contains(" 0 failed")) << log.Text();
+    EXPECT_FALSE(log.Contains("[OwnRateWork] Motion search:") && !log.Contains(" 0 failed")) << log.Text();
     if (nvenc.find("multipass=qres") != std::string::npos) {
-        // A repeat shows a picture that was measured already.
-        EXPECT_TRUE(log.Contains(GetParam().repeats ? "First pass: 240 frames, 0 failed" : "First pass: 360 frames, 0 failed"))
+        // A repeat shows a picture that was measured already, and the first one has none before it.
+        EXPECT_TRUE(log.Contains(GetParam().repeats ? "Motion search: 239 frames, 0 failed" : "Motion search: 359 frames, 0 failed"))
             << log.Text();
     }
     if (std::string(GetParam().video).find("b_frames=") != std::string::npos)

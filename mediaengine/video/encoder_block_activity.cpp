@@ -24,8 +24,8 @@ constexpr double kMaxActivityOffset = 15.0;
 constexpr double kMaxChangeOffset = 4.0;
 // Changes far below one 8-bit code are capture noise and rounding, not motion.
 constexpr double kChangeFloor = 2.5;
-// What a block costs the small first pass when nothing of it could be predicted, per 10-bit code of its deviation.
-// Measured at scene cuts.
+// What is left of a block in the small first pass when nothing of it could be predicted, per 10-bit code of its
+// deviation. Measured at scene cuts.
 constexpr double kCostOfDetail = 0.5;
 constexpr double kCostFloor = 1.25;
 

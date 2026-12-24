@@ -1,5 +1,12 @@
 # llm-wiki Log
 
+### 2026-12-24 - NVENC's motion search in place of the small encode
+
+- Question: why is CE's lookahead limited to RTX 40 and newer? Because it took NVENC's block statistics. NVENC's motion-search mode, there since Maxwell, gives the same costs without an encode, so lookahead and `qres` now run on it on every card, with one extra session at half the encoder cost (`nvenc-encoding.md`, "Own lookahead" and "Multi-pass and the own first pass").
+- FFmpeg patches 0012 and 0013 are gone; `NvencMotionSearch` talks to the driver itself.
+- A restart brought the good GPU state back. There the two-second pause is rare: 1 of 21 starts with the relative priority, 0 of 21 with the absolute one.
+- **Pending on hardware:** any NVIDIA card but the RTX 5070; a game recording.
+
 ### 2026-12-23 - Two-second pauses, the first pass's start, and a lookahead of CE's own
 
 - **Two-second pauses:** next to a full GPU the scheduler can leave CE's conversions alone for 2.0 s. An absolute GPU priority of 15 for the capture and conversion devices prevents it (0 of 41 starts against 42 of 86); a new D3D11 device with one submit ends one that has begun (`performance-priority.md`).

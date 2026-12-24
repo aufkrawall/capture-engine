@@ -173,11 +173,9 @@ void VideoEncoder::StartOwnRateWork(const ce::video::OwnRateWork& wanted, ID3D11
         const bool started =
             firstPass.Init(d3d11Device, encoder, desc.Format, framesWidth, framesHeight, settings, &reason);
         ownRateWork.firstPass = started && wanted.firstPass;
-        ownRateWork.lookahead = static_cast<int>(firstPass.FramesAhead());
-        if (wanted.firstPass && !started)
-            unavailable("first pass", reason);
-        if (wanted.lookahead > 0 && ownRateWork.lookahead == 0)
-            unavailable("lookahead", started ? "this GPU's NVENC does not report what blocks cost" : reason);
+        ownRateWork.lookahead = started ? wanted.lookahead : 0;
+        if (!started)
+            unavailable("first pass or lookahead", reason);
     }
     if (wanted.spatialAq || wanted.temporalAq || ownRateWork.lookahead > 0) {
         const ce::media::AqWeights weights = ce::media::AqWeightsFor(
@@ -198,8 +196,8 @@ void VideoEncoder::StartOwnRateWork(const ce::video::OwnRateWork& wanted, ID3D11
     if (!ownRateWork.firstPass && ownRateWork.lookahead == 0)
         firstPass.Release();
     if (firstPass.Active())
-        DLL_Log("[OwnRateWork] CE runs a first pass: %dx%d in a second NVENC session, %.1f QP per doubling of a "
-                "frame's size, %d frames ahead",
+        DLL_Log("[OwnRateWork] CE compares frames at %dx%d with NVENC's motion search: %.1f QP per doubling of "
+                "what is left of a frame, %d frames ahead",
                 firstPass.Width(), firstPass.Height(),
                 ownRateWork.firstPass ? ce::media::FirstPassQpPerOctave(encoder) : 0.0, ownRateWork.lookahead);
 }
@@ -375,10 +373,10 @@ void VideoEncoder::LogOwnRateWork() {
         return;
     const ce::media::EncoderFirstPass::Summary& pass = firstPass.Totals();
     const double frames = static_cast<double>(std::max<uint64_t>(pass.frames, 1));
-    DLL_Log("[OwnRateWork] First pass: %llu frames, %llu failed (last error %d), %.1f KB on average, QP offsets "
-            "%d..%d, waited %.0fus on average and %lluus at most, %zu textures opened late",
+    DLL_Log("[OwnRateWork] Motion search: %llu frames, %llu failed (last NVENC status %d), %.2f left per pixel on "
+            "average, QP offsets %d..%d, waited %.0fus on average and %lluus at most, %zu textures opened late",
             static_cast<unsigned long long>(pass.frames), static_cast<unsigned long long>(pass.failed), pass.lastError,
-            pass.bits / 8.0 / 1024.0 / frames, pass.lowestOffset, pass.highestOffset,
+            pass.left / frames, pass.lowestOffset, pass.highestOffset,
             static_cast<double>(pass.waitedUs) / frames, static_cast<unsigned long long>(pass.waitedMaxUs),
             pass.openedLate);
 }

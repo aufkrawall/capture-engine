@@ -624,7 +624,7 @@ TEST(VideoEncoderOptionsTest, OwnLookaheadReplacesNvencsAtEveryRateControl) {
     const EncoderOptionPlan own = BuildEncoderOptionPlan(config, false, "420", false, wanted);
     EXPECT_EQ(FindOptionValue(own.generatedOptions, "rc-lookahead").value_or(""), "0");
     EXPECT_EQ(FindOptionValue(own.generatedOptions, "qp_delta_map").value_or(""), "1");
-    // Without block costs NVENC looks ahead as before.
+    // Without CE's NVENC looks ahead as before.
     const EncoderOptionPlan nvencs = BuildEncoderOptionPlan(config, false, "420", false, {});
     EXPECT_EQ(FindOptionValue(nvencs.generatedOptions, "rc-lookahead").value_or(""), "20");
 }

@@ -42,11 +42,11 @@ TEST(FirstPassRateModelTest, AFrameIsJudgedAgainstTheRecentOnes) {
     EXPECT_EQ(model.OffsetFor(0), -18);
 }
 
-TEST(FirstPassRateModelTest, StartsAtZeroAndIgnoresTheFirstFrameWhichHasNoReference) {
+TEST(FirstPassRateModelTest, StartsAtZeroWithTheFirstFrameAsTheMean) {
     FirstPassRateModel model(6.0, 120);
-    EXPECT_EQ(model.OffsetFor(5'000'000), 0);
     EXPECT_EQ(model.OffsetFor(100'000), 0);
-    EXPECT_EQ(model.OffsetFor(100'000), 0) << "the first frame's size would have made this one look easy";
+    EXPECT_EQ(model.OffsetFor(100'000), 0);
+    EXPECT_EQ(model.OffsetFor(200'000), 6);
 }
 
 TEST(FirstPassRateModelTest, ASceneCutLeavesTheMeanAloneAndANewLevelBecomesNormal) {
@@ -148,7 +148,7 @@ TEST_F(FirstPassOnNvenc, HardFramesGetACoarserQpAndEasyOnesAFinerOne) {
     const auto still = Picture(40, 103);
     OffsetOf(still);
     EXPECT_LE(OffsetOf(still), -12) << "the same picture again costs next to nothing";
-    EXPECT_EQ(pass_.Totals().frames, 45u);
+    EXPECT_EQ(pass_.Totals().frames, 44u) << "the first one has nothing to be compared with";
     EXPECT_EQ(pass_.Totals().failed, 0u);
 }
 
@@ -157,11 +157,6 @@ protected:
     LookaheadOnNvenc() {
         settings_.framesAhead = 2;
         settings_.frameOffsets = false;
-    }
-    void SetUp() override {
-        FirstPassOnNvenc::SetUp();
-        if (!IsSkipped() && pass_.FramesAhead() == 0)
-            GTEST_SKIP() << "this NVENC does not report block costs";
     }
     void Submit(const ce::ComGuard<ID3D11Texture2D>& picture) {
         AVFrame* small = pass_.Draw(context_.get(), picture.get());
@@ -200,7 +195,7 @@ TEST_F(LookaheadOnNvenc, SaysWhatTheNextFramesCouldNotPredict) {
     EXPECT_EQ(pass_.Take().following.frames.size(), 1u);
     EXPECT_TRUE(pass_.Take().following.frames.empty());
     EXPECT_TRUE(pass_.Take().following.frames.empty()) << "nothing submitted";
-    EXPECT_EQ(pass_.Totals().frames, 3u);
+    EXPECT_EQ(pass_.Totals().frames, 2u);
 }
 
 // Opening one while NVENC works held up the capture thread for up to 98 ms.
@@ -210,7 +205,8 @@ TEST_F(FirstPassOnNvenc, TheTexturesAreOpenBeforeTheFirstFrame) {
     for (size_t index = 0; index < settings_.framesAtOnce; ++index)
         held.push_back(pass_.Draw(context_.get(), picture.get()));
     EXPECT_EQ(pass_.Totals().openedLate, 0u);
-    held.push_back(pass_.Draw(context_.get(), picture.get()));
+    for (int more = 0; more < 2; ++more)  // the first takes the texture kept for the reference
+        held.push_back(pass_.Draw(context_.get(), picture.get()));
     EXPECT_EQ(pass_.Totals().openedLate, 1u) << "more at once than announced still works";
     for (AVFrame*& frame : held) {
         EXPECT_NE(frame, nullptr);
