@@ -300,6 +300,26 @@ TEST_F(LibraryFixture, EveryPictureOfALargeFolderFindsItsOwnHdrVariant) {
     }
 }
 
+TEST_F(LibraryFixture, ALimitCountsAScreenshotAndItsHdrVariantAsOneItem) {
+    // Revert: the pages were counted for one file per item, so a folder of pairs answered half of what was asked for.
+    const size_t page_size = static_cast<size_t>(library_api::kFolderPageEntries);
+    std::vector<std::vector<std::string>> pages(3);
+    for (size_t file = 0; file < 3 * page_size; ++file) {
+        const size_t shot = file / 2;
+        pages[file / page_size].push_back(Record("shot" + std::to_string(shot) + (file % 2 == 0 ? ".avif" : ".png"), 1,
+                                                 true, 1000000 - static_cast<int64_t>(shot)));
+    }
+    Script("Pictures", pages);
+    JsonValue body;
+    ce::frontend::webui::JsonLimits limits;
+    limits.max_bytes = 1024 * 1024;
+    limits.max_values = 100000;
+    ASSERT_TRUE(
+        ce::frontend::webui::ParseJson(Get(kListRoute, "limit=" + std::to_string(page_size)).body, body, limits).ok());
+    ASSERT_NE(body.Member("items"), nullptr);
+    EXPECT_EQ(body.Member("items")->items.size(), page_size);
+}
+
 TEST_F(LibraryFixture, AFrameTheListingCannotReadIsItsOwnFailure) {
     // Three fields promise three entries and two arrive: a page that promises more records than it carries would make
     // this route read past its own bound.

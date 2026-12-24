@@ -370,8 +370,9 @@ void WebUiLibraryRoutes::HandleList(const HttpRequest& request, HttpResponse& ou
         return;
     }
     // The agent hands a folder out newest file first, so a caller that shows a few needs only the pages that hold them.
+    // A screenshot saved as HDR and SDR is one item and two files.
     const int max_pages = (std::min)(
-        kMaxFolderPages, static_cast<int>((limit - 1) / static_cast<size_t>(kFolderPageEntries)) + 1);
+        kMaxFolderPages, static_cast<int>((2 * limit - 1) / static_cast<size_t>(kFolderPageEntries)) + 1);
     // The folders are the settings', never a query's: this address lists the three of them and cannot be pointed at
     // another.
     SettingsPaths paths;

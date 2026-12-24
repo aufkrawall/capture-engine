@@ -41,6 +41,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **The Library list holds as many items as were asked for:** screenshots saved as both HDR and SDR are one item but two files, so a folder full of them could answer only half of the requested number.
 - **Lossless NVIDIA recordings with adaptive quantization are lossless again:** with `tuning=lossless` together with spatial or temporal adaptive quantization, multi-pass "Quarter resolution" or lookahead, some detail was lost although the file was meant to be lossless. Adaptive quantization is now left out with lossless, where it has nothing to distribute.
 - **`aq-strength` in the custom encoder options works again (NVIDIA):** it was ignored while spatial adaptive quantization was on.
 - **A recording no longer fails because of Capture Engine's own lookahead (NVIDIA):** lookahead and quarter-resolution multi-pass use a second encoder session, and NVIDIA's driver limits how many can be open at once. When the recording's own encoder does not open beside it, it is now tried once more without it.
