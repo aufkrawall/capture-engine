@@ -1,5 +1,16 @@
 # llm-wiki Log
 
+### 2026-12-24 - An outside review of three days' commits (`bdf6b6e9..60ecda9d`), checked claim by claim
+
+- True and fixed: a warning per reordered packet with H.264/HEVC B-frames (`PacketOrderCheck` in `mux_invariants.h`), opaque layered windows taken for
+  see-through (`IsSeeThroughWindow`), the motion search given up for every later `encoder=auto` candidate, a thumbnail that failed while Refresh was
+  pressed; guards in `NvencMotionSearch`, `GpuTurnMonitor`, `platform_setup.js` and `life_sign.py`.
+- `aq_strength` in `custom_options`: the claim that FFmpeg accepts both spellings is wrong. It ignored the underscore ones; CE rewrites them now.
+- **Wrong, do not "fix":** `VirtualDesktopWatch` sign-extends the window handle on purpose, that is Windows' documented way back from 32 bits (a test pins it).
+- **Wrong, would break streams:** clearing `hidden_data_size` in `ff_nvenc_encode_flush` (patch 0011). A flush leaves finished outputs queued, and the
+  hidden AV1 frames belong to the next shown one among them. `outputDuration` is the wrapper's own index handed back by NVENC; FFmpeg's
+  `nvenc_retrieve_frame_data` does not check it either. A surface lost when NVENC refuses a picture is upstream behaviour.
+
 ### 2026-12-24 - Review of three days' commits (`3a647273^..b7c16653`): five fixes
 
 - **Lossless was not lossless** with CE's own AQ, lookahead or first pass, and NVENC's own AQ does not open there; AQ is left out (`nvenc-encoding.md`, "Own adaptive quantization").

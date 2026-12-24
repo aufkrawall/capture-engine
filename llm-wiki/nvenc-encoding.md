@@ -528,8 +528,10 @@ pass. What a second pass can do is keep the bitrate steadier at scene cuts.
   NVENC worked, each held up the capture thread for up to 98 ms (2-4 slots lost at every start, now 0; the log's `N textures opened late` should be 0).
 - With `rate_control=cq` `qres` is left out with a warning in the log: same size, -0.03 dB, one GPU turn per frame. With `cqp` NVENC ignores it.
 - **An encoder that does not open beside the motion search** (a session of its own; the driver limits how many a PC may have open) is tried once
-  more without it, and NVENC does both (`GiveUpMotionSearchForOpen`, `[OwnRateWork] .. did not open beside CE's motion search`).
-- `multipass`, `rc`, `cq`, `qp`, `rc-lookahead`, `spatial-aq`, `aq-strength` or `temporal-aq` in `custom_options` ask for NVENC's own.
+  more without it, and NVENC does both (`GiveUpMotionSearchForOpen`, `[OwnRateWork] .. did not open beside CE's motion search`). If it fails again,
+  the search was not the reason: with `encoder=auto` the next candidate starts with it.
+- `multipass`, `rc`, `cq`, `qp`, `rc-lookahead`, `spatial-aq`, `aq-strength` or `temporal-aq` in `custom_options` ask for NVENC's own. FFmpeg knows
+  the last four only with a dash; the option plan rewrites the underscore spelling of `config.ini` (`NvencOptionName`).
 - Log: `[OwnRateWork] Motion search: N frames, F failed, .. QP offsets a..b, waited ..`; N is without the first frame and repeats.
 
 ## AV1 show-existing repeats (2026-10-17, implemented, hardware run pending)
