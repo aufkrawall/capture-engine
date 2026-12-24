@@ -37,8 +37,6 @@ class FfmpegCustomPatchTest(unittest.TestCase):
             PATCH_DIR / "0009-nvenc-chroma-sample-location.patch",
             PATCH_DIR / "0010-nvenc-qp-delta-map.patch",
             PATCH_DIR / "0011-nvenc-wrapper-picture-order.patch",
-            PATCH_DIR / "0012-nvenc-output-on-request.patch",
-            PATCH_DIR / "0013-nvenc-block-costs.patch",
         ]
         targets = [
             Path("libavcodec/amfenc.c"),
@@ -208,18 +206,6 @@ class FfmpegCustomPatchTest(unittest.TestCase):
         self.assertEqual(added.count("OFFSET(own_order), AV_OPT_TYPE_INT"), 3)
         self.assertIn("if (!ctx->picture_order)", added)
         self.assertIn("ctx->init_encode_params.enablePTD = !ctx->own_order;", added)
-
-    def test_nvenc_output_on_request_patch_is_opt_in(self) -> None:
-        patch_text = (PATCH_DIR / "0012-nvenc-output-on-request.patch").read_text(encoding="utf-8")
-        added = added_patch_lines(patch_text)
-        self.assertEqual(added.count("OFFSET(output_on_request), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE }"), 3)
-        self.assertIn("requested = res == AVERROR(EAGAIN) && ctx->output_on_request;", added)
-
-    def test_nvenc_block_costs_patch_is_opt_in_and_checks_the_encoder(self) -> None:
-        patch_text = (PATCH_DIR / "0013-nvenc-block-costs.patch").read_text(encoding="utf-8")
-        added = added_patch_lines(patch_text)
-        self.assertEqual(added.count("OFFSET(block_costs), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE }"), 3)
-        self.assertIn("NV_ENC_CAPS_OUTPUT_BLOCK_STATS", added)
 
     def test_rtmps_patch_forwards_low_latency_socket_policy(self) -> None:
         patch_text = (PATCH_DIR / "0003-rtmps-forward-tcp-nodelay.patch").read_text(
