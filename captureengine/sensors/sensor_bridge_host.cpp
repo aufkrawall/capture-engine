@@ -197,6 +197,8 @@ int RunBridge(const BridgeArguments& arguments) {
             exitCode = 2;
             break;
         }
+        if (const std::optional<std::string> notice = session.TakeNotice())
+            WriteProtocolLine("CE_LHM_NOTICE\t" + *notice);
         // Sequence zero marks "no sample yet" in the protocol, so a wrap skips it.
         if (++sequence == 0)
             sequence = 1;

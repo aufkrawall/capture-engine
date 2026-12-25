@@ -1,5 +1,12 @@
 # llm-wiki Log
 
+### 2026-12-25 - The hotspot of GeForce RTX 50 cards, through PawnIO's NVIDIA module
+
+- "NVIDIA dropped the hotspot on RTX 50" was only true for NVAPI. The registers are still there; HWMonitor, HWiNFO and AIDA64 read them since summer 2026.
+- Read on the RTX 5070 (driver 621.47, PawnIO 2.2.0) with a stand-alone probe first, then built into the bridge. Mechanism, channels and numbers:
+  `overlay-rendering.md`, "GPU hotspot and memory temperature".
+- Open: a reading under load, the elevation service path of an installed build, several NVIDIA GPUs.
+
 ### 2026-12-24 - Split encoding: engine count in the log, tests beside CE's own QP map and B-frame order
 
 - Question: can split encoding be expected to work with CE's own lookahead, AQ and B-frame order on a card with several NVENC engines? Nothing documented

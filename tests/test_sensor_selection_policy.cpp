@@ -136,8 +136,8 @@ TEST(SensorSelectionPolicyTest, FindsTheHotspotAndMemoryTemperatureOfEveryVendor
     EXPECT_EQ(SelectFor(radeon, "gpu_memory_temperature"), 1u);
 }
 
-// A GeForce RTX 50 reports no hotspot. Any other temperature under that name would be a wrong reading, also when the
-// metric showed that sensor before.
+// LibreHardwareMonitor 0.9.6 has no hotspot for a GeForce RTX 50 (gpu_hotspot.h adds it). Any other
+// temperature under that name would be a wrong reading, also when the metric showed that sensor before.
 TEST(SensorSelectionPolicyTest, AMissingHotspotOrMemoryTemperatureIsNeverReplacedByAnotherSensor) {
     const std::vector<SensorCandidate> rtx50 = {
         MakeCandidate("GPU Core", "/gpu-nvidia/0/temperature/0", 61.0f),

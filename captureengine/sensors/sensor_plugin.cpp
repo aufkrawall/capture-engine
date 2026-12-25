@@ -18,6 +18,7 @@
 
 #include "common/config/config.h"
 #include "common/logging/logging.h"
+#include "gpu_hotspot.h"
 #include "sensor_bridge_host.h"
 #include "sensor_selection_policy.h"
 #include "sensor_snapshot_cache.h"
@@ -34,6 +35,7 @@ namespace {
 constexpr std::string_view kReadyPrefix = "CE_LHM_READY";
 constexpr std::string_view kSamplePrefix = "CE_LHM_SAMPLE";
 constexpr std::string_view kErrorPrefix = "CE_LHM_ERROR";
+constexpr std::string_view kNoticePrefix = "CE_LHM_NOTICE";
 constexpr size_t kMaximumBufferedOutput = 64 * 1024;
 
 bool IsAsciiAlphaNumeric(unsigned char ch) {
@@ -192,6 +194,11 @@ bool ParseBridgeMessage(std::string_view line, BridgeMessage& message) {
     }
     if (fields.size() == 2 && fields[0] == kErrorPrefix && IsSafeProtocolToken(fields[1], 127, false)) {
         message.kind = BridgeMessageKind::Error;
+        message.detail.assign(fields[1]);
+        return true;
+    }
+    if (fields.size() == 2 && fields[0] == kNoticePrefix && IsSafeProtocolToken(fields[1], 63, false)) {
+        message.kind = BridgeMessageKind::Notice;
         message.detail.assign(fields[1]);
         return true;
     }
@@ -512,6 +519,10 @@ struct LibreHardwareMonitorPlugin::Impl {
             } else if (message.kind == BridgeMessageKind::Error) {
                 LogWarn("[Sensors:LHM] Bridge reported %s", message.detail.c_str());
                 snapshot.Clear();
+            } else if (message.kind == BridgeMessageKind::Notice) {
+                const char* description = DescribeHotspotToken(message.detail);
+                LogInfo("[Sensors:LHM] GPU hotspot: %s%s%s", message.detail.c_str(), description ? " - " : "",
+                        description ? description : "");
             } else if (message.kind == BridgeMessageKind::Sample) {
                 if (!readyLogged) {
                     ++rejectedMessages;

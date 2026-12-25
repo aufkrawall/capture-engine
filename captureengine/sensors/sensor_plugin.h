@@ -65,6 +65,8 @@ enum class BridgeMessageKind : uint8_t {
     Ready,
     Sample,
     Error,
+    // A state worth one log line; samples continue.
+    Notice,
 };
 
 struct BridgeMessage {

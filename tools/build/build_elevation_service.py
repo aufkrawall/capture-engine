@@ -8,6 +8,8 @@ def compile_elevation_service(env, clang_exe, cflags):
         "captureengine/sensors/sensor_bridge_host.cpp",
         "captureengine/sensors/sensor_bridge_lhm.cpp",
         "captureengine/sensors/clr_interop.cpp",
+        "captureengine/sensors/gpu_hotspot.cpp",
+        "captureengine/sensors/gpu_hotspot_system.cpp",
     ]
     sources = [os.path.join(PROJECT_ROOT, name) for name in source_names]
     sources += sorted(glob.glob(os.path.join(PROJECT_ROOT, "elevationservice", "*.cpp")))

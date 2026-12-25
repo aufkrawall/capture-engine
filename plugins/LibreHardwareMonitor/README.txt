@@ -11,7 +11,9 @@ verifying the archive against a pinned SHA-256 digest:
   System.Numerics.Vectors.dll
   System.Runtime.CompilerServices.Unsafe.dll
 
-Nothing else from that release is extracted or shipped. Their licenses and the
+Nothing else from that release is extracted or shipped. Nvidia.bin is PawnIO's
+official module for NVIDIA graphics cards (release 0.2.12 of PawnIO.Modules),
+unmodified; see licenses/PawnIO_NOTICE.txt. The licenses and the
 redistribution boundary are recorded in
 licenses/LibreHardwareMonitor_NOTICE.txt.
 
@@ -50,7 +52,10 @@ cross.
 CPU sensors need PawnIO plus the elevation service or administrator rights
 --------------------------------------------------------------------------
 
-GPU sensors work out of the box. CPU temperature, package power and core clock
+GPU sensors work out of the box, except the hotspot of GeForce RTX 50 cards:
+NVIDIA's driver no longer reports it, so CaptureEngine reads it from the card's
+own sensors through PawnIO and Nvidia.bin, with the requirements below. It shows
+the highest of the six sensors. CPU temperature, package power and core clock
 do not: LibreHardwareMonitor 0.9.6 reads those through PawnIO, a separate
 Microsoft-signed kernel driver, which only an elevated process can open. That
 is either CaptureEngine's optional elevation service, which hosts the sensor

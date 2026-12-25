@@ -59,6 +59,12 @@ PAWNIO_SETUP_NAME = "PawnIO_setup.exe"
 PAWNIO_SETUP_SHA256 = "1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032"
 PAWNIO_SETUP_URL = "https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe"
 PAWNIO_VERSION = "2.2.0"
+# PawnIO's official NVIDIA module, unmodified: the bridge reads the GPU hotspot of Blackwell cards through it
+# (captureengine/sensors/gpu_hotspot.h). Signed by its author; the driver refuses a file with a broken signature.
+PAWNIO_NVIDIA_MODULE_NAME = "Nvidia.bin"
+PAWNIO_NVIDIA_MODULE_SHA256 = "2a51262b7215bf3ea82c0f507bc4af50243141f82542dfe611a885c71ce2629a"
+PAWNIO_MODULES_VERSION = "0.2.12"
+PAWNIO_MODULES_URL = "https://github.com/namazso/PawnIO.Modules/releases/download/0.2.12/release_0_2_12.zip"
 DATE_ACCESSED = "2026-09-03"
 
 LHM_PINNED_FILE_SHA256 = {
@@ -103,7 +109,7 @@ def lhm_plugin_files_are_current() -> bool:
     recorded = manifest.get("files")
     if not isinstance(recorded, dict):
         return False
-    if not set(LHM_PLUGIN_FILES).issubset(set(recorded)):
+    if not {*LHM_PLUGIN_FILES, PAWNIO_NVIDIA_MODULE_NAME}.issubset(set(recorded)):
         return False
     directory = lhm_plugin_directory()
     for filename, expected_digest in recorded.items():
@@ -294,6 +300,25 @@ def _install_from_repo_source(source_dir: str, destination: str) -> dict:
     return digests
 
 
+def _install_pawnio_nvidia_module(source_dir: str, destination: str) -> str:
+    """Install the signed module from the repository. The elevation service refuses a runtime without it."""
+    source = os.path.join(source_dir, PAWNIO_NVIDIA_MODULE_NAME)
+    if not os.path.isfile(source):
+        _retrieve_missing_repo_file(source_dir, PAWNIO_NVIDIA_MODULE_NAME, PAWNIO_NVIDIA_MODULE_SHA256)
+    if not os.path.isfile(source):
+        raise RuntimeError(f"PawnIO module {PAWNIO_NVIDIA_MODULE_NAME} is missing from {source_dir}")
+    digest = sha256_file(source).lower()  # noqa: F821
+    if digest != PAWNIO_NVIDIA_MODULE_SHA256:
+        raise RuntimeError(
+            f"PawnIO module {PAWNIO_NVIDIA_MODULE_NAME} SHA-256 mismatch: "
+            f"expected {PAWNIO_NVIDIA_MODULE_SHA256}, got {digest}"
+        )
+    os.makedirs(destination, exist_ok=True)
+    if not safe_copy_file(source, os.path.join(destination, PAWNIO_NVIDIA_MODULE_NAME)):  # noqa: F821
+        raise RuntimeError(f"Failed to copy {PAWNIO_NVIDIA_MODULE_NAME} to {destination}")
+    return digest
+
+
 def install_lhm_plugin_binaries() -> None:
     """Install the pinned LibreHardwareMonitor runtime files, verifying each."""
     destination = lhm_plugin_directory()
@@ -302,11 +327,14 @@ def install_lhm_plugin_binaries() -> None:
     if not digests:
         archive_path = ensure_pinned_lhm_archive()
         digests = _install_archive_members(archive_path, destination)
+    digests[PAWNIO_NVIDIA_MODULE_NAME] = _install_pawnio_nvidia_module(repo_source, destination)
     manifest = {
         "archive_sha256": LHM_ARCHIVE_SHA256,
         "archive_url": LHM_ARCHIVE_URL,
         "date_accessed": DATE_ACCESSED,
         "files": digests,
+        "pawnio_modules_url": PAWNIO_MODULES_URL,
+        "pawnio_modules_version": PAWNIO_MODULES_VERSION,
         "pawnio_setup_sha256": PAWNIO_SETUP_SHA256,
         "pawnio_setup_url": PAWNIO_SETUP_URL,
         "pawnio_version": PAWNIO_VERSION,

@@ -59,7 +59,7 @@
         {
             id: 'sensor_driver',
             label: 'PawnIO sensor driver',
-            help: 'A Microsoft-signed driver that lets Capture Engine read your processor\'s temperature and package power.',
+            help: 'A Microsoft-signed driver that lets Capture Engine read your processor\'s temperature and package power, and the hotspot of GeForce RTX 50 cards.',
             on: function (setup) { return driverInstalled(setup); },
             actions: ['sensor_driver_install', 'sensor_driver_uninstall'],
             words: ['Install', 'Uninstall'],

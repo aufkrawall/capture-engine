@@ -454,7 +454,8 @@ every metric defaults to `auto`, except the GPU hotspot and VRAM temperatures (`
 `gpu_memory_temperature`), which are `off` until set to `auto`; a metric can instead name an exact LibreHardwareMonitor sensor ID or be `off`. A
 sensor that cannot be read stays blank instead of showing zero. No LibreHardwareMonitor code enters the game.
 
-GPU sensors work out of the box. CPU temperature, package power, and core clock also need
+GPU sensors work out of the box, except the hotspot of GeForce RTX 50 cards. That one and CPU temperature, package
+power, and core clock also need
 [PawnIO](https://pawnio.eu/), a separate Microsoft-signed kernel driver, and one of:
 
 - the **elevation service**, an optional Windows service that reads those sensors for CaptureEngine so it can run
@@ -582,6 +583,7 @@ CaptureEngine is licensed under the [MIT License](LICENSE). Bundled FFmpeg compo
 bundled libiconv runtime are distributed under their applicable LGPL licensing; see [tools/licenses/](tools/licenses/)
 and [tools/patches/ffmpeg/README.md](tools/patches/ffmpeg/README.md). CaptureEngine also redistributes four pinned
 LibreHardwareMonitor runtime files under MPL-2.0 and MIT as well as the Microsoft-signed PawnIO installer under
-GPL-2.0-or-later with its Device IO Control Interface Exception; complete notices, corresponding-source references,
+GPL-2.0-or-later with its Device IO Control Interface Exception and PawnIO's signed NVIDIA module under
+LGPL-2.1-or-later; complete notices, corresponding-source references,
 and packaging boundaries are in [LibreHardwareMonitor_NOTICE.txt](tools/licenses/LibreHardwareMonitor_NOTICE.txt),
 [PawnIO_NOTICE.txt](tools/licenses/PawnIO_NOTICE.txt), and [GPLv2_PawnIO.txt](tools/licenses/GPLv2_PawnIO.txt).

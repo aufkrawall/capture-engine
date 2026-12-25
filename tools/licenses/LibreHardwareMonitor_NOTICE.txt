@@ -69,8 +69,8 @@ Packaging boundary
 ------------------
 
 CaptureEngine's package staging uses an explicit allowlist for the plugins
-directory: the four files above plus that directory's README.txt. Every other
-file a user adds locally - the LibreHardwareMonitor GUI executable, PDBs,
+directory: the four files above, the two PawnIO files (PawnIO_setup.exe and
+Nvidia.bin) and that directory's README.txt. Every other file a user adds locally - the LibreHardwareMonitor GUI executable, PDBs,
 storage/SMBus helpers, notices - is excluded from the release archive.
 
 Anyone redistributing a combined installation containing LibreHardwareMonitor or

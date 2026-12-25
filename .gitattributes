@@ -13,6 +13,7 @@
 *.a binary
 *.lib binary
 *.pdf binary
+plugins/LibreHardwareMonitor/*.bin binary
 
 # Fuzz seeds must stay byte-exact. Several deliberately carry CRLF, a BOM, an
 # embedded NUL, or invalid UTF-8; EOL normalisation would silently rewrite the

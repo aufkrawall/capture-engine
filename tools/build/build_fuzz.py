@@ -148,6 +148,10 @@ def run_fuzz_targets(env, max_total_time: int) -> None:
     compile_tasks.append(
         (base_cflags + ["-DCE_ELEVATION_SERVICE=1"], os.path.join(PROJECT_ROOT, "captureengine", "sensors", "sensor_plugin.cpp"), sensor_plugin_obj)
     )
+    hotspot_obj = os.path.join(obj_dir, "captureengine", "gpu_hotspot.fuzz.o").replace("\\", "/")
+    compile_tasks.append(
+        (base_cflags, os.path.join(PROJECT_ROOT, "captureengine", "sensors", "gpu_hotspot.cpp"), hotspot_obj)
+    )
 
     # These sanitizer/coverage compilations must not reach compile_commands.json:
     # they cover the same common/*.cpp files as the product build and would replace
@@ -183,7 +187,7 @@ def run_fuzz_targets(env, max_total_time: int) -> None:
     for src, obj in harness_objs.items():
         name = os.path.splitext(os.path.basename(src))[0]
         exe = os.path.join(out_dir, name + ".exe")
-        support_objs = [sensor_plugin_obj] if name == "fuzz_hardware_sensor_protocol" else []
+        support_objs = [sensor_plugin_obj, hotspot_obj] if name == "fuzz_hardware_sensor_protocol" else []
         support_objs = support_objs + extra_objs_by_harness.get(name, [])
         run_command(
             [clang_exe, obj] + support_objs + common_objs + [fuzzer_archive] + fuzz_ldflags + ["-o", exe], env=env

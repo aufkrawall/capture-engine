@@ -3,14 +3,21 @@ import unittest
 from pathlib import Path
 
 import build
-from tools.build.build_lhm_plugin import LHM_PINNED_FILE_SHA256
+from tools.build.build_lhm_plugin import (
+    LHM_PINNED_FILE_SHA256,
+    PAWNIO_NVIDIA_MODULE_NAME,
+    PAWNIO_NVIDIA_MODULE_SHA256,
+)
 
 
 class ElevationBuildTest(unittest.TestCase):
     def test_privileged_runtime_hashes_match_build_pins(self):
         runtime_path = Path(build.PROJECT_ROOT) / "captureengine" / "elevation" / "elevation_runtime.cpp"
         source = runtime_path.read_text(encoding="utf-8")
-        for name, digest in LHM_PINNED_FILE_SHA256.items():
+        pins = {**LHM_PINNED_FILE_SHA256, PAWNIO_NVIDIA_MODULE_NAME: PAWNIO_NVIDIA_MODULE_SHA256}
+        setup = (runtime_path.parent / "elevation_setup.cpp").read_text(encoding="utf-8")
+        for name, digest in pins.items():
+            self.assertIn(f"plugins/LibreHardwareMonitor/{name}", setup, "the service's copy needs every pinned file")
             self.assertIn(name, source)
             self.assertIn(digest, source)
 

@@ -6,6 +6,7 @@
 
 #include "clr_interop.h"
 #include "cpu_clock_policy.h"
+#include "gpu_hotspot.h"
 
 namespace ce::hardware_sensors {
 namespace {
@@ -82,6 +83,7 @@ struct LibreHardwareMonitorSession::Impl {
     std::string activeGpuIdentifier;
     std::vector<HardwareRoot> roots;
     bool opened = false;
+    std::unique_ptr<GpuHotspotReader> hotspotReader;
 
     bool ResolveEnum(const wchar_t* enumTypeName, clr::Type& enumType, clr::Value& enumTypeValue);
     bool ResolveEnumMember(const clr::Type& enumType, const clr::Value& enumTypeValue, const std::wstring& member,
@@ -93,6 +95,8 @@ struct LibreHardwareMonitorSession::Impl {
     void UpdateTree(const clr::Object& hardware, int depth);
     void CollectSensors(const clr::Object& hardware, int depth, std::vector<TypedSensor>& sensors);
     bool NeedsSensorType(int32_t sensorType) const;
+    void AddHotspot(const std::vector<GpuLoadCandidate>& gpus, size_t activeGpu, bool automatic,
+                    std::vector<SensorCandidate>& candidates);
 };
 
 namespace {
@@ -326,6 +330,38 @@ void LibreHardwareMonitorSession::Impl::CollectSensors(const clr::Object& hardwa
     }
 }
 
+// Blackwell cards: the library has no hotspot there, gpu_hotspot.h reads it. A value of the library's own wins, so
+// other cards never reach the driver.
+void LibreHardwareMonitorSession::Impl::AddHotspot(const std::vector<GpuLoadCandidate>& gpus, size_t activeGpu,
+                                                   bool automatic, std::vector<SensorCandidate>& candidates) {
+    const policy::MetricDefinition& metric = kMetrics[policy::kGpuHotspotMetric];
+    size_t gpu = activeGpu;
+    if (automatic) {
+        const size_t own = policy::SelectAutomatic(candidates, metric.preferredNames, metric.preferredNameCount,
+                                                   metric.rejectZero, {}, metric.namedOnly);
+        if (own != kNoSelection && policy::IsReportableReading(candidates[own], metric))
+            return;
+    } else {
+        const std::string& selector = selectors.values[policy::kGpuHotspotMetric];
+        const auto selected = std::find_if(gpus.begin(), gpus.end(), [&selector](const GpuLoadCandidate& candidate) {
+            return policy::EqualsIgnoreCase(GpuHotspotReader::SensorIdentifier(candidate.identifier), selector);
+        });
+        gpu = selected == gpus.end() ? kNoSelection : static_cast<size_t>(selected - gpus.begin());
+    }
+    if (gpu == kNoSelection)
+        return;
+    const std::optional<float> value = hotspotReader->Read(gpus[gpu].identifier);
+    if (!value)
+        return;
+    SensorCandidate candidate;
+    candidate.name = metric.preferredNames[0];
+    candidate.identifier = GpuHotspotReader::SensorIdentifier(gpus[gpu].identifier);
+    candidate.value = *value;
+    candidate.hasValue = true;
+    // First, so that an unusable reading of the same name cannot be chosen instead.
+    candidates.insert(candidates.begin(), std::move(candidate));
+}
+
 LibreHardwareMonitorSession::LibreHardwareMonitorSession() : impl_(std::make_unique<Impl>()) {}
 
 LibreHardwareMonitorSession::~LibreHardwareMonitorSession() {
@@ -441,6 +477,7 @@ bool LibreHardwareMonitorSession::Start(const std::filesystem::path& pluginDirec
         return false;
     }
     impl_->opened = true;
+    impl_->hotspotReader = std::make_unique<GpuHotspotReader>(OpenSystemHotspotBackend(pluginDirectory));
     impl_->DrainHardwareEvents();
     if (impl_->roots.empty()) {
         failureToken = "NoHardwareDiscovered";
@@ -521,7 +558,9 @@ bool LibreHardwareMonitorSession::Sample(MetricReading* readings, std::string& f
             impl_->previousIdentifiers[metric] = readings[metric].identifier;
             continue;
         }
-        const std::vector<SensorCandidate> candidates = FilterByType(scope, impl_->sensorTypeValues[metric]);
+        std::vector<SensorCandidate> candidates = FilterByType(scope, impl_->sensorTypeValues[metric]);
+        if (metric == policy::kGpuHotspotMetric)
+            impl_->AddHotspot(gpuCandidates, activeGpu, automatic, candidates);
         const size_t selected =
             automatic ? policy::SelectAutomatic(candidates, kMetrics[metric].preferredNames,
                                                 kMetrics[metric].preferredNameCount, kMetrics[metric].rejectZero,
@@ -540,9 +579,16 @@ bool LibreHardwareMonitorSession::Sample(MetricReading* readings, std::string& f
     return true;
 }
 
+std::optional<std::string> LibreHardwareMonitorSession::TakeNotice() {
+    const std::optional<HotspotState> change =
+        impl_->hotspotReader ? impl_->hotspotReader->TakeStateChange() : std::nullopt;
+    return change ? std::optional<std::string>(HotspotStateToken(*change)) : std::nullopt;
+}
+
 void LibreHardwareMonitorSession::Close() {
     if (!impl_ || !impl_->opened)
         return;
+    impl_->hotspotReader.reset();
     impl_->computer.Call(L"Close");
     impl_->opened = false;
     impl_->roots.clear();

@@ -2,7 +2,8 @@ PawnIO driver notice
 ====================
 
 CaptureEngine bundles the official Microsoft-signed installer for PawnIO
-(PawnIO_setup.exe) for its optional CPU hardware sensor integration.
+(PawnIO_setup.exe) and the official PawnIO module for NVIDIA graphics cards
+(Nvidia.bin) for its optional hardware sensor integration.
 
   Component:      PawnIO 2.2.0
   Installer file: plugins/LibreHardwareMonitor/PawnIO_setup.exe
@@ -32,10 +33,26 @@ the following special exception granted by the copyright holder:
    Independent modules that communicate with PawnIO solely through the device
    IO control interface are exempt from GPL requirements."
 
-CaptureEngine interacts with PawnIO solely through LibreHardwareMonitor via the
-standard Windows kernel device IO control interface, and distributes the
+CaptureEngine interacts with PawnIO solely, itself and through
+LibreHardwareMonitor, via the standard Windows kernel device IO control interface, and distributes the
 official, unmodified PawnIO_setup.exe installer alongside CaptureEngine as a
 convenience for optional local installation. In accordance with Section 3 of the
 GNU GPL v2, the exact source code corresponding to this release is available at
 the upstream repositories listed above. The full text of the GNU General Public
 License v2 is provided in tools/licenses/GPLv2_PawnIO.txt.
+
+NVIDIA module (Nvidia.bin)
+--------------------------
+
+Data, not linked into CaptureEngine: the bytecode the PawnIO driver runs to read
+the temperature registers of NVIDIA GB20x graphics cards.
+
+  Component:      PawnIO.Modules 0.2.12, Nvidia.bin, unmodified
+  Installed file: plugins/LibreHardwareMonitor/Nvidia.bin
+  Source code:    https://github.com/namazso/PawnIO.Modules/blob/0.2.12/Nvidia.p
+  Upstream asset: https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12
+  Date accessed:  2026-12-25
+  SHA-256 digest: 2a51262b7215bf3ea82c0f507bc4af50243141f82542dfe611a885c71ce2629a
+  License:        GNU Lesser General Public License v2.1 or later
+                  (LGPL-2.1-or-later); full text in LGPLv2.1_FFmpeg.txt
+  Copyright:      (c) 2026 CapFrameX, Blacktempel

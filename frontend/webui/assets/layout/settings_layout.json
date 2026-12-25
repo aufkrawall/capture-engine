@@ -2247,7 +2247,7 @@
                   "tier": "basic",
                   "widget": "choice",
                   "label": "GPU hotspot temperature",
-                  "help": "The hottest spot of the chip, read through LibreHardwareMonitor. GeForce RTX 50 cards do not report it.",
+                  "help": "The hottest spot of the chip. GeForce RTX 50 cards need the PawnIO driver and the elevation service or administrator privileges for it.",
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",

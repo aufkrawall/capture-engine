@@ -45,13 +45,14 @@ bool HasDigest(const std::filesystem::path& path, const char* expected) {
 }  // namespace
 
 DWORD ValidateSensorRuntime(const std::wstring& directory) {
-    // Keep synchronized with the build's pinned official LibreHardwareMonitor v0.9.6 closure.
+    // Keep synchronized with the build's pinned LibreHardwareMonitor v0.9.6 closure and PawnIO module.
     const std::pair<const wchar_t*, const char*> files[] = {
         {L"LibreHardwareMonitorLib.dll", "6ebc194316536ba61af5be24508ad9fcbb2ecc685e716c12e787c79530f66bf0"},
         {L"System.Memory.dll", "d5e8e4866f9cfa66f7765660f84b210198893e55335487afe5ebda342c0e913d"},
         {L"System.Numerics.Vectors.dll", "20c2fa81b8c70d651099d762954f285fd4f942e63b2d7217c145dab8d4b2f4c9"},
         {L"System.Runtime.CompilerServices.Unsafe.dll",
          "08cbd7278b66f1e68425a82d4b97181a4130d93e3dd91831407aba7212ccdacf"},
+        {L"Nvidia.bin", "2a51262b7215bf3ea82c0f507bc4af50243141f82542dfe611a885c71ce2629a"},
     };
     const auto plugin = std::filesystem::path(directory) / L"plugins" / L"LibreHardwareMonitor";
     for (const auto& file : files)

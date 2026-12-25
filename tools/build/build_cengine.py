@@ -132,6 +132,8 @@ CENGINE_ROLE_HOST_SOURCES = (
     "captureengine/media/wgc_capture_stats.cpp",
     "captureengine/media/wgc_ended_capture.cpp",
     "captureengine/sensors/clr_interop.cpp",
+    "captureengine/sensors/gpu_hotspot.cpp",
+    "captureengine/sensors/gpu_hotspot_system.cpp",
     "captureengine/sensors/native_sensors.cpp",
     "captureengine/sensors/pawnio_driver.cpp",
     "captureengine/sensors/pawnio_setup.cpp",

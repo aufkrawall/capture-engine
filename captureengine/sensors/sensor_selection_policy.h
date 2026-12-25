@@ -77,6 +77,7 @@ inline constexpr MetricDefinition kMetrics[] = {
 };
 
 inline constexpr size_t kCpuCoreClockMetric = 5;
+inline constexpr size_t kGpuHotspotMetric = 9;
 // The last metric, the maximum clock, follows cpu_core_clock; it has no separate selector.
 inline constexpr size_t kSelectorCount = 11;
 inline constexpr size_t kCpuMaxCoreClockMetric = kSelectorCount;

@@ -149,6 +149,7 @@ class LhmPluginAcquisitionTest(unittest.TestCase):
             {
                 "plugins/librehardwaremonitor/readme.txt",
                 "plugins/librehardwaremonitor/pawnio_setup.exe",
+                "plugins/librehardwaremonitor/nvidia.bin",
             }
             | {f"plugins/librehardwaremonitor/{name.lower()}" for name in build.LHM_PLUGIN_FILES},
         )
@@ -157,12 +158,13 @@ class LhmPluginAcquisitionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             destination = Path(temporary) / "plugins"
             destination.mkdir()
-            for name in build.LHM_PLUGIN_FILES:
+            installed = (*build.LHM_PLUGIN_FILES, build.PAWNIO_NVIDIA_MODULE_NAME)
+            for name in installed:
                 (destination / name).write_bytes(PE_STUB)
             manifest = {
                 "release": build.LHM_RELEASE_TAG,
                 "archive_sha256": build.LHM_ARCHIVE_SHA256,
-                "files": {name: build.sha256_file(str(destination / name)) for name in build.LHM_PLUGIN_FILES},
+                "files": {name: build.sha256_file(str(destination / name)) for name in installed},
             }
             manifest_path = destination / build.LHM_MANIFEST_NAME
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -172,9 +174,29 @@ class LhmPluginAcquisitionTest(unittest.TestCase):
                 self.assertFalse(build.lhm_plugin_files_are_current())
                 (destination / "System.Memory.dll").write_bytes(PE_STUB)
                 self.assertTrue(build.lhm_plugin_files_are_current())
+                # An installation from before the NVIDIA module was bundled has to be completed.
+                module_digest = manifest["files"].pop(build.PAWNIO_NVIDIA_MODULE_NAME)
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                self.assertFalse(build.lhm_plugin_files_are_current())
+                manifest["files"][build.PAWNIO_NVIDIA_MODULE_NAME] = module_digest
                 manifest["release"] = "v0.0.1"
                 manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
                 self.assertFalse(build.lhm_plugin_files_are_current())
+
+    def test_the_committed_pawnio_module_matches_its_pin_and_a_changed_one_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            digest = build._install_pawnio_nvidia_module(build.lhm_repo_source_directory(), str(root / "plugins"))
+            self.assertEqual(digest, build.PAWNIO_NVIDIA_MODULE_SHA256)
+            installed = root / "plugins" / build.PAWNIO_NVIDIA_MODULE_NAME
+            self.assertEqual(build.sha256_file(str(installed)), digest)
+
+            source = root / "source"
+            source.mkdir()
+            (source / build.PAWNIO_NVIDIA_MODULE_NAME).write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                build._install_pawnio_nvidia_module(str(source), str(root / "refused"))
+            self.assertFalse((root / "refused").exists())
 
     def test_missing_installation_is_not_reported_as_current(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

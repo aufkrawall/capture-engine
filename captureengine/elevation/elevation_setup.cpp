@@ -134,14 +134,17 @@ DWORD CopyRuntime(const fs::path& source, const fs::path& destination) {
                           OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                           security.Descriptor()))
         return GetLastError();
-    const std::array<fs::path, 7> files = {
+    const std::array<fs::path, 10> files = {
         L"captureengine_elevation_service.exe",
         L"plugins/LibreHardwareMonitor/LibreHardwareMonitorLib.dll",
         L"plugins/LibreHardwareMonitor/System.Memory.dll",
         L"plugins/LibreHardwareMonitor/System.Numerics.Vectors.dll",
         L"plugins/LibreHardwareMonitor/System.Runtime.CompilerServices.Unsafe.dll",
+        L"plugins/LibreHardwareMonitor/Nvidia.bin",
         L"licenses/MIT_CaptureEngine.txt",
         L"licenses/LibreHardwareMonitor_NOTICE.txt",
+        L"licenses/PawnIO_NOTICE.txt",
+        L"licenses/LGPLv2.1_FFmpeg.txt",
     };
     for (const fs::path& relative : files) {
         fs::path parent = destination;

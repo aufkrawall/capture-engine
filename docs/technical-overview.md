@@ -244,14 +244,17 @@ in a contained bridge role that hosts the .NET Framework runtime already present
 library directly, so no script, interpreter, or additional binary is involved. No LibreHardwareMonitor code enters the
 game or the hook DLL. When the elevation service is installed, the service hosts the bridge instead, which lets the
 PawnIO-backed CPU rails be read without an elevated CaptureEngine; if the service is unavailable, the local bridge
-takes over and reports CPU rails it cannot read as unavailable.
+takes over and reports CPU rails it cannot read as unavailable. The hotspot of GeForce RTX 50 cards, which NVIDIA's
+driver API and LibreHardwareMonitor 0.9.6 do not report, is read the same way: the bridge loads PawnIO's signed,
+read-only NVIDIA module (`Nvidia.bin`) into the driver itself.
 
 The build fetches the four LibreHardwareMonitor runtime files from the official
 [v0.9.6 release](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/tag/v0.9.6), verifies the
 archive against a pinned SHA-256 digest and byte size, extracts only those four names, and refuses any Microsoft
 dependency that is not Authenticode-signed. Other files from that release (GUI, PDBs, storage/SMBus helpers) are
 deliberately not packaged. The build also verifies and packages the official Microsoft-signed `PawnIO_setup.exe`;
-before running it, CaptureEngine re-verifies its signature and pinned SHA-256. Licenses are recorded in
+before running it, CaptureEngine re-verifies its signature and pinned SHA-256. PawnIO's `Nvidia.bin` is pinned by
+SHA-256 as well, and the driver itself refuses it without a valid signature. Licenses are recorded in
 [LibreHardwareMonitor_NOTICE.txt](../tools/licenses/LibreHardwareMonitor_NOTICE.txt) and
 [PawnIO_NOTICE.txt](../tools/licenses/PawnIO_NOTICE.txt).
 
