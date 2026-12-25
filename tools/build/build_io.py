@@ -22,6 +22,23 @@ def apply_workspace_temp_environment(env: Optional[Dict[str, str]] = None) -> Di
     return target_env
 
 
+# As long as the temporary folder of the sanitizer pass in the release runner's workspace, which is the longest one the
+# tests meet. Paths that pass MAX_PATH only there cost a release an hour each time they were found.
+UNIT_TEST_TEMP_LENGTH = 100
+
+
+def unit_test_temp_dir(workspace_temp: str) -> str:
+    """The temporary folder of a unit-test run: at least UNIT_TEST_TEMP_LENGTH characters in every checkout."""
+    padding = UNIT_TEST_TEMP_LENGTH - len(workspace_temp) - 1
+    return workspace_temp if padding < 1 else os.path.join(workspace_temp, "unit-tests".ljust(padding, "-")[:padding])
+
+
+def unit_test_environment(env: Mapping[str, str]) -> Dict[str, str]:
+    temp_dir = unit_test_temp_dir(get_workspace_temp_dir())
+    os.makedirs(temp_dir, exist_ok=True)
+    return {**env, "TMP": temp_dir, "TEMP": temp_dir, "TMPDIR": temp_dir}
+
+
 def sanitize_temp_component(value: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", value.strip())
     cleaned = cleaned.strip("._-")
