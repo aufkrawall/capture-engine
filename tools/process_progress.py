@@ -1,7 +1,7 @@
 """Tells a hung test process from one that a busy computer runs slowly.
 
-A limit on wall time cannot: with every core taken by other programs, scenarios that need 100 s ran into a limit of 300 s
-and failed a release (2026-12-25). What a process has worked does not depend on what else runs.
+A limit on wall time cannot: with every core taken by other programs, scenarios that need 100 s ran into a limit of
+300 s and failed a release (2026-12-25). What a process has worked does not depend on what else runs.
 """
 
 from typing import Optional
