@@ -81,6 +81,7 @@ from tools.git_mirror import GitMirror, find_mirror_git
 from tools import toolchain_state
 from tools.life_sign import LifeSign
 from tools.machine_lock import MachineLock
+from tools.process_progress import HangJudge
 from tools.shared_cache import shared_cache_path
 from tools.source_download import source_archive_dir
 from tools.test_runtime_dlls import llvm_readobj_import_reader, sync_test_runtime_dlls

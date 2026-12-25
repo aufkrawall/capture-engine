@@ -12,6 +12,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 import build
+from tools.process_progress import HangJudge
+
+try:
+    from tools.tests.hang_limit import HANG_LIMIT_S
+except ImportError:
+    from hang_limit import HANG_LIMIT_S  # type: ignore[no-redef]
 
 DESKTOP_PROBE = """
 import ctypes, sys
@@ -79,10 +85,10 @@ class FlowScenarioProcessTest(unittest.TestCase):
         probe = "import os; print(os.environ.get('CE_FLOW_SELF_TEST_MARK', '-'))"
         with tempfile.TemporaryDirectory() as directory:
             code, output = build.run_flow_scenario_process(
-                [sys.executable, "-c", probe], directory, 120,
+                [sys.executable, "-c", probe], directory,
                 environment=dict(os.environ, CE_FLOW_SELF_TEST_MARK="full"))
             self.assertEqual((code, output.strip()), (0, "full"), output)
-            code, output = build.run_flow_scenario_process([sys.executable, "-c", probe], directory, 120)
+            code, output = build.run_flow_scenario_process([sys.executable, "-c", probe], directory)
         self.assertEqual((code, output.strip()), (0, "-"), "without an environment it is the runner's")
 
     def test_exit_code_and_both_output_streams_come_back(self) -> None:
@@ -90,14 +96,13 @@ class FlowScenarioProcessTest(unittest.TestCase):
             code, output = build.run_flow_scenario_process(
                 [sys.executable, "-c", "import sys; sys.stdout.write('out'); sys.stderr.write('err'); sys.exit(4)"],
                 directory,
-                120,
             )
         self.assertEqual((code, output), (4, "outerr"))
 
     @unittest.skipUnless(build.IS_WINDOWS, "scenario desktops are a Windows mechanism")
     def test_scenario_process_runs_on_a_private_desktop(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            code, output = build.run_flow_scenario_process([sys.executable, "-c", DESKTOP_PROBE], directory, 120)
+            code, output = build.run_flow_scenario_process([sys.executable, "-c", DESKTOP_PROBE], directory)
         self.assertEqual(code, 3, output)
         desktop, warning = output.splitlines()
         # The desktop is the scenario's own, never the runner's or the default desktop.
@@ -109,12 +114,46 @@ class FlowScenarioProcessTest(unittest.TestCase):
         cores = build.flow_core_affinity_masks()
         self.assertTrue(cores, "the core layout of this PC was not read")
         with tempfile.TemporaryDirectory() as directory:
-            code, output = build.run_flow_scenario_process([sys.executable, "-c", AFFINITY_PROBE], directory, 120,
+            code, output = build.run_flow_scenario_process([sys.executable, "-c", AFFINITY_PROBE], directory,
                                                            cores[-1])
             self.assertEqual((code, int(output.strip())), (0, cores[-1]), output)
-            code, output = build.run_flow_scenario_process([sys.executable, "-c", AFFINITY_PROBE], directory, 120)
+            code, output = build.run_flow_scenario_process([sys.executable, "-c", AFFINITY_PROBE], directory)
         self.assertEqual(code, 0, output)
         self.assertEqual(int(output.strip()) & cores[-1], cores[-1], "an unpinned scenario may use every core")
+
+
+class ScenarioHangTest(unittest.TestCase):
+    """A scenario fails when it hangs or loops, never because the computer is busy with other work."""
+
+    def test_slow_progress_is_no_hang(self) -> None:
+        # Revert: a limit of 300 s of wall time failed a release while another program took every core.
+        judge = HangJudge(cpu_limit=900, stall_seconds=330, stall_cpu=1.0)
+        for second in range(0, 6000, 30):
+            self.assertIsNone(judge.verdict(second, second * 0.02), second)
+
+    def test_a_process_that_stopped_working_hangs(self) -> None:
+        judge = HangJudge(cpu_limit=900, stall_seconds=330, stall_cpu=1.0)
+        self.assertIsNone(judge.verdict(0, 40.0))
+        self.assertIsNone(judge.verdict(329, 40.5))
+        self.assertIn("hung", judge.verdict(330, 40.5) or "")
+
+    def test_a_process_that_loops_forever_is_ended(self) -> None:
+        judge = HangJudge(cpu_limit=900)
+        self.assertIsNone(judge.verdict(0, 900.0))
+        self.assertIn("still running", judge.verdict(1, 900.1) or "")
+
+    @unittest.skipUnless(build.IS_WINDOWS, "processor time is read through the Windows API")
+    def test_a_judged_process_is_ended_and_keeps_its_output(self) -> None:
+        script = "import sys, time; print('started', flush=True); {}"
+        for work, judge, reason in (
+            ("time.sleep(3600)", HangJudge(cpu_limit=900, stall_seconds=2, stall_cpu=1e9), "hung"),
+            ("exec('while True: pass')", HangJudge(cpu_limit=0.5), "still running"),
+        ):
+            with self.subTest(reason), tempfile.TemporaryDirectory() as directory:
+                code, output = build.run_flow_scenario_process([sys.executable, "-c", script.format(work)], directory,
+                                                               judge=judge)
+                self.assertEqual(code, -1)
+                self.assertIn(reason, output)
 
 
 class FlowSchedulingTest(unittest.TestCase):
@@ -214,7 +253,7 @@ class FlowPassCacheTest(unittest.TestCase):
                     patch.object(build, "list_flow_tests", return_value=["Flow.A", "Flow.B"]), \
                     patch.object(build, "run_flow_scenario_process", return_value=(0, "")) as scenario:
                 self.assertTrue(build.run_flow_tests({}, str(self.flow_exe), None, True, full))
-                environments = [call.args[4] if len(call.args) > 4 else call.kwargs.get("environment")
+                environments = [call.args[3] if len(call.args) > 3 else call.kwargs.get("environment")
                                 for call in scenario.call_args_list]
                 self.assertEqual(len(environments), 2)
                 for environment in environments:
@@ -302,7 +341,7 @@ class TestPhaseTest(unittest.TestCase):
 
     def test_both_suites_run_at_once_and_either_failure_fails_the_phase(self) -> None:
         for unit_result, flow_result in ((True, True), (False, True), (True, False)):
-            both_running = threading.Barrier(2, timeout=60)
+            both_running = threading.Barrier(2, timeout=HANG_LIMIT_S)
             ran = []
 
             def unit(*_args, result=unit_result, **_kwargs) -> bool:

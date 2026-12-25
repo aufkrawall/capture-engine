@@ -61,7 +61,9 @@ FLOW_TAKEOVER_GAME_MODULES = (
     ("takeover_game.dll", "startup/takeover_game_module.cpp", "sl.interposer.dll"),
     ("takeover_game_unsupported.dll", "startup/takeover_game_unsupported.cpp", "takeover_resident/sl.interposer.dll"),
 )
-FLOW_TEST_TIMEOUT_SECONDS = 300
+# Several times the longest scenario. Processor time and not wall time: see tools/process_progress.py.
+FLOW_TEST_CPU_LIMIT_SECONDS = 900
+FLOW_TEST_PROGRESS_CHECK_SECONDS = 1.0
 # Scenarios run one per physical core, each process pinned to that core's logical processors. WARP rasterizes on the CPU
 # with a worker per logical processor it may use: spread over all of them, a scenario's small passes spent about half
 # its CPU in WARP's own hand-offs, and four such processes fought over every core (2026-11-12: one XeFG scenario took
@@ -329,7 +331,7 @@ def list_flow_tests(flow_exe: str, gtest_filter: Optional[str]) -> Optional[List
     """The scenario names; None when the listing itself failed (the executable did not start, crashed or exited
     non-zero), which must not read as an empty, passing suite."""
     cmd = [flow_exe, "--gtest_list_tests"] + ([f"--gtest_filter={gtest_filter}"] if gtest_filter else [])
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             cwd=FLOW_TEST_OUTPUT_DIR)
     if result.returncode != 0:
         log(f"FG flow scenario listing exited with code {result.returncode}")
@@ -397,6 +399,8 @@ if IS_WINDOWS:
     _flow_kernel32.CreateProcessW.restype = wintypes.BOOL
     _flow_kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     _flow_kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    _flow_kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    _flow_kernel32.GetProcessTimes.restype = wintypes.BOOL
     _flow_kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
     _flow_kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
     _flow_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -434,7 +438,24 @@ if IS_WINDOWS:
         stream.seek(0)
         return stream.read().decode("utf-8", "replace").replace("\r\n", "\n")
 
-    def _flow_run_on_desktop(command: List[str], cwd: str, timeout: float, affinity: Optional[int] = None,
+    def _flow_process_cpu_seconds(process) -> float:
+        times = [wintypes.FILETIME() for _ in range(4)]  # created, ended, kernel, user
+        if not _flow_kernel32.GetProcessTimes(process, *map(ctypes.byref, times)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return sum(spent.dwHighDateTime << 32 | spent.dwLowDateTime for spent in times[2:]) / 1e7
+
+    def _flow_wait_for_exit(process, judge: HangJudge) -> Optional[str]:
+        """Waits until the process has ended; ends it when `judge` finds that it hangs, and returns the reason."""
+        while _flow_kernel32.WaitForSingleObject(
+                process, int(FLOW_TEST_PROGRESS_CHECK_SECONDS * 1000)) == _FLOW_WAIT_TIMEOUT:
+            reason = judge.verdict(time.monotonic(), _flow_process_cpu_seconds(process))
+            if reason:
+                _flow_kernel32.TerminateProcess(process, 1)
+                _flow_kernel32.WaitForSingleObject(process, _FLOW_INFINITE)
+                return reason
+        return None
+
+    def _flow_run_on_desktop(command: List[str], cwd: str, judge: HangJudge, affinity: Optional[int] = None,
                              environment: Optional[Mapping[str, str]] = None) -> Tuple[int, str]:
         desktop, desktop_path = _flow_create_desktop()
         try:
@@ -477,11 +498,7 @@ if IS_WINDOWS:
                             resume_error = ctypes.get_last_error()
                             _flow_kernel32.TerminateProcess(info.hProcess, 1)
                             raise ctypes.WinError(resume_error)
-                    timed_out = _flow_kernel32.WaitForSingleObject(
-                        info.hProcess, int(timeout * 1000)) == _FLOW_WAIT_TIMEOUT
-                    if timed_out:
-                        _flow_kernel32.TerminateProcess(info.hProcess, 1)
-                        _flow_kernel32.WaitForSingleObject(info.hProcess, _FLOW_INFINITE)
+                    hang = _flow_wait_for_exit(info.hProcess, judge)
                     exit_code = wintypes.DWORD()
                     _flow_kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(exit_code))
                 finally:
@@ -492,17 +509,20 @@ if IS_WINDOWS:
             # The desktop goes once the scenario process has exited; its own handle is the only one held here.
             if desktop:
                 _flow_user32.CloseDesktop(desktop)
-        if timed_out:
-            return -1, f"timed out after {timeout} s\n{output}"
+        if hang:
+            return -1, f"{hang}\n{output}"
         return ctypes.c_int32(exit_code.value).value, output
 
 
-def run_flow_scenario_process(command: List[str], cwd: str, timeout: float, affinity: Optional[int] = None,
-                              environment: Optional[Mapping[str, str]] = None) -> Tuple[int, str]:
+def run_flow_scenario_process(command: List[str], cwd: str, affinity: Optional[int] = None,
+                              environment: Optional[Mapping[str, str]] = None,
+                              judge: Optional[HangJudge] = None) -> Tuple[int, str]:
     """Runs one scenario process on its own desktop, on the logical processors of `affinity` (a mask; None: any),
-    with `environment` (None: the runner's); returns its exit code (-1 after a timeout) and its output."""
+    with `environment` (None: the runner's); returns its exit code (-1 when `judge` ended it as hung) and its output."""
     if IS_WINDOWS:
-        return _flow_run_on_desktop(command, cwd, timeout, affinity, environment)
+        judge = judge or HangJudge(FLOW_TEST_CPU_LIMIT_SECONDS)
+        return _flow_run_on_desktop(command, cwd, judge, affinity, environment)
+    timeout = 6 * FLOW_TEST_CPU_LIMIT_SECONDS
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 timeout=timeout, cwd=cwd, env=environment)
@@ -670,8 +690,7 @@ def run_flow_tests(env, flow_exe: Optional[str], gtest_filter: Optional[str] = N
         started = time.time()
         try:
             returncode, output = run_flow_scenario_process(
-                [flow_exe, f"--gtest_filter={name}"], FLOW_TEST_OUTPUT_DIR, FLOW_TEST_TIMEOUT_SECONDS, core,
-                scenario_environment)
+                [flow_exe, f"--gtest_filter={name}"], FLOW_TEST_OUTPUT_DIR, core, scenario_environment)
         finally:
             if core is not None:
                 with free_cores_lock:

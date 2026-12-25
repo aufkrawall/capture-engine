@@ -423,7 +423,8 @@ Default quality mode currently:
   `compile_commands.json`), fake runtime DLLs and `fg_flow_tests.exe` (a WARP D3D12 game + scenarios). With
   `--run-tests` every scenario runs in its own process (one per physical core, pinned to that core's logical
   processors from its first instruction - `flow_core_affinity_masks`, `CREATE_SUSPENDED` + `SetProcessAffinityMask`;
-  4 unpinned when the layout is unreadable; 300 s timeout) on a second thread while the
+  4 unpinned when the layout is unreadable; ended only when it hangs or loops, judged by
+  its processor time and not by wall time, `tools/process_progress.py`) on a second thread while the
   unit tests and Python self-tests run (`run_test_phase`, 2026-10-24: the unit tests used one core, 9% CPU, and
   only added their 96 s to every gate). `--gtest-filter` applies to both suites. Scenarios start longest first
   from `build/flow_tests/scenario_seconds.json` (written by every run; unknown ones first), and the log names the
