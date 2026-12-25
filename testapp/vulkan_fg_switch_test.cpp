@@ -325,7 +325,7 @@ int main(int argc, char* argv[]) {
         "SDR-8bit/sRGB-nonlinear (dlss_hdr configures SR input semantics, not HDR10 output)\n",
         g_App.asyncPresentRequested ? 1 : 0, g_App.config.vsync ? "FIFO" : "IMMEDIATE->MAILBOX->FIFO_RELAXED->FIFO");
     testapp::Log(
-        "SDK policy: Streamline=2.11.1 FidelityFX Vulkan=1.1.4 FSR=3.1.4 "
+        "SDK policy: Streamline=2.14.16 FidelityFX Vulkan=1.1.4 FSR=3.1.4 "
         "requestedFsrVersion=%d resolved=%d mlFallback=%d\n",
         fsrResolution.requested, fsrResolution.resolved, fsrResolution.mlFallback ? 1 : 0);
     if (fsrResolution.mlFallback) {

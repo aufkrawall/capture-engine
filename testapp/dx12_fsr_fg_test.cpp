@@ -3,7 +3,7 @@
 // Enables FSR FG after ~2 seconds via the FFX API.
 // Writes dx12_fsr_fg_test.log alongside the exe with detailed FG diagnostics.
 //
-// Requires next to the exe (placed by build.py from FidelityFX-SDK v2.2.0):
+// Requires next to the exe (placed by build.py from FidelityFX-SDK v2.4.0):
 //   amd_fidelityfx_framegeneration_dx12.dll
 //   amd_fidelityfx_loader_dx12.dll
 //
@@ -252,7 +252,7 @@ static bool CreateFSRSwapChainForHwndContext(IDXGIFactory4* factory, HWND hwnd, 
         return false;
     }
 
-    g_SwapChain = swapChain3;
+    g_SwapChain = std::move(swapChain3);
     testapp::Log(
         "[FG-DIAG] ffxCreateContext(FRAMEGENERATIONSWAPCHAIN_FOR_HWND_DX12) OK ctx=%p swapChain=%p version=0x%08x "
         "flags=0x%x\n",

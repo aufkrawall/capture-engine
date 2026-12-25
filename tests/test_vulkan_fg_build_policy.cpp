@@ -17,9 +17,9 @@ void ExpectContains(const std::string& text, const char* needle) {
     EXPECT_NE(text.find(needle), std::string::npos) << "missing policy marker: " << needle;
 }
 
-TEST(VulkanFgBuildPolicyTest, PinsSignedFidelityFx114SeparatelyFromDx12Sdk220) {
+TEST(VulkanFgBuildPolicyTest, PinsSignedFidelityFx114SeparatelyFromDx12Sdk) {
     const std::string build = ReadProjectFile("build.py");
-    ExpectContains(build, "FidelityFX-Samples-v2.2.0-prebuilt.zip");
+    ExpectContains(build, "FidelityFX-SDK-v2.4.0-source.zip");
     ExpectContains(build, "FidelityFX-SDK-v1.1.4.zip");
     ExpectContains(build, "0216556bfb0e243cec30004a2a98d38f4e3f7406cb7938e3c1b85c758e95d952");
     ExpectContains(build, "fidelityfx_vk_v1_1_4");

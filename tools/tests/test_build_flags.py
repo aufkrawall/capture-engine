@@ -362,7 +362,7 @@ class BuildFlagPolicyTest(unittest.TestCase):
 
             fidelityfx_zip = cache / build.FFX_SDK_SOURCE_ZIP_NAME
             with zipfile.ZipFile(fidelityfx_zip, "w") as archive:
-                prefix = "FidelityFX-SDK-2.2.0/Kits/FidelityFX/"
+                prefix = "FidelityFX-SDK-2.4.0/Kits/FidelityFX/"
                 archive.writestr(prefix + "api/include/ffx_api/ffx_api.h", "// FFX API\n")
                 archive.writestr(prefix + "api/include/dx12/ffx_api_dx12.h", "// FFX DX12 API\n")
                 archive.writestr(prefix + "framegeneration/include/ffx_framegeneration.h", "// FFX FG\n")
@@ -380,13 +380,28 @@ class BuildFlagPolicyTest(unittest.TestCase):
             ), patch.object(build, "TESTAPP_BIN_DIR", str(testapps)), patch.object(
                 build, "FFX_VK_SDK_SHA256", build.sha256_file(str(fidelityfx_vk_zip))
             ), patch.object(
+                build, "STREAMLINE_SDK_SHA256", build.sha256_file(str(streamline_zip))
+            ), patch.object(
+                build, "FFX_SDK_SOURCE_SHA256", build.sha256_file(str(fidelityfx_zip))
+            ), patch.object(
                 build.urllib.request, "urlretrieve", side_effect=AssertionError("unexpected download")
             ), patch.object(
                 build, "pe_has_authenticode_certificate", side_effect=AssertionError("unexpected PE inspection")
             ), patch.object(
                 build, "_find_nvngx_driverstore_paths", side_effect=AssertionError("unexpected driver scan")
             ):
+                # Headers staged from an older SDK, one of which the new one no longer has.
+                stale = includes / "streamline/include"
+                stale.mkdir(parents=True)
+                (stale / "sl.h").write_text("// old Streamline header\n", encoding="utf-8")
+                (stale / "sl_removed.h").write_text("// gone\n", encoding="utf-8")
                 build.setup_fg_sdk_headers(skip_updates=True)
+                self.assertEqual((stale / "sl.h").read_text(encoding="utf-8"), "// Streamline header\n")
+                self.assertFalse((stale / "sl_removed.h").exists())
+                # The same pins again: nothing is staged a second time.
+                (stale / "sl.h").write_text("// kept\n", encoding="utf-8")
+                build.setup_fg_sdk_headers(skip_updates=True)
+                self.assertEqual((stale / "sl.h").read_text(encoding="utf-8"), "// kept\n")
 
             expected_headers = (
                 includes / "streamline/include/sl.h",

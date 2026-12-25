@@ -25,13 +25,13 @@ AMD FidelityFX
 Official source:
   https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
 
-DX12 FSR frame generation (SDK 2.2.0):
+DX12 FSR frame generation (SDK 2.4.0):
   amd_fidelityfx_framegeneration_dx12.dll
   amd_fidelityfx_loader_dx12.dll
   amd_acs_x64.dll
   amd_ags_x64.dll
 
-DX12 FSR super resolution (SDK 2.2.0):
+DX12 FSR super resolution (SDK 2.4.0):
   amd_fidelityfx_upscaler_dx12.dll
 
 Vulkan FSR super resolution/frame generation (SDK 1.1.4):
@@ -40,8 +40,8 @@ Vulkan FSR super resolution/frame generation (SDK 1.1.4):
 NVIDIA Streamline, DLSS, and Reflex
 -----------------------------------
 
-Official Streamline SDK 2.11.1 source:
-  https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.11.1
+Official Streamline SDK 2.14.16 source:
+  https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16
 
 Copy the complete release runtime set from the SDK's bin\x64 directory. The
 features used by these apps require at least:

@@ -1,5 +1,14 @@
 
 
+def _read_staged_sdks(record_path: str) -> Dict[str, str]:
+    try:
+        with open(record_path, "r", encoding="utf-8") as source:
+            recorded = json.load(source)
+    except (OSError, ValueError):
+        return {}
+    return recorded if isinstance(recorded, dict) else {}
+
+
 def setup_fg_sdk_dependencies(skip_updates: bool = False, *, include_runtime_dlls: bool) -> None:
     """Download and extract FG SDK headers plus optional Windows runtime DLLs.
 
@@ -54,13 +63,37 @@ def setup_fg_sdk_dependencies(skip_updates: bool = False, *, include_runtime_dll
     # Search dynamically in case the DriverStore path changes with driver updates.
     _nvngx_sys_paths = _find_nvngx_driverstore_paths() if include_runtime_dlls else []
 
+    # What the staged headers and DLLs were taken from. Without it a new pin would find the old files and keep them.
+    stages = {
+        "streamline_headers": STREAMLINE_SDK_ZIP_NAME,
+        "fidelityfx_headers": FFX_SDK_SOURCE_ZIP_NAME,
+    }
+    if include_runtime_dlls:
+        stages["streamline_runtime"] = STREAMLINE_SDK_ZIP_NAME
+        stages["fidelityfx_runtime"] = FFX_SDK_SOURCE_ZIP_NAME
+    record_path = os.path.join(FG_SDK_INCLUDE_DIR, "staged_sdks.json")
+    recorded = _read_staged_sdks(record_path)
+    outdated = {stage for stage, source in stages.items() if recorded.get(stage) != source}
+    if "streamline_headers" in outdated:
+        shutil.rmtree(streamline_include_dir, ignore_errors=True)
+    if "fidelityfx_headers" in outdated:
+        shutil.rmtree(fidelityfx_include_dir, ignore_errors=True)
+
     missing_fsr = (
-        [d for d in fsr_dlls if not os.path.exists(os.path.join(testapp_dir, d))]
+        [
+            d
+            for d in fsr_dlls
+            if "fidelityfx_runtime" in outdated or not os.path.exists(os.path.join(testapp_dir, d))
+        ]
         if include_runtime_dlls
         else []
     )
     missing_sl = (
-        [d for d in sl_known_dlls if not os.path.exists(os.path.join(testapp_dir, d))]
+        [
+            d
+            for d in sl_known_dlls
+            if "streamline_runtime" in outdated or not os.path.exists(os.path.join(testapp_dir, d))
+        ]
         if include_runtime_dlls
         else []
     )
@@ -148,45 +181,25 @@ def setup_fg_sdk_dependencies(skip_updates: bool = False, *, include_runtime_dll
                         pass
         return list(extracted)
 
-    def _download_and_extract(url: str, zip_name: str, archive_inner_path: str, dlls: List[str]) -> None:
-        """Download a SDK zip, extract specific DLLs to testapp_dir."""
-        zip_path = _ensure_zip(url, zip_name)
-
-        # Extract only needed DLLs from the archive
+    def _extract_fidelityfx_runtime(zip_path: str, dlls: List[str]) -> None:
+        """Extract AMD's signed DLLs from the SDK archive to testapp_dir."""
         import zipfile
 
-        missing_from_archive = [d for d in dlls if not os.path.exists(os.path.join(testapp_dir, d))]
-        if not missing_from_archive:
-            return
-
-        log(f"Extracting {len(missing_from_archive)} DLL(s) from {zip_name}...")
+        folders = ("Kits/FidelityFX/signedbin/", "Kits/OpenSource/amd/acs/", "Kits/OpenSource/amd/ags/")
         extracted = set()
         with zipfile.ZipFile(zip_path, "r") as zf:
             for entry in zf.infolist():
-                fname = os.path.basename(entry.filename)
-                if (
-                    fname in missing_from_archive
-                    and entry.filename.startswith(archive_inner_path)
-                    and fname not in extracted
-                ):
-                    zf.extract(entry, testapp_dir)
-                    extracted_path = os.path.normpath(os.path.join(testapp_dir, entry.filename))
-                    dest_path = os.path.join(testapp_dir, fname)
-                    if os.path.exists(extracted_path) and extracted_path != dest_path:
-                        safe_replace_or_rename(extracted_path, dest_path)
-                    extracted.add(fname)
-        log(f"Extracted {len(extracted)} DLL(s) from {zip_name}")
-        # Clean up nested subdirs left by partial extraction (only SDK artifact dirs)
-        sdk_parent_dirs = {"bin", "Samples", "Kits"}
-        for root, dirs, files in os.walk(testapp_dir, topdown=False):
-            for d in dirs:
-                if d in sdk_parent_dirs or d.startswith("amd_"):
-                    dir_path = os.path.join(root, d)
-                    try:
-                        if os.path.isdir(dir_path) and not os.listdir(dir_path):
-                            os.rmdir(dir_path)
-                    except OSError:
-                        pass
+                # Everything lies below one folder named after the version.
+                inner_path = entry.filename.partition("/")[2]
+                name = os.path.basename(inner_path)
+                if name not in dlls or name in extracted or not inner_path.startswith(folders):
+                    continue
+                with zf.open(entry, "r") as src, open(os.path.join(testapp_dir, name), "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                extracted.add(name)
+        if extracted != set(dlls):
+            raise RuntimeError(f"FidelityFX archive lacks {', '.join(sorted(set(dlls) - extracted))}")
+        log(f"Extracted {len(extracted)} FidelityFX DLL(s)")
 
     def _extract_streamline_headers(zip_path: str) -> None:
         import zipfile
@@ -275,28 +288,34 @@ def setup_fg_sdk_dependencies(skip_updates: bool = False, *, include_runtime_dll
             log(f"Prepared FidelityFX 1.1.4 Vulkan headers: {extracted_headers} extracted")
 
     if missing_fsr:
-        _download_and_extract(
-            FFX_SDK_URL, FFX_SDK_ZIP_NAME, "Samples/Upscalers/FidelityFX_FSR/dx12/x64/Release/", fsr_dlls
+        _extract_fidelityfx_runtime(
+            _ensure_zip(FFX_SDK_SOURCE_URL, FFX_SDK_SOURCE_ZIP_NAME, FFX_SDK_SOURCE_SHA256), missing_fsr
         )
 
     # Download and extract Streamline DLLs if any missing
     if missing_sl:
-        zip_path_sl = _ensure_zip(STREAMLINE_SDK_URL, STREAMLINE_SDK_ZIP_NAME)
+        zip_path_sl = _ensure_zip(STREAMLINE_SDK_URL, STREAMLINE_SDK_ZIP_NAME, STREAMLINE_SDK_SHA256)
         # Streamline: extract ALL .dll files under bin/x64/ (interposer needs companion DLLs + NGX)
         extracted_sl = _extract_all_dlls_from_path(zip_path_sl, "bin/x64/", testapp_dir)
         log(f"Extracted {len(extracted_sl)} Streamline DLL(s)")
         missing_sl = [d for d in sl_known_dlls if not os.path.exists(os.path.join(testapp_dir, d))]
 
     if not os.path.exists(streamline_header_probe):
-        _extract_streamline_headers(_ensure_zip(STREAMLINE_SDK_URL, STREAMLINE_SDK_ZIP_NAME))
+        _extract_streamline_headers(_ensure_zip(STREAMLINE_SDK_URL, STREAMLINE_SDK_ZIP_NAME, STREAMLINE_SDK_SHA256))
 
     if not os.path.exists(ffx_header_probe) or not os.path.exists(ffx_upscale_header_probe):
-        _extract_fidelityfx_headers(_ensure_zip(FFX_SDK_SOURCE_URL, FFX_SDK_SOURCE_ZIP_NAME))
+        _extract_fidelityfx_headers(
+            _ensure_zip(FFX_SDK_SOURCE_URL, FFX_SDK_SOURCE_ZIP_NAME, FFX_SDK_SOURCE_SHA256)
+        )
 
     if missing_vk_headers or missing_vk_runtime:
         _extract_fidelityfx_vulkan_package(_ensure_zip(FFX_VK_SDK_URL, FFX_VK_SDK_ZIP_NAME, FFX_VK_SDK_SHA256))
     elif include_runtime_dlls and not pe_has_authenticode_certificate(ffx_vk_dll):
         raise RuntimeError("Cached FidelityFX 1.1.4 Vulkan runtime has no Authenticode certificate")
+
+    if outdated:
+        os.makedirs(FG_SDK_INCLUDE_DIR, exist_ok=True)
+        write_text_atomic_if_changed(record_path, json.dumps({**recorded, **stages}, indent=2, sort_keys=True) + "\n")
 
     # Copy _nvngx.dll from NVIDIA driver DriverStore if not present
     nvngx_dest = os.path.join(testapp_dir, "_nvngx.dll")
@@ -361,7 +380,7 @@ def get_fg_sdk_include_flags() -> List[str]:
 
 
 def get_vulkan_fg_sdk_include_flags() -> List[str]:
-    """Return the isolated Streamline 2.11.1 + FidelityFX 1.1.4 Vulkan include paths."""
+    """Return the isolated Streamline + FidelityFX 1.1.4 Vulkan include paths."""
     return [
         "-I" + os.path.join(FG_SDK_INCLUDE_DIR, "streamline", "include"),
         "-I" + os.path.join(FG_SDK_INCLUDE_DIR, "fidelityfx_vk_v1_1_4"),

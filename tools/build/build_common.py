@@ -384,23 +384,20 @@ MSYS2_BOOTSTRAP_KEY_SERVERS = (
 )
 
 # FG SDK download URLs (for test app DLLs and headers)
-FFX_SDK_URL = (
-    "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/download/v2.2.0/"
-    "FidelityFX-Samples-v2.2.0-prebuilt.zip"
-)
-FFX_SDK_ZIP_NAME = "FidelityFX-Samples-v2.2.0-prebuilt.zip"
-FFX_SDK_SOURCE_URL = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v2.2.0.zip"
-FFX_SDK_SOURCE_ZIP_NAME = "FidelityFX-SDK-v2.2.0-source.zip"
-# FidelityFX SDK 2.2 deliberately has no Vulkan backend. The Vulkan FG switch app is therefore
-# pinned independently to AMD's signed 1.1.4 release (FSR 3.1.4 SR/FG) and never includes 2.2
-# headers in the same translation unit.
+# The repository archive carries AMD's signed DLLs besides the headers; 2.4 has no separate prebuilt package.
+FFX_SDK_SOURCE_URL = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v2.4.0.zip"
+FFX_SDK_SOURCE_ZIP_NAME = "FidelityFX-SDK-v2.4.0-source.zip"
+FFX_SDK_SOURCE_SHA256 = "27120e3bbe0d0b30213825ad40f19077563f04f04572e252109a392d5fb522cb"
+# The Vulkan FG switch app is written against the API of AMD's signed 1.1.4 release (FSR 3.1.4 SR/FG), which is
+# pinned independently; it never includes 2.x headers in the same translation unit.
 FFX_VK_SDK_URL = (
     "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/download/v1.1.4/" "FidelityFX-SDK-v1.1.4.zip"
 )
 FFX_VK_SDK_ZIP_NAME = "FidelityFX-SDK-v1.1.4.zip"
 FFX_VK_SDK_SHA256 = "0216556bfb0e243cec30004a2a98d38f4e3f7406cb7938e3c1b85c758e95d952"
-STREAMLINE_SDK_URL = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.11.1/streamline-sdk-v2.11.1.zip"
-STREAMLINE_SDK_ZIP_NAME = "streamline-sdk-v2.11.1.zip"
+STREAMLINE_SDK_URL = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip"
+STREAMLINE_SDK_ZIP_NAME = "streamline-sdk-v2.14.16.zip"
+STREAMLINE_SDK_SHA256 = "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
 FG_SDK_CACHE_DIR = os.path.join(BUILD_DIR, "fg_sdk_cache")
 FG_SDK_INCLUDE_DIR = os.path.join(ISOLATED_BUILD_ROOT, "fg_sdk_include") if ISOLATED_BUILD_ROOT else os.path.join(
     BUILD_DIR, "fg_sdk_include"

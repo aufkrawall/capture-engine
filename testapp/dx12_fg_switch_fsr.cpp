@@ -329,7 +329,7 @@ bool CreateFSRSwapChainForHwndContext(IDXGIFactory4* factory, HWND hwnd, DXGI_SW
         return false;
     }
 
-    g_SwapChain = swapChain3;
+    g_SwapChain = std::move(swapChain3);
     testapp::Log("[FG-DIAG] ffxCreateContext(FG_SWAPCHAIN_HWND_DX12) OK ctx=%p swapChain=%p version=0x%08x flags=0x%x\n",
                  (void*)dx12_fg_switch_test_g_FfxSwapChainCtx, g_SwapChain.Get(), FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION, desc.Flags);
     return true;

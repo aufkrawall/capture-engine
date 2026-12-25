@@ -3,7 +3,7 @@
 // Calls slSetD3DDevice + slDLSSGSetOptions + slDLSSGGetState. Enables DLSS FG after ~2s.
 // Writes dx12_dlss_fg_test.log alongside the exe with detailed FG diagnostics.
 //
-// Requires next to the exe (placed by build.py from Streamline v2.11.1):
+// Requires next to the exe (placed by build.py from Streamline v2.14.16):
 //   sl.interposer.dll  sl.common.dll  sl.dlss_g.dll
 //
 // Build with: python build.py
