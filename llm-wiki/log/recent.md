@@ -1,5 +1,19 @@
 # llm-wiki Log
 
+### 2026-12-25 - Everything on current releases: MSYS2 with LLVM 23, FFmpeg's dependencies, Streamline, FidelityFX, CI
+
+- 218 MSYS2 packages updated (LLVM 22.1.8 -> 23.1.8, mingw-w64 r302 -> r777, gtest 1.18, Vulkan headers 1.4.370); dependency closure and FFmpeg rebuilt from source.
+- Three things broke, all with an upstream answer: libvpl's `wcscpy_s` macro and the split `libc++-runtime` package (`build.py.md`, dependency closure), and
+  FFmpeg's use of `VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME` (FFmpeg patch 0012, from the 9.1 branch).
+- libc++ 23 includes less of itself: `std::abs`, `std::clamp`, `std::system_error`, `std::array` and `std::back_inserter` now need their own header.
+- clang 23 found a real bug: `RunElevatedSetupRole` gave ShellExecute an `lpDirectory` that pointed into a destroyed temporary path.
+- The FG SDK step kept old headers and DLLs whatever the pin said; `staged_sdks.json` fixes that. Streamline 2.11.1 -> 2.14.16, FidelityFX 2.2 -> 2.4 (the
+  signed DLLs come out of the source archive, there is no prebuilt package any more). The test apps compile against both; no hardware run yet.
+- Lint: 154 accepted findings reduced to what is wrong or deliberate (`tools/clang_tidy_baseline.json`). The compiler now checks the hook's log format strings;
+  that found a crash in the DirectDraw presentation summary (`regression-testing-and-logging.md`).
+- Deliberately older: libvpl 2.17.0 (no MSYS2 source package for 2.18.0 yet), FidelityFX 1.1.4 for Vulkan (another API since), the shader headers in
+  `external/fidelityfx` (licence), nv-codec-headers (the encoder API equals the 13.1.15.0 release; later commits only add NVML and CUDA functions).
+
 ### 2026-12-25 - The hotspot of GeForce RTX 50 cards, through PawnIO's NVIDIA module
 
 - "NVIDIA dropped the hotspot on RTX 50" was only true for NVAPI. The registers are still there; HWMonitor, HWiNFO and AIDA64 read them since summer 2026.

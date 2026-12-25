@@ -31,9 +31,10 @@ Primary sources:
 
 ## Dual FidelityFX SDK Constraint
 
-- DX12 remains on FidelityFX SDK 2.2.0. The Vulkan app uses a separate SHA-256-pinned FidelityFX
+- DX12 is on FidelityFX SDK 2.4.0. The Vulkan app uses a separate SHA-256-pinned FidelityFX
   SDK 1.1.4 include/cache tree and the official signed `amd_fidelityfx_vk.dll`, which exposes FSR
-  3.1.4 SR/FG. Never point the Vulkan build at the SDK 2.2 headers or DLL.
+  3.1.4 SR/FG. Never point the Vulkan build at the SDK 2.x headers or DLL: 2.4
+  has a Vulkan backend again, but with another API (`VkDeviceContext`), so moving to it is a port of the app.
 - Vulkan `fsr_version=0` and `3` resolve to FSR 3.1.4. `fsr_version=4` logs that FSR 4 ML is
   unavailable on Vulkan and falls back to the non-ML 3.1.4 path; it must not disable FSR SR/FG.
 - `build.py` compiles six GLSL shaders with the bundled `glslangValidator`, validates them with
@@ -42,7 +43,7 @@ Primary sources:
 
 ## Device and WSI Ownership
 
-- Streamline 2.11.1 initializes before Vulkan. Its DLSS, DLSS-G, and Reflex requirements are merged
+- Streamline 2.14.16 initializes before Vulkan. Its DLSS, DLSS-G, and Reflex requirements are merged
   with FidelityFX extensions, Vulkan features, and queue counts into one retained instance/device.
 - `SwapchainOwner` is permanently paired with the `VulkanWsiDispatch` table that created each
   swapchain: Native uses loader WSI, Streamline uses manual-hook proxies, and FidelityFX uses its

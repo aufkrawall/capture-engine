@@ -153,6 +153,11 @@ sequence numbers separately; the supplied session now reports three recovered me
 actual missing record, matching its counted fallback failure. Log-prefix counters are bounded
 to native 64-bit sequence / 32-bit PID widths, including malformed-input self-tests.
 
+The hook's log functions carry `format(printf)` since 2026-12-25, so the compiler compares every format string with its arguments,
+in x86 too. Before, a missing `%u` in the DirectDraw presentation summary gave a counter to `%s`, which crashes the game once it is
+not zero, and Vulkan handles printed with `%p` shifted the rest of the line in 32-bit processes, where they are 64-bit integers:
+print them as `0x%llx` with `LayerLogHandle()`. `HRESULT` and `DWORD` are `long`: `%08lX`, `%lu`.
+
 ## Logger wakeup contract (2026-10-27)
 
 The logger waits on the session's auto-reset `LogRingReady_1` event alongside its stop,
