@@ -25,7 +25,7 @@ extern "C" {
 #include <string>
 #include <vector>
 
-namespace ce::test_webui_library {
+namespace ce::test_webui_library_browser {
 
 namespace detail {
 
@@ -302,4 +302,4 @@ inline bool WriteRealReplayMkv(const std::filesystem::path& path) {
     return av_write_trailer(format) >= 0;
 }
 
-}  // namespace ce::test_webui_library
+}  // namespace ce::test_webui_library_browser

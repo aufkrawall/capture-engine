@@ -40,7 +40,9 @@
 #include "frontend/agent/agent_protocol.h"
 #include "tests/webui_library_real_media.h"
 
-namespace ce::test_webui_library {
+// Not the namespace of webui_library_fixture.h: both name their files kRecording and kReplay, with other values, and the
+// linker keeps one of two inline variables of the same name.
+namespace ce::test_webui_library_browser {
 
 using ce::frontend::agent::AgentFrame;
 using ce::frontend::agent::AgentOp;
@@ -384,4 +386,4 @@ inline void RemoveFixture() {
     std::filesystem::remove_all(FixtureRoot(), ignored);
 }
 
-}  // namespace ce::test_webui_library
+}  // namespace ce::test_webui_library_browser

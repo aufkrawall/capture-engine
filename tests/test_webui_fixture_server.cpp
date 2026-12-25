@@ -103,10 +103,10 @@ public:
         paths_.benchmark_dir = ce::test_webui_benchmarks::PrepareFixtureFolder(agent_.scripted);
         // The Library page's three folders, its media and the four actions a tile offers. One agent answers every op of
         // one session, so the folder listing installed here serves the benchmarks folder above as well.
-        library_actions_ = std::make_shared<ce::test_webui_library::Actions>();
-        const ce::test_webui_library::Folders library =
-            ce::test_webui_library::PrepareFixture(agent_.scripted, paths_.benchmark_dir);
-        ce::test_webui_library::ScriptActions(agent_.scripted, library_actions_);
+        library_actions_ = std::make_shared<ce::test_webui_library_browser::Actions>();
+        const ce::test_webui_library_browser::Folders library =
+            ce::test_webui_library_browser::PrepareFixture(agent_.scripted, paths_.benchmark_dir);
+        ce::test_webui_library_browser::ScriptActions(agent_.scripted, library_actions_);
         paths_.output_dir = library.videos;
         paths_.replay_dir = library.replays;
         paths_.screenshot_dir = library.pictures;
@@ -119,7 +119,7 @@ public:
     }
     ~ScriptedRuntime() override {
         ce::test_webui_benchmarks::RemoveFixtureFolder();
-        ce::test_webui_library::RemoveFixture();
+        ce::test_webui_library_browser::RemoveFixture();
     }
 
     bool GetStatus(StatusSnapshot& out) override {
@@ -588,7 +588,7 @@ private:
     }();
     ce::test_webui_benchmarks::FixtureAgent agent_;
     // The Library page's own refusals and confirmations, which its step reads back through the `library` command.
-    std::shared_ptr<ce::test_webui_library::Actions> library_actions_;
+    std::shared_ptr<ce::test_webui_library_browser::Actions> library_actions_;
     // The hotkey capture seam: one capture at a time, the runtime's own busy sentence, and a cancel that says whether
     // one was running. The fixture names no chord - the browser step drives the row with a scripted event elsewhere -
     // so this answers the two routes and nothing more.
@@ -654,7 +654,7 @@ int ServeWebUiFixture() {
     MemoryPreferencesStore preferences;
     std::unique_ptr<ce::frontend::webui::WebUiTransport> transport = ce::frontend::webui::MakeWinSockTransport();
     ce::frontend::webui::WebUiServerConfig server_config;
-    server_config.segment_cache_root = ce::test_webui_library::SegmentCacheRoot().wstring();
+    server_config.segment_cache_root = ce::test_webui_library_browser::SegmentCacheRoot().wstring();
     WebUiServer server(*transport, runtime, preferences, assets, SystemRandomBytes,
                        [](int32_t, const std::string& line) { std::fputs((line + "\n").c_str(), stderr); },
                        std::move(server_config));

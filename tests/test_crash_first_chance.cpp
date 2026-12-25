@@ -73,6 +73,8 @@ __attribute__((noinline)) int FaultInner(FaultCallers* callers, bool nullCall) {
     EXCEPTION_RECORD record;
     CONTEXT context;
     const EXCEPTION_POINTERS pointers = MakeFault(record, context);
+    // Again from here: MakeFault's frame is gone once it returned, and the next call writes over what its unwinding needs.
+    RtlCaptureContext(&context);
     if (nullCall) {
         // `call` through a null pointer: RIP is 0 and only the return address was pushed.
         DWORD64 imageBase = 0;
