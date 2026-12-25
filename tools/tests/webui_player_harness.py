@@ -484,7 +484,9 @@ const sandbox = {
             fps: function () { return '-'; }, text: function (s) { return s || '-'; }
         },
         icons: { create: function () { return makeNode('svg'); } },
-        thumbnails: { attach: function () {}, retry: function () {}, hold: function () {}, address: function () { return ''; } },
+        thumbnails: {
+            attach: function () {}, retry: function () {}, hold: function () {}, address: function () { return ''; }
+        },
         recordMenu: {
             build: function () {
                 return { toggle: makeNode('button'), menu: makeNode('div'), render: function () {} };
@@ -525,7 +527,8 @@ const sandbox = {
 };
 sandbox.window = sandbox;
 const context = vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library_item.js'), 'utf8'), context, { filename: 'library_item.js' });
+vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library_item.js'), 'utf8'), context,
+    { filename: 'library_item.js' });
 vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library.js'), 'utf8'), context, { filename: 'library.js' });
 vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/home.js'), 'utf8'), context, { filename: 'home.js' });
 

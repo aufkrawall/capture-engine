@@ -3,13 +3,14 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Optional
 from unittest import mock
 
 import build
 from tools.verification_retention import prune_verification_runs
 
 
-def make_run(root: Path, minute: int, success=True) -> str:
+def make_run(root: Path, minute: int, success: Optional[bool] = True) -> str:
     """One run folder; success=None stands for a killed run that never wrote a manifest."""
     name = f"20261201_{minute // 60:02d}{minute % 60:02d}00_build_{1000 + minute}"
     run = root / name

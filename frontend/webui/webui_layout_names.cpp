@@ -21,8 +21,9 @@ static_assert(kWidgetCount == 13, "the editor implements thirteen widgets");
 // shell's own three cards, the two preview panes - the Overlay page's canvas and the Face camera tab's frame - which
 // paint a picture instead of rows, the Replay buffer tab's live size estimator, which computes a read-only summary
 // from the current settings draft, and the Audio page's games, track overview and further devices
-// (assets/js/audio_cards.js) and its connected devices with their levels (assets/js/audio_levels.js), whose sources are families and profiles rather than keys a layout can name. "platform_setup" is the tray menu's setup
-// items (assets/js/platform_setup.js), which live in Windows and not in the settings file. The second
+// (assets/js/audio_cards.js) and its connected devices with their levels (assets/js/audio_levels.js), whose sources
+// are families and profiles rather than keys a layout can name. "platform_setup" is the tray menu's setup items
+// (assets/js/platform_setup.js), which live in Windows and not in the settings file. The second
 // group is a presentation of the rows the card names, so those cards do carry rows and the page lays them out its own
 // way (assets/js/enhancements_views.js): a grid of presets and an ordered load list. The Unreal Engine 5 ladder needs
 // no source of its own: it is the "ladder" widget, one row rendered as an ordered list of the levels the schema

@@ -134,7 +134,7 @@ class LibraryPageSteps:
             self.page.evaluate("window.__thumbs.tiles[3].tile.scrollIntoView()")
             self.page.wait_for(f"{asked} === '[\"one\",\"two\",\"below\"]'", "the tile that scrolled into view")
             self.page.evaluate(answer.format("'load'"))
-            # Attached again after a refresh: the tile that was refused a picture asks once more, the others have theirs.
+            # Attached again after a refresh: the tile that was refused a picture asks once more, the others have one.
             self.page.evaluate("ce.thumbnails.retry(); window.__thumbs.attach('local');"
                                " window.__thumbs.tiles[0].tile.scrollIntoView()")
             self.page.wait_for(f"{asked} === '[\"one\",\"two\",\"below\",\"two\"]'", "the refused one again")
@@ -145,7 +145,8 @@ class LibraryPageSteps:
                                " document.querySelector('.page').prepend(tile);"
                                " window.__thumbs.late = { tile, item: { path: 'late', modifiedMs: 5 } };"
                                " window.__thumbs.asked[3].node.dispatchEvent(new Event('load'));"
-                               " ce.thumbnails.attach(tile, window.__thumbs.late.item, 'x'); tile.scrollIntoView(); })()")
+                               " ce.thumbnails.attach(tile, window.__thumbs.late.item, 'x');"
+                               " tile.scrollIntoView(); })()")
             late = "window.__thumbs.asked.filter(a => a.path === 'late')"
             self.page.wait_for(f"{late}.length === 1", "the late tile's picture")
             self.page.evaluate("ce.thumbnails.retry(); ce.thumbnails.attach(window.__thumbs.late.tile,"

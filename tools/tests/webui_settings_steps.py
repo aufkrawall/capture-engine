@@ -455,13 +455,13 @@ class SettingsPageSteps:
             return f"document.querySelector('.card [data-setup=\"{item}\"]')"
 
         def ended(item: str, text: str) -> None:
-            self.page.wait_for(f"{row(item)}.querySelector('.platform-setup__end').textContent.includes({json.dumps(text)})",
-                               f"{item}: {text}")
+            end = f"{row(item)}.querySelector('.platform-setup__end').textContent"
+            self.page.wait_for(f"{end}.includes({json.dumps(text)})", f"{item}: {text}")
             self.page.wait_for(f"!{row(item)}.querySelector('input, button').disabled", f"{item} unlocks")
 
         def shows(item: str, text: str) -> None:
-            self.page.wait_for(f"{row(item)}.querySelector('.platform-setup__state').textContent === {json.dumps(text)}",
-                               f"{item}: {text}")
+            state = f"{row(item)}.querySelector('.platform-setup__state').textContent"
+            self.page.wait_for(f"{state} === {json.dumps(text)}", f"{item}: {text}")
 
         try:
             # The search finds a row that no settings key stands for, and lands on it.
@@ -493,10 +493,11 @@ class SettingsPageSteps:
             shows("sensor_driver", "Installed")
             self.page.wait_for(f"!{row('sensor_driver')}.querySelector('button').disabled", "the driver row unlocks")
             self._press("Uninstall")
-            self.assertIn("FanControl", self.page.evaluate(f"{row('sensor_driver')}.querySelector('.setting__load').textContent"))
+            warning = f"{row('sensor_driver')}.querySelector('.setting__load')"
+            self.assertIn("FanControl", self.page.evaluate(f"{warning}.textContent"))
             self.page.screenshot("8o2_driver_warning")
             self._press("Keep it")
-            self.assertTrue(self.page.evaluate(f"{row('sensor_driver')}.querySelector('.setting__load').hidden"))
+            self.assertTrue(self.page.evaluate(f"{warning}.hidden"))
             shows("sensor_driver", "Installed")
             self._press("Uninstall")
             self._press("Uninstall anyway")

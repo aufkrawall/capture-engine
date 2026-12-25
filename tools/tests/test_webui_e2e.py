@@ -489,7 +489,8 @@ class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, She
                  + item.querySelector('.platform-setup__state').textContent))()""")
         self.assertEqual(offers, ["Use the elevation service|Running", "PawnIO sensor driver|Not installed"],
                          "both extras can be set up right here")
-        self.assertFalse(self.page.evaluate("document.querySelector('.wizard [data-setup=\"sensor_driver\"] .button').disabled"))
+        self.assertFalse(self.page.evaluate(
+            "document.querySelector('.wizard [data-setup=\"sensor_driver\"] .button').disabled"))
         self.page.screenshot("8b_wizard_setup")
 
         # The one action the wizard has for the rest of the setup is the settings file the pages already offer.
