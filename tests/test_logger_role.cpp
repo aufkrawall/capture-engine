@@ -207,6 +207,7 @@ TEST(LoggerRoleTest, StopEventEndsTheThreadRoleWithoutCreatingAnythingElse) {
     RoleThread role([&] { return logger_service::RunLoggerWithRings(context, config, rings); });
     stop.Set();
     const std::optional<int> exitCode = role.WaitForExit();
+    context.logSink.reset();  // the log's writer thread has written its last lines once the sink is closed
 
     ASSERT_TRUE(exitCode.has_value()) << "the role did not exit after its stop event";
     EXPECT_EQ(exitCode.value_or(-1), 0);
@@ -235,6 +236,7 @@ TEST(LoggerRoleTest, RingRecordsLandInTheDiscoveredSessionFilesAndTheRoleSink) {
 
     RoleThread role([&] { return logger_service::RunLoggerWithRings(context, config, rings); });
     const std::optional<int> exitCode = role.WaitForExit();
+    context.logSink.reset();  // the log's writer thread has written its last lines once the sink is closed
 
     ASSERT_TRUE(exitCode.has_value()) << "the role did not exit after its stop event";
     EXPECT_EQ(exitCode.value_or(-1), 0);
@@ -281,6 +283,7 @@ TEST(LoggerRoleTest, ThreadRoleWithoutStopEventDoesNotStart) {
 
     RoleThread role([&] { return logger_service::RunLoggerWithRings(context, config, rings); });
     const std::optional<int> exitCode = role.WaitForExit();
+    context.logSink.reset();  // the log's writer thread has written its last lines once the sink is closed
 
     ASSERT_TRUE(exitCode.has_value());
     EXPECT_EQ(exitCode.value_or(-1), 1);

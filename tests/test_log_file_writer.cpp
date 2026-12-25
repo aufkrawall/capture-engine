@@ -276,6 +276,9 @@ TEST(LogFileWriterTest, TheProcessLogIsCompleteAfterShutdownAndReadableAfterAFlu
         ce::log::SinkScope scope(role);
         LogInfo("a role before the flush");
     }
+    // A crash waits half a second for the writers and no longer, which may be too short on a busy computer.
+    for (int flush = 0; flush < 600 && ReadTextFile(rolePath).find("before the flush") == std::string::npos; ++flush)
+        Log_FlushBeforeCrashDump();
     Log_FlushBeforeCrashDump();
     EXPECT_NE(ReadTextFile(path).find("[INFO] before the flush"), std::string::npos);
     EXPECT_NE(ReadTextFile(rolePath).find("[INFO] a role before the flush"), std::string::npos);

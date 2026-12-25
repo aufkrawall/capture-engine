@@ -294,12 +294,13 @@ TEST_F(LoggerThreadHostTest, ReconfigureWithLoggerOffStopsTheThreadThroughItsSto
     // The retired thread ends on its stop event alone; nothing else was signalled.
     ASSERT_TRUE(WaitForThreadExit());
     EXPECT_EQ(ExitCodeOf(g_threadHandle), 0u);
-    EXPECT_NE(ReadFile(session / RoleLogName())
-                  .find("[Logger] Stop requested by the runtime"),
-              std::string::npos);
 
     // Shutdown collects the exited thread and has nothing left to wait for.
     EXPECT_TRUE(children.Shutdown());
+    // The log has a writer thread of its own: its last lines are certain to be in the file once Shutdown has closed it.
+    EXPECT_NE(ReadFile(session / RoleLogName())
+                  .find("[Logger] Stop requested by the runtime"),
+              std::string::npos);
     EXPECT_EQ(rings.closedRings, 0) << "no session was attached, so no ring was released";
 }
 
