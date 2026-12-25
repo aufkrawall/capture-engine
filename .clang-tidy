@@ -14,6 +14,13 @@
 #
 # clang-analyzer-deadcode.DeadStores is deliberately NOT enabled: it is noisy in this tree
 # and its findings are cosmetic next to the core checks.
+#
+# Off since clang-tidy 23 brought them into bugprone-*:
+# - signed-bitwise reports every `x & 0xFF` and `1 << n` (1537 places). C++20 defines shifts and
+#   bit operations of signed values, so none of them is the bug the check was written for.
+# - random-generator-seed: tests seed their generators with constants on purpose, to be repeatable.
+# - std-exception-baseclass: WinRT's own hresult_error is no std::exception, and the tests throw
+#   an int to prove that anything thrown is handled.
 Checks: >
   bugprone-*,
   performance-*,
@@ -25,7 +32,10 @@ Checks: >
   -bugprone-implicit-widening-of-multiplication-result,
   -performance-enum-size,
   -performance-avoid-endl,
-  -performance-no-int-to-ptr
+  -performance-no-int-to-ptr,
+  -bugprone-signed-bitwise,
+  -bugprone-random-generator-seed,
+  -bugprone-std-exception-baseclass
 
 CheckOptions:
   - key:   bugprone-argument-comment.StrictMode

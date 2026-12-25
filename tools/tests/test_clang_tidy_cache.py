@@ -145,6 +145,29 @@ class ClangTidyCacheTest(unittest.TestCase):
             list,
         )
 
+    def test_snapshot_of_a_removed_compiler_version_is_not_used(self) -> None:
+        snapshot = self.root / "snapshot"
+        resource_dir = self.root / "lib" / "clang" / "22"
+        resource_dir.mkdir(parents=True)
+        entry = {"directory": self.entry["directory"], "file": self.entry["file"],
+                 "arguments": ["clang++", f"-resource-dir={resource_dir}", "-c", str(self.entry["file"])]}
+        gone = {**entry, "file": str(self.root / "deleted.cpp")}
+        clang_tidy_cache.write_compile_database_snapshot(
+            compile_database=[entry, gone], snapshot_dir=str(snapshot), build_script_sha256="build-a"
+        )
+        load = {"snapshot_dir": str(snapshot), "build_script_sha256": "build-a"}
+        self.assertEqual(clang_tidy_cache.load_compile_database_snapshot(**load), [entry])
+        resource_dir.rmdir()
+        self.assertIsNone(clang_tidy_cache.load_compile_database_snapshot(**load))
+
+    def test_findings_of_sources_that_did_not_compile_are_refused(self) -> None:
+        output = (
+            "winnt.h:2021:11: error: 'x86intrin.h' file not found [clang-diagnostic-error]\n"
+            "a.cpp:1:1: warning: if with identical then and else branches [bugprone-branch-clone]\n"
+        )
+        with self.assertRaisesRegex(clang_tidy_cache.ClangTidyParseError, "x86intrin"):
+            clang_tidy_cache.analyze_warning_output(output, str(self.root))
+
     def test_concurrent_atomic_writers_publish_only_the_first_completed_generation(self) -> None:
         destination = self.root / "concurrent.json"
         destination.write_text('{"writer": -1}\n', encoding="utf-8")

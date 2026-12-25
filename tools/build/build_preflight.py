@@ -120,7 +120,14 @@ def run_verify_preflight(env: Dict[str, str]) -> None:
             list(preflight.command),
             completed,
         )
-        warnings, check_counts, _ = analyze_warning_output(result.stdout, PROJECT_ROOT)
+        try:
+            warnings, check_counts, _ = analyze_warning_output(result.stdout, PROJECT_ROOT)
+        except ClangTidyParseError as error:
+            # The database describes the last full build; the final lint uses the one of this build.
+            details["clang_tidy"] = "deferred_unparsed_sources"
+            log(f"Verification preflight: clang-tidy deferred to final lint ({error})")
+            record_verification_step("preflight", "passed", duration_seconds=time.time() - started, details=details)
+            return
         details.update(
             {
                 "clang_tidy_warnings": len(warnings),

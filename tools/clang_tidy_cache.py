@@ -19,7 +19,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 
 CACHE_SCHEMA = 5
@@ -426,9 +426,23 @@ def load_compile_database_snapshot(
             or metadata.get("entries") != len(entries)
         ):
             return None
-        return entries
-    except (OSError, json.JSONDecodeError, TypeError, AttributeError):
+        # A compiler update removes the old version's own headers. Linting against them would
+        # analyze half-parsed code and report thousands of findings that are not there.
+        if not all(Path(directory).is_dir() for directory in _resource_dirs(entries)):
+            return None
+        return [entry for entry in entries if Path(str(entry.get("directory", "")), str(entry["file"])).is_file()]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError):
         return None
+
+
+def _resource_dirs(entries: Sequence[Mapping[str, Any]]) -> Set[str]:
+    flag = "-resource-dir="
+    return {
+        argument[len(flag):]
+        for entry in entries
+        for argument in _entry_arguments(entry) or ()
+        if argument.startswith(flag)
+    }
 
 
 def run_snapshot_preflight(
@@ -470,7 +484,14 @@ def warning_lines(output: str) -> Iterable[str]:
     return (line for line in output.splitlines() if "warning:" in line)
 
 
+class ClangTidyParseError(RuntimeError):
+    """clang-tidy could not compile a translation unit, so its findings mean nothing."""
+
+
 def analyze_warning_output(output: str, project_root: str) -> Tuple[List[str], Counter, Counter]:
+    errors = sorted({line.strip() for line in output.splitlines() if line.endswith("[clang-diagnostic-error]")})
+    if errors:
+        raise ClangTidyParseError(f"{len(errors)} compile error(s) while linting, first: " + "; ".join(errors[:3]))
     warnings = list(warning_lines(output))
     checks = Counter()
     subsystems = Counter()

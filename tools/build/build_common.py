@@ -72,6 +72,7 @@ from tools.verification_stage_cache import (
     write_success_manifest,
 )
 from tools.clang_tidy_cache import (
+    ClangTidyParseError,
     analyze_warning_output,
     run_snapshot_preflight,
     write_compile_database_snapshot,
