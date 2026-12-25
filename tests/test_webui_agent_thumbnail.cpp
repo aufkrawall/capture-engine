@@ -47,6 +47,7 @@
 //     Catches a fallback that never opens the file, one that answers the source size instead of the box, and one that
 //     forgets to force the alpha byte.
 #include "frontend/agent/agent_thumbnail.h"
+#include "tests/running_test_folder.h"
 
 #include <gtest/gtest.h>
 
@@ -264,9 +265,7 @@ AgentThumbnailOptions OptionsOf(const AgentRoots& roots, const std::filesystem::
 class AgentThumbnailTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("agent_thumbnail." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        base_ = ce::test_support::RunningTestFolder("agent_thumbnail");
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
         ASSERT_TRUE(std::filesystem::create_directories(base_));

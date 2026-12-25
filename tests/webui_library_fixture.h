@@ -29,6 +29,7 @@
 #include "frontend/webui/webui_json.h"
 #include "frontend/webui/webui_library_api.h"
 #include "frontend/webui/webui_library_routes.h"
+#include "tests/running_test_folder.h"
 #include "tests/webui_fakes.h"
 
 namespace ce::test_webui_library {
@@ -283,9 +284,7 @@ private:
 class LibraryFixture : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("webui_library_routes." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        base_ = ce::test_support::RunningTestFolder("webui_library_routes");
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
         ASSERT_TRUE(std::filesystem::create_directories(base_));

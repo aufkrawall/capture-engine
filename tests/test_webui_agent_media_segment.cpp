@@ -59,6 +59,7 @@ extern "C" {
 
 // The synthetic recording every row below is written over: the track specs, the codec configurations and the writer, in
 // their own unit because this one is at the size ceiling.
+#include "tests/running_test_folder.h"
 #include "tests/webui_agent_media_segment_fixture.h"
 
 #include <cstdint>
@@ -231,9 +232,7 @@ void ExpectRefused(const AgentFrame& reply, std::string_view sentence_part = {},
 class AgentMediaSegmentTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("agent_media_segment." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        base_ = ce::test_support::RunningTestFolder("agent_media_segment");
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
         ASSERT_TRUE(std::filesystem::create_directories(base_));

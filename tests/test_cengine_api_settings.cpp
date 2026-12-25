@@ -14,6 +14,7 @@
 #include "runtime/core/runtime_internal.h"
 #include "runtime/core/store_settings_source.h"
 #include "runtime/settings/settings_store.h"
+#include "tests/running_test_folder.h"
 
 #include <gtest/gtest.h>
 
@@ -95,9 +96,7 @@ bool IsCompletion(const ce_event_t& event, ce_request_t request) {
 class TempConfigDirectory {
 public:
     TempConfigDirectory() {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        path_ = std::filesystem::temp_directory_path() /
-                ("cengine_api_settings." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        path_ = ce::test_support::RunningTestFolder("cengine_api_settings");
         std::filesystem::remove_all(path_);
         std::filesystem::create_directories(path_);
     }

@@ -38,6 +38,7 @@ when they succeeded. Classified from the runner's `build/verification/<run>/` (r
 | FFmpeg/dep host outage, TLS EOF | 40093203714, 41091557390, 41107092979 (192953) | 11-25 | prefetch into shared cache before compiling |
 | pin off the default branch | 41313352394, 41315640134 | 15 | mirror fetch by id / all heads (fixed in #6, now cached) |
 | toolchain drift (doxygen 0xC0000135, mingw-w64 headers vs libvpl) | 41311122823, 41312319058 | 7 | tool probes + closure proofs |
+| test paths past MAX_PATH in the runner's deeper workspace only | 51808758554 (2026-12-25) | 52 | every unit-test run gets a temp folder of the runner's length (`UNIT_TEST_TEMP_LENGTH`), folders come from `tests/running_test_folder.h` |
 | real test findings (UBSan enum load, FlowXeFG) | 39943141460, 41095574352, 40093203714 | 25-55 | unchanged: the gate must catch these |
 
 Successful-run time went to the FFmpeg closure (930-1024 s, strictly serial per dependency), the product build

@@ -32,6 +32,7 @@
 // encoder copies a frame's samples before avcodec_send_frame returns, so no reachable input shows the corruption a
 // shared frame buffer would cause; the call stays because the API contract allows an encoder to keep the reference.
 #include "frontend/agent/agent_media_segment.h"
+#include "tests/running_test_folder.h"
 
 #include <gtest/gtest.h>
 
@@ -354,9 +355,7 @@ SteadyStateStats MeasureSteadyState(const std::vector<float>& samples) {
 class AgentSegmentAudioGridTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("agent_segment_audio_grid." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        base_ = ce::test_support::RunningTestFolder("agent_segment_audio_grid");
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
         ASSERT_TRUE(std::filesystem::create_directories(base_ / "out"));

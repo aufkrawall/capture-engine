@@ -2,6 +2,7 @@
 #include "runtime/settings/settings_store.h"
 #include "common/ipc/elevation_windows.h"
 #include "common/platform/user_editable_access.h"
+#include "tests/running_test_folder.h"
 
 #include <aclapi.h>
 #include <gtest/gtest.h>
@@ -128,9 +129,7 @@ bool GrantUsersModifyOnFile(const std::filesystem::path& path) {
 class SettingsFileWriterTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        root_ = std::filesystem::temp_directory_path() /
-                ("settings_file_writer." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        root_ = ce::test_support::RunningTestFolder("settings_file_writer");
         std::error_code ignored;
         std::filesystem::remove_all(root_, ignored);
         sid_ = ce::elevation::ProcessUserSid(GetCurrentProcess());

@@ -8,6 +8,7 @@
 #include "runtime/core/runtime_internal.h"
 #include "runtime/core/store_settings_source.h"
 #include "runtime/settings/settings_store.h"
+#include "tests/running_test_folder.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -76,9 +77,7 @@ size_t CountType(const std::vector<Seen>& seen, int32_t type) {
 class TempConfigDirectory {
 public:
     TempConfigDirectory() {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        path_ = std::filesystem::temp_directory_path() /
-                ("engine_settings." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        path_ = ce::test_support::RunningTestFolder("engine_settings");
         std::filesystem::remove_all(path_);
         std::filesystem::create_directories(path_);
     }

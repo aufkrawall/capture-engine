@@ -41,6 +41,7 @@
 //     restored even when the probe fails.
 #include "frontend/agent/agent_probe_media.h"
 #include "mediaengine/mux/track_title.h"
+#include "tests/running_test_folder.h"
 
 #include <gtest/gtest.h>
 
@@ -309,9 +310,7 @@ bool MakeExtendedFile(const std::filesystem::path& path, uint64_t size_bytes) {
 class AgentProbeMediaTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("agent_probe_media." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        base_ = ce::test_support::RunningTestFolder("agent_probe_media");
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
         ASSERT_TRUE(std::filesystem::create_directories(base_));

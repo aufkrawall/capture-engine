@@ -22,6 +22,7 @@
 // keyframes, one per half second, so a slice boundary always has a keyframe to start from, which the other file's four-
 // packet fixture does not have.
 #include "frontend/agent/agent_media_segment.h"
+#include "tests/running_test_folder.h"
 
 #include <gtest/gtest.h>
 
@@ -433,9 +434,7 @@ bool ReadFirstTimes(const std::string& init, const std::string& media, const std
 class AgentMediaSegmentPiecesTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("agent_media_segment_pieces." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        base_ = ce::test_support::RunningTestFolder("agent_media_segment_pieces");
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
         ASSERT_TRUE(std::filesystem::create_directories(base_ / "out"));

@@ -54,6 +54,7 @@
 #include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_router.h"
 #include "frontend/webui/webui_thumbnail_api.h"
+#include "tests/running_test_folder.h"
 #include "tests/webui_fakes.h"
 
 namespace {
@@ -144,9 +145,7 @@ std::string TextOf(const JsonValue& value, const std::string& name) {
 class RouteTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("webui_thumbnail_route." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        base_ = ce::test_support::RunningTestFolder("webui_thumbnail_route");
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
         ASSERT_TRUE(std::filesystem::create_directories(base_));

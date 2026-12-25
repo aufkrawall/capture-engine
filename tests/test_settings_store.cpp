@@ -4,6 +4,7 @@
 #include "common/ipc/elevation_windows.h"
 #include "common/logging/logging.h"
 #include "runtime/settings/settings_store.h"
+#include "tests/running_test_folder.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -61,9 +62,7 @@ class SettingsStoreTest : public ::testing::Test {
 protected:
     void SetUp() override {
         gNowMs = 1000;
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        directory_ = std::filesystem::temp_directory_path() /
-                     ("settings_store." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        directory_ = ce::test_support::RunningTestFolder("settings_store");
         std::filesystem::remove_all(directory_);
         std::filesystem::create_directories(directory_);
         path_ = directory_ / "config.ini";

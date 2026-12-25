@@ -2,6 +2,7 @@
 
 #include "common/ipc/elevation_windows.h"
 #include "common/platform/user_editable_access.h"
+#include "tests/running_test_folder.h"
 
 #include <aclapi.h>
 #include <winioctl.h>
@@ -82,9 +83,7 @@ bool MakeJunction(const std::filesystem::path& path, const std::filesystem::path
 class FirstRunConfigTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        directory_ = std::filesystem::temp_directory_path() /
-                     ("first_run_config." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        directory_ = ce::test_support::RunningTestFolder("first_run_config");
         std::error_code ignored;
         std::filesystem::remove_all(directory_, ignored);
         path_ = directory_ / "config.ini";

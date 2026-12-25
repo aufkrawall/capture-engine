@@ -12,6 +12,7 @@
 #include "frontend/webui/webui_media_api.h"
 #include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_router.h"
+#include "tests/running_test_folder.h"
 #include "tests/webui_fakes.h"
 
 #include <windows.h>
@@ -156,9 +157,7 @@ protected:
     // The folder is named before the routes are built, because it is also the segment cache the route confines its
     // reads to: every segment a row writes lies inside it, and a row that wants a file outside it uses outside_.
     static std::filesystem::path TestFolder(const char* suffix) {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        return std::filesystem::temp_directory_path() / ("webui_media_routes." + std::to_string(GetCurrentProcessId()) +
-                                                         "." + info->name() + suffix);
+        return ce::test_support::RunningTestFolder("webui_media_routes") += suffix;
     }
 
     void SetUp() override {

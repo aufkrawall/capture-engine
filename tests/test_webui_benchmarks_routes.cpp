@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "source_fragment_reader.h"
+#include "tests/running_test_folder.h"
 
 namespace {
 
@@ -175,9 +176,7 @@ public:
 class WebUiBenchmarksRoutesTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("webui_benchmarks_routes." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        base_ = ce::test_support::RunningTestFolder("webui_benchmarks_routes");
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
         ASSERT_TRUE(std::filesystem::create_directories(base_));

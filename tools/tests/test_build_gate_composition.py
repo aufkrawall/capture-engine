@@ -10,12 +10,22 @@ machine-readable record of what a passing gate proved. integration_tests was sil
 absent from --verify for a long time; these tests exist so that cannot recur unnoticed.
 """
 
+import os
 import unittest
 
 import build
 
 
 class BuildGateCompositionTest(unittest.TestCase):
+    def test_unit_tests_meet_the_release_runners_path_length_in_every_checkout(self) -> None:
+        # Revert: file names of the tests passed MAX_PATH in the runner's deeper workspace only, an hour into a release.
+        length = build.UNIT_TEST_TEMP_LENGTH
+        shallow = os.path.join("C:\\", "ce", "build", "tmp")
+        self.assertEqual(len(build.unit_test_temp_dir(shallow)), length)
+        self.assertTrue(build.unit_test_temp_dir(shallow).startswith(shallow + os.sep))
+        for deep in ("C:\\" + "d" * (length - 4), "C:\\" + "d" * length):
+            self.assertEqual(build.unit_test_temp_dir(deep), deep)
+
     def test_verify_does_not_run_the_stages_that_launch_code(self) -> None:
         # --verify is build + unit tests + lint + sanitizers. Nothing in it exercises a real
         # D3D/Vulkan present path or a parser corpus, and the coverage keys have to keep

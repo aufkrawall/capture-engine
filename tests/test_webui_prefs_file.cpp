@@ -5,6 +5,7 @@
 // "prefs read/write failure"). Each test works in its own directory under the temp folder.
 #include "frontend/webui/webui_prefs_file.h"
 #include "frontend/webui/webui_prefs.h"
+#include "tests/running_test_folder.h"
 
 #include <gtest/gtest.h>
 #include <windows.h>
@@ -22,9 +23,7 @@ using ce::frontend::webui::UiPreferences;
 class WebUiPreferencesFile : public ::testing::Test {
 protected:
     void SetUp() override {
-        const ::testing::TestInfo* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        directory_ = std::filesystem::temp_directory_path() /
-                     ("ce_webui_prefs_" + std::to_string(GetCurrentProcessId()) + "_" + info->name());
+        directory_ = ce::test_support::RunningTestFolder("ce_webui_prefs");
         std::filesystem::remove_all(directory_);
         std::filesystem::create_directories(directory_);
     }
