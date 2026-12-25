@@ -1,7 +1,7 @@
 # Stable release pipeline
 
-Last verified: 2026-12-15 - v0.1.7168 with FFmpeg `n9.1`, run 49608610637, 55 min 12 s, six assets attested
-(SLSA v1, commit b071a033) and verified with `gh attestation verify`.
+Last verified: 2026-12-25 - v0.1.7169 with LLVM 23.1.8, run 51843925657, 58 min 16 s, six assets attested
+(commit ba689c8d) and verified with `gh attestation verify`.
 
 Primary sources:
 - `.github/workflows/release-stable.yml`, `.github/workflows/release-log-cleanup.yml`
@@ -39,6 +39,7 @@ when they succeeded. Classified from the runner's `build/verification/<run>/` (r
 | pin off the default branch | 41313352394, 41315640134 | 15 | mirror fetch by id / all heads (fixed in #6, now cached) |
 | toolchain drift (doxygen 0xC0000135, mingw-w64 headers vs libvpl) | 41311122823, 41312319058 | 7 | tool probes + closure proofs |
 | test paths past MAX_PATH in the runner's deeper workspace only | 51808758554 (2026-12-25) | 52 | every unit-test run gets a temp folder of the runner's length (`UNIT_TEST_TEMP_LENGTH`), folders come from `tests/running_test_folder.h` |
+| tests that depend on being scheduled promptly | 51820928349, 51836555042 (both cancelled, 2026-12-25) | 45-50 | flow scenarios judged by processor time, one hang limit for waits, logs read after their writer has finished; check with `tools/run_under_load.py` |
 | real test findings (UBSan enum load, FlowXeFG) | 39943141460, 41095574352, 40093203714 | 25-55 | unchanged: the gate must catch these |
 
 Successful-run time went to the FFmpeg closure (930-1024 s, strictly serial per dependency), the product build

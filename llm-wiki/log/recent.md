@@ -2,9 +2,9 @@
 
 ### 2026-12-25 - Tests pass or fail the same on a busy computer and in a deeper folder
 
-- Two release runs failed on tests alone. First, three tests whose names were part of their temporary folder passed MAX_PATH in the runner's workspace
+- Three release runs failed on tests alone; the fourth published v0.1.7169. First, three tests whose names were part of their temporary folder passed MAX_PATH in the runner's workspace
   (`tests/running_test_folder.h`, `UNIT_TEST_TEMP_LENGTH`). Then a stress test of another project took every core, and six FG flow scenarios ran into 300 s
-  of wall time.
+  of wall time. Last, four logger tests read a log before its writer thread had written the end of it (`tests/test_logger_role.cpp`).
 - Flow scenarios are now judged by processor time (`tools/process_progress.py`): hung after 330 s with less than 1 s of work, looping after 900 s of work.
 - Waits for something that has to happen share one hang limit (`tests/hang_limit.h`, `tools/tests/hang_limit.py`) in place of 3 to 30 s each. Waits that
   are meant to expire keep their own number.
