@@ -481,6 +481,10 @@ class SourceDependencyBuilder:
             raise DependencyBuildError(
                 f"Expected one PKGBUILD for {dependency['name']}, found {len(package_builds)}"
             )
+        source_patches = dependency.get("source_patches", [])
+        dependency_build_policy.stage_source_patches(
+            self.project_root, os.path.dirname(package_builds[0]), source_patches
+        )
         dependency_build_policy.inject_dependency_build_policy(
             package_builds[0],
             self._unix_path(self.prefix),
@@ -488,6 +492,7 @@ class SourceDependencyBuilder:
             dependency["package_outputs"],
             DEPENDENCY_COMPILE_FLAGS,
             DEPENDENCY_LINK_FLAGS,
+            source_patches,
         )
         return os.path.dirname(package_builds[0])
 

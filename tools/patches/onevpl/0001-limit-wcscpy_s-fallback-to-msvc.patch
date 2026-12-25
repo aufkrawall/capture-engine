@@ -1,0 +1,22 @@
+Restrict wcscpy_s and wcscat_s defines to MSVC
+
+Backport of intel/libvpl commit 412c5cffe3022d5ebb8a955c3b30afe7bd2e3929,
+contained in libvpl 2.18.0. _MSC_VER is not defined for mingw, so the fallback
+for old MSVC versions was used there; its two statements break the wcscpy_s
+call in the headers of mingw-w64 since commit
+9dff64a5101937c377575a5de7b446ef32f6b206. Drop this patch with the update to
+libvpl 2.18.0.
+
+diff --git a/libvpl/src/windows/mfx_dispatcher_defs.h b/libvpl/src/windows/mfx_dispatcher_defs.h
+index 38fd2217..a23f1cee 100644
+--- a/libvpl/src/windows/mfx_dispatcher_defs.h
++++ b/libvpl/src/windows/mfx_dispatcher_defs.h
+@@ -17,7 +17,7 @@
+ #define MAX_PLUGIN_PATH 4096
+ #define MAX_PLUGIN_NAME 4096
+ 
+-#if _MSC_VER < 1400
++#if defined(_MSC_VER) && _MSC_VER < 1400
+     #define wcscpy_s(to, to_size, from) \
+         (void)(to_size);                \
+         wcscpy(to, from)

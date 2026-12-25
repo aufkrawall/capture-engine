@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "target": "clang64",
-  "toolchain_version": "22.1.8",
+  "toolchain_version": "23.1.8",
   "builder": "msys2-makepkg-mingw",
   "build_options": [
     "MINGW_ARCH=clang64",
@@ -14,15 +14,15 @@
   "dependencies": [
     {
       "name": "llvm-runtime",
-      "version": "22.1.8",
-      "source_revision": "llvmorg-22.1.8",
+      "version": "23.1.8",
+      "source_revision": "llvmorg-23.1.8",
       "source_repository": "https://github.com/llvm/llvm-project",
-      "upstream_source_url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/llvm-project-22.1.8.src.tar.xz",
-      "upstream_source_sha256": "922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888",
-      "source_package": "mingw-w64-libc++-22.1.8-1.src.tar.zst",
-      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-libc++-22.1.8-1.src.tar.zst",
-      "source_package_sha256": "e6836f20f4b5e7f4bc84ea9aff51de72fd2d04e383c7edf6d2b7f53c90154e2c",
-      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-libc++-22.1.8-1.src.tar.zst.sig",
+      "upstream_source_url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/llvm-project-23.1.8.src.tar.xz",
+      "upstream_source_sha256": "3c29e3e3f31b01df916fabbbf3590bb1901e6e88f96daa1891f9722a33916433",
+      "source_package": "mingw-w64-libc++-23.1.8-1.src.tar.zst",
+      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-libc++-23.1.8-1.src.tar.zst",
+      "source_package_sha256": "68ce74341cbb90a8b494ea9cf24cb4e714e962edbe00c1389c7488dd04a387dd",
+      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-libc++-23.1.8-1.src.tar.zst.sig",
       "source_package_pgp_keys": [
         "5F944B027F7FE2091985AA2EFA11531AA0AA7F57"
       ],
@@ -35,6 +35,7 @@
       ],
       "package_outputs": [
         "mingw-w64-clang-x86_64-libc++",
+        "mingw-w64-clang-x86_64-libc++-runtime",
         "mingw-w64-clang-x86_64-libunwind"
       ],
       "runtime_dlls": [
@@ -48,15 +49,15 @@
     },
     {
       "name": "libiconv",
-      "version": "1.19",
-      "source_revision": "1.19",
+      "version": "1.19.1",
+      "source_revision": "1.19.1",
       "source_repository": "https://git.savannah.gnu.org/cgit/libiconv.git",
-      "upstream_source_url": "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.tar.gz",
-      "upstream_source_sha256": "88dd96a8c0464eca144fc791ae60cd31cd8ee78321e67397e25fc095c4a19aa6",
-      "source_package": "mingw-w64-libiconv-1.19-1.src.tar.zst",
-      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-libiconv-1.19-1.src.tar.zst",
-      "source_package_sha256": "74428280c17094da5b702c29b2e1a0abae59556ea5dfdd65705cc8ccc1e000fb",
-      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-libiconv-1.19-1.src.tar.zst.sig",
+      "upstream_source_url": "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.1.tar.gz",
+      "upstream_source_sha256": "9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab",
+      "source_package": "mingw-w64-libiconv-1.19.1-1.src.tar.zst",
+      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-libiconv-1.19.1-1.src.tar.zst",
+      "source_package_sha256": "ed46bb1b524ad9bd9d843091bf7b18ab23e5cd21fef6de743c8c943bdc11dabe",
+      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-libiconv-1.19.1-1.src.tar.zst.sig",
       "source_package_pgp_keys": [
         "5F944B027F7FE2091985AA2EFA11531AA0AA7F57"
       ],
@@ -84,10 +85,10 @@
       "source_repository": "https://github.com/xiph/opus",
       "upstream_source_url": "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
       "upstream_source_sha256": "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1",
-      "source_package": "mingw-w64-opus-1.6.1-1.src.tar.zst",
-      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-opus-1.6.1-1.src.tar.zst",
-      "source_package_sha256": "f9f4f73a700edcd35e11d7f47bcb164c850b781fa2cccb48cd30d505262b43a2",
-      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-opus-1.6.1-1.src.tar.zst.sig",
+      "source_package": "mingw-w64-opus-1.6.1-2.src.tar.zst",
+      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-opus-1.6.1-2.src.tar.zst",
+      "source_package_sha256": "65af241b547b36a0b1b07561b41f35ea6f8825712a22707005b9e783bd9afc72",
+      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-opus-1.6.1-2.src.tar.zst.sig",
       "source_package_pgp_keys": [
         "5F944B027F7FE2091985AA2EFA11531AA0AA7F57"
       ],
@@ -140,6 +141,13 @@
       "source_package_pgp_keys": [
         "5F944B027F7FE2091985AA2EFA11531AA0AA7F57"
       ],
+      "source_patches": [
+        {
+          "file": "tools/patches/onevpl/0001-limit-wcscpy_s-fallback-to-msvc.patch",
+          "sha256": "aa8359b4d4a622bf64544215ce303cb57293754971de0d448b2567187470393b",
+          "directory": "libvpl-2.17.0"
+        }
+      ],
       "package_outputs": [
         "mingw-w64-clang-x86_64-libvpl"
       ],
@@ -152,15 +160,15 @@
     },
     {
       "name": "libwinpthread",
-      "version": "14.0.0.r179.g24aaa6147-1",
-      "source_revision": "24aaa6147d114be596a46459f7a0a7230006afca",
+      "version": "14.0.0.r777.g38da246f8-2",
+      "source_revision": "38da246f8b5ba7bf4a8c7f01fca63febd2de53a1",
       "source_repository": "https://github.com/mingw-w64/mingw-w64",
-      "upstream_source_url": "https://github.com/mingw-w64/mingw-w64/archive/24aaa6147d114be596a46459f7a0a7230006afca/mingw-w64-24aaa6147d114be596a46459f7a0a7230006afca.tar.gz",
-      "upstream_source_sha256": "d0faf42ca7b9b103373f0dfa8519216259e8c63f00ff618be48674eff7285be4",
-      "source_package": "mingw-w64-winpthreads-14.0.0.r179.g24aaa6147-1.src.tar.zst",
-      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-winpthreads-14.0.0.r179.g24aaa6147-1.src.tar.zst",
-      "source_package_sha256": "5b1659ca665551b57c3c4b0075ef323839457eeb62c3cc3855df9149f84978d6",
-      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-winpthreads-14.0.0.r179.g24aaa6147-1.src.tar.zst.sig",
+      "upstream_source_url": "https://github.com/mingw-w64/mingw-w64/archive/38da246f8b5ba7bf4a8c7f01fca63febd2de53a1/mingw-w64-38da246f8b5ba7bf4a8c7f01fca63febd2de53a1.tar.gz",
+      "upstream_source_sha256": "139f351a0a9d4306f5f02184191e4e45b1ad3ce13f0c41ec4fbc97c9a8e042b5",
+      "source_package": "mingw-w64-winpthreads-14.0.0.r777.g38da246f8-2.src.tar.zst",
+      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-winpthreads-14.0.0.r777.g38da246f8-2.src.tar.zst",
+      "source_package_sha256": "7d9ae822487749732b49471da08490e239f3d690ff23faf6e18fe4faa5913c7a",
+      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-winpthreads-14.0.0.r777.g38da246f8-2.src.tar.zst.sig",
       "source_package_pgp_keys": [
         "5F944B027F7FE2091985AA2EFA11531AA0AA7F57"
       ],
@@ -176,15 +184,15 @@
     },
     {
       "name": "aom",
-      "version": "3.14.1-1",
-      "source_revision": "v3.14.1",
+      "version": "3.15.3-1",
+      "source_revision": "v3.15.3",
       "source_repository": "https://aomedia.googlesource.com/aom",
-      "upstream_source_url": "https://storage.googleapis.com/aom-releases/libaom-3.14.1.tar.gz",
-      "upstream_source_sha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5",
-      "source_package": "mingw-w64-aom-3.14.1-1.src.tar.zst",
-      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-aom-3.14.1-1.src.tar.zst",
-      "source_package_sha256": "420b80c94cf52cd4197616a71f0df90ee2def4659828a89496e8b7f92def16d3",
-      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-aom-3.14.1-1.src.tar.zst.sig",
+      "upstream_source_url": "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz",
+      "upstream_source_sha256": "12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04",
+      "source_package": "mingw-w64-aom-3.15.3-1.src.tar.zst",
+      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-aom-3.15.3-1.src.tar.zst",
+      "source_package_sha256": "a5f213d508c47c0bf0ccd013fd338614d69e8c7610e54d2e06e616ecb340d1c8",
+      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-aom-3.15.3-1.src.tar.zst.sig",
       "source_package_pgp_keys": [
         "5F944B027F7FE2091985AA2EFA11531AA0AA7F57"
       ],
@@ -204,15 +212,15 @@
     },
     {
       "name": "svt-av1",
-      "version": "4.1.0",
-      "source_revision": "v4.1.0",
+      "version": "4.3.1",
+      "source_revision": "v4.3.1",
       "source_repository": "https://gitlab.com/AOMediaCodec/SVT-AV1",
-      "upstream_source_url": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.1.0/SVT-AV1-v4.1.0.tar.gz",
-      "upstream_source_sha256": "6c4c0c44ff0ba3d136d6f57f3a707f9de8e9c866f50f809c1d22a43f0d8c9583",
-      "source_package": "mingw-w64-svt-av1-4.1.0-1.src.tar.zst",
-      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-svt-av1-4.1.0-1.src.tar.zst",
-      "source_package_sha256": "782da694549933d117a37743f14066be568765304b28ee529cffab86864e50c6",
-      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-svt-av1-4.1.0-1.src.tar.zst.sig",
+      "upstream_source_url": "https://github.com/AOMediaCodec/SVT-AV1/archive/v4.3.1/SVT-AV1-v4.3.1.tar.gz",
+      "upstream_source_sha256": "ad94f481cb74821af183f37f4533fc52324b76ffbd98ec7723e282bab0cf9fc4",
+      "source_package": "mingw-w64-svt-av1-4.3.1-1.src.tar.zst",
+      "source_package_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-svt-av1-4.3.1-1.src.tar.zst",
+      "source_package_sha256": "c9f4258741fdc80575cc59be9f9b74095d77e9bb9501300dffea1c27db9c4c6d",
+      "source_package_signature_url": "https://mirror.msys2.org/mingw/sources/mingw-w64-svt-av1-4.3.1-1.src.tar.zst.sig",
       "source_package_pgp_keys": [
         "5F944B027F7FE2091985AA2EFA11531AA0AA7F57"
       ],

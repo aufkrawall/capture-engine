@@ -250,6 +250,13 @@ end: NVENC keeps other references for it, at about the same size.
 Rate-control lookahead works with it, but NVENC then no longer chooses the number of
 B-frames or extra intra frames from what it sees ahead.
 
+### 0012-vulkan-headers-1.4.370.patch
+
+FFmpeg commit `d6350137979f` of the 9.1 release branch, made after `n9.1`:
+Vulkan-Headers 1.4.370 no longer define the name of
+`VK_KHR_portability_subset`, so `hwcontext_vulkan.c` did not compile. Drop the
+patch with the update to the next 9.1.x release.
+
 ## Applying Patches
 
 Patches are automatically applied by `build.py` during the FFmpeg build step.

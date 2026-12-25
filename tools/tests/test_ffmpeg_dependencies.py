@@ -1,4 +1,5 @@
 import email.message
+import hashlib
 import http.client
 import os
 import re
@@ -32,7 +33,7 @@ class FfmpegDependencyManifestTest(unittest.TestCase):
     def test_manifest_has_pinned_build_order_and_versions(self) -> None:
         manifest_path = MANIFEST_PATH
         manifest = dependencies.load_dependency_manifest(str(manifest_path))
-        self.assertEqual(manifest["toolchain_version"], "22.1.8")
+        self.assertEqual(manifest["toolchain_version"], "23.1.8")
         self.assertEqual(
             [dependency["name"] for dependency in manifest["dependencies"]],
             ["llvm-runtime", "libiconv", "opus", "libva", "onevpl", "libwinpthread", "aom", "svt-av1"],
@@ -241,6 +242,23 @@ class FfmpegDependencyPeHelperTest(unittest.TestCase):
                     dependencies.DEPENDENCY_COMPILE_FLAGS,
                     dependencies.DEPENDENCY_LINK_FLAGS,
                 )
+
+    def test_stages_only_the_pinned_source_patch_and_applies_it_after_prepare(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            recipe = root / "recipe"
+            recipe.mkdir()
+            (root / "fix.patch").write_bytes(b"patch")
+            pinned = {"file": "fix.patch", "sha256": hashlib.sha256(b"patch").hexdigest(), "directory": "lib-1.0"}
+            policy.stage_source_patches(str(root), str(recipe), [pinned])
+            self.assertEqual((recipe / "fix.patch").read_bytes(), b"patch")
+            with self.assertRaises(dependencies.DependencyBuildError):
+                policy.stage_source_patches(str(root), str(recipe), [{**pinned, "sha256": "0" * 64}])
+
+            block = policy.render_source_patches([pinned])
+            upstream = block.index("    _captureproject_upstream_prepare_function")
+            self.assertLess(upstream, block.index('-d "${srcdir}"/lib-1.0 -i "${startdir}"/fix.patch'))
+            self.assertEqual(policy.render_source_patches([]), "")
 
     def test_requires_effective_guard_cf_metadata(self) -> None:
         output = """

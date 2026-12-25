@@ -9,6 +9,7 @@
 #include <cwchar>
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 
 namespace ce::startup_launch {
 

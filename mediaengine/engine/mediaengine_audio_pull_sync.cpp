@@ -1,5 +1,7 @@
 #include "mediaengine_audio_state.h"
 
+#include <cstdlib>
+
 #include "mediaengine/audio/audio_fault_accounting.h"
 
 bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const std::vector<size_t>& srcIndices) {

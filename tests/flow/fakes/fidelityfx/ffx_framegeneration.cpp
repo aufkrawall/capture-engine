@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -706,7 +707,7 @@ ffxReturnCode_t CreateSwapchainContext(ffxContext* context,
             return FFX_API_RETURN_ERROR_RUNTIME_ERROR;
         }
     } else if (!presentThrough) {
-        presentThrough = real4;
+        presentThrough = std::move(real4);
         submitThrough = swapchainContext->presentQueue;
     }
     ComPtr<ID3D12CommandQueue> sideQueue;

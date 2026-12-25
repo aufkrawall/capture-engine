@@ -1,4 +1,7 @@
 #include "startup_preferences.h"
+
+#include <array>
+
 #include "common/ipc/elevation_windows.h"
 
 namespace ce::startup {

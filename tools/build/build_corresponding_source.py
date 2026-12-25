@@ -68,7 +68,8 @@ def _stage_ffmpeg_corresponding_source(source_repo: str, downloads_root: str, de
         destination = os.path.join(build_inputs, relative)
         os.makedirs(os.path.dirname(destination), exist_ok=True)
         shutil.copy2(source, destination)
-    shutil.copytree(patches_root, os.path.join(build_inputs, "tools", "patches", "ffmpeg"))
+    # Also the patches of dependencies: ffmpeg_dependencies.json refers to them.
+    shutil.copytree(os.path.join(PROJECT_ROOT, "tools", "patches"), os.path.join(build_inputs, "tools", "patches"))
     shutil.copytree(os.path.join(PROJECT_ROOT, "tools", "pgp-keys"), os.path.join(build_inputs, "tools", "pgp-keys"))
 
     libiconv = next(

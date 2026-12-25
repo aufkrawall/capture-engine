@@ -37,6 +37,7 @@ class FfmpegCustomPatchTest(unittest.TestCase):
             PATCH_DIR / "0009-nvenc-chroma-sample-location.patch",
             PATCH_DIR / "0010-nvenc-qp-delta-map.patch",
             PATCH_DIR / "0011-nvenc-wrapper-picture-order.patch",
+            PATCH_DIR / "0012-vulkan-headers-1.4.370.patch",
         ]
         targets = [
             Path("libavcodec/amfenc.c"),
@@ -51,6 +52,7 @@ class FfmpegCustomPatchTest(unittest.TestCase):
             Path("libavcodec/nvenc_av1.c"),
             Path("libavcodec/nvenc_h264.c"),
             Path("libavcodec/nvenc_hevc.c"),
+            Path("libavutil/hwcontext_vulkan.c"),
         ]
 
         # Only a host that builds FFmpeg from source has the pinned checkout;

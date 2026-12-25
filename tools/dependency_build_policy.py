@@ -25,7 +25,7 @@
 Split out of ffmpeg_dependencies.py, which had reached the 800-line ceiling.
 The policy is a block of shell appended to the PKGBUILD *after* makepkg's own
 configuration has already replaced the caller's flags, so it always wins. It
-carries three things:
+carries four things:
 
 1. Hardening and prefix wiring - the closure compiles against the private
    dependency prefix with the project's CFG/stack-protector flags.
@@ -35,6 +35,9 @@ carries three things:
 3. Documentation restriction - doxygen is limited to output formats whose file
    names do not encode the absolute source path (see
    DOCUMENTATION_OUTPUT_OVERRIDES).
+4. Source patches - fixes the manifest pins for a dependency are applied after
+   the recipe's own prepare(). Meant for upstream fixes that no MSYS2 source
+   package contains yet.
 
 The rendered text feeds the dependency build fingerprint (see
 `policy_fingerprint`), so changing any of it invalidates the cached closure
@@ -44,8 +47,10 @@ rather than quietly shipping a prefix built under the previous policy.
 from __future__ import annotations
 
 import hashlib
+import os
 import shlex
-from typing import Sequence
+import shutil
+from typing import Mapping, Sequence
 
 
 class DependencyBuildError(RuntimeError):
@@ -152,6 +157,45 @@ if [[ -n ${_captureproject_upstream_build} ]]; then
 fi
 """
 
+# Appended only for a dependency with source patches. makepkg runs prepare()
+# with errexit, and --fuzz=0 refuses a patch whose context has moved.
+_SOURCE_PATCH_TEMPLATE = """
+_captureproject_upstream_prepare="$(declare -f prepare || true)"
+if [[ -n ${_captureproject_upstream_prepare} ]]; then
+  eval "${_captureproject_upstream_prepare/#prepare/_captureproject_upstream_prepare_function}"
+fi
+prepare() {
+  if [[ -n ${_captureproject_upstream_prepare} ]]; then
+    _captureproject_upstream_prepare_function
+  fi
+@PATCH_COMMANDS@
+}
+"""
+
+
+def render_source_patches(source_patches: Sequence[Mapping[str, str]]) -> str:
+    """Return the prepare() wrapper that applies the staged patches, or nothing."""
+    if not source_patches:
+        return ""
+    commands = "\n".join(
+        "  patch --forward --fuzz=0 -p1 -d \"${{srcdir}}\"/{} -i \"${{startdir}}\"/{}".format(
+            shlex.quote(patch["directory"]), shlex.quote(os.path.basename(patch["file"]))
+        )
+        for patch in source_patches
+    )
+    return _SOURCE_PATCH_TEMPLATE.replace("@PATCH_COMMANDS@", commands)
+
+
+def stage_source_patches(project_root: str, recipe_dir: str, source_patches: Sequence[Mapping[str, str]]) -> None:
+    """Copy the pinned patches next to the PKGBUILD, refusing one that differs from its pin."""
+    for patch in source_patches:
+        source = os.path.join(project_root, *patch["file"].split("/"))
+        with open(source, "rb") as patch_file:
+            actual = hashlib.sha256(patch_file.read()).hexdigest()
+        if actual != patch["sha256"].lower():
+            raise DependencyBuildError(f"Dependency patch {patch['file']} is {actual}, expected {patch['sha256']}")
+        shutil.copy2(source, recipe_dir)
+
 
 def render_build_policy(
     prefix: str,
@@ -199,6 +243,7 @@ def inject_dependency_build_policy(
     package_outputs: Sequence[str],
     compile_flags: str,
     link_flags: str,
+    source_patches: Sequence[Mapping[str, str]] = (),
 ) -> None:
     """Append policy after makepkg's config has replaced the caller's flags.
 
@@ -211,6 +256,7 @@ def inject_dependency_build_policy(
         raise DependencyBuildError(f"Dependency PKGBUILD already contains the project build policy: {pkgbuild_path}")
 
     policy = render_build_policy(prefix, msys_lib, package_outputs, compile_flags, link_flags)
+    policy += render_source_patches(source_patches)
     with open(pkgbuild_path, "a", encoding="utf-8", newline="\n") as pkgbuild_file:
         pkgbuild_file.write(policy)
 

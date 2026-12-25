@@ -342,6 +342,9 @@ def verify_msys2_ffmpeg_build_deps(msys2_dir: str) -> None:
             "mingw-w64-clang-x86_64-llvm-tools",
             "mingw-w64-clang-x86_64-compiler-rt",
         ]
+        # The prefix is built with the compiler release the manifest names; MSYS2 moves on by itself.
+        toolchain_version = FFMPEG_DEPENDENCY_MANIFEST_DATA["toolchain_version"]
+        toolchain_label = f"LLVM {toolchain_version}-compatible MSYS2 toolchain"
         for package_name in required_toolchain_packages:
             package_result = subprocess.run(
                 [pacman_exe, "-Q", package_name],
@@ -349,12 +352,12 @@ def verify_msys2_ffmpeg_build_deps(msys2_dir: str) -> None:
                 text=True,
             )
             if package_result.returncode != 0:
-                missing.append((package_name, "LLVM 22.1.8-compatible MSYS2 toolchain"))
+                missing.append((package_name, toolchain_label))
                 continue
             version_match = re.search(r"\s(\d+\.\d+\.\d+)-", package_result.stdout)
-            if not version_match or version_match.group(1) != "22.1.8":
+            if not version_match or version_match.group(1) != toolchain_version:
                 installed = package_result.stdout.strip() or "unknown version"
-                missing.append((installed, "LLVM 22.1.8-compatible MSYS2 toolchain"))
+                missing.append((installed, toolchain_label))
 
     for pkg_name, package_name in required_pkg_configs:
         result = subprocess.run(
