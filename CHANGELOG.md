@@ -39,6 +39,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 - **Going through screenshots in the Web UI no longer waits for each one:** the next and the previous picture are loaded ahead, and one you have already seen is not read from the disk or the network drive again. Screenshots up to 128 MB can be shown, enough for 8K; the limit was 32 MB.
 - **The Web UI keeps the pictures of the Library and Home for the whole session:** after a minute, every redraw used to ask for each visible picture again.
 - **The Library stays still when something new arrives:** a new recording or screenshot adds its own tile, and all others keep their picture and place. Before, the whole page was rebuilt after every recording, screenshot and change of the filter, and all pictures disappeared for a moment. The page now also looks for new files when you come back to its browser tab, as Home does, and shows more tiles as you scroll.
+- **Current versions of the bundled libraries:** the library that writes HDR screenshots as AVIF (AOM 3.15.3) and the other libraries that come with Capture Engine are updated, and it is built with the current LLVM 23 compiler.
 
 ### Fixed
 
@@ -111,6 +112,8 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 - **Switching from FSR to DLSS Frame Generation could lose the DLSS status:** if the game sent one more FSR setting after DLSS Frame Generation was already on, Capture Engine took it for FSR being switched on again. Such late settings no longer replace a running DLSS Frame Generation.
 - **PC Latency marker lookup could fail silently when two Streamline copies were loaded:** when a game shipped without `sl.pcl.dll` alongside a wrapper that loaded its own Streamline copy with `sl.pcl.dll`, Capture Engine only queried the game's copy and logged nothing about why `slPCLSetMarker` failed. It now also checks pinned co-resident `sl.interposer.dll` instances during proactive scans and logs lookup failures with their result and module owner.
 - **The Library shows all your files:** it ended after the 240 newest entries of a folder and 320 files in total. It now lists up to 10,000, and the filters and the number of files count all of them.
+- **Installing or removing the PawnIO sensor driver could fail at random:** the elevated step was started with a working folder that was no longer valid in memory. It now always gets the right one.
+- **DirectDraw games could crash after a while:** a line in the overlay's regular statistics was put together wrongly and read a counter as a memory address as soon as the counter was not zero. The line is correct now, and the compiler checks every log line of the injected overlay from now on.
 
 ## v0.1.7168
 

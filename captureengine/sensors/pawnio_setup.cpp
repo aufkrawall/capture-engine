@@ -104,13 +104,14 @@ DWORD RunElevatedSetupRole(const wchar_t* command, int* exitCode) {
     const std::filesystem::path executable = ExecutablePath();
     if (executable.empty())
         return ERROR_GEN_FAILURE;
+    const std::filesystem::path directory = executable.parent_path();
     SHELLEXECUTEINFOW info = {};
     info.cbSize = sizeof(info);
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
     info.lpVerb = L"runas";
     info.lpFile = executable.c_str();
     info.lpParameters = command;
-    info.lpDirectory = executable.parent_path().c_str();
+    info.lpDirectory = directory.c_str();
     info.nShow = SW_HIDE;
     if (!ShellExecuteExW(&info) || !info.hProcess) {
         DWORD error = GetLastError();
