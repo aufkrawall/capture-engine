@@ -41,7 +41,7 @@ using ce::frontend::webui::settings_api::kMaxValueBytes;
 using ce::frontend::webui::testing::FakeRuntime;
 using ce::frontend::webui::testing::PackBundleForTest;
 
-HttpRequest Request(std::string method, std::string path, std::string body = {}) {
+HttpRequest Request(std::string method, const std::string& path, std::string body = {}) {
     HttpRequest request;
     request.method = std::move(method);
     request.path = path;

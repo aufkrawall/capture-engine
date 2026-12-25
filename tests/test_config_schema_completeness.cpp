@@ -22,6 +22,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <format>
 #include <map>
 #include <set>
 #include <string>
@@ -364,8 +365,8 @@ TEST(ConfigSchemaCompleteness, TheShippedTemplateAgreesWithTheSchema) {
         ++activeValues;
         const std::string defaultValue = entry->default_text ? entry->default_text : "";
         if (NormalizedText(*entry, value) != NormalizedText(*entry, defaultValue))
-            problems += DescribePair(section, key) + " says '" + value + "' but the default is '" + defaultValue +
-                        "'; ";
+            problems += std::format("{} says '{}' but the default is '{}'; ", DescribePair(section, key), value,
+                                    defaultValue);
     }
     EXPECT_GT(checkedLines, 250u) << "the template was not parsed";
     EXPECT_GT(activeValues, 150u) << "the active template values were not compared";

@@ -6,9 +6,11 @@
 
 // Exercise the production file and shell-link implementations in a disposable
 // folder. The unit-test binary otherwise does not link the installer target.
+// NOLINTBEGIN(bugprone-suspicious-include) - the installer is not a library; its sources are tested in place
 #include "installer/util.cpp"
 #include "installer/files.cpp"
 #include "installer/shortcuts.cpp"
+// NOLINTEND(bugprone-suspicious-include)
 
 namespace {
 

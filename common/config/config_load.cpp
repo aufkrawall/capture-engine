@@ -220,7 +220,7 @@ void ConfigReader::ReportBareOverrideFanOut() const {
             }
             list += i == 0 ? "[" : ", [";
             list += names[i];
-            list += "]";
+            list += ']';
         }
         std::string message = "bare key changes ";
         message += std::to_string(names.size());
@@ -228,7 +228,7 @@ void ConfigReader::ReportBareOverrideFanOut() const {
         message += list;
         message += "); write Section.key, e.g. ";
         message += names.front();
-        message += ".";
+        message += '.';
         message += key;
         message += ", to change only one";
         ReportConfigDiagnostic(ConfigDiagnosticKind::kNotice, overrideSection_, key, message);

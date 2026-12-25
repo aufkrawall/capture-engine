@@ -272,7 +272,7 @@ int RunUninstallMode(HINSTANCE instance, const CommandLine& command) {
         request.directory = directory;
         request.removeUserData = command.removeUserData;
         request.filesOnly = command.filesOnly;
-        request.waitingInstallers = waitingInstallers;
+        request.waitingInstallers = std::move(waitingInstallers);
         request.closeTimeoutSeconds = command.closeTimeoutSeconds;
         const UninstallResult result = RunUninstall(request, {});
         if (!result.success)

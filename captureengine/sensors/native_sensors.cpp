@@ -384,7 +384,7 @@ SourcePlan PlanSources(const HardwareSensorsConfig& config, const std::vector<Me
             SelectorOf(bridge, metric) = "off";
     }
     if (bridgeSelectors)
-        *bridgeSelectors = bridge;
+        *bridgeSelectors = std::move(bridge);
     return plan;
 }
 

@@ -94,7 +94,7 @@ private:
     // An Ok reply for `request` with these fields and strings.
     AgentFrame Reply(const AgentFrame& request, std::vector<int64_t> fields, std::vector<std::string> strings) const;
     // A refusal of `request` carrying `sentence`, with the stable `reason` token in the log line.
-    AgentFrame Refuse(const AgentFrame& request, const char* reason, std::string sentence);
+    AgentFrame Refuse(const AgentFrame& request, const char* reason, const std::string& sentence);
     // The one line a refused op writes, folded to one per op and reason so a page asking in a loop cannot flood the
     // log. `reason` is the stable name, never a path.
     void LogRefusal(const AgentFrame& request, const char* reason);

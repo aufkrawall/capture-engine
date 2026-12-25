@@ -29,6 +29,7 @@ bool EndsWithoutCase(std::wstring_view text, std::wstring_view suffix) {
 bool StartsWithoutCase(std::wstring_view text, std::wstring_view prefix) {
     if (prefix.size() > text.size())
         return false;
+    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage) - both lengths are passed
     return CompareStringOrdinal(text.data(), static_cast<int>(prefix.size()), prefix.data(),
                                 static_cast<int>(prefix.size()), TRUE) == CSTR_EQUAL;
 }

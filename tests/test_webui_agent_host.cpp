@@ -136,7 +136,7 @@ TEST(WebUiAgentHost, AQuotedRootArrivesAsTheFolderTheAgentWillCheck) {
         ASSERT_NE(argv, nullptr) << Narrow(folder.c_str());
         ASSERT_EQ(count, 2) << Narrow(folder.c_str());
         EXPECT_EQ(std::wstring(argv[1]), L"--root=" + folder) << Narrow(folder.c_str());
-        LocalFree(argv);
+        LocalFree(static_cast<void*>(argv));
     }
 }
 

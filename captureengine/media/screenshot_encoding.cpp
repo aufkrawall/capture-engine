@@ -657,9 +657,9 @@ bool SaveHdrAndSdrScreenshots(const std::filesystem::path& outputDirectory, cons
         hdrSaved = SaveHdrAvif(outputDirectory, screenshot, &nameSeed, hdrPath);
 
     if (hdrSaved)
-        published.hdrPath = hdrPath;
+        published.hdrPath = std::move(hdrPath);
     if (sdrSaved)
-        published.sdrPath = sdrPath;
+        published.sdrPath = std::move(sdrPath);
     if (hdrSaved && sdrSaved)
         return true;
     // Whatever did publish is a complete, atomically named file and is kept;

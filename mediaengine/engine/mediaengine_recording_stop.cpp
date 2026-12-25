@@ -372,7 +372,7 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
                 std::string sourceList;
                 for (size_t srcIdx : kv.second) {
                     if (!sourceList.empty()) {
-                        sourceList += ",";
+                        sourceList += ',';
                     }
                     sourceList += std::to_string(srcIdx);
                 }

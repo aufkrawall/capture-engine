@@ -93,12 +93,10 @@ public:
                     }
                     break;
                 }
-                case 3:
-                case 4:
-                    // A group needs a matching end tag and a stack this reader deliberately does not have.
-                    return Fail(ManifestStatus::Malformed);
                 default:
-                    return Fail(ManifestStatus::Malformed);  // wire types 6 and 7 are not part of the format
+                    // Groups (3 and 4) need a matching end tag and a stack this reader deliberately does not have;
+                    // wire types 6 and 7 are not part of the format.
+                    return Fail(ManifestStatus::Malformed);
             }
             if (++fields_ > kMaxManifestEntries) {
                 return Fail(ManifestStatus::LimitExceeded);

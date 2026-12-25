@@ -35,7 +35,7 @@ using ce::frontend::webui::hotkey_api::kMaxTimeoutMs;
 using ce::frontend::webui::testing::FakeRuntime;
 using ce::frontend::webui::testing::PackBundleForTest;
 
-HttpRequest Request(std::string method, std::string path, std::string body = {}) {
+HttpRequest Request(std::string method, const std::string& path, std::string body = {}) {
     HttpRequest request;
     request.method = std::move(method);
     request.path = path;

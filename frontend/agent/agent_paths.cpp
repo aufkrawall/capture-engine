@@ -462,6 +462,7 @@ std::wstring TrimSeparators(std::wstring text) {
 bool RootContains(const std::wstring& root, std::wstring_view canonical) {
     if (canonical.size() < root.size())
         return false;
+    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage) - both lengths are passed
     if (CompareStringOrdinal(canonical.data(), static_cast<int>(root.size()), root.data(),
                              static_cast<int>(root.size()), TRUE) != CSTR_EQUAL)
         return false;
@@ -759,7 +760,8 @@ AgentPathAnswer NearestExistingFolder(std::wstring_view path) {
             separator == std::wstring::npos || text.size() <= 3)
             return folder;
         text.resize(separator == 2 ? 3 : separator);
-        if (NormalizeWirePath(std::wstring(text), text) != AgentPathRefusal::None)
+        const std::wstring spelled = text;
+        if (NormalizeWirePath(spelled, text) != AgentPathRefusal::None)
             return folder;
     }
     return answer;

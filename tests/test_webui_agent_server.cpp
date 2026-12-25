@@ -38,7 +38,7 @@ const std::string kNonce(32, 'c');
 // uses it to end the session (by ending the parent) at a defined point instead of after a duration.
 class MemoryAgentChannel final : public AgentChannel {
 public:
-    void Queue(std::string bytes) { incoming_.append(bytes); }
+    void Queue(const std::string& bytes) { incoming_.append(bytes); }
     void QueueFrame(const AgentFrame& frame, AgentDirection direction) {
         std::string bytes;
         AgentCodecError error = AgentCodecError::None;

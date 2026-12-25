@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <set>
 #include <string>
 #include <string_view>
@@ -216,7 +217,7 @@ std::set<std::string> TemplateKeys(std::string_view document) {
         // behind the '=', belongs to the words around the example rather than to a documented key.
         if (commented && (key.size() != equals || !PlainValue(line.substr(equals + 1))))
             continue;
-        keys.insert(Folded(section + "." + key));
+        keys.insert(Folded(std::format("{}.{}", section, key)));
     }
     return keys;
 }

@@ -140,7 +140,7 @@ void LoadWhitelist(ConfigReader& reader, AppConfig& config, bool& pseudoProcessL
                     inPseudoProcessList = false;
                 } else if (trimmed != "(") {
                     if (!pseudoProcessList.empty())
-                        pseudoProcessList += "|";
+                        pseudoProcessList += '|';
                     pseudoProcessList += trimmed;
                 }
             }

@@ -114,7 +114,7 @@ std::string TargetLine(const TargetSnapshot& target) {
     line += target.injected ? ", injected" : ", not injected";
     if (!target.profile_name.empty())
         line += ", profile " + target.profile_name;
-    line += ")";
+    line += ')';
     return line;
 }
 

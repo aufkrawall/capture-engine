@@ -312,7 +312,7 @@ void AlignedProgramCapture::RenewIfLate(const Stream& active, const AudioPacket&
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (!stopped_ && start == starts_) {
-                standby_ = fresh;
+                standby_ = std::move(fresh);
                 return;
             }
         }

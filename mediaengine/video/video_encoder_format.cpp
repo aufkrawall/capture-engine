@@ -141,7 +141,7 @@ bool ResolveVideoFormat(const VideoConfig& config, bool isHDR, bool prefer10Bit,
             }
             return false;
         }
-        *out = resolved;
+        *out = std::move(resolved);
         return true;
     }
 

@@ -425,7 +425,8 @@ TEST(OverlayPreviewDraft, TheAccessorCopiesOnlyItsOwnSection) {
     std::vector<SettingsEdit> pending = ce::capi::PendingSectionEdits(edit, "Overlay");
     ASSERT_EQ(pending.size(), 2u);
     EXPECT_EQ(pending[0].key, "bg_alpha");
-    ASSERT_TRUE(pending[0].value.has_value());
+    if (!pending[0].value)
+        FAIL() << "pending[0].value has no value";
     EXPECT_EQ(*pending[0].value, "0.2");
     // A removal is pending too: the renderer has to see it to preview the loader's default.
     EXPECT_EQ(pending[1].key, "layout");
@@ -433,7 +434,8 @@ TEST(OverlayPreviewDraft, TheAccessorCopiesOnlyItsOwnSection) {
 
     // The copies are the caller's. Writing to one cannot reach the edit a client still owns.
     pending[0].value->assign("0.9");
-    ASSERT_TRUE(edit.edits[0].value.has_value());
+    if (!edit.edits[0].value)
+        FAIL() << "edit.edits[0].value has no value";
     EXPECT_EQ(*edit.edits[0].value, "0.2");
 }
 

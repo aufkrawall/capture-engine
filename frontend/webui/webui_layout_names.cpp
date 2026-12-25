@@ -80,12 +80,12 @@ std::string PageSourceList() {
     for (size_t index = 0; index < kShellPageSourceCount; ++index) {
         text += index == 0 ? "'" : ", '";
         text += kShellPageSources[index];
-        text += "'";
+        text += '\'';
     }
     for (size_t index = 0; index < kRowPageSourceCount; ++index) {
         text += ", '";
         text += kRowPageSources[index];
-        text += "'";
+        text += '\'';
     }
     return text;
 }

@@ -160,7 +160,7 @@ protected:
     AgentDiscoveryOps& Ops(DiscoveryBudget budget = {}, std::function<bool()> stop = {}) {
         DiscoveryScanOptions scan;
         scan.budget = budget;
-        scan.stop_requested = stop;
+        scan.stop_requested = std::move(stop);
         scan.log = [this](int32_t level, const std::string& line) {
             scan_lines.push_back(Logged{level, line});
         };

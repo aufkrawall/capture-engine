@@ -47,7 +47,8 @@ struct FakeGpu {
 
 TEST(GpuHotspotTest, DecodesTheHighestChannelOfARealReading) {
     const auto value = DecodeHotspot(kRtx5070);
-    ASSERT_TRUE(value.has_value());
+    if (!value)
+        FAIL() << "value has no value";
     EXPECT_FLOAT_EQ(*value, 35.40625f);
 }
 
@@ -55,7 +56,8 @@ TEST(GpuHotspotTest, IgnoresChannelsWithoutTheValidBit) {
     HotspotChannels raw = kRtx5070;
     raw[3] = raw[4] = 0x00005A00;  // 90 degrees, but not valid
     const auto value = DecodeHotspot(raw);
-    ASSERT_TRUE(value.has_value());
+    if (!value)
+        FAIL() << "value has no value";
     EXPECT_FLOAT_EQ(*value, 33.1875f);
     EXPECT_FALSE(DecodeHotspot({}).has_value());
 }

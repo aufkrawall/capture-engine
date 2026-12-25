@@ -113,7 +113,7 @@ bool WGCCapture::Impl::CreateForMonitor(HMONITOR hmon) {
         }
 
         UnsubscribeItemClosed();
-        item_ = item;
+        item_ = std::move(item);
         if (!SubscribeItemClosed("Monitor", "capture item closed")) {
             item_ = nullptr;
             return false;
@@ -144,7 +144,7 @@ bool WGCCapture::Impl::CreateForWindow(HWND hwnd) {
             HRESULT createHr = E_FAIL;
             if (TryCreateCaptureItemFromWindowId(hwnd, item, windowIdValue, helperHr, createHr)) {
                 UnsubscribeItemClosed();
-                item_ = item;
+                item_ = std::move(item);
                 if (!SubscribeItemClosed("Window", "window capture item closed")) {
                     item_ = nullptr;
                     return false;
@@ -188,7 +188,7 @@ bool WGCCapture::Impl::CreateForWindow(HWND hwnd) {
         }
 
         UnsubscribeItemClosed();
-        item_ = item;
+        item_ = std::move(item);
         if (!SubscribeItemClosed("Window", "window capture item closed")) {
             item_ = nullptr;
             return false;

@@ -56,6 +56,8 @@ TEST(ElevationProtocolTest, RefusesVersionsOpcodesSizesAndReplyErrorsInRequests)
             case 5:
                 bad.sequence = 0;
                 break;
+            default:
+                FAIL() << "no such field: " << field;
         }
         EXPECT_FALSE(ValidateHeader(bad, false));
     }

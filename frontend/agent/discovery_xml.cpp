@@ -271,9 +271,9 @@ private:
             if (character >= '0' && character <= '9') {
                 digit = static_cast<uint64_t>(character - '0');
             } else if (base == 16 && character >= 'a' && character <= 'f') {
-                digit = static_cast<uint64_t>(character - 'a' + 10);
+                digit = static_cast<uint64_t>(character - 'a') + 10;
             } else if (base == 16 && character >= 'A' && character <= 'F') {
-                digit = static_cast<uint64_t>(character - 'A' + 10);
+                digit = static_cast<uint64_t>(character - 'A') + 10;
             } else {
                 return false;
             }

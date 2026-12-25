@@ -185,7 +185,7 @@ protected:
     std::string Query(const std::filesystem::path& recording, std::string_view extra = {}) const {
         std::string query = "path=" + Wire(recording);
         if (!extra.empty()) {
-            query += "&";
+            query += '&';
             query += extra;
         }
         return query;

@@ -143,6 +143,7 @@ bool EncoderFirstPass::Init(ID3D11Device* workDevice, const char* encoderName, D
     model_ = FirstPassRateModel(settings.frameOffsets ? perOctave : 0.0, settings.fps);
     summary_ = {};
 
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - every enum is set below
     D3D11_SAMPLER_DESC sampler = {};
     sampler.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
     sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;

@@ -89,7 +89,7 @@ private:
 
 // The factory a test hands the session: it counts its calls and answers what the row asked for - a fake agent, or a
 // refusal with a reason, which is what a refused start answers in the product.
-AgentSession::Spawn MakeSpawn(std::shared_ptr<SpawnRecord> record, const std::string& refusal = {}) {
+AgentSession::Spawn MakeSpawn(const std::shared_ptr<SpawnRecord>& record, const std::string& refusal = {}) {
     return [record, refusal](std::string& error) -> std::unique_ptr<AgentLink> {
         ++record->spawned;
         if (!refusal.empty()) {

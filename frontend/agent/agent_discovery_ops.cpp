@@ -89,7 +89,7 @@ void AgentDiscoveryOps::LogRefusal(const AgentFrame& request, const char* reason
                         ::ce::frontend::SuppressedNote(verdict.suppressed));
 }
 
-AgentFrame AgentDiscoveryOps::Refuse(const AgentFrame& request, const char* reason, std::string sentence) {
+AgentFrame AgentDiscoveryOps::Refuse(const AgentFrame& request, const char* reason, const std::string& sentence) {
     LogRefusal(request, reason);
     return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);
 }

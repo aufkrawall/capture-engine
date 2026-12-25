@@ -66,7 +66,7 @@ std::string Win32Sentence(const char* what, DWORD code) {
             sentence += ": it cannot move to another volume.";
             break;
         default:
-            sentence += ".";
+            sentence += '.';
             break;
     }
     return sentence + " (Win32 " + std::to_string(code) + ")";
@@ -364,7 +364,7 @@ AgentFrame AgentFileOps::Refuse(const AgentFrame& request, const AgentPathAnswer
                             answer.missing() ? AgentRefusalCode::NotFound : AgentRefusalCode::None);
 }
 
-AgentFrame AgentFileOps::Refuse(const AgentFrame& request, const char* reason, std::string sentence) {
+AgentFrame AgentFileOps::Refuse(const AgentFrame& request, const char* reason, const std::string& sentence) {
     LogRefusal(request, reason, 0);
     return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);
 }

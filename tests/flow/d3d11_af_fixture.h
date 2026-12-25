@@ -111,7 +111,7 @@ public:
                 return;
             }
         } else {
-            device = created;
+            device = std::move(created);
             device->GetImmediateContext(&context);
         }
         const auto vsCode = Compile("vs", "vs_5_0");

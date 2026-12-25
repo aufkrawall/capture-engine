@@ -175,6 +175,7 @@ TEST_P(NvencQpDeltaMapTest, DeltasReachTheBlocksTheyWereMadeFor) {
 
 TEST_P(NvencQpDeltaMapTest, FramesWithoutAUsableMapEncodeUnchanged) {
     std::vector<Map> maps;
+    maps.reserve(12);
     for (int index = 0; index < 12; ++index)
         maps.push_back(index % 3 == 0 ? Map::TopFiner : index % 3 == 1 ? Map::None : Map::WrongSize);
     const Result mixed = Encode(GetParam(), true, maps);

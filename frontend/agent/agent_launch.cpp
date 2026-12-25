@@ -34,7 +34,7 @@ std::string StartSentence(DWORD code) {
             sentence += ": its command line names no program.";
             break;
         default:
-            sentence += ".";
+            sentence += '.';
             break;
     }
     return sentence + " (Win32 " + std::to_string(code) + ")";
@@ -268,7 +268,7 @@ AgentFrame AgentLaunch::Refuse(const AgentFrame& request, const AgentPathAnswer&
     return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);
 }
 
-AgentFrame AgentLaunch::Refuse(const AgentFrame& request, const char* reason, std::string sentence) {
+AgentFrame AgentLaunch::Refuse(const AgentFrame& request, const char* reason, const std::string& sentence) {
     LogRefusal(request, reason, 0);
     return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);
 }
@@ -296,7 +296,7 @@ AgentFrame AgentLaunch::Launch(const AgentFrame& request) {
         if (!options_.open_uri(uri, why)) {
             if (why.empty())
                 why = "The game launcher link could not be opened as the desktop user.";
-            return Refuse(request, "open_uri", std::move(why));
+            return Refuse(request, "open_uri", why);
         }
         if (options_.log)
             options_.log(0, "launched uri (" + scheme + ")");
@@ -333,7 +333,7 @@ AgentFrame AgentLaunch::Launch(const AgentFrame& request) {
     if (!options_.start(plan, process_id, why)) {
         if (why.empty())
             why = "The program could not be started as the desktop user.";
-        return Refuse(request, "create", std::move(why));
+        return Refuse(request, "create", why);
     }
     // One line per launch, written before anything else can fail, carrying the identifier the reply carries and no
     // path: a program's path is the person's own folder layout, and the caller already knows what it asked for. A line

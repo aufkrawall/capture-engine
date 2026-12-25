@@ -161,12 +161,14 @@ protected:
     void PushSeconds(double seconds, int payloadBytes = 1024) {
         const int frames = static_cast<int>(seconds * kVideoFps);
         const int audioPackets = static_cast<int>(seconds * kAudioSampleRate / kAudioFrameSamples);
+        // Whole microseconds, as the muxer's time base has them.
+        const int64_t videoStepUs = kMicrosPerSecond / kVideoFps;
+        const int64_t audioStepUs = kMicrosPerSecond * kAudioFrameSamples / kAudioSampleRate;
         int frame = 0;
         int audio = 0;
         while (frame < frames || audio < audioPackets) {
-            const double nextVideoUs = frame < frames ? frame * (kMicrosPerSecond / kVideoFps) : 1e30;
-            const double nextAudioUs =
-                audio < audioPackets ? audio * (kMicrosPerSecond * kAudioFrameSamples / kAudioSampleRate) : 1e30;
+            const double nextVideoUs = frame < frames ? static_cast<double>(frame * videoStepUs) : 1e30;
+            const double nextAudioUs = audio < audioPackets ? static_cast<double>(audio * audioStepUs) : 1e30;
             if (nextVideoUs <= nextAudioUs) {
                 PacketPtr packet = MakePacket(0, frame, 1, payloadBytes, frame % kVideoFps == 0);
                 ASSERT_TRUE(packet != nullptr);

@@ -12,7 +12,7 @@ if (wgcProactiveOverloadRepeatThisTick) {
 } else if (!bufferedWgcFrames.empty()) {
     LARGE_INTEGER selectionNowQpc;
     QueryPerformanceCounter(&selectionNowQpc);
-    const int64_t liveSelectionTargetQpc =
+    const int64_t liveTargetQpc =
         (encoderGridStartQpc > 0 && targetIntervalTicks > 0)
             ? clampWgcSelectionTargetQpc(computeLiveWgcSelectionTargetQpc(), selectionNowQpc.QuadPart)
             : 0;
@@ -21,15 +21,15 @@ if (wgcProactiveOverloadRepeatThisTick) {
             ? clampWgcSelectionTargetQpc(computeDelayedWgcSelectionTargetQpc(),
                                          selectionNowQpc.QuadPart)
             : 0;
-    int64_t effectiveSelectionTargetQpc =
-        wgcSelectionDelayAppliedThisTick ? delayedSelectionTargetQpc : liveSelectionTargetQpc;
+    int64_t tickTargetQpc =
+        wgcSelectionDelayAppliedThisTick ? delayedSelectionTargetQpc : liveTargetQpc;
     if (wgcLowSourceModeActive && !inWgcWarmup && targetIntervalTicks > 0 &&
         !bufferedWgcFrames.empty()) {
         const int64_t newestQpc = GetFrameSelectionTimestamp(bufferedWgcFrames.back());
-        if (newestQpc > 0 && effectiveSelectionTargetQpc > newestQpc + targetIntervalTicks) {
-            const int64_t drift = effectiveSelectionTargetQpc - (newestQpc + targetIntervalTicks);
+        if (newestQpc > 0 && tickTargetQpc > newestQpc + targetIntervalTicks) {
+            const int64_t drift = tickTargetQpc - (newestQpc + targetIntervalTicks);
             wgcBiasAccumQpc += drift;
-            effectiveSelectionTargetQpc = newestQpc + targetIntervalTicks;
+            tickTargetQpc = newestQpc + targetIntervalTicks;
             ++wgcBiasClampCount;
         } else if (wgcBiasAccumQpc > 0) {
             wgcBiasAccumQpc = std::max<int64_t>(0, wgcBiasAccumQpc - targetIntervalTicks * 2);
@@ -42,8 +42,8 @@ if (wgcProactiveOverloadRepeatThisTick) {
         const int64_t phaseReferenceQpc = bufferedWgcFrames.empty()
                                                   ? 0
                                                   : GetFrameSelectionTimestamp(bufferedWgcFrames.back());
-        effectiveSelectionTargetQpc = applyCaptureSyncPhaseTarget(
-            "screen_grab", wgcCfrPhaseLock, effectiveSelectionTargetQpc, phaseReferenceQpc);
+        tickTargetQpc = applyCaptureSyncPhaseTarget(
+            "screen_grab", wgcCfrPhaseLock, tickTargetQpc, phaseReferenceQpc);
     }
     if (useInjectParityDelayPacing) {
         // Fixed-latency jitter-buffer playout selects nearest to gridTick-contentDelay.
@@ -394,18 +394,18 @@ if (wgcProactiveOverloadRepeatThisTick) {
                 std::max(wgcDelayRepeatReserveSpanWindowMaxUs, reserveSpanUs);
             wgcDelayRepeatReserveSpanMaxUs = std::max(wgcDelayRepeatReserveSpanMaxUs, reserveSpanUs);
         };
-        const auto recordUniformWgcDelayRealizationForFrame = [&](const QueuedFrame& selectedFrame) {
+        const auto recordUniformWgcDelayRealizationForFrame = [&](const QueuedFrame& realizedFrame) {
             const int64_t gridReferenceQpc =
                 scheduledOutputQpc > 0 ? scheduledOutputQpc : selectionNowQpc.QuadPart;
-            if (qpcFreq.QuadPart <= 0 || selectedFrame.timestamp <= 0 || gridReferenceQpc <= 0) {
+            if (qpcFreq.QuadPart <= 0 || realizedFrame.timestamp <= 0 || gridReferenceQpc <= 0) {
                 return false;
             }
             const int64_t requestedDelayUs = qpcToUs(getWgcEffectiveContentDelayQpc());
             const int64_t predictedRealizedDelayUs =
-                ((gridReferenceQpc - GetFrameSelectionTimestamp(selectedFrame)) * 1000000) /
+                ((gridReferenceQpc - GetFrameSelectionTimestamp(realizedFrame)) * 1000000) /
                 qpcFreq.QuadPart;
             const int64_t predictedResidualUs = requestedDelayUs - predictedRealizedDelayUs;
-            const int64_t rawSelectionQpc = getWgcRawSelectionTimestamp(selectedFrame);
+            const int64_t rawSelectionQpc = getWgcRawSelectionTimestamp(realizedFrame);
             int64_t rawResidualUs = predictedResidualUs;
             if (rawSelectionQpc > 0) {
                 const int64_t rawRealizedDelayUs =
@@ -641,7 +641,7 @@ if (wgcProactiveOverloadRepeatThisTick) {
             // playout.hold -> leave the buffer intact; the encoder repeats the last
             // emitted frame (an even source-limited / delivery-gap repeat).
         }
-    } else if (tryPopBufferedWgcFrameForTarget(effectiveSelectionTargetQpc, liveSelectionTargetQpc,
+    } else if (tryPopBufferedWgcFrameForTarget(tickTargetQpc, liveTargetQpc,
                                                selectionNowQpc.QuadPart,
                                                wgcSelectionDelayAppliedThisTick, &frame)) {
         popped = true;

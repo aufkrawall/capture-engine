@@ -255,6 +255,7 @@ TEST_F(LookaheadOnNvenc, SaysWhatTheNextFramesCouldNotPredict) {
 TEST_F(FirstPassOnNvenc, TheTexturesAreOpenBeforeTheFirstFrame) {
     const auto picture = Picture(40, 1);
     std::vector<AVFrame*> held;
+    held.reserve(settings_.framesAtOnce);
     for (size_t index = 0; index < settings_.framesAtOnce; ++index)
         held.push_back(pass_.Draw(context_.get(), picture.get()));
     EXPECT_EQ(pass_.Totals().openedLate, 0u);

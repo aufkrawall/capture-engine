@@ -387,11 +387,11 @@ for (size_t i = 0; i < bufferedWgcFrames.size(); ++i) {
         ce::capture_policy::IsWgcTimestampFreshEnough(candidate.timestamp, minFreshTimestampQpc);
     const bool fallbackFreshEnough = ce::capture_policy::IsWgcTimestampFreshEnough(
         candidate.timestamp, staleFallbackMinTimestampQpc);
-    const int64_t candidateSelectionTimestamp = GetFrameSelectionTimestamp(candidate);
-    const int64_t candidateRawSelectionTimestamp = getWgcRawSelectionTimestamp(candidate);
+    const int64_t selectionTimestamp = GetFrameSelectionTimestamp(candidate);
+    const int64_t rawTimestamp = getWgcRawSelectionTimestamp(candidate);
     if (selectionDelayApplied &&
         !ce::capture_policy::IsWgcActiveDelayFinalSelectionWithinHardLimit(
-            candidateSelectionTimestamp, candidateRawSelectionTimestamp, effectiveSelectionTargetQpc,
+            selectionTimestamp, rawTimestamp, effectiveSelectionTargetQpc,
             targetIntervalTicks, qpcFreq.QuadPart)) {
         skippedTooNewForSlot = true;
         ++wgcDelayRelaxedRejectedSyncRiskWindow;
@@ -402,9 +402,9 @@ for (size_t i = 0; i < bufferedWgcFrames.size(); ++i) {
         MediaState().hasLastFrame && !MediaState().lastFrame.isInjectMode &&
         (selectionDelayApplied
              ? ce::capture_policy::IsWgcFrameTooNewForActiveDelaySlot(
-                   candidateSelectionTimestamp, effectiveSelectionTargetQpc, targetIntervalTicks)
+                   selectionTimestamp, effectiveSelectionTargetQpc, targetIntervalTicks)
              : ce::capture_policy::IsWgcFrameTooNewForCfrSlot(
-                   candidateSelectionTimestamp, effectiveSelectionTargetQpc, targetIntervalTicks));
+                   selectionTimestamp, effectiveSelectionTargetQpc, targetIntervalTicks));
     if (tooNewForSlot) {
         bool useRelaxedActiveDelayCandidate = false;
         if (selectionDelayApplied && allowRelaxedActiveDelayResidual && MediaState().hasLastFrame &&
@@ -412,13 +412,13 @@ for (size_t i = 0; i < bufferedWgcFrames.size(); ++i) {
             const int64_t repeatSelectionTimestamp = GetFrameSelectionTimestamp(MediaState().lastFrame);
             const auto delayWindowClass = activeDelayWindowClassFor(true);
             const auto relaxedScore = ce::capture_policy::ScoreWgcActiveDelayRelaxedCandidate(
-                candidateSelectionTimestamp, repeatSelectionTimestamp, effectiveSelectionTargetQpc,
+                selectionTimestamp, repeatSelectionTimestamp, effectiveSelectionTargetQpc,
                 targetIntervalTicks, qpcFreq.QuadPart, activeDelayRepeatClusterTicks(),
                 currentCombinedDelayResidualAvgAbsUs(), currentCombinedDelayResidualP95Us(),
                 currentCombinedDelayResidualLateMaxUs(), delayWindowClass, activeDelaySoftLateTargetUs);
             useRelaxedActiveDelayCandidate = relaxedScore.Accepted();
             if (useRelaxedActiveDelayCandidate &&
-                !rawActiveDelayCandidateSafe(candidateRawSelectionTimestamp)) {
+                !rawActiveDelayCandidateSafe(rawTimestamp)) {
                 useRelaxedActiveDelayCandidate = false;
                 ++wgcDelayRelaxedRejectedSyncRiskWindow;
                 ++wgcDelayRelaxedRejectedSyncRiskTotal;

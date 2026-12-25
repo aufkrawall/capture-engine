@@ -111,27 +111,27 @@ public:
         address.sin_port = 0;  // ephemeral: the bootstrap link carries whatever the system assigns
         if (bind(listener_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
             error = "the loopback port could not be bound";
-            CloseSocket(listener_);
+            CloseSocket(static_cast<WebUiSocket>(listener_));
             listener_ = INVALID_SOCKET;
             return false;
         }
         if (listen(listener_, SOMAXCONN) != 0) {
             error = "the loopback socket could not listen";
-            CloseSocket(listener_);
+            CloseSocket(static_cast<WebUiSocket>(listener_));
             listener_ = INVALID_SOCKET;
             return false;
         }
         int length = sizeof(address);
         if (getsockname(listener_, reinterpret_cast<sockaddr*>(&address), &length) != 0) {
             error = "the bound port could not be read";
-            CloseSocket(listener_);
+            CloseSocket(static_cast<WebUiSocket>(listener_));
             listener_ = INVALID_SOCKET;
             return false;
         }
         port = ntohs(address.sin_port);
         if (!MakeNonBlocking(listener_)) {
             error = "the listener could not be made non-blocking";
-            CloseSocket(listener_);
+            CloseSocket(static_cast<WebUiSocket>(listener_));
             listener_ = INVALID_SOCKET;
             return false;
         }
@@ -140,7 +140,7 @@ public:
 
     void StopListening() override {
         if (listener_ != INVALID_SOCKET) {
-            CloseSocket(listener_);
+            CloseSocket(static_cast<WebUiSocket>(listener_));
             listener_ = INVALID_SOCKET;
         }
     }

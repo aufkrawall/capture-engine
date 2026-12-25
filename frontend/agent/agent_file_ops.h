@@ -107,7 +107,7 @@ private:
     AgentFrame Refuse(const AgentFrame& request, const AgentPathAnswer& answer);
     // A refusal of `request` carrying `sentence`, for a reason that is not a path rule: an argument this build cannot
     // honour, or a shell step that failed. `reason` is the stable token the log line carries.
-    AgentFrame Refuse(const AgentFrame& request, const char* reason, std::string sentence);
+    AgentFrame Refuse(const AgentFrame& request, const char* reason, const std::string& sentence);
     // The one line a refused op writes, folded to one per op and reason so a page asking in a loop cannot flood the
     // log. `reason` is the stable name, never the path.
     void LogRefusal(const AgentFrame& request, const char* reason, DWORD win32);

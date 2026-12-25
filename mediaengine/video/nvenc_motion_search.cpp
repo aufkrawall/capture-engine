@@ -144,7 +144,7 @@ bool NvencMotionSearch::Open(ID3D11Device* device, int width, int height, size_t
     session->library = LoadLibraryExW(L"nvEncodeAPI64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     const auto createInstance =
         session->library ? reinterpret_cast<CreateInstance>(
-                               reinterpret_cast<void*>(GetProcAddress(session->library, "NvEncodeAPICreateInstance")))
+                              GetProcAddress(session->library, "NvEncodeAPICreateInstance"))
                          : nullptr;
     NV_ENCODE_API_FUNCTION_LIST& api = session->api;
     api.version = NV_ENCODE_API_FUNCTION_LIST_VER;
@@ -171,6 +171,7 @@ bool NvencMotionSearch::Open(ID3D11Device* device, int width, int height, size_t
         return fail("not supported by this GPU");
     }
 
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - NVENC wants zeroed structures, 0 is its "unset"
     NV_ENC_CONFIG config = {};
     config.version = NV_ENC_CONFIG_VER;
     NV_ENC_INITIALIZE_PARAMS setup = {};
@@ -246,6 +247,7 @@ bool NvencMotionSearch::Finish(std::vector<float>* costs) {
     Session& session = *session_;
     Session::Search& search = session.searches[session.finished % session.searches.size()];
     ++session.finished;
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - NVENC fills in the picture structure
     NV_ENC_LOCK_BITSTREAM lock = {};
     lock.version = NV_ENC_LOCK_BITSTREAM_VER;
     lock.outputBitstream = search.vectors;

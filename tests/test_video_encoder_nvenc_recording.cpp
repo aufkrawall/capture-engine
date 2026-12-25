@@ -348,6 +348,10 @@ std::string Environment(const char* name, const char* fallback) {
     return text;
 }
 
+int EnvironmentNumber(const char* name, const char* fallback) {
+    return static_cast<int>(std::strtol(Environment(name, fallback).c_str(), nullptr, 10));
+}
+
 // Not a pass/fail test: how many 4K120 slots CE's encoder path loses while something else fills the GPU. Start the load,
 // then: CE_BENCH_NVENC="spatial_aq=true;lookahead=20" CE_BENCH_VIDEO="b_frames=0" CE_BENCH_SECONDS=10
 // unit_tests.exe --gtest_also_run_disabled_tests --gtest_filter=*KeepsUpWithTheClockUnderLoad*
@@ -357,9 +361,9 @@ TEST(NvencRecordingBenchmark, DISABLED_KeepsUpWithTheClockUnderLoad) {
         std::replace(wanted.begin(), wanted.end(), ';', '\n');
         return "[" + std::string(name) + "]\n" + wanted + "\n" + defaults;
     };
-    const int seconds = std::max(1, std::atoi(Environment("CE_BENCH_SECONDS", "10").c_str()));
+    const int seconds = std::max(1, EnvironmentNumber("CE_BENCH_SECONDS", "10"));
     // Slower than the recording: the slots between two pictures repeat the last one.
-    const int64_t gameFps = std::clamp(std::atoi(Environment("CE_BENCH_GAME_FPS", "120").c_str()), 1, kFps);
+    const int64_t gameFps = std::clamp(EnvironmentNumber("CE_BENCH_GAME_FPS", "120"), 1, kFps);
     Source source;
     ASSERT_TRUE(source.Create(3840, 2160, 12));
     EngineLog log;
@@ -397,7 +401,10 @@ TEST(NvencRecordingBenchmark, DISABLED_KeepsUpWithTheClockUnderLoad) {
     const double start = now() + 20.0;
     for (int64_t slot = 0; slot < slots; ++slot) {
         const double due = start + static_cast<double>(slot) * kFrameMs;
-        for (double left = due - now(); left > 0.0; left = due - now()) {
+        while (true) {
+            const double left = due - now();
+            if (left <= 0.0)
+                break;
             if (left > 0.8) {
                 LARGE_INTEGER wait = {};
                 wait.QuadPart = -static_cast<LONGLONG>((left - 0.6) * 10000.0);

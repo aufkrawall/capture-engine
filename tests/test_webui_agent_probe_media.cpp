@@ -458,7 +458,7 @@ TEST_F(AgentProbeMediaTest, ATrackIsCalledWhatTheRecordingCallsIt) {
         ExpectOk(reply);
         ASSERT_EQ(reply.strings.size(), 4u) << muxer;
         EXPECT_TRUE(reply.strings[2].ends_with("|System audio")) << muxer << ": " << reply.strings[2];
-        EXPECT_TRUE(reply.strings[3].ends_with("|")) << muxer << ": " << reply.strings[3];
+        EXPECT_TRUE(reply.strings[3].ends_with('|')) << muxer << ": " << reply.strings[3];
     }
 }
 

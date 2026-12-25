@@ -36,8 +36,9 @@ bool IsSupersededName(std::wstring_view name) {
             if (at >= name.size() || !((name[at] >= L'0' && name[at] <= L'9') || (name[at] >= L'a' && name[at] <= L'f')))
                 return false;
         }
-        if (at >= name.size() || name[at++] != L'_')
+        if (at >= name.size() || name[at] != L'_')
             return false;
+        ++at;
     }
     const std::wstring_view rest = name.substr(at);
     const size_t dot = rest.find(L'.');

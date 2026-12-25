@@ -37,7 +37,7 @@ int AskForEngines(ID3D11Device* device, std::string* error) {
     session.library = LoadLibraryExW(L"nvEncodeAPI64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     const auto createInstance =
         session.library ? reinterpret_cast<CreateInstance>(
-                              reinterpret_cast<void*>(GetProcAddress(session.library, "NvEncodeAPICreateInstance")))
+                              GetProcAddress(session.library, "NvEncodeAPICreateInstance"))
                         : nullptr;
     session.api.version = NV_ENCODE_API_FUNCTION_LIST_VER;
     NVENCSTATUS status = createInstance ? createInstance(&session.api) : NV_ENC_ERR_NO_ENCODE_DEVICE;

@@ -373,7 +373,7 @@ inline bool IsCaptureBeingWritten(RuntimeFacade& runtime, std::string_view path)
 using RouteLogSink = std::function<void(int32_t, const std::string&)>;
 inline void WriteInProgress(HttpResponse& out, const RouteLogSink& log, std::string_view route,
                             std::string_view path) {
-    WebUiRouter::WriteError(out, 409, library_api::kInProgressCode, std::string(library_api::kInProgressSentence));
+    WebUiRouter::WriteError(out, 409, library_api::kInProgressCode, library_api::kInProgressSentence);
     if (log)
         log(0, "[WebUI.Library] in_progress refused route=" + std::string(route) + " name=" + LeafOf(path).substr(0, 96));
 }

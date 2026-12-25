@@ -23,7 +23,8 @@ ce_event_t Event(int32_t type, ce_status_t status, const char* path, const char*
 TEST(FrontendRuntimeNotice, ASavedReplayNamesItsFileWithoutTheFolder) {
     const auto notice =
         DescribeRuntimeNotice(Event(CE_EVENT_REPLAY_SAVED, CE_OK, "D:\\Captures\\Replays\\clip 01.mp4", nullptr));
-    ASSERT_TRUE(notice.has_value());
+    if (!notice)
+        FAIL() << "notice has no value";
     EXPECT_EQ(notice->text, "Replay saved: clip 01.mp4");
     EXPECT_FALSE(notice->error);
 }
@@ -31,25 +32,29 @@ TEST(FrontendRuntimeNotice, ASavedReplayNamesItsFileWithoutTheFolder) {
 TEST(FrontendRuntimeNotice, ADegradedSaveKeepsItsHint) {
     const auto notice = DescribeRuntimeNotice(
         Event(CE_EVENT_REPLAY_SAVED, CE_OK, "C:\\r\\clip.mkv", "the first 2 s of audio were lost"));
-    ASSERT_TRUE(notice.has_value());
+    if (!notice)
+        FAIL() << "notice has no value";
     EXPECT_EQ(notice->text, "Replay saved: clip.mkv - the first 2 s of audio were lost");
 }
 
 TEST(FrontendRuntimeNotice, AFailedSaveIsAnErrorWithItsReason) {
     const auto with_reason =
         DescribeRuntimeNotice(Event(CE_EVENT_REPLAY_SAVED, CE_E_INTERNAL, nullptr, "the disk is full"));
-    ASSERT_TRUE(with_reason.has_value());
+    if (!with_reason)
+        FAIL() << "with_reason has no value";
     EXPECT_EQ(with_reason->text, "Replay save failed: the disk is full");
     EXPECT_TRUE(with_reason->error);
     const auto without = DescribeRuntimeNotice(Event(CE_EVENT_REPLAY_SAVED, CE_E_INTERNAL, nullptr, nullptr));
-    ASSERT_TRUE(without.has_value());
+    if (!without)
+        FAIL() << "without has no value";
     EXPECT_EQ(without->text, "Replay save failed: the clip was not saved");
 }
 
 TEST(FrontendRuntimeNotice, ARecoveredRecordingNamesItsFile) {
     const auto notice = DescribeRuntimeNotice(
         Event(CE_EVENT_RECORDING_RECOVERED, CE_OK, "C:\\Videos\\Game 2026-12-04.mp4", nullptr));
-    ASSERT_TRUE(notice.has_value());
+    if (!notice)
+        FAIL() << "notice has no value";
     EXPECT_EQ(notice->text, "Recovered an interrupted recording: Game 2026-12-04.mp4");
     EXPECT_FALSE(notice->error);
 }

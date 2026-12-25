@@ -66,7 +66,7 @@ void LoadReplayBufferSettings(ConfigReader& reader, AppConfig& config) {
     config.replayBuffer = replay;
     // The media role receives these settings as [Video].replayBuffer, the encoder's own view of one
     // session. Both have to describe the same buffering.
-    config.video.replayBuffer = replay;
+    config.video.replayBuffer = std::move(replay);
 }
 
 // [UI] is the desktop app's own window, not a capture role: whether a normal launch opens it, whether it

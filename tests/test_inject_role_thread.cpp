@@ -213,7 +213,7 @@ protected:
         // The safety precondition: with this configuration the role cannot construct an InjectionManager.
         if (BuildInjectorConfigState(loaded).allowInjection)
             return false;
-        config_ = loaded;
+        config_ = std::move(loaded);
 
         pair_ = ce::role::MakeInMemoryChannel(ProcessMode::Inject, GetCurrentProcessId());
         if (!pair_.host || !pair_.role)

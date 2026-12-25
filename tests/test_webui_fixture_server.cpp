@@ -342,7 +342,7 @@ public:
         preview_draft_.clear();
         for (const SettingEdit& item : draft) {
             if (!preview_draft_.empty())
-                preview_draft_ += ",";
+                preview_draft_ += ',';
             preview_draft_ += item.key + "=" + item.value;
         }
         if (preview_draft_.empty())

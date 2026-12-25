@@ -90,9 +90,8 @@ ReplyTimeoutOutcome ClassifyReplyTimeout(ProcessCommand command, bool earlierRep
     switch (command) {
         case ProcessCommand::ReloadConfig:
         case ProcessCommand::Ping:
-            return ReplyTimeoutOutcome::kKeepChannel;
         case ProcessCommand::SaveReplay:
-            // Writing the clip tail can outrun the ack window on a slow disk. A missed snapshot ack is no evidence
+            // For SaveReplay: writing the clip tail can outrun the ack window on a slow disk. A missed snapshot ack is no evidence
             // that the live replay buffer is gone, so the channel survives the first miss like a ping does.
             return ReplyTimeoutOutcome::kKeepChannel;
         default:

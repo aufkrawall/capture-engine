@@ -205,7 +205,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
             std::string trackList;
             for (size_t t = 0; t < appAudio.tracks.size(); ++t) {
                 if (t)
-                    trackList += ",";
+                    trackList += ',';
                 trackList += std::to_string(appAudio.tracks[t]);
             }
             ConfigLogInfo("Config: [%s] app-audio source process='%s' tracks=[%s]", profileSection,
@@ -272,7 +272,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
             std::string trackList;
             for (size_t t = 0; t < appAudio.tracks.size(); ++t) {
                 if (t)
-                    trackList += ",";
+                    trackList += ',';
                 trackList += std::to_string(appAudio.tracks[t]);
 
             }

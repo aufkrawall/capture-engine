@@ -40,7 +40,7 @@ using ce::vulkan_pre_third_party::WaitKind;
 // The tables never dereference a handle, so a distinct integer per object is
 // enough to keep every comparison meaningful.
 template <typename Handle>
-Handle FakeHandle(uintptr_t value) {
+Handle FakeHandle(uintptr_t value) noexcept {
     return reinterpret_cast<Handle>(value);
 }
 

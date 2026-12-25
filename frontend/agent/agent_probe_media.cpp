@@ -223,11 +223,11 @@ AgentFrame AgentProbeMedia::Refuse(const AgentFrame& request, const AgentPathAns
     std::string sentence = AgentPathRefusalSentence(answer.refusal);
     if (answer.win32 != 0)
         sentence += " (Win32 " + std::to_string(answer.win32) + ")";
-    LogRefusal(request, AgentPathRefusalName(answer.refusal), answer.win32, true);
+    LogRefusal(request, AgentPathRefusalName(answer.refusal), static_cast<int>(answer.win32), true);
     return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);
 }
 
-AgentFrame AgentProbeMedia::Refuse(const AgentFrame& request, const char* reason, std::string sentence,
+AgentFrame AgentProbeMedia::Refuse(const AgentFrame& request, const char* reason, const std::string& sentence,
                                    int demuxer_error) {
     LogRefusal(request, reason, demuxer_error);
     return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);

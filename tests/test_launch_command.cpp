@@ -152,7 +152,7 @@ TEST(LaunchCommandUtf8, RefusesInvalidSequencesInsteadOfReplacingThem) {
         EXPECT_TRUE(wide.empty()) << "a failed conversion must not leave partial text";
     }
     std::string utf8 = "stale";
-    EXPECT_FALSE(ce::runtime::WideToUtf8(std::wstring(L"C:\\g\\\xD800.exe"), &utf8)) << "unpaired surrogate";
+    EXPECT_FALSE(ce::runtime::WideToUtf8(L"C:\\g\\\xD800.exe", &utf8)) << "unpaired surrogate";
     EXPECT_TRUE(utf8.empty());
     EXPECT_FALSE(ce::runtime::Utf8ToWide("x", nullptr));
     EXPECT_FALSE(ce::runtime::WideToUtf8(L"x", nullptr));

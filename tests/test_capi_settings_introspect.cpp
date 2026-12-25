@@ -610,7 +610,8 @@ TEST_F(CapiSettingsIntrospectTest, RemoveSectionQueuesEveryStoredKeyOfTheSection
     ce_request_t request = 0;
     ASSERT_EQ(ce_settings_commit(edit, &request), CE_OK);
     const std::optional<ce_status_t> completed = WaitForCompletion(rt, request);
-    ASSERT_TRUE(completed.has_value());
+    if (!completed)
+        FAIL() << "completed has no value";
     EXPECT_EQ(*completed, CE_OK);
 
     const std::string text = ReadConfig();

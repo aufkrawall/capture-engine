@@ -521,7 +521,7 @@ void UpdateSystemMetrics(SharedMemoryLayout* shm, uint32_t targetPid, int64_t kn
                     currentMaxCoreLoad = (std::max)(currentMaxCoreLoad, static_cast<float>(usage));
                 }
             }
-            prevCpuInfo = currCpuInfo;
+            prevCpuInfo = std::move(currCpuInfo);
             maxCoreLoad = static_cast<uint32_t>((std::min)(100.0f, currentMaxCoreLoad));
         }
     }

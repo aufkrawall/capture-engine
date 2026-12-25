@@ -98,8 +98,7 @@ std::vector<PciAddress> NvidiaAdapters() {
     const HMODULE module = LoadLibraryExW(L"nvapi64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!module)
         return {};
-    const auto query = reinterpret_cast<QueryInterface>(
-        reinterpret_cast<void*>(GetProcAddress(module, "nvapi_QueryInterface")));
+    const auto query = reinterpret_cast<QueryInterface>(GetProcAddress(module, "nvapi_QueryInterface"));
     if (!query)
         return {};
     const auto initialize = reinterpret_cast<Initialize>(query(kInitialize));

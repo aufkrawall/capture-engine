@@ -61,7 +61,7 @@ protected:
         int blocks = 0;
         for (int row = 1; row < kRows - 2; ++row) {
             for (int column = firstColumn; column < lastColumn; ++column, ++blocks)
-                sum += costs[static_cast<size_t>(row * kColumns + column)];
+                sum += costs[static_cast<size_t>(row) * kColumns + static_cast<size_t>(column)];
         }
         return sum / static_cast<float>(std::max(blocks, 1));
     }

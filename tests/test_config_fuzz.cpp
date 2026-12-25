@@ -17,7 +17,7 @@ static std::string TempPath(const char* suffix) {
     std::string path(buf);
     path += "ce_config_fuzz_";
     path += std::to_string(GetCurrentProcessId());
-    path += "_";
+    path += '_';
     path += suffix;
     return path;
 }

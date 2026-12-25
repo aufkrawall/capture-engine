@@ -493,7 +493,8 @@ TEST(EngineRuntimeTest, AHotkeyCaptureCompletesWithTheChordTheHookRecorded) {
     const auto completed = WaitFor(*runtime, [&](const ce_event_t& e) {
         return e.type == CE_EVENT_COMMAND_COMPLETED && e.request == admission.request;
     });
-    ASSERT_TRUE(completed);
+    if (!completed)
+        FAIL() << "completed has no value";
     EXPECT_EQ(completed->status, CE_OK);
 
     std::string combo;
@@ -503,7 +504,8 @@ TEST(EngineRuntimeTest, AHotkeyCaptureCompletesWithTheChordTheHookRecorded) {
         combo = e.data.hotkey_captured.combo ? e.data.hotkey_captured.combo : "<null>";
         return true;
     });
-    ASSERT_TRUE(captured);
+    if (!captured)
+        FAIL() << "captured has no value";
     EXPECT_EQ(combo, "CTRL+SHIFT+F10");
     EXPECT_EQ(captured->status, CE_OK);
 
@@ -535,7 +537,8 @@ TEST(EngineRuntimeTest, AHotkeyCaptureCanceledOrTimedOutReportsAnEmptyChord) {
     const auto completion = WaitFor(*runtime, [&](const ce_event_t& e) {
         return e.type == CE_EVENT_COMMAND_COMPLETED && e.request == canceled.request;
     });
-    ASSERT_TRUE(completion);
+    if (!completion)
+        FAIL() << "completion has no value";
     EXPECT_EQ(completion->status, CE_E_CANCELED);
     std::string combo = "unread";
     ASSERT_TRUE(WaitFor(*runtime, [&](const ce_event_t& e) {
@@ -553,7 +556,8 @@ TEST(EngineRuntimeTest, AHotkeyCaptureCanceledOrTimedOutReportsAnEmptyChord) {
     const auto expired = WaitFor(*runtime, [&](const ce_event_t& e) {
         return e.type == CE_EVENT_COMMAND_COMPLETED && e.request == timedOut.request;
     });
-    ASSERT_TRUE(expired);
+    if (!expired)
+        FAIL() << "expired has no value";
     EXPECT_EQ(expired->status, CE_E_TIMEOUT);
     combo = "unread";
     ASSERT_TRUE(WaitFor(*runtime, [&](const ce_event_t& e) {

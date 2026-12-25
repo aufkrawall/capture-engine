@@ -33,7 +33,7 @@ using Scheduler = std::function<uint64_t(uint64_t us)>;
 Scheduler OneTurnPerFrame(double gameFps) {
     return [gameFps](uint64_t us) {
         const double frameUs = 1e6 / gameFps;
-        return static_cast<uint64_t>((static_cast<uint64_t>(static_cast<double>(us) / frameUs) + 1) * frameUs) + 1500;
+        return static_cast<uint64_t>((std::floor(static_cast<double>(us) / frameUs) + 1.0) * frameUs) + 1500;
     };
 }
 
@@ -191,7 +191,8 @@ TEST(GpuTurnMonitorTest, ConversionsWithoutAnyTimeBetweenThemAreNotJudged) {
     for (int conversion = 0; conversion < 60; ++conversion)
         monitor.Observe({kSecondUs, kSecondUs + 5000, 5000, conversion % 2 == 0});
     const auto window = monitor.Observe({kSecondUs + GpuTurnMonitor::kWindowUs, kSecondUs * 9, 5000, true});
-    ASSERT_TRUE(window.has_value());
+    if (!window)
+        FAIL() << "window has no value";
     EXPECT_FALSE(window->judged);
     EXPECT_EQ(monitor.Total().judged, 0u);
     EXPECT_EQ(monitor.Total().highestWaitFrames, 0.0);

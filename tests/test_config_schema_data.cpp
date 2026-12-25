@@ -15,6 +15,7 @@
 #include "test_config_shared.h"  // the gtest macros the tests below use travel with this header
 #include "test_config_schema_shared.h"
 
+#include <format>
 #include <map>
 #include <string>
 
@@ -159,7 +160,7 @@ TEST(ConfigSchemaData, BoundsAgreeWithTheLoader) {
             const std::string resolved = NormalizedText(entry, reader->read(loaded.config));
             const std::string atBound = NormalizedText(entry, boundText);
             if (resolved != atBound)
-                problems += id + " at its bound '" + boundText + "' resolves to '" + resolved + "'; ";
+                problems += std::format("{} at its bound '{}' resolves to '{}'; ", id, boundText, resolved);
             std::string outside;
             if (!StepOutsideBound(boundText, direction, &outside))
                 return;  // 3b reports a bound that is not a number
@@ -169,8 +170,8 @@ TEST(ConfigSchemaData, BoundsAgreeWithTheLoader) {
             // absent key resolves to (the bounded readers and the hand-written checks), or it stops at the declared
             // bound itself (the smoothness buffer's floor at zero). A third answer means the envelopes differ.
             if (steppedValue != absent && steppedValue != atBound)
-                problems += id + " accepts '" + outside + "' outside its bound '" + boundText + "' as '" +
-                            steppedValue + "'; ";
+                problems += std::format("{} accepts '{}' outside its bound '{}' as '{}'; ", id, outside, boundText,
+                                        steppedValue);
         };
         probeBound(entry.min_text, -1);
         probeBound(entry.max_text, 1);
@@ -205,9 +206,9 @@ TEST(ConfigSchemaData, DependenciesNameAnExistingKey) {
                                         ? Find(Section(entry), reference)
                                         : Find(reference.substr(0, dot), reference.substr(dot + 1));
         if (!target)
-            problems += id + " depends on unknown '" + reference + "'; ";
+            problems += std::format("{} depends on unknown '{}'; ", id, reference);
         else if (entry.depends_on.value_count == 0 || !entry.depends_on.values)
-            problems += id + " depends on '" + reference + "' without a value; ";
+            problems += std::format("{} depends on '{}' without a value; ", id, reference);
     }
     EXPECT_TRUE(problems.empty()) << problems;
 }

@@ -1,13 +1,15 @@
 #include "media_main_internal.h"
 #include "media_main_encoder_session.h"
 
-bool MediaEncoderSession::tryPopBufferedWgcFrameForTarget(int64_t selectionTargetQpc, int64_t liveSelectionTargetQpc, int64_t liveNowQpc, bool selectionDelayApplied, QueuedFrame* selectedFrame, bool* repeatedBecauseNoFrameCoverage) {
-    this->selectionTargetQpc = selectionTargetQpc;
-    this->liveSelectionTargetQpc = liveSelectionTargetQpc;
-    this->liveNowQpc = liveNowQpc;
-    this->selectionDelayApplied = selectionDelayApplied;
-    this->selectedFrame = selectedFrame;
-    this->repeatedBecauseNoFrameCoverage = repeatedBecauseNoFrameCoverage;
+bool MediaEncoderSession::tryPopBufferedWgcFrameForTarget(int64_t targetQpc, int64_t liveTargetQpc, int64_t nowQpc,
+                                                         bool delayApplied, QueuedFrame* outFrame,
+                                                         bool* repeatedWithoutCoverage) {
+    selectionTargetQpc = targetQpc;
+    liveSelectionTargetQpc = liveTargetQpc;
+    liveNowQpc = nowQpc;
+    selectionDelayApplied = delayApplied;
+    selectedFrame = outFrame;
+    repeatedBecauseNoFrameCoverage = repeatedWithoutCoverage;
     // Dispatch to the selection chunks (decomposed from the original tryPop lambda).
     return TryPopWgcSelectionCore();
 }

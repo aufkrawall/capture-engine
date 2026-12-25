@@ -135,7 +135,7 @@ void RemovePawnIoDriverPackages() {
     for (const std::wstring& inf : infs) {
         std::wstring commandLine;
         commandLine.reserve(pnputil.size() + inf.size() + 40);
-        commandLine += L"\"";
+        commandLine += L'"';
         commandLine += pnputil;
         commandLine += L"\" /delete-driver ";
         commandLine += inf;

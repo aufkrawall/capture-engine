@@ -137,7 +137,7 @@ bool ReadAgentArguments(AgentArguments& arguments) {
             arguments.files.push_back(ToNarrow(std::wstring(token.substr(7))));
         }
     }
-    LocalFree(argv);
+    LocalFree(static_cast<void*>(argv));
     if (!parsed)
         return false;
     // The pipe has to be one of ours, and the nonce has to be the nonce: a malformed line would otherwise become a
