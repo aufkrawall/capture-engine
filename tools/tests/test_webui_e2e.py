@@ -22,6 +22,11 @@ import unittest
 import urllib.request
 from typing import Any, Dict, List
 
+try:
+    from tools.tests.hang_limit import HANG_LIMIT_S
+except ImportError:
+    from hang_limit import HANG_LIMIT_S  # type: ignore[no-redef]
+
 try:  # the self-test runner imports this module as `tools.tests.test_webui_e2e`
     from tools.tests.webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until
     from tools.tests.webui_games_steps import GamesPageSteps
@@ -165,17 +170,17 @@ class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, She
                 except OSError:
                     pass
             try:
-                process.wait(timeout=10)
+                process.wait(timeout=HANG_LIMIT_S)
             except subprocess.TimeoutExpired:
                 process.kill()
-                process.wait(timeout=10)
+                process.wait(timeout=HANG_LIMIT_S)
         if getattr(cls, "profile", None):
             shutil.rmtree(cls.profile, ignore_errors=True)
 
     @staticmethod
     def _json(port: int, path: str) -> List[Dict[str, Any]]:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as response:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=HANG_LIMIT_S) as response:
                 return json.loads(response.read().decode("utf-8"))
         except OSError:
             return []

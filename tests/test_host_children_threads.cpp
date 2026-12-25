@@ -6,6 +6,7 @@
 #include "common/ipc/media_finalization.h"
 #include "common/ipc/process_ipc.h"
 #include "runtime/children/host_children.h"
+#include "tests/hang_limit.h"
 
 #include <atomic>
 #include <string>
@@ -19,7 +20,7 @@ namespace {
 using namespace ce::runtime;
 using ce::role::RoleContext;
 
-constexpr DWORD kWaitMs = 10000;  // a bound for a broken test only; a healthy fake never reaches it
+constexpr DWORD kWaitMs = ce::test_support::kHangLimitMs;
 
 // Test-owned state the fake entries read. Each test sets it before it spawns anything.
 std::atomic<bool> g_loggerSawStop{false};

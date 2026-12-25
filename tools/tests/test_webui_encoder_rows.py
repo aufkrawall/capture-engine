@@ -13,6 +13,11 @@ import shutil
 import subprocess
 import unittest
 
+try:
+    from tools.tests.hang_limit import HANG_LIMIT_S
+except ImportError:
+    from hang_limit import HANG_LIMIT_S  # type: ignore[no-redef]
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODULE = os.path.join(ROOT, "frontend", "webui", "assets", "js", "encoder_rows.js")
 NODE = shutil.which("node")
@@ -83,7 +88,7 @@ class EncoderRowsTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = "const MODULE = " + json.dumps(MODULE) + ";\n" + HARNESS
-        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=60)
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=HANG_LIMIT_S)
         self.assertEqual(result.returncode, 0, result.stderr)
         shown = json.loads(result.stdout)
         everything = ["NVENC", "AMF", "QuickSync", "MediaFoundation", "Video"]

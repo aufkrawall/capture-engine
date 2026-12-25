@@ -22,13 +22,14 @@
 #include "common/ipc/shared_defs.h"
 #include "common/logging/log_ring.h"
 #include "common/logging/logging.h"
+#include "tests/hang_limit.h"
 
 namespace fs = std::filesystem;
 
 namespace {
 
 // A generous bound on a role's exit. It only turns a hung role into a failure: nothing waits on time.
-constexpr auto kExitBound = std::chrono::seconds(30);
+constexpr auto kExitBound = ce::test_support::kHangLimit;
 
 // Rings and a discovery record standing in for the named shared mappings. The role thread is the only
 // user while the role runs; the test reads the fake after the role has exited.

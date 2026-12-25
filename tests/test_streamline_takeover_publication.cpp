@@ -7,6 +7,7 @@
 
 #include "hook/streamline/streamline_takeover_publication.h"
 #include "source_fragment_reader.h"
+#include "tests/hang_limit.h"
 
 namespace {
 using ce::streamline_interposer_takeover::RuntimePublication;
@@ -23,7 +24,7 @@ TEST(StreamlineTakeoverPublication, QueryDoesNotWaitForBlockedLoaderOrExposeUnpr
         EXPECT_EQ(publication.LoadAndPublish([&]() -> void* {
             SetEvent(entered);
             // Models a worker blocked behind a DLL callback's loader lock.
-            if (WaitForSingleObject(release, 3000) != WAIT_OBJECT_0)
+            if (WaitForSingleObject(release, ce::test_support::kHangLimitMs) != WAIT_OBJECT_0)
                 return nullptr;
             return &module;
         }, [&](void*) {
@@ -32,7 +33,7 @@ TEST(StreamlineTakeoverPublication, QueryDoesNotWaitForBlockedLoaderOrExposeUnpr
             return true;
         }), &module);
     });
-    EXPECT_EQ(WaitForSingleObject(entered, 3000), WAIT_OBJECT_0);
+    EXPECT_EQ(WaitForSingleObject(entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     // The DLL callback must be able to query before releasing the worker.
     EXPECT_EQ(publication.Query(), nullptr);
     EXPECT_FALSE(prepared.load(std::memory_order_acquire));
@@ -58,7 +59,7 @@ TEST(StreamlineTakeoverPublication, ConcurrentCallersLoadWithoutApplicationLockA
             SetEvent(entered[index]);
             // Both callers must reach the OS loader, which owns serialization.
             // An application lock across load/prepare makes this rendezvous fail.
-            if (WaitForMultipleObjects(2, entered, TRUE, 3000) != WAIT_OBJECT_0)
+            if (WaitForMultipleObjects(2, entered, TRUE, ce::test_support::kHangLimitMs) != WAIT_OBJECT_0)
                 return nullptr;
             return &module;
         }, [&](void*) {
@@ -107,11 +108,11 @@ TEST(StreamlineTakeoverPublication, CompetingFailureCannotOverwritePublishedSucc
     std::thread failing([&] {
         EXPECT_EQ(publication.LoadAndPublish([&]() -> void* {
             SetEvent(entered);
-            EXPECT_EQ(WaitForSingleObject(release, 3000), WAIT_OBJECT_0);
+            EXPECT_EQ(WaitForSingleObject(release, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
             return nullptr;
         }, [](void*) { return true; }), &module);
     });
-    EXPECT_EQ(WaitForSingleObject(entered, 3000), WAIT_OBJECT_0);
+    EXPECT_EQ(WaitForSingleObject(entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(publication.LoadAndPublish([&]() -> void* { return &module; }, [](void*) { return true; }), &module);
     SetEvent(release);
     failing.join();
@@ -131,11 +132,11 @@ TEST(StreamlineTakeoverPublication, FinalFailureCannotBeOverwrittenByCompetingPr
     std::thread preparing([&] {
         EXPECT_EQ(publication.LoadAndPublish([&]() -> void* { return &module; }, [&](void*) {
             SetEvent(entered);
-            EXPECT_EQ(WaitForSingleObject(release, 3000), WAIT_OBJECT_0);
+            EXPECT_EQ(WaitForSingleObject(release, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
             return true;
         }, [&](void*) { published.store(true); }), nullptr);
     });
-    EXPECT_EQ(WaitForSingleObject(entered, 3000), WAIT_OBJECT_0);
+    EXPECT_EQ(WaitForSingleObject(entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(publication.LoadAndPublish([]() -> void* { return nullptr; }, [](void*) { return true; }), nullptr);
     SetEvent(release);
     preparing.join();
@@ -160,21 +161,21 @@ TEST(StreamlineTakeoverPublication, BindingMustFinishBeforeEntryCallersSeeTheOve
         ++bindings;
         SetEvent(binding);
         EXPECT_EQ(publication.Query(), nullptr);
-        return WaitForSingleObject(release, 3000) == WAIT_OBJECT_0;
+        return WaitForSingleObject(release, ce::test_support::kHangLimitMs) == WAIT_OBJECT_0;
     };
     auto publish = [&](void*) { ++publications; };
     std::thread first([&] {
         EXPECT_EQ(publication.LoadAndPublish([&]() -> void* { return &module; },
                                              [](void*) { return true; }, bind, publish), &module);
     });
-    EXPECT_EQ(WaitForSingleObject(binding, 3000), WAIT_OBJECT_0);
+    EXPECT_EQ(WaitForSingleObject(binding, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     std::thread peer([&] {
         EXPECT_EQ(publication.LoadAndPublish([&]() -> void* { return &module; }, [&](void*) {
             SetEvent(peerPrepared);
             return true;
         }, bind, publish), &module);
     });
-    EXPECT_EQ(WaitForSingleObject(peerPrepared, 3000), WAIT_OBJECT_0);
+    EXPECT_EQ(WaitForSingleObject(peerPrepared, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(publication.Query(), nullptr);
     EXPECT_EQ(publications.load(), 0);
     SetEvent(release);

@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "runtime/desktop/pseudo_overlay.h"
+#include "tests/hang_limit.h"
 
 TEST(PseudoOverlayThreadTest, DisabledOverlayProcessesStateAndShutsDownCleanly) {
     PseudoOverlay overlay;
@@ -57,7 +58,7 @@ TEST(PseudoOverlayThreadTest, CaptureDarkRequestIsAcknowledgedByTheUiThread) {
     overlay.ForceStatusDarkForCaptureForTesting(true);
     ResetEvent(ackEvent);
     ASSERT_NE(SetEvent(syncEvent), FALSE);
-    EXPECT_EQ(WaitForSingleObject(ackEvent, 5000), static_cast<DWORD>(WAIT_OBJECT_0));
+    EXPECT_EQ(WaitForSingleObject(ackEvent, ce::test_support::kHangLimitMs), static_cast<DWORD>(WAIT_OBJECT_0));
 
     overlay.ForceStatusDarkForCaptureForTesting(false);
     overlay.SetRecordingStartIntent(RecordingStartIntent::Idle);

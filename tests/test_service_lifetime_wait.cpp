@@ -17,6 +17,7 @@
 #include "captureengine/elevation/service_lifetime_wait.h"
 #include "source_fragment_reader.h"
 #include "common/platform/raii_helpers.h"
+#include "tests/hang_limit.h"
 
 namespace lifetime = ce::service_lifetime;
 
@@ -101,7 +102,7 @@ TEST(ServiceLifetimeWaitTest, RecordActivityEndsAnOtherwiseUnboundedWaitAndStopS
     });
     // The publication can precede the wait: an auto-reset event retains it either way.
     SetEvent(ready.get());
-    const bool woke = completed.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    const bool woke = completed.wait_for(ce::test_support::kHangLimit) == std::future_status::ready;
     if (!woke)
         SetEvent(stop.get());
     consumer.join();

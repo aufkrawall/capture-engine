@@ -5,6 +5,7 @@
 #include <thread>
 #include "source_fragment_reader.h"
 #include "common/platform/window_heartbeat.h"
+#include "tests/hang_limit.h"
 
 namespace {
 namespace heartbeat = ce::window_heartbeat;
@@ -584,12 +585,12 @@ struct Receiver {
 
 TEST(WindowHeartbeatTest, NativePlacementRunsOnTheWindowsOwnThreadWithoutActivatingIt) {
     Receiver receiver;
-    ASSERT_EQ(WaitForSingleObject(receiver.ready, 5000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(receiver.ready, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     ASSERT_NE(receiver.window.handle, nullptr);
     const HWND foreground = GetForegroundWindow();
     const RECT moved = {11, 20, 311, 220};
     ASSERT_EQ(heartbeat::PlaceAsync(receiver.window, moved), ERROR_SUCCESS);
-    ASSERT_EQ(WaitForSingleObject(receiver.changed, 5000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(receiver.changed, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     RECT rect = {};
     ASSERT_TRUE(GetWindowRect(receiver.window.handle, &rect));
     EXPECT_TRUE(SameRect(rect, moved));
@@ -629,13 +630,13 @@ TEST(WindowHeartbeatTest, NativeNullDeliveryWakesAMessageWaitAndCompletesWithout
         }
         DestroyWindow(window.handle);
     });
-    const DWORD readyResult = WaitForSingleObject(ready, 5000);
+    const DWORD readyResult = WaitForSingleObject(ready, ce::test_support::kHangLimitMs);
     EXPECT_EQ(readyResult, WAIT_OBJECT_0);
     if (readyResult == WAIT_OBJECT_0 && window.handle) {
         callbackEvent = completion;
         completedToken = 0;
         EXPECT_EQ(heartbeat::SendAsyncNull(window, 77, Received, GetCurrentProcessId() + 1), ERROR_SUCCESS);
-        const uint64_t deadline = GetTickCount64() + 5000;
+        const uint64_t deadline = GetTickCount64() + ce::test_support::kHangLimitMs;
         while (WaitForSingleObject(completion, 0) != WAIT_OBJECT_0 && GetTickCount64() < deadline) {
             MSG message = {};
             while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))

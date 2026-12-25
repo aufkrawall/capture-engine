@@ -18,6 +18,7 @@
 #include "common/crash/pre_termination_dump_attempt.h"
 #include "common/crash/wer_dump_adoption.h"
 #include "hook/fg/fg_transition_trace.h"
+#include "tests/hang_limit.h"
 
 std::optional<int> RunFatalExitChildProbe(int argc, char** argv) {
     if (argc < 2) return std::nullopt;
@@ -188,10 +189,10 @@ bool LaunchChildProbe(const std::filesystem::path& sessionDir, int exitCode, boo
         *outPid = pi.dwProcessId;
     }
 
-    const bool exited = WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0;
+    const bool exited = WaitForSingleObject(pi.hProcess, ce::test_support::kHangLimitMs) == WAIT_OBJECT_0;
     if (!exited) {
         TerminateProcess(pi.hProcess, 101);
-        WaitForSingleObject(pi.hProcess, 5000);
+        WaitForSingleObject(pi.hProcess, ce::test_support::kHangLimitMs);
     }
     DWORD code = 0;
     const bool gotCode = GetExitCodeProcess(pi.hProcess, &code) != FALSE;

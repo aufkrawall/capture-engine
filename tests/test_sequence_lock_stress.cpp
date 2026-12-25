@@ -22,6 +22,7 @@ TEST(SequenceLockStressTest, ConcurrentReadsUnderWrites) {
 
     constexpr int kWriters = 2;
     constexpr int kReaders = 4;
+    // How long the threads compete. Each does at least one round, also when a busy computer starts it later than this.
     constexpr auto kDuration = std::chrono::milliseconds(500);
     std::atomic<bool> running{true};
     std::atomic<uint64_t> totalWrites{0};
@@ -30,25 +31,25 @@ TEST(SequenceLockStressTest, ConcurrentReadsUnderWrites) {
 
     auto writer = [&](int id) {
         uint64_t count = 0;
-        while (running.load(std::memory_order_acquire)) {
+        do {
             StressConfig data{static_cast<uint32_t>(60 + id), static_cast<uint32_t>(1 + (count % 3)), count, {}};
             lock.Write(data);
             ++count;
             std::this_thread::yield();
-        }
+        } while (running.load(std::memory_order_acquire));
         totalWrites.fetch_add(count, std::memory_order_relaxed);
     };
 
     auto reader = [&]() {
         uint64_t count = 0;
         uint64_t failures = 0;
-        while (running.load(std::memory_order_acquire)) {
+        do {
             StressConfig out{};
             if (!lock.Read(out)) {
                 ++failures;
             }
             ++count;
-        }
+        } while (running.load(std::memory_order_acquire));
         totalReads.fetch_add(count, std::memory_order_relaxed);
         readFailures.fetch_add(failures, std::memory_order_relaxed);
     };
@@ -86,22 +87,22 @@ TEST(SequenceLockStressTest, ReadIfChangedConcurrent) {
 
     auto writer = [&]() {
         uint64_t count = 0;
-        while (running.load(std::memory_order_acquire)) {
+        do {
             StressConfig data{60, 1, count, {}};
             config.Write(data);
             ++count;
             std::this_thread::yield();
-        }
+        } while (running.load(std::memory_order_acquire));
     };
 
     auto reader = [&]() {
         StressConfig out{};
         uint32_t version = 0;
-        while (running.load(std::memory_order_acquire)) {
+        do {
             if (config.ReadIfChanged(out, version)) {
                 updateCount.fetch_add(1, std::memory_order_relaxed);
             }
-        }
+        } while (running.load(std::memory_order_acquire));
     };
 
     std::thread w(writer);

@@ -31,6 +31,11 @@ from typing import Dict, List, Set
 
 import yaml
 
+try:
+    from tools.tests.hang_limit import HANG_LIMIT_S
+except ImportError:
+    from hang_limit import HANG_LIMIT_S  # type: ignore[no-redef]
+
 WORKFLOW_DIR = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
 # Events no one outside the repository can cause. Everything else is treated as
@@ -237,7 +242,7 @@ curl() {
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=HANG_LIMIT_S,
                 check=False,
             )
 

@@ -11,6 +11,11 @@ from unittest.mock import patch
 
 from tools import clang_tidy_cache
 
+try:
+    from tools.tests.hang_limit import HANG_LIMIT_S
+except ImportError:
+    from hang_limit import HANG_LIMIT_S  # type: ignore[no-redef]
+
 
 class ClangTidyCacheTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -178,7 +183,7 @@ class ClangTidyCacheTest(unittest.TestCase):
 
         def synchronized_write_text(path: Path, *args, **kwargs):
             result = original_write_text(path, *args, **kwargs)
-            write_barrier.wait(timeout=5)
+            write_barrier.wait(timeout=HANG_LIMIT_S)
             return result
 
         with patch.object(Path, "write_text", synchronized_write_text), patch.object(

@@ -10,6 +10,7 @@
 #include "installer/util.cpp"
 #include "installer/files.cpp"
 #include "installer/shortcuts.cpp"
+#include "tests/hang_limit.h"
 // NOLINTEND(bugprone-suspicious-include)
 
 namespace {
@@ -70,10 +71,10 @@ protected:
         ASSERT_TRUE(CreateProcessW(shell.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                                    nullptr, root_.c_str(), &startup, &process));
         Handle thread(process.hThread), child(process.hProcess);
-        const DWORD waited = WaitForSingleObject(child.Get(), 10000);
+        const DWORD waited = WaitForSingleObject(child.Get(), ce::test_support::kHangLimitMs);
         if (waited != WAIT_OBJECT_0) {
             TerminateProcess(child.Get(), ERROR_TIMEOUT);
-            WaitForSingleObject(child.Get(), 10000);
+            WaitForSingleObject(child.Get(), ce::test_support::kHangLimitMs);
         }
         ASSERT_EQ(waited, WAIT_OBJECT_0);
         DWORD code = 1;

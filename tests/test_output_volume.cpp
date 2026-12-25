@@ -3,6 +3,7 @@
 // The output volume's free space (runtime/core/output_volume.h): the caller never waits for the query, and a query that
 // hangs never holds the shutdown. The query is scripted, and every wait is on an event the script sets.
 #include "runtime/core/output_volume.h"
+#include "tests/hang_limit.h"
 
 #include <gtest/gtest.h>
 
@@ -20,7 +21,7 @@ namespace {
 using ce::engine::OutputVolume;
 using ce::engine::ParentVolumeFolder;
 
-constexpr DWORD kWaitMs = 20000;  // upper bound only
+constexpr DWORD kWaitMs = ce::test_support::kHangLimitMs;  // upper bound only
 
 struct Event {
     explicit Event(bool manual = false) : handle(CreateEventW(nullptr, manual, FALSE, nullptr)) {}

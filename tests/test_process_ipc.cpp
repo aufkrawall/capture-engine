@@ -16,6 +16,7 @@
 #include "common/ipc/process_ipc.h"
 #include "common/platform/restricted_child_process.h"
 #include "source_fragment_reader.h"
+#include "tests/hang_limit.h"
 
 namespace {
 
@@ -491,7 +492,7 @@ TEST(ProcessIPCTest, RestrictedLauncherActuallyExcludesUnlistedInheritableHandle
     ASSERT_TRUE(ce::process::LaunchRestrictedChildProcess(
         executable, commandLine, std::filesystem::current_path().wstring(), {allowed}, CREATE_NO_WINDOW, child, error))
         << error;
-    ASSERT_EQ(WaitForSingleObject(child.processHandle, 15000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(child.processHandle, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     DWORD exitCode = ERROR_PROCESS_ABORTED;
     ASSERT_TRUE(GetExitCodeProcess(child.processHandle, &exitCode));
     EXPECT_EQ(exitCode, 0u);

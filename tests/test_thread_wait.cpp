@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "common/platform/thread_wait.h"
+#include "tests/hang_limit.h"
 
 namespace {
 
@@ -20,7 +21,7 @@ TEST(ThreadWait, HandleOfAFinishedThreadSignals) {
 
     ASSERT_NE(handle, nullptr);
     ASSERT_NE(handle, INVALID_HANDLE_VALUE);
-    EXPECT_EQ(WaitForSingleObject(handle, 10000), static_cast<DWORD>(WAIT_OBJECT_0));
+    EXPECT_EQ(WaitForSingleObject(handle, ce::test_support::kHangLimitMs), static_cast<DWORD>(WAIT_OBJECT_0));
 
     worker.join();
 }
@@ -48,7 +49,7 @@ TEST(ThreadWait, HandleOfARunningThreadTimesOutInsteadOfFailing) {
     EXPECT_NE(waitResult, static_cast<DWORD>(WAIT_FAILED));
 
     release.store(true, std::memory_order_release);
-    EXPECT_EQ(WaitForSingleObject(handle, 10000), static_cast<DWORD>(WAIT_OBJECT_0));
+    EXPECT_EQ(WaitForSingleObject(handle, ce::test_support::kHangLimitMs), static_cast<DWORD>(WAIT_OBJECT_0));
     worker.join();
 }
 

@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "captureengine/media/wgc_border_access.h"
+#include "tests/hang_limit.h"
 
 #if __has_include(<winrt/Windows.Foundation.h>)
 #define CE_TEST_WINRT_COROUTINES 1
@@ -27,7 +28,7 @@ namespace {
 using ce::wgc::BorderAccess;
 using ce::wgc::BorderAccessRequest;
 
-constexpr DWORD kBoundMs = 60000;  // an upper bound for a hang, never a timing expectation
+constexpr DWORD kBoundMs = ce::test_support::kHangLimitMs;  // an upper bound for a hang, never a timing expectation
 
 struct Event {
     HANDLE handle = CreateEventW(nullptr, TRUE, FALSE, nullptr);

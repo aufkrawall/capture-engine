@@ -21,6 +21,11 @@ from pathlib import Path
 from tools import installer_payload as payload
 from tools.tests.test_installer_native import STUB, payload_files
 
+try:
+    from tools.tests.hang_limit import HANG_LIMIT_S
+except ImportError:
+    from hang_limit import HANG_LIMIT_S  # type: ignore[no-redef]
+
 WINDOW_CLASS = "CaptureEngineSetupWindow"
 ID_ACCEPT, ID_PATH, ID_BROWSE = 1001, 1002, 1003
 ID_DESKTOP = 1004
@@ -105,7 +110,7 @@ class SetupWindowTest(unittest.TestCase):
     def tearDown(self):
         if self.process and self.process.poll() is None:
             self.process.kill()
-            self.process.wait(timeout=10)
+            self.process.wait(timeout=HANG_LIMIT_S)
 
     # -- helpers ----------------------------------------------------------------
 
@@ -115,7 +120,7 @@ class SetupWindowTest(unittest.TestCase):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + HANG_LIMIT_S
         while time.monotonic() < deadline:
             window = find_process_window(self.user32, self.process.pid)
             if window:
@@ -159,7 +164,7 @@ class SetupWindowTest(unittest.TestCase):
         self.user32.SendMessageW(handle, WM_LBUTTONDOWN, 1, position)
         self.user32.SendMessageW(handle, WM_LBUTTONUP, 0, position)
 
-    def wait_until(self, condition, message, timeout=60):
+    def wait_until(self, condition, message, timeout=HANG_LIMIT_S):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if condition():
@@ -188,7 +193,7 @@ class SetupWindowTest(unittest.TestCase):
             self.assertEqual(window_process_id(self.user32, other_window), other.pid)
         finally:
             other.kill()
-            other.wait(timeout=10)
+            other.wait(timeout=HANG_LIMIT_S)
 
     def test_the_license_must_be_accepted_before_continuing(self):
         window = self.launch()
@@ -203,7 +208,7 @@ class SetupWindowTest(unittest.TestCase):
     def test_cancel_exits_with_the_cancelled_code_and_installs_nothing(self):
         window = self.launch()
         self.click(window, ID_CANCEL)
-        self.assertEqual(self.process.wait(timeout=20), 2)
+        self.assertEqual(self.process.wait(timeout=HANG_LIMIT_S), 2)
         self.assertFalse(self.target.exists())
 
     def test_folder_page_shows_the_target_and_rejects_unusable_folders(self):
@@ -242,14 +247,14 @@ class SetupWindowTest(unittest.TestCase):
         )
         self.assertFalse(self.visible(window, ID_CANCEL))
         self.click(window, ID_NEXT)
-        self.assertEqual(self.process.wait(timeout=20), 0)
+        self.assertEqual(self.process.wait(timeout=HANG_LIMIT_S), 0)
         for path, expected in payload_files(1):
             self.assertEqual((self.target / path).read_bytes(), expected, path)
 
     def finish(self, window):
         self.wait_until(lambda: self.text(self.control(window, ID_NEXT)) == "Finish", "no result page")
         self.click(window, ID_NEXT)
-        self.assertEqual(self.process.wait(timeout=20), 0)
+        self.assertEqual(self.process.wait(timeout=HANG_LIMIT_S), 0)
 
     def test_the_settings_reset_is_offered_only_for_an_existing_config_and_never_preselected(self):
         config = self.target / "config.ini"
@@ -300,17 +305,17 @@ class SetupWindowTest(unittest.TestCase):
             self.click(window, ID_NEXT)
             self.wait_until(lambda: self.text(self.control(window, ID_NEXT)) == "Finish", "no result page")
             self.click(window, ID_NEXT)
-            self.assertEqual(self.process.wait(timeout=20), 1)
+            self.assertEqual(self.process.wait(timeout=HANG_LIMIT_S), 1)
         else:
             self.click(window, ID_CANCEL)
-            self.assertEqual(self.process.wait(timeout=20), 2)
+            self.assertEqual(self.process.wait(timeout=HANG_LIMIT_S), 2)
         self.assertEqual(self.target.read_bytes(), b"in the way")
 
     def test_uninstall_window_confirms_removes_and_keeps_data_by_default(self):
         subprocess.run(
             [str(self.setup), "--files-only", f"--dir={self.target}", "/S"],
             check=True,
-            timeout=120,
+            timeout=HANG_LIMIT_S,
             capture_output=True,
         )
         (self.target / "logs" / "a.log").write_bytes(b"log")
@@ -320,7 +325,7 @@ class SetupWindowTest(unittest.TestCase):
         self.click(window, ID_NEXT)
         self.wait_until(lambda: self.text(self.control(window, ID_NEXT)) == "Finish", "uninstall never finished")
         self.click(window, ID_NEXT)
-        self.assertEqual(self.process.wait(timeout=20), 0)
+        self.assertEqual(self.process.wait(timeout=HANG_LIMIT_S), 0)
         self.assertFalse((self.target / "captureengine.exe").exists())
         self.assertEqual((self.target / "config.ini").read_bytes(), dict(payload_files(1))["config.ini"])
         self.assertEqual((self.target / "logs" / "a.log").read_bytes(), b"log")

@@ -15,6 +15,7 @@
 
 #include "common/platform/raii_helpers.h"
 #include "mediaengine/video/encoder_first_pass.h"
+#include "tests/hang_limit.h"
 
 extern "C" {
 #include <libavutil/frame.h>
@@ -176,7 +177,8 @@ protected:
         AVFrame* small = pass_.Draw(context_.get(), picture.get());
         EXPECT_NE(small, nullptr);
         const uint64_t fence = bridge_.SignalWorkDone(context_.get());
-        EXPECT_EQ(bridge_.Wait(fence, 5000), ce::media::EncoderDeviceBridge::WaitResult::Complete);
+        EXPECT_EQ(bridge_.Wait(fence, ce::test_support::kHangLimitMs),
+                  ce::media::EncoderDeviceBridge::WaitResult::Complete);
         pass_.Submit(small);
         av_frame_free(&small);
         return pass_.Take().frameOffset;
@@ -278,7 +280,8 @@ TEST_F(FirstPassOnNvenc, ResultsComeInTheOrderOfSubmission) {
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
     const uint64_t fence = bridge_.SignalWorkDone(context_.get());
-    ASSERT_EQ(bridge_.Wait(fence, 5000), ce::media::EncoderDeviceBridge::WaitResult::Complete);
+    ASSERT_EQ(bridge_.Wait(fence, ce::test_support::kHangLimitMs),
+              ce::media::EncoderDeviceBridge::WaitResult::Complete);
     pass_.Submit(first);
     pass_.Submit(second);
     av_frame_free(&first);

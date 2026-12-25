@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <string>
 
+#include "tests/hang_limit.h"
+
 int main() {
     wchar_t path[32768]{};
     if (!GetModuleFileNameW(nullptr, path, 32768)) return 1;
@@ -24,10 +26,11 @@ int main() {
     if (!CreateProcessW(executable.c_str(), nullptr, nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
                          nullptr, nullptr, &startup, &child)) return 2;
     DWORD result = 99;
-    if (WaitForSingleObject(child.hProcess, 5000) == WAIT_OBJECT_0) GetExitCodeProcess(child.hProcess, &result);
+    if (WaitForSingleObject(child.hProcess, ce::test_support::kHangLimitMs) == WAIT_OBJECT_0)
+        GetExitCodeProcess(child.hProcess, &result);
     else {
         TerminateProcess(child.hProcess, result);
-        WaitForSingleObject(child.hProcess, 5000);
+        WaitForSingleObject(child.hProcess, ce::test_support::kHangLimitMs);
     }
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);

@@ -23,6 +23,7 @@
 
 #include "mediaengine/audio/aligned_program_capture.h"
 #include "mediaengine/audio/audio_sync/source_silence_policy.h"
+#include "tests/hang_limit.h"
 
 namespace {
 
@@ -694,7 +695,7 @@ TEST(AlignedProgramCaptureTest, AStreamStillStartingNeitherHoldsUpTheSoundNorOut
     {
         std::unique_lock<std::mutex> lock(gate.mutex);
         // The limit only keeps a failure from hanging the suite.
-        ASSERT_TRUE(gate.changed.wait_for(lock, std::chrono::seconds(30), [&] { return gate.starting; }));
+        ASSERT_TRUE(gate.changed.wait_for(lock, ce::test_support::kHangLimit, [&] { return gate.starting; }));
     }
     for (int tick = 0; tick < 100; ++tick) {  // it starts and starts; the late stream plays on
         world.Tick();

@@ -31,6 +31,7 @@
 #include "hook/wrappers/dxgi_swapchain_wrap.h"
 #include "tests/flow/flow_api.h"
 #include "tests/flow/runtime_output_frame_tracker.h"
+#include "tests/hang_limit.h"
 
 #include <wrl/client.h>
 
@@ -406,7 +407,7 @@ extern "C" __declspec(dllexport) bool CEFlow_ProbeDescFreeTargetFormats(ID3D12De
                 queue->ExecuteCommandLists(1, lists);
                 ok = SUCCEEDED(queue->Signal(fence.Get(), ++fenceValue)) &&
                      SUCCEEDED(fence->SetEventOnCompletion(fenceValue, done)) &&
-                     WaitForSingleObject(done, 10000) == WAIT_OBJECT_0;
+                     WaitForSingleObject(done, ce::test_support::kHangLimitMs) == WAIT_OBJECT_0;
                 void* mapped = nullptr;
                 const D3D12_RANGE readRange{0, sizeof(uint32_t)};
                 if (ok && SUCCEEDED(readback->Map(0, &readRange, &mapped)) && mapped) {

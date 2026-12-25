@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 
 #include "hook/capture/inline_capture_completion.h"
+#include "tests/hang_limit.h"
 
 namespace {
 
@@ -50,7 +51,8 @@ TEST(InlineCaptureCompletionTest, SharedFenceAdvancesOnlyAfterEmbeddedCopiesComp
     ASSERT_NE(ready, nullptr);
     const HRESULT signal = queue->Signal(gameFence.Get(), 1);
     const HRESULT arm = gameFence->SetEventOnCompletion(1, ready);
-    const DWORD result = SUCCEEDED(signal) && SUCCEEDED(arm) ? WaitForSingleObject(ready, 10000) : WAIT_FAILED;
+    const DWORD result =
+        SUCCEEDED(signal) && SUCCEEDED(arm) ? WaitForSingleObject(ready, ce::test_support::kHangLimitMs) : WAIT_FAILED;
     CloseHandle(ready);
     ASSERT_EQ(result, WAIT_OBJECT_0);
     EXPECT_EQ(sharedFence->GetCompletedValue(), 0u) << "only the marker observer publishes completion";

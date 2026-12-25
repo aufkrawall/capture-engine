@@ -10,6 +10,7 @@
 #include "captureengine/media/media_session_state.h"
 #include "common/capture/inject_frame_ring_lease.h"
 #include "common/config/config.h"
+#include "tests/hang_limit.h"
 
 // A stopping session detaches its view from the inject session's shared memory (common/capture/detached_live_state.h),
 // but the frame ring is the hook's channel to its consumer, not state the private copy can carry. The ingest thread
@@ -136,7 +137,7 @@ TEST_F(DetachFrameRingHandoffTest, AStopAfterTheIngestThreadDrainedTheRingKeepsI
     Publish(ring, 2);
     StartIngest();
     // A condition, not a delay: the bound only turns a hung thread into a failure.
-    const ULONGLONG deadline = GetTickCount64() + 30000;
+    const ULONGLONG deadline = GetTickCount64() + ce::test_support::kHangLimitMs;
     while (ring.ingestIndex.load(std::memory_order_acquire) != 3u && GetTickCount64() < deadline)
         std::this_thread::yield();
     ASSERT_EQ(ring.ingestIndex.load(std::memory_order_acquire), 3u) << "the ingest thread never observed frames 1-2";

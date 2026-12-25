@@ -1,4 +1,5 @@
 #include "common/platform/loader_init_apc_load.h"
+#include "tests/hang_limit.h"
 
 #include <gtest/gtest.h>
 
@@ -22,7 +23,7 @@ struct Child {
     ~Child() {
         if (info.hProcess) {
             TerminateProcess(info.hProcess, 1);
-            WaitForSingleObject(info.hProcess, 10000);
+            WaitForSingleObject(info.hProcess, ce::test_support::kHangLimitMs);
             CloseHandle(info.hProcess);
         }
         if (info.hThread)
@@ -51,7 +52,7 @@ TEST(LoaderInitApcLoad, ReportsLoadedOnlyAfterRemoteLoadCompletes) {
     EXPECT_EQ(queued.phase, Phase::NotStarted);
     EXPECT_EQ(request.ReadResult().state, LoadState::Pending);
     child.ResumeAndHoldAfterLoad();
-    ASSERT_EQ(WaitForSingleObject(request.CompletionEvent(), 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(request.CompletionEvent(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     const auto result = request.ReadResult();
     EXPECT_EQ(result.state, LoadState::Loaded) << result.error;
     EXPECT_NE(result.module, 0u);
@@ -66,7 +67,7 @@ TEST(LoaderInitApcLoad, MissingDllReportsFailureAndWindowsError) {
     ASSERT_TRUE(request.Queue(child.info.hProcess, child.info.dwProcessId,
                                L"CE_missing_apc_regression.dll", LoadLibraryAddress()).queued);
     child.ResumeAndHoldAfterLoad();
-    ASSERT_EQ(WaitForSingleObject(request.CompletionEvent(), 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(request.CompletionEvent(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     const auto result = request.ReadResult();
     EXPECT_EQ(result.state, LoadState::Failed);
     EXPECT_EQ(result.module, 0u);
@@ -86,7 +87,7 @@ TEST(LoaderInitApcLoad, AbandoningQueuedRequestDoesNotFreeFutureInstructions) {
     const auto exit = reinterpret_cast<PAPCFUNC>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "ExitProcess"));
     ASSERT_TRUE(QueueUserAPC(exit, child.info.hThread, 42));
     ASSERT_NE(ResumeThread(child.info.hThread), static_cast<DWORD>(-1));
-    ASSERT_EQ(WaitForSingleObject(child.info.hProcess, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(child.info.hProcess, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     DWORD code = 0;
     ASSERT_TRUE(GetExitCodeProcess(child.info.hProcess, &code));
     EXPECT_EQ(code, 42u);
@@ -105,7 +106,7 @@ TEST(LoaderInitApcLoad, ExitedTargetCannotRemainPendingForever) {
     LoadRequest request;
     ASSERT_TRUE(request.Queue(child.info.hProcess, child.info.dwProcessId, L"kernel32.dll", LoadLibraryAddress()).queued);
     ASSERT_TRUE(TerminateProcess(child.info.hProcess, 1));
-    ASSERT_EQ(WaitForSingleObject(child.info.hProcess, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(child.info.hProcess, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(request.ReadResult().state, LoadState::Failed);
     EXPECT_EQ(request.ReadResult().error, ERROR_PROCESS_ABORTED);
 }

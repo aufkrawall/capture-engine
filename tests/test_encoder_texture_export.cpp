@@ -14,6 +14,7 @@
 #include "common/platform/raii_helpers.h"
 #include "mediaengine/video/encoder_texture_export.h"
 #include "warp_adapter.h"
+#include "tests/hang_limit.h"
 
 using ce::media::EncoderTextureExport;
 using ce::media::EncoderTextureRequest;
@@ -218,7 +219,7 @@ TEST_F(EncoderTextureExportTest, TheEncoderReadsWhatAProducerRenderedIntoTheExpo
         producerContext->ClearRenderTargetView(rtv.get(), red);
         ASSERT_TRUE(SUCCEEDED(context4->Signal(fence.get(), 1)));
         producerContext->Flush();
-        ASSERT_EQ(WaitForSingleObject(completed.get(), 5000), WAIT_OBJECT_0);
+        ASSERT_EQ(WaitForSingleObject(completed.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     }
 
     ce::ComGuard<ID3D11Texture2D> view(views.Acquire(exported, encoderDevice_.get(), handle));

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "common/ipc/role_channel_memory.h"
+#include "tests/hang_limit.h"
 
 #include <atomic>
 #include <cstring>
@@ -11,7 +12,7 @@ namespace {
 using namespace ce::role;
 
 constexpr uint32_t kControllerPid = 4242;
-constexpr DWORD kReplyTimeoutMs = 10000;  // only bounds a broken test; a healthy reply arrives at once
+constexpr DWORD kReplyTimeoutMs = ce::test_support::kHangLimitMs;
 
 // Serves commands on its own thread the way a role loop does: wait for a command, poll, reply. The loop ends
 // when the host disconnects, which every test does before returning.

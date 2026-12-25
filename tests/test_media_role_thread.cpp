@@ -25,6 +25,7 @@
 #include "common/ipc/role_context.h"
 #include "common/ipc/shared_defs.h"
 #include "common/logging/logging.h"
+#include "tests/hang_limit.h"
 
 namespace fs = std::filesystem;
 namespace targets = ce::vulkan_layer_targets;
@@ -42,7 +43,7 @@ namespace targets = ce::vulkan_layer_targets;
 namespace {
 
 // A generous bound on the role's exit. It only turns a hung role into a failure: nothing waits on time.
-constexpr auto kExitBound = std::chrono::seconds(30);
+constexpr auto kExitBound = ce::test_support::kHangLimit;
 
 // A fresh directory for one test, removed afterwards.
 class TempRoot {

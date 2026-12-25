@@ -11,6 +11,7 @@
 #include "common/logging/log_ring_wakeup.h"
 #include "common/platform/raii_helpers.h"
 #include "source_fragment_reader.h"
+#include "tests/hang_limit.h"
 
 namespace {
 struct Ring {
@@ -214,7 +215,7 @@ TEST(LogRingTest, EventDrivenConsumerDrainsManyRingCapacitiesWithoutOverflow) {
             ok = (ce::logging::TryPushLogRecord(ring, "a", "burst") == ce::logging::LogRingPush::Published) && ok;
         // A wake can drain part of a burst; wait for the released cursor, using notifications instead of sleeps.
         while (ok && ring.readIndex.load(std::memory_order_acquire) != ring.writeIndex.load(std::memory_order_acquire))
-            ok = WaitForSingleObject(drained.get(), 5000) == WAIT_OBJECT_0;
+            ok = WaitForSingleObject(drained.get(), ce::test_support::kHangLimitMs) == WAIT_OBJECT_0;
     }
     SetEvent(stop.get());
     consumer.join();

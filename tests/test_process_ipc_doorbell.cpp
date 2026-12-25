@@ -10,6 +10,7 @@
 #include "common/ipc/process_ipc.h"
 #include "common/platform/restricted_child_process.h"
 #include "source_fragment_reader.h"
+#include "tests/hang_limit.h"
 
 // The IPC doorbell (common/ipc/process_ipc.h): the controller rings a child's inherited event after
 // writing a command, and a child waiting for it serves the command at once. Until 2026-10-18 the inject
@@ -41,7 +42,7 @@ TEST(ProcessIPCDoorbellProbe, ServesACommandTheMomentItRings) {
     ProcessIPCServer server(ProcessMode::Media);
     ASSERT_TRUE(server.Init());
     // Without the ring this sleeps the whole 30 s and the parent's 10 s command window expires first.
-    ASSERT_TRUE(server.WaitForCommand(30000));
+    ASSERT_TRUE(server.WaitForCommand(ce::test_support::kHangLimitMs));
     ProcessCommand command = ProcessCommand::None;
     ASSERT_TRUE(server.PollCommand(command));
     EXPECT_EQ(command, ProcessCommand::Ping);
@@ -79,7 +80,7 @@ TEST(ProcessIPCDoorbellTest, ACommandWakesTheChildAtOnce) {
     ProcessResponse response = ProcessResponse::None;
     const bool answered = authenticated && client.SendCommand(ProcessCommand::Ping, nullptr, &response, 10000);
     client.Disconnect();
-    if (WaitForSingleObject(child.processHandle, 15000) != WAIT_OBJECT_0)
+    if (WaitForSingleObject(child.processHandle, ce::test_support::kHangLimitMs) != WAIT_OBJECT_0)
         TerminateProcess(child.processHandle, ERROR_PROCESS_ABORTED);
     DWORD exitCode = ERROR_PROCESS_ABORTED;
     GetExitCodeProcess(child.processHandle, &exitCode);

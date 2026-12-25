@@ -3,6 +3,7 @@
 #include "hook/capture/screenshot_hook.h"
 
 #include "hook/capture/screenshot_worker.h"
+#include "tests/hang_limit.h"
 
 #include <windows.h>
 
@@ -107,7 +108,7 @@ TEST_F(ScreenshotWorkerTest, PublishesExactRawPayloadBeforeSignalingSuccess) {
     const std::array<uint8_t, 16> pixels{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     ASSERT_TRUE(QueueScreenshotPixels(&shared_, requestId, pixels.data(), 2, 2, 8, ScreenshotPixelFormat::BGRA8,
                                       ScreenshotColorEncoding::SRGB));
-    ASSERT_EQ(WaitForSingleObject(event_.get(), 5000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 
     EXPECT_EQ(shared_.runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire), requestId);
     EXPECT_EQ(shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire),
@@ -141,7 +142,7 @@ TEST_F(ScreenshotWorkerTest, PublishesOwnedPixelsWithoutASecondProducerCopy) {
     const std::vector<uint8_t> expected = pixels;
     ASSERT_TRUE(QueueOwnedScreenshotPixels(&shared_, requestId, std::move(pixels), 2, 1, 8,
                                            ScreenshotPixelFormat::BGRA8, ScreenshotColorEncoding::SRGB));
-    ASSERT_EQ(WaitForSingleObject(event_.get(), 5000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 
     std::ifstream input(readyPath, std::ios::binary);
     ScreenshotRawHeaderV2 header{};
@@ -162,7 +163,7 @@ TEST_F(ScreenshotWorkerTest, ReportsWorkerPublicationFailureWithoutLeavingPartFi
     const std::array<uint8_t, 4> pixel{1, 2, 3, 4};
     ASSERT_TRUE(QueueScreenshotPixels(&shared_, requestId, pixel.data(), 1, 1, 4, ScreenshotPixelFormat::BGRA8,
                                       ScreenshotColorEncoding::SRGB));
-    ASSERT_EQ(WaitForSingleObject(event_.get(), 5000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 
     EXPECT_EQ(shared_.runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire), requestId);
     EXPECT_EQ(shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire),
@@ -240,7 +241,7 @@ TEST_F(PreparedDx12ScreenshotTest, APreparedRequestIsServedByNobodyElseAndItsRea
     // The producer lets go of the source right after submitting, as the held screenshot does.
     ASSERT_TRUE(held.Submit(queue_.Get()));
     source_.Reset();
-    ASSERT_EQ(WaitForSingleObject(event_.get(), 20000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(Status(), ScreenshotRequestStatus::Succeeded);
     EXPECT_TRUE(std::filesystem::exists(directory_ / L"held.ready"));
     EXPECT_FALSE(held.Submit(queue_.Get())) << "submitted once";

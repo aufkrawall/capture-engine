@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 
 #include "hook/capture/capture_copy_gpu_timing.h"
+#include "tests/hang_limit.h"
 
 namespace {
 
@@ -71,7 +72,7 @@ protected:
         if (!done)
             return false;
         const bool reached = SUCCEEDED(fence_->SetEventOnCompletion(value, done)) &&
-                             WaitForSingleObject(done, 10000) == WAIT_OBJECT_0;
+                             WaitForSingleObject(done, ce::test_support::kHangLimitMs) == WAIT_OBJECT_0;
         CloseHandle(done);
         return reached;
     }

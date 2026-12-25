@@ -15,6 +15,7 @@
 #include "mediaengine/audio/process_loopback_protocol.h"
 #include "mediaengine/engine/mediaengine.h"
 #include "common/platform/raii_helpers.h"
+#include "tests/hang_limit.h"
 
 #include <windows.h>
 
@@ -118,7 +119,7 @@ bool OpenClient(DWORD pid, LoopbackClient* out) {
     IActivateAudioInterfaceAsyncOperation* operation = nullptr;
     const HRESULT hr = ActivateAudioInterfaceAsync(probe::kVirtualProcessLoopback, __uuidof(IAudioClient), &variant,
                                                    handler, &operation);
-    bool ok = SUCCEEDED(hr) && WaitForSingleObject(handler->Done(), 5000) == WAIT_OBJECT_0;
+    bool ok = SUCCEEDED(hr) && WaitForSingleObject(handler->Done(), ce::test_support::kHangLimitMs) == WAIT_OBJECT_0;
     out->client = ok ? handler->Take() : nullptr;
     handler->Release();
     if (operation)
@@ -173,6 +174,7 @@ void ReleaseRunning(LoopbackClient& client) {
     client.client->Release();
 }
 
+constexpr ULONGLONG kNotStartedMs = 5000;  // a cycle without audio is counted and not failed, so this may expire
 int g_notStarted = 0;  // product cycles that did not deliver audio before the bounded wait
 
 // CaptureEngine's own capture class (the worker's): start, capture briefly, stop (Stop -> Release since M24).
@@ -181,7 +183,7 @@ bool RunCaptureEngineCycle(AppAudioCapture& capture, DWORD pid) {
     if (!capture.StartByPID(pid))
         return false;
     bool captured = false;
-    const ULONGLONG deadline = GetTickCount64() + 5000;
+    const ULONGLONG deadline = GetTickCount64() + kNotStartedMs;
     while (!captured && GetTickCount64() < deadline) {
         AudioPacket packet;
         while (capture.GetNextPacket(packet)) {
@@ -217,7 +219,7 @@ bool RunWorkerCycle(DWORD pid) {
     bool captured = false;
     std::thread consumer([&] {
         ce::process_loopback::ConsumerState state;
-        const ULONGLONG deadline = GetTickCount64() + 5000;
+        const ULONGLONG deadline = GetTickCount64() + kNotStartedMs;
         while (!captured && GetTickCount64() < deadline) {
             AudioPacket packet;
             while (ce::process_loopback::ReadPacket(view, state, packet))
@@ -432,7 +434,7 @@ struct Child {
         if (info.hProcess) {
             if (WaitForSingleObject(info.hProcess, 0) != WAIT_OBJECT_0) {
                 TerminateProcess(info.hProcess, 0xDEAD);
-                WaitForSingleObject(info.hProcess, 5000);
+                WaitForSingleObject(info.hProcess, ce::test_support::kHangLimitMs);
             }
             CloseHandle(info.hProcess);
         }
@@ -516,7 +518,7 @@ TEST(DISABLED_ProcessLoopbackProbe, Orchestrate) {
                            {L"CE_PROBE_SIGNAL", mode.signal},
                            {L"CE_PROBE_CHURN", mode.churn}},
                           job.get(), {ready.get(), stop.get()}, &renderer));
-        if (WaitForSingleObject(ready.get(), 30000) != WAIT_OBJECT_0) {
+        if (WaitForSingleObject(ready.get(), ce::test_support::kHangLimitMs) != WAIT_OBJECT_0) {
             printf("[ProcessLoopbackProbe] renderer=%ls variant=%ls renderer_not_ready\n", mode.name, variant);
             TerminateProcess(renderer.info.hProcess, 1);
             ADD_FAILURE() << "Renderer did not become ready";
@@ -531,7 +533,7 @@ TEST(DISABLED_ProcessLoopbackProbe, Orchestrate) {
             const DWORD waited = WaitForSingleObject(capture.info.hProcess, kChildTimeoutMs);
             if (waited != WAIT_OBJECT_0) {
                 TerminateProcess(capture.info.hProcess, 0xDEAD);
-                WaitForSingleObject(capture.info.hProcess, 5000);
+                WaitForSingleObject(capture.info.hProcess, ce::test_support::kHangLimitMs);
             }
             EXPECT_EQ(waited, WAIT_OBJECT_0);
             EXPECT_TRUE(GetExitCodeProcess(capture.info.hProcess, &capture.exitCode));
@@ -540,7 +542,7 @@ TEST(DISABLED_ProcessLoopbackProbe, Orchestrate) {
                    variant, cycles.c_str(), capture.exitCode, outcome);
             EXPECT_EQ(capture.exitCode, 0u);
             SetEvent(stop.get());
-            EXPECT_EQ(WaitForSingleObject(renderer.info.hProcess, 10000), WAIT_OBJECT_0);
+            EXPECT_EQ(WaitForSingleObject(renderer.info.hProcess, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
         }
     }
     EXPECT_GT(scenarios, 0) << "Unknown CE_PROBE_VARIANT";

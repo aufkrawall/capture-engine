@@ -5,6 +5,7 @@
 #include "common/platform/raii_helpers.h"
 #include "tests/flow/flow_test_support.h"
 #include "tests/flow/queue_dispatch_probe.h"
+#include "tests/hang_limit.h"
 
 namespace {
 using namespace ce::flow;
@@ -110,7 +111,7 @@ TEST(FlowQueueDispatch, TranslatorDiscoverySubmitsWithoutClaimingTheGameQueue) {
     ASSERT_NE(done, nullptr);
     ASSERT_EQ(native->Signal(fence.Get(), 1), S_OK);
     ASSERT_EQ(fence->SetEventOnCompletion(1, done), S_OK);
-    const DWORD wait = WaitForSingleObject(done, 5000);
+    const DWORD wait = WaitForSingleObject(done, ce::test_support::kHangLimitMs);
     CloseHandle(done);
     ASSERT_EQ(wait, WAIT_OBJECT_0);
     fence.Reset();
@@ -212,7 +213,7 @@ TEST(FlowQueueDispatch, NativeD3D12QueueKeepsVTableSlotsInD3D12Core) {
     ASSERT_NE(done, nullptr);
     ASSERT_EQ(native->Signal(fence.Get(), 1), S_OK);
     ASSERT_EQ(fence->SetEventOnCompletion(1, done), S_OK);
-    const DWORD wait = WaitForSingleObject(done, 5000);
+    const DWORD wait = WaitForSingleObject(done, ce::test_support::kHangLimitMs);
     CloseHandle(done);
     ASSERT_EQ(wait, WAIT_OBJECT_0);
     EXPECT_EQ(device->GetDeviceRemovedReason(), S_OK);
@@ -293,7 +294,7 @@ TEST(FlowQueueDispatch, AnOverlaysOwnSubmissionThroughAnInlineHookedQueueIsNotTh
     ASSERT_NE(done, nullptr);
     ASSERT_EQ(native->Signal(fence.Get(), 1), S_OK);
     ASSERT_EQ(fence->SetEventOnCompletion(1, done), S_OK);
-    const DWORD wait = WaitForSingleObject(done, 5000);
+    const DWORD wait = WaitForSingleObject(done, ce::test_support::kHangLimitMs);
     CloseHandle(done);
     ASSERT_EQ(wait, WAIT_OBJECT_0);
     EXPECT_EQ(device->GetDeviceRemovedReason(), S_OK);
@@ -373,7 +374,7 @@ TEST(FlowQueueDispatch, ListsAnOverlayCreatesThroughD3D11On12AreTheOverlays) {
     ASSERT_NE(done, nullptr);
     ASSERT_EQ(native->Signal(fence.Get(), 1), S_OK);
     ASSERT_EQ(fence->SetEventOnCompletion(1, done), S_OK);
-    const DWORD wait = WaitForSingleObject(done, 5000);
+    const DWORD wait = WaitForSingleObject(done, ce::test_support::kHangLimitMs);
     CloseHandle(done);
     ASSERT_EQ(wait, WAIT_OBJECT_0);
     EXPECT_EQ(device->GetDeviceRemovedReason(), S_OK);

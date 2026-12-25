@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 #include "tests/event_queue_test_support.h"
+#include "tests/hang_limit.h"
 
 #include <gtest/gtest.h>
 
@@ -635,7 +636,7 @@ TEST_F(EngineEventQueueTest, BlockedNextWakesOnPushFromAnotherThread) {
 TEST_F(EngineEventQueueTest, HandleWaitReleasesWhenEventsArrive) {
     auto queue = MakeQueue(4);
     DWORD waited = WAIT_FAILED;
-    std::thread consumer([&] { waited = WaitForSingleObject(queue->Handle(), 30000); });
+    std::thread consumer([&] { waited = WaitForSingleObject(queue->Handle(), ce::test_support::kHangLimitMs); });
     ASSERT_TRUE(queue->PushState(ce::engine::HotkeyEvent(1)));
     consumer.join();
     EXPECT_EQ(waited, WAIT_OBJECT_0);

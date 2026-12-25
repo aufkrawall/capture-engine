@@ -13,6 +13,7 @@
 #include "runtime/api/runtime_handle.h"
 #include "runtime/api/runtime_package.h"
 #include "runtime/core/runtime_internal.h"
+#include "tests/hang_limit.h"
 
 #include <gtest/gtest.h>
 
@@ -36,7 +37,7 @@ using namespace ce::engine;
 using ce::runtime::HostChild;
 namespace testing_seam = ce::capi::testing;
 
-constexpr uint32_t kWaitMs = 20000;     // upper bound only: every wait ends on an event
+constexpr uint32_t kWaitMs = ce::test_support::kHangLimitMs;     // upper bound only: every wait ends on an event
 constexpr int kMaxEventReads = 4096;    // bound on one WaitFor: a runaway event stream fails the test, not hangs it
 
 // What the fake children did and how they answer. Shared with the test; the engine thread owns the fake.

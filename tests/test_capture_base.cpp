@@ -4,6 +4,7 @@
 #include <chrono>
 #include <thread>
 #include "hook/capture/capture_base.h"
+#include "tests/hang_limit.h"
 
 // Concrete implementation for testing
 class TestCapture : public CaptureBase {
@@ -231,7 +232,7 @@ TEST(CaptureBaseTest, StartCaptureThreadRejectsConcurrentSecondStart) {
         SetEvent(started);
         WaitForSingleObject(release, INFINITE);
     });
-    ASSERT_EQ(WaitForSingleObject(started, 5000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(started, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 
     capture.StartCaptureThread([&]() { starts.fetch_add(100, std::memory_order_relaxed); });
     EXPECT_EQ(starts.load(std::memory_order_relaxed), 1);

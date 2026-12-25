@@ -1,5 +1,15 @@
 # llm-wiki Log
 
+### 2026-12-25 - Tests pass or fail the same on a busy computer and in a deeper folder
+
+- Two release runs failed on tests alone. First, three tests whose names were part of their temporary folder passed MAX_PATH in the runner's workspace
+  (`tests/running_test_folder.h`, `UNIT_TEST_TEMP_LENGTH`). Then a stress test of another project took every core, and six FG flow scenarios ran into 300 s
+  of wall time.
+- Flow scenarios are now judged by processor time (`tools/process_progress.py`): hung after 330 s with less than 1 s of work, looping after 900 s of work.
+- Waits for something that has to happen share one hang limit (`tests/hang_limit.h`, `tools/tests/hang_limit.py`) in place of 3 to 30 s each. Waits that
+  are meant to expire keep their own number.
+- `tools/run_under_load.py` runs a command with two busy processes per logical processor.
+
 ### 2026-12-25 - Everything on current releases: MSYS2 with LLVM 23, FFmpeg's dependencies, Streamline, FidelityFX, CI
 
 - 218 MSYS2 packages updated (LLVM 22.1.8 -> 23.1.8, mingw-w64 r302 -> r777, gtest 1.18, Vulkan headers 1.4.370); dependency closure and FFmpeg rebuilt from source.

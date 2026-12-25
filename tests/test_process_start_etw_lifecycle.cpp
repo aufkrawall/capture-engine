@@ -2,6 +2,7 @@
 
 #include "captureengine/injection/process_start_etw.h"
 #include "common/ipc/elevation_trace_lease.h"
+#include "tests/hang_limit.h"
 
 // Exercise the production consumer without a privileged live trace.
 namespace {
@@ -47,7 +48,7 @@ struct Session {
             [&](TRACEHANDLE handle) {
                 EXPECT_EQ(handle, 42u);
                 SetEvent(entered);
-                EXPECT_EQ(WaitForSingleObject(stopped, 10000), WAIT_OBJECT_0);
+                EXPECT_EQ(WaitForSingleObject(stopped, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
                 return result;
             },
             [&](TRACEHANDLE handle) { EXPECT_EQ(handle, 42u); ++closed; SetEvent(stopped); },
@@ -60,7 +61,7 @@ TEST(ProcessStartEtwLifecycle, ShutdownJoinsConsumerAndReleasesExactlyOnce) {
     TraceConsumer monitor(session.Operations());
     EVENT_TRACE_LOGFILEW trace{};
     ASSERT_TRUE(monitor.Start(&trace));
-    ASSERT_EQ(WaitForSingleObject(session.entered, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(session.entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     monitor.Stop();
     monitor.Stop();
     EXPECT_FALSE(monitor.IsRunning());
@@ -75,7 +76,7 @@ TEST(ProcessStartEtwLifecycle, FailedConsumerHandsOffOnOwnerThreadAndRescansOnly
     EVENT_TRACE_LOGFILEW trace{};
     bool selected = monitor.Start(&trace);
     ASSERT_TRUE(selected);
-    ASSERT_EQ(WaitForSingleObject(session.entered, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(session.entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     std::vector<std::string> calls;
     const auto service = [&](bool running, bool fallbackWorks) {
         return RecoverStoppedTrace(selected, running,

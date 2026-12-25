@@ -7,6 +7,7 @@
 #include <atomic>
 #include "elevationservice/service_internal.h"
 #include "common/ipc/elevation_lifetime.h"
+#include "tests/hang_limit.h"
 
 using namespace ce::elevation;
 
@@ -265,7 +266,7 @@ TEST(ElevationLifetimeTest, ConcurrentControllerLossStopsExactlyOnce) {
     std::thread first(lose, ready1.Get());
     std::thread second(lose, ready2.Get());
     HANDLE ready[] = {ready1.Get(), ready2.Get()};
-    const DWORD arrived = WaitForMultipleObjects(2, ready, TRUE, 5000);
+    const DWORD arrived = WaitForMultipleObjects(2, ready, TRUE, ce::test_support::kHangLimitMs);
     SetEvent(release.Get());
     first.join();
     second.join();

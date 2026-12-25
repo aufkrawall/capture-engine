@@ -29,9 +29,11 @@ import sys
 import unittest
 
 try:  # the self-test runner imports these modules as `tools.tests.<name>`
+    from tools.tests.hang_limit import HANG_LIMIT_S
     from tools.tests.webui_player_harness import HOME_OPEN_HARNESS, PLAYER_HARNESS
     from tools.tests.webui_routing_harness import DIAGNOSTICS_HARNESS, ROUTING_HARNESS
 except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
+    from hang_limit import HANG_LIMIT_S  # type: ignore[no-redef]
     from webui_player_harness import HOME_OPEN_HARNESS, PLAYER_HARNESS  # type: ignore[no-redef]
     from webui_routing_harness import DIAGNOSTICS_HARNESS, ROUTING_HARNESS  # type: ignore[no-redef]
 
@@ -382,7 +384,7 @@ class BackupDocumentBehaviourTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = BACKUP_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
-        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=HANG_LIMIT_S)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)
 
@@ -512,7 +514,7 @@ class BenchmarkReportBehaviourTest(unittest.TestCase):
         script = script.replace("const FIXTURES = EMPTY;",
                                 "const FIXTURES = " + json.dumps(os.path.join(ROOT, "tests", "fixtures", "benchmarks"))
                                 + ";")
-        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=HANG_LIMIT_S)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)
 
@@ -631,7 +633,7 @@ class ThumbnailBehaviourTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = THUMBNAIL_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
-        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=HANG_LIMIT_S)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)
 
@@ -641,7 +643,7 @@ class LibraryPlayerBehaviourTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = PLAYER_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
-        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=HANG_LIMIT_S)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)
 
@@ -649,7 +651,7 @@ class LibraryPlayerBehaviourTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = LIBRARY_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
-        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=HANG_LIMIT_S)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)
 
@@ -657,7 +659,7 @@ class LibraryPlayerBehaviourTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = HOME_OPEN_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
-        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=HANG_LIMIT_S)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)
 
@@ -667,7 +669,7 @@ class AudioRoutingBehaviourTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = ROUTING_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
-        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=HANG_LIMIT_S)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)
 
@@ -675,7 +677,7 @@ class AudioRoutingBehaviourTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = DIAGNOSTICS_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
-        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=HANG_LIMIT_S)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)
 

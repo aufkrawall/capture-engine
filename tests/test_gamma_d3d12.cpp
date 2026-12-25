@@ -11,6 +11,7 @@
 #include "common/graphics/gamma_policy.h"
 #include "hook/sharpen/sharpen_d3d12.h"
 #include "hook/sharpen/gamma_external_submission.h"
+#include "tests/hang_limit.h"
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -57,7 +58,7 @@ protected:
         if (!event)
             return false;
         const bool ready = fence->SetEventOnCompletion(1, event) == S_OK && selectedQueue->Signal(fence.Get(), 1) == S_OK &&
-                           WaitForSingleObject(event, 3000) == WAIT_OBJECT_0;
+                           WaitForSingleObject(event, ce::test_support::kHangLimitMs) == WAIT_OBJECT_0;
         CloseHandle(event);
         EXPECT_TRUE(ready);
         return ready;

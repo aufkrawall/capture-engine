@@ -25,6 +25,7 @@
 #include "common/overlay/inject_overlay_policy.h"
 #include "common/platform/runtime_process_identity.h"
 #include "test_environment_prerequisite.h"
+#include "tests/hang_limit.h"
 
 namespace fs = std::filesystem;
 namespace targets = ce::vulkan_layer_targets;
@@ -38,7 +39,7 @@ namespace {
 
 // A generous bound on any reply or exit. It only turns a hung role into a failure: nothing waits on time.
 constexpr DWORD kReplyBoundMs = 30000;
-constexpr auto kExitBound = std::chrono::seconds(30);
+constexpr auto kExitBound = ce::test_support::kHangLimit;
 
 // A fresh directory for one test, removed afterwards.
 class TempRoot {

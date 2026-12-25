@@ -12,6 +12,7 @@
 #include "runtime/api/capi_testing.h"
 #include "runtime/core/runtime_internal.h"
 #include "runtime/core/runtime_telemetry.h"
+#include "tests/hang_limit.h"
 
 #include <gtest/gtest.h>
 
@@ -30,7 +31,7 @@ namespace capi_telemetry_test {
 using namespace ce::engine;
 namespace seam = ce::capi::testing;
 
-constexpr uint32_t kWaitMs = 20000;   // upper bound only: every wait ends on an event
+constexpr uint32_t kWaitMs = ce::test_support::kHangLimitMs;   // upper bound only: every wait ends on an event
 constexpr int kMaxEventReads = 4096;  // a runaway event stream fails the test instead of hanging it
 
 // The sample the engine takes next, and the handshake that proves the publication carrying it is stored.

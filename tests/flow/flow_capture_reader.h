@@ -11,6 +11,7 @@
 
 #include "common/capture/inject_frame_ring_lease.h"
 #include "tests/flow/flow_host.h"
+#include "tests/hang_limit.h"
 
 namespace ce::flow {
 
@@ -94,7 +95,7 @@ public:
             queue->ExecuteCommandLists(1, submitted);
             const uint64_t value = ++completion;
             if (FAILED(queue->Signal(done.Get(), value)) || FAILED(done->SetEventOnCompletion(value, event)) ||
-                WaitForSingleObject(event, 10000) != WAIT_OBJECT_0)
+                WaitForSingleObject(event, ce::test_support::kHangLimitMs) != WAIT_OBJECT_0)
                 return false;
             void* mapped = nullptr;
             if (FAILED(readback->Map(0, nullptr, &mapped)))

@@ -6,6 +6,7 @@
 #include "runtime/api/capi_testing.h"
 #include "runtime/core/runtime_internal.h"
 #include "runtime/platform/setup_actions.h"
+#include "tests/hang_limit.h"
 
 #include <gtest/gtest.h>
 
@@ -24,7 +25,7 @@ using namespace ce::engine;
 using ce::runtime::HostChild;
 namespace testing_seam = ce::capi::testing;
 
-constexpr uint32_t kWaitMs = 20000;   // upper bound only: every wait ends on an event
+constexpr uint32_t kWaitMs = ce::test_support::kHangLimitMs;   // upper bound only: every wait ends on an event
 constexpr int kMaxEventReads = 4096;  // bound on one WaitFor: a runaway event stream fails the test, not hangs it
 
 // Helpers that start without spawning anything. Ensure() holds at `gate` when one is set (keeps the runtime in

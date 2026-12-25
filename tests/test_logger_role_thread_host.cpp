@@ -22,6 +22,7 @@
 #include "common/ipc/shared_defs.h"
 #include "common/logging/log_ring.h"
 #include "runtime/children/host_children.h"
+#include "tests/hang_limit.h"
 
 // The real logger role on the supervisor's thread transport (DR-37, DR-38). The production entry drains the
 // machine-wide named rings, which a running CaptureEngine may own, so the entry here drains an in-memory ring source
@@ -35,7 +36,7 @@ using ce::role::RoleContext;
 
 // A generous bound on a wait for the logger. It only turns a stuck logger into a failure: a healthy one never
 // reaches it.
-constexpr DWORD kEventBoundMs = 30000;
+constexpr DWORD kEventBoundMs = ce::test_support::kHangLimitMs;
 
 // What the logger entry saw of its context. Written before the entry signals `g_started`, read after that signal.
 struct EntryObservation {

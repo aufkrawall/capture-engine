@@ -16,6 +16,8 @@
 #include <mutex>
 #include <vector>
 
+#include "tests/hang_limit.h"
+
 namespace ce::flow::fake {
 
 constexpr size_t kGraphProfileColumns = 640;
@@ -113,7 +115,8 @@ public:
         queue->ExecuteCommandLists(1, lists);
         const HRESULT signal = queue->Signal(fence.Get(), 1);
         const HRESULT notification = SUCCEEDED(signal) ? fence->SetEventOnCompletion(1, event) : signal;
-        const DWORD wait = SUCCEEDED(notification) ? WaitForSingleObject(event, 10000) : WAIT_FAILED;
+        const DWORD wait =
+            SUCCEEDED(notification) ? WaitForSingleObject(event, ce::test_support::kHangLimitMs) : WAIT_FAILED;
         CloseHandle(event);
         if (wait != WAIT_OBJECT_0)
             std::abort();

@@ -10,6 +10,7 @@
 #include "runtime/inject/launch_command.h"
 #include "runtime/inject/target_launcher.h"
 #include "scoped_test_directory.h"
+#include "tests/hang_limit.h"
 
 // Launches go through a fake injector. The processes that do get created are copies of cmd.exe that
 // exit immediately (`/c exit 0`), placed in a folder with a non-ASCII name; no game, hook or real
@@ -103,7 +104,8 @@ protected:
         if (!process) {
             return;  // already gone
         }
-        EXPECT_EQ(WaitForSingleObject(process, 20000), WAIT_OBJECT_0) << "the launched process never ran";
+        EXPECT_EQ(WaitForSingleObject(process, ce::test_support::kHangLimitMs), WAIT_OBJECT_0)
+            << "the launched process never ran";
         CloseHandle(process);
     }
 

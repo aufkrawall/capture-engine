@@ -12,6 +12,7 @@
 #include "hook/d3d12/fsr_screenshot_composite.h"
 #include "hook/d3d12/fsr_screenshot_pipeline.h"
 #include "hook/d3d12/fsr_screenshot_policy.h"
+#include "tests/hang_limit.h"
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -83,7 +84,7 @@ protected:
         HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!event) return false;
         const bool ready = fence->SetEventOnCompletion(1, event) == S_OK && queue_->Signal(fence.Get(), 1) == S_OK &&
-                           WaitForSingleObject(event, 3000) == WAIT_OBJECT_0;
+                           WaitForSingleObject(event, ce::test_support::kHangLimitMs) == WAIT_OBJECT_0;
         CloseHandle(event);
         EXPECT_TRUE(ready);
         return ready;

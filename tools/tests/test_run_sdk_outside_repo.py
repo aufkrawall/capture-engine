@@ -180,7 +180,7 @@ class ClientRunTest(unittest.TestCase):
 
     def test_the_exit_status_of_the_resumed_and_adopted_client_comes_back(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
-            status = tool.run_client(Path(sys.executable), ["-c", "raise SystemExit(3)"], Path(scratch), timeout=60)
+            status = tool.run_client(Path(sys.executable), ["-c", "raise SystemExit(3)"], Path(scratch), timeout=300)
         self.assertEqual(status, 3)
 
     def test_a_client_that_outlives_the_bound_is_reported_as_failed(self) -> None:

@@ -9,6 +9,7 @@
 #include "hook/streamline/streamline_takeover_decision.h"
 #include "hook/streamline/streamline_takeover_publication.h"
 #include "source_fragment_reader.h"
+#include "tests/hang_limit.h"
 
 namespace {
 using ce::streamline_interposer_takeover::RuntimePublication;
@@ -79,12 +80,12 @@ TEST(StreamlineTakeoverDecision, PostInitCallCannotRollbackAnEntryBlockedInsideT
         EXPECT_TRUE(decision.TryClaimCustom(true));
         EXPECT_EQ(publication.LoadAndPublish([&]() -> void* {
             SetEvent(entered);
-            if (WaitForSingleObject(release, 3000) != WAIT_OBJECT_0)
+            if (WaitForSingleObject(release, ce::test_support::kHangLimitMs) != WAIT_OBJECT_0)
                 return nullptr;
             return &module;
         }, [](void*) { return true; }, [&](void*) { ++publications; }), &module);
     });
-    EXPECT_EQ(WaitForSingleObject(entered, 3000), WAIT_OBJECT_0);
+    EXPECT_EQ(WaitForSingleObject(entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     // This is the window in which the old dispatch rolled back and hooked the
     // resident, then published the custom runtime after the loader resumed.
     EXPECT_EQ(publication.Query(), nullptr);
@@ -126,9 +127,9 @@ TEST(StreamlineTakeoverDecision, ResidentNotificationDoesNotWaitForHookInstallat
     std::thread worker([&] {
         std::lock_guard<std::mutex> lock(hookMutex);
         SetEvent(entered);
-        EXPECT_EQ(WaitForSingleObject(release, 3000), WAIT_OBJECT_0);
+        EXPECT_EQ(WaitForSingleObject(release, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     });
-    EXPECT_EQ(WaitForSingleObject(entered, 3000), WAIT_OBJECT_0);
+    EXPECT_EQ(WaitForSingleObject(entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     // Models the loader callback while a worker owns the hook-install lock.
     EXPECT_TRUE(decision.TrySelectResident());
     rollback.Request("Streamline core mapped before takeover entry");

@@ -4,6 +4,7 @@
 #include "common/config/config.h"
 #include "common/platform/ansi_path.h"
 #include "common/platform/raii_helpers.h"
+#include "tests/hang_limit.h"
 #include "tests/source_fragment_reader.h"
 
 #include <gtest/gtest.h>
@@ -153,7 +154,7 @@ TEST(StartupLaunchControl, DiscoveryWaitsForTheActualCreatorsTransaction) {
     CE_SCOPE_EXIT({
         if (WaitForSingleObject(child.get(), 0) != WAIT_OBJECT_0) {
             TerminateProcess(child.get(), 0);
-            WaitForSingleObject(child.get(), 5000);
+            WaitForSingleObject(child.get(), ce::test_support::kHangLimitMs);
         }
     });
     bool completed = true;
@@ -168,7 +169,7 @@ TEST(StartupLaunchControl, DiscoveryWaitsForTheActualCreatorsTransaction) {
     injector.join();
     EXPECT_TRUE(completed);
     EXPECT_TRUE(TerminateProcess(child.get(), 0));
-    EXPECT_EQ(WaitForSingleObject(child.get(), 5000), WAIT_OBJECT_0);
+    EXPECT_EQ(WaitForSingleObject(child.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 }
 
 TEST(StartupLaunchControl, DiscoveryProceedsWhenTheCreatorNeverBecomesReady) {
@@ -195,7 +196,7 @@ TEST(StartupLaunchControl, DiscoveryProceedsWhenTheCreatorNeverBecomesReady) {
     CE_SCOPE_EXIT({
         if (WaitForSingleObject(child.get(), 0) != WAIT_OBJECT_0) {
             TerminateProcess(child.get(), 0);
-            WaitForSingleObject(child.get(), 5000);
+            WaitForSingleObject(child.get(), ce::test_support::kHangLimitMs);
         }
     });
     // timeout 0: readiness is absent, so this must neither block nor refuse.

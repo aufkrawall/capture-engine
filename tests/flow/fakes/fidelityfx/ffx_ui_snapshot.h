@@ -7,6 +7,8 @@
 #include <wrl/client.h>
 #include <cstdlib>
 
+#include "tests/hang_limit.h"
+
 namespace ce::flow::fake {
 
 inline Microsoft::WRL::ComPtr<ID3D12Resource> SnapshotFFXUi(ID3D12Device* device, ID3D12CommandQueue* queue,
@@ -51,7 +53,8 @@ inline Microsoft::WRL::ComPtr<ID3D12Resource> SnapshotFFXUi(ID3D12Device* device
     queue->ExecuteCommandLists(1, lists);
     const HRESULT signal = queue->Signal(fence.Get(), 1);
     const HRESULT notification = SUCCEEDED(signal) ? fence->SetEventOnCompletion(1, event) : signal;
-    const DWORD wait = SUCCEEDED(notification) ? WaitForSingleObject(event, 10000) : WAIT_FAILED;
+    const DWORD wait =
+        SUCCEEDED(notification) ? WaitForSingleObject(event, ce::test_support::kHangLimitMs) : WAIT_FAILED;
     CloseHandle(event);
     if (wait != WAIT_OBJECT_0)
         std::abort();  // The test process must not release an in-flight copy.

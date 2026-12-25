@@ -10,6 +10,7 @@
 
 #include "common/platform/raii_helpers.h"
 #include "mediaengine/video/encoder_device_bridge.h"
+#include "tests/hang_limit.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -128,7 +129,8 @@ void EncodeBridgeWrittenFrames(const char* encoderName, const char* options) {
         workContext->CopyResource(alias, source.get());
         const uint64_t fence = bridge.SignalWorkDone(workContext.get());
         ASSERT_NE(fence, 0u);
-        ASSERT_EQ(bridge.Wait(fence, 5000), ce::media::EncoderDeviceBridge::WaitResult::Complete);
+        ASSERT_EQ(bridge.Wait(fence, ce::test_support::kHangLimitMs),
+                  ce::media::EncoderDeviceBridge::WaitResult::Complete);
         frame->pts = index;
         EXPECT_EQ(avcodec_send_frame(av.codec, frame), 0) << "frame " << index;
         av_frame_free(&frame);

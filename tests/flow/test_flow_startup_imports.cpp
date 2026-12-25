@@ -4,6 +4,7 @@
 #include "common/platform/ansi_path.h"
 #include "common/platform/startup_launch_control.h"
 #include "tests/flow/flow_test_support.h"
+#include "tests/hang_limit.h"
 
 #include <filesystem>
 #include <fstream>
@@ -75,7 +76,7 @@ struct Child {
         if (process.hProcess) {
             if (WaitForSingleObject(process.hProcess, 0) != WAIT_OBJECT_0) {
                 TerminateProcess(process.hProcess, 99);
-                WaitForSingleObject(process.hProcess, 5000);
+                WaitForSingleObject(process.hProcess, ce::test_support::kHangLimitMs);
             }
             CloseHandle(process.hProcess);
         }
@@ -100,7 +101,8 @@ struct LauncherBroker {
             SetEvent(broker->created.get());
         }, this);
         worker = std::thread([this, dll = std::move(dll)] {
-            if (WaitForSingleObject(created.get(), 5000) != WAIT_OBJECT_0) return;
+            if (WaitForSingleObject(created.get(), ce::test_support::kHangLimitMs) != WAIT_OBJECT_0)
+                return;
             const DWORD child = pid.load(std::memory_order_acquire);
             std::wstring requestedName;
             std::wstring roleName;
@@ -115,7 +117,8 @@ struct LauncherBroker {
                 return;
             }
             ce::HandleGuard requested(OpenEventW(SYNCHRONIZE, FALSE, requestedName.c_str()));
-            if (!requested || WaitForSingleObject(requested.get(), 5000) != WAIT_OBJECT_0) return;
+            if (!requested || WaitForSingleObject(requested.get(), ce::test_support::kHangLimitMs) != WAIT_OBJECT_0)
+                return;
             ce::HandleGuard process(OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
                                                 PROCESS_CREATE_THREAD | SYNCHRONIZE, FALSE, child));
             ce::HandleGuard role(OpenEventW(EVENT_MODIFY_STATE, FALSE, roleName.c_str()));
@@ -135,7 +138,7 @@ struct LauncherBroker {
                 VirtualFreeEx(process.get(), remote, 0, MEM_RELEASE);
                 return;
             }
-            if (WaitForSingleObject(thread.get(), 5000) == WAIT_OBJECT_0) {
+            if (WaitForSingleObject(thread.get(), ce::test_support::kHangLimitMs) == WAIT_OBJECT_0) {
                 DWORD result = 0;
                 injected.store(GetExitCodeThread(thread.get(), &result) && result != 0, std::memory_order_release);
                 VirtualFreeEx(process.get(), remote, 0, MEM_RELEASE);
@@ -270,7 +273,7 @@ void RunProbe(Mode mode) {
         EXPECT_EQ(WaitForSingleObject(child.process.hProcess, 0), WAIT_TIMEOUT);
         ASSERT_EQ(ResumeThread(child.process.hThread), 1u);
     }
-    ASSERT_EQ(WaitForSingleObject(child.process.hProcess, 5000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(child.process.hProcess, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     DWORD exitCode = 0;
     ASSERT_TRUE(GetExitCodeProcess(child.process.hProcess, &exitCode));
     ASSERT_EQ(exitCode, 0u);
@@ -366,7 +369,7 @@ TEST(FlowStartupImports, CreationHooksDetachCompletelyWhenTheInjectorReleasesThe
         pid = process.dwProcessId;
         CloseHandle(process.hThread);
         TerminateProcess(process.hProcess, 0);
-        WaitForSingleObject(process.hProcess, 5000);
+        WaitForSingleObject(process.hProcess, ce::test_support::kHangLimitMs);
         CloseHandle(process.hProcess);
         return true;
     };

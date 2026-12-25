@@ -4,6 +4,7 @@
 // entry point in both phases it accepts, using real child processes held at
 // deterministic points (created suspended; stopped at a loader debug event).
 #include "common/platform/loader_init_apc.h"
+#include "tests/hang_limit.h"
 
 #include <gtest/gtest.h>
 
@@ -20,7 +21,7 @@ using ce::loader_init_apc::RunsBeforeEntryPoint;
 
 // cmd.exe exits 7 on its own; an APC exit code proves the APC ran first.
 constexpr DWORD kImageExitCode = 7;
-constexpr DWORD kChildDeadlineMs = 10000;
+constexpr DWORD kChildDeadlineMs = ce::test_support::kHangLimitMs;
 
 PAPCFUNC ExitProcessApc() {
     return reinterpret_cast<PAPCFUNC>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "ExitProcess"));

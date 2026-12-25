@@ -12,6 +12,11 @@ import shutil
 import subprocess
 import unittest
 
+try:
+    from tools.tests.hang_limit import HANG_LIMIT_S
+except ImportError:
+    from hang_limit import HANG_LIMIT_S  # type: ignore[no-redef]
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(ROOT, "frontend", "webui", "assets", "js")
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "benchmarks")
@@ -281,7 +286,8 @@ class PageRulesTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         constants = "const SCRIPTS = " + json.dumps(SCRIPTS) + ";\nconst FIXTURES = " + json.dumps(FIXTURES) + ";\n"
-        result = subprocess.run([NODE, "-e", constants + PRELUDE + body], capture_output=True, text=True, timeout=60)
+        result = subprocess.run([NODE, "-e", constants + PRELUDE + body], capture_output=True, text=True,
+                                timeout=HANG_LIMIT_S)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 

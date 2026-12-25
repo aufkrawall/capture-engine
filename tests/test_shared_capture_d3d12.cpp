@@ -13,12 +13,13 @@
 #include "hook/capture/shared_capture.h"
 #include "hook/present/resize_reference_probe.h"
 #include "hook/runtime/hook_clock.h"
+#include "tests/hang_limit.h"
 
 namespace {
 
 using Microsoft::WRL::ComPtr;
 
-constexpr DWORD kFenceTimeoutMs = 10000;
+constexpr DWORD kFenceTimeoutMs = ce::test_support::kHangLimitMs;
 
 struct CapturedHandles {
     std::array<HANDLE, SharedCaptureD3D12::kSharedTextureCount> textures{};

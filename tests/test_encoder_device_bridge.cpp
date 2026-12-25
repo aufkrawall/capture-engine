@@ -13,6 +13,7 @@
 #include "common/platform/raii_helpers.h"
 #include "mediaengine/video/encoder_device_bridge.h"
 #include "source_fragment_reader.h"
+#include "tests/hang_limit.h"
 
 // NVENC on its own D3D11 device (encoder_device_bridge.h): CE's work device
 // writes pool textures through shared aliases and gates each submit on its own
@@ -100,7 +101,7 @@ void ExpectWriteVisibleOnEncoderDevice(DXGI_FORMAT format, const uint8_t* fill, 
     workContext->CopyResource(alias, source.get());
     const uint64_t value = bridge.SignalWorkDone(workContext.get());
     ASSERT_NE(value, 0u);
-    EXPECT_EQ(bridge.Wait(value, 5000), EncoderDeviceBridge::WaitResult::Complete);
+    EXPECT_EQ(bridge.Wait(value, ce::test_support::kHangLimitMs), EncoderDeviceBridge::WaitResult::Complete);
     EXPECT_TRUE(bridge.IsComplete(value));
     // A value nobody signalled times out without blocking.
     EXPECT_EQ(bridge.Wait(value + 1, 0), EncoderDeviceBridge::WaitResult::Timeout);

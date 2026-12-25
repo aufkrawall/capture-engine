@@ -7,6 +7,7 @@
 
 #include "common/ipc/inject_control_channel.h"
 #include "common/ipc/shared_defs.h"
+#include "tests/hang_limit.h"
 
 namespace {
 using namespace ce::ipc;
@@ -134,10 +135,10 @@ TEST_F(InjectControlChannelTest, ReleaseAcquirePublicationIsVisibleAcrossProcess
     SetEnvironmentVariableW(L"CE_CONTROL_UNIT_DISCOVERY", nullptr);
     ASSERT_TRUE(created);
     CloseHandle(process.hThread);
-    const DWORD wait = WaitForSingleObject(process.hProcess, 10000);
+    const DWORD wait = WaitForSingleObject(process.hProcess, ce::test_support::kHangLimitMs);
     if (wait != WAIT_OBJECT_0) {
         TerminateProcess(process.hProcess, 1);
-        WaitForSingleObject(process.hProcess, 10000);
+        WaitForSingleObject(process.hProcess, ce::test_support::kHangLimitMs);
     }
     DWORD exitCode = 1;
     GetExitCodeProcess(process.hProcess, &exitCode);

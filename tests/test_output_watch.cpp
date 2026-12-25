@@ -19,6 +19,7 @@
 
 #include "mediaengine/audio/output_watch.h"
 #include "mediaengine/audio/side_tasks.h"
+#include "tests/hang_limit.h"
 
 namespace {
 
@@ -196,14 +197,15 @@ TEST(OutputWatchTest, AnOutputStillBeingOpenedDoesNotOutliveTheRecording) {
     {
         std::unique_lock<std::mutex> lock(backend.mutex);
         // The limit only keeps a failure from hanging the suite.
-        ASSERT_TRUE(backend.changed.wait_for(lock, std::chrono::seconds(30), [&] { return !backend.opened.empty(); }));
+        ASSERT_TRUE(backend.changed.wait_for(lock, ce::test_support::kHangLimit,
+                                             [&] { return !backend.opened.empty(); }));
     }
     watch.Stop();  // returns although the device is still being opened
     std::unique_lock<std::mutex> lock(backend.mutex);
     EXPECT_EQ(backend.closed, 0);
     backend.held = false;
     backend.changed.notify_all();
-    EXPECT_TRUE(backend.changed.wait_for(lock, std::chrono::seconds(30), [&] { return backend.closed == 1; }));
+    EXPECT_TRUE(backend.changed.wait_for(lock, ce::test_support::kHangLimit, [&] { return backend.closed == 1; }));
 }
 
 TEST(SideTasksTest, RunsWhatIsAddedInOrderAndAgainAfterARest) {

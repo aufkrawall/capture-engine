@@ -5,6 +5,7 @@
 #pragma once
 
 #include "runtime/core/runtime_internal.h"
+#include "tests/hang_limit.h"
 
 #include <windows.h>
 
@@ -22,7 +23,7 @@ namespace engine_test {
 using namespace ce::engine;
 using ce::runtime::HostChild;
 
-constexpr uint32_t kWaitMs = 20000;  // upper bound only: every wait ends on an event
+constexpr uint32_t kWaitMs = ce::test_support::kHangLimitMs;  // upper bound only: every wait ends on an event
 
 // What the fake children did and how they answer. Shared with the test; the engine thread owns the fake.
 struct ChildrenScript {

@@ -5,6 +5,7 @@
 #include "tests/flow/flow_host.h"
 
 #include "common/ipc/shared_defs.h"
+#include "tests/hang_limit.h"
 
 #include <gtest/gtest.h>
 
@@ -64,7 +65,7 @@ inline ScreenshotResult TakeScreenshot(FlowGame& game, uint64_t requestId) {
     }
     // The readback may still be on its way from the GPU once the frames stopped.
     if (!completed)
-        completed = WaitForSingleObject(completion, 20000) == WAIT_OBJECT_0;
+        completed = WaitForSingleObject(completion, ce::test_support::kHangLimitMs) == WAIT_OBJECT_0;
     CloseHandle(completion);
     EXPECT_TRUE(completed) << "the hook never completed the request; logs: " << game.LogDirectory();
 

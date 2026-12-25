@@ -7,6 +7,7 @@
 #include "captureengine/display_timing/present_progress_feed.h"
 #include "captureengine/elevation/elevation_client.h"
 #include "common/platform/display_timing_etw.h"
+#include "tests/hang_limit.h"
 
 namespace {
 namespace progress = ce::present_progress;
@@ -100,7 +101,7 @@ struct FakeEtw {
                 EXPECT_EQ(handle, TRACEHANDLE{42});
                 ++consumed;
                 SetEvent(entered);
-                EXPECT_EQ(WaitForSingleObject(stopped, 10000), WAIT_OBJECT_0);
+                EXPECT_EQ(WaitForSingleObject(stopped, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
                 return consumeResult;
             },
             [this](TRACEHANDLE handle) {
@@ -142,7 +143,7 @@ TEST(PresentProgressFeedTest, LeaseGrantedUsesServiceRoute) {
     progress::TraceFeed feed(fake.Environment());
     progress::Tracker tracker(1'000'000);
     ASSERT_TRUE(feed.Start(tracker));
-    ASSERT_EQ(WaitForSingleObject(fake.entered, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(fake.entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(fake.lastLoggerName, ce::elevation::kTraceName);
     EXPECT_EQ(fake.ownOpened, 0);
     EXPECT_TRUE(feed.Running());
@@ -158,7 +159,7 @@ TEST(PresentProgressFeedTest, ServiceNotConfiguredOpensOwnSession) {
     progress::TraceFeed feed(fake.Environment());
     progress::Tracker tracker(1'000'000);
     ASSERT_TRUE(feed.Start(tracker));
-    ASSERT_EQ(WaitForSingleObject(fake.entered, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(fake.entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     wchar_t expectedName[64];
     swprintf_s(expectedName, L"CE_PresentProgress_%08X", static_cast<unsigned int>(GetCurrentProcessId()));
     EXPECT_EQ(fake.serviceAcquired, 0);
@@ -180,7 +181,7 @@ TEST(PresentProgressFeedTest, LeaseRefusedFallsThroughToOwnSession) {
     progress::TraceFeed feed(fake.Environment());
     progress::Tracker tracker(1'000'000);
     ASSERT_TRUE(feed.Start(tracker));
-    ASSERT_EQ(WaitForSingleObject(fake.entered, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(fake.entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(fake.serviceAcquired, 0);
     EXPECT_EQ(fake.serviceReleased, 1);
     EXPECT_EQ(fake.ownOpened, 1);
@@ -209,7 +210,7 @@ TEST(PresentProgressFeedTest, OpenFailsOnServiceRouteFallsThroughToOwnSession) {
     progress::TraceFeed feed(std::move(env));
     progress::Tracker tracker(1'000'000);
     ASSERT_TRUE(feed.Start(tracker));
-    ASSERT_EQ(WaitForSingleObject(fake.entered, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(fake.entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(fake.serviceReleased, 1);
     EXPECT_EQ(fake.ownOpened, 1);
     EXPECT_TRUE(feed.Running());
@@ -294,18 +295,18 @@ TEST(PresentProgressFeedTest, ConsumerEndsOnItsOwnNextStartStopsOldSessionBefore
         EXPECT_EQ(handle, TRACEHANDLE{42});
         ++fake.consumed;
         SetEvent(fake.entered);
-        EXPECT_EQ(WaitForSingleObject(allowConsumeReturn, 10000), WAIT_OBJECT_0);
+        EXPECT_EQ(WaitForSingleObject(allowConsumeReturn, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
         SetEvent(consumeReturned);
         return ERROR_SUCCESS;
     };
     progress::TraceFeed feed(std::move(env));
     progress::Tracker tracker(1'000'000);
     ASSERT_TRUE(feed.Start(tracker));
-    ASSERT_EQ(WaitForSingleObject(fake.entered, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(fake.entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_TRUE(feed.Running());
 
     SetEvent(allowConsumeReturn);
-    ASSERT_EQ(WaitForSingleObject(consumeReturned, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(consumeReturned, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 
     while (feed.Running()) {
         std::this_thread::yield();
@@ -316,7 +317,7 @@ TEST(PresentProgressFeedTest, ConsumerEndsOnItsOwnNextStartStopsOldSessionBefore
     fake.sessionActionLog.clear();
     fake.ResetEvents();
     ASSERT_TRUE(feed.Start(tracker));
-    ASSERT_EQ(WaitForSingleObject(fake.entered, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(fake.entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(fake.sessionActionLog, (std::vector<std::string>{"stop", "open"}));
     feed.Stop();
 
@@ -330,7 +331,7 @@ TEST(PresentProgressFeedTest, OwnSessionRunStopServiceNowAvailableUsesService) {
     progress::TraceFeed feed(fake.Environment());
     progress::Tracker tracker(1'000'000);
     ASSERT_TRUE(feed.Start(tracker));
-    ASSERT_EQ(WaitForSingleObject(fake.entered, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(fake.entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(fake.ownOpened, 1);
     EXPECT_TRUE(feed.Running());
     feed.Stop();
@@ -341,7 +342,7 @@ TEST(PresentProgressFeedTest, OwnSessionRunStopServiceNowAvailableUsesService) {
     fake.serviceConfigured = true;
     fake.serviceAcquire = true;
     ASSERT_TRUE(feed.Start(tracker));
-    ASSERT_EQ(WaitForSingleObject(fake.entered, 10000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(fake.entered, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     EXPECT_EQ(fake.lastLoggerName, ce::elevation::kTraceName);
     EXPECT_EQ(fake.ownOpened, 1);
     EXPECT_TRUE(feed.Running());

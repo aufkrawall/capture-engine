@@ -2,6 +2,7 @@
 
 #include "hook/capture/screenshot_hook.h"
 #include "hook/capture/screenshot_worker.h"
+#include "tests/hang_limit.h"
 
 #include <windows.h>
 
@@ -124,7 +125,7 @@ TEST_F(ScreenshotReservationTest, ReservedTaskCompletesAndFreesTheSlotForTheNext
     ASSERT_TRUE(ReserveScreenshotWorkerSlot());
     const std::vector<uint8_t> pixels{9, 8, 7, 6};
     SubmitReservedScreenshotTask(MakeTask(partPath, requestId, pixels));
-    ASSERT_EQ(WaitForSingleObject(event_.get(), 5000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 
     EXPECT_EQ(shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire),
               static_cast<uint32_t>(ScreenshotRequestStatus::Succeeded));

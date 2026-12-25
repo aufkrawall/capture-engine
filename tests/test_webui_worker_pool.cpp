@@ -6,6 +6,7 @@
 #include "frontend/webui/webui_worker_pool.h"
 
 #include "frontend/agent/agent_link.h"
+#include "tests/hang_limit.h"
 #include "tests/webui_fakes.h"
 
 #include <gtest/gtest.h>
@@ -190,7 +191,7 @@ TEST(WebUiServerWorkersTest, BlockingRouteDoesNotFreezeFastRoutesOrIdleOut) {
     const WebUiSocket choose_sock = fixture.transport.Connect();
     fixture.transport.Deliver(choose_sock, fixture.MakeRequest("POST", "/api/v1/games/choose", /*csrf=*/true));
     fixture.server->RunOnce(200, 0);
-    fixture.agent.entered_future.wait_for(std::chrono::seconds(5));
+    fixture.agent.entered_future.wait_for(ce::test_support::kHangLimit);
     ASSERT_EQ(fixture.agent.entered_future.wait_for(std::chrono::seconds(0)), std::future_status::ready)
         << "choose response: " << fixture.transport.Output(choose_sock);
     EXPECT_TRUE(fixture.transport.Output(choose_sock).empty()) << "worker is still blocked in pick_folder";
@@ -226,7 +227,7 @@ TEST(WebUiServerWorkersTest, DisconnectBeforeWorkerCompletionDropsStaleResponseS
     const WebUiSocket choose_sock = fixture.transport.Connect();
     fixture.transport.Deliver(choose_sock, fixture.MakeRequest("POST", "/api/v1/games/choose", /*csrf=*/true));
     fixture.server->RunOnce(200, 0);
-    fixture.agent.entered_future.wait_for(std::chrono::seconds(5));
+    fixture.agent.entered_future.wait_for(ce::test_support::kHangLimit);
     ASSERT_EQ(fixture.agent.entered_future.wait_for(std::chrono::seconds(0)), std::future_status::ready)
         << "choose response: " << fixture.transport.Output(choose_sock);
 

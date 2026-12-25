@@ -19,6 +19,11 @@ from pathlib import Path
 
 from tools import installer_payload as payload
 
+try:
+    from tools.tests.hang_limit import HANG_LIMIT_S
+except ImportError:
+    from hang_limit import HANG_LIMIT_S  # type: ignore[no-redef]
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 STUB = Path(
     os.environ.get("CE_INSTALLER_STUB") or PROJECT_ROOT / "build" / "installer" / "captureengine_setup_stub.exe"
@@ -72,7 +77,7 @@ class NativeInstallerTest(unittest.TestCase):
 
     def run_setup(self, version, *arguments, expect=0):
         completed = subprocess.run(
-            [str(self.setups[version]), *arguments], capture_output=True, timeout=120, check=False
+            [str(self.setups[version]), *arguments], capture_output=True, timeout=HANG_LIMIT_S, check=False
         )
         self.assertEqual(completed.returncode, expect, f"{arguments} exited {completed.returncode}")
         return completed
@@ -89,7 +94,8 @@ class NativeInstallerTest(unittest.TestCase):
     @staticmethod
     def icacls_findsid(path, sid):
         # icacls prints in the console code page, which is not UTF-8 on most systems.
-        completed = subprocess.run(["icacls", str(path), "/findsid", sid], capture_output=True, timeout=60, check=False)
+        completed = subprocess.run(["icacls", str(path), "/findsid", sid], capture_output=True,
+                                   timeout=HANG_LIMIT_S, check=False)
         return completed.stdout.decode("mbcs", errors="replace")
 
     def content(self, relative):
@@ -103,7 +109,8 @@ class NativeInstallerTest(unittest.TestCase):
         damaged[len(STUB.read_bytes()) + 20] ^= 0xFF
         broken = self.work / "damaged.exe"
         broken.write_bytes(bytes(damaged))
-        completed = subprocess.run([str(broken), "--verify-payload"], capture_output=True, timeout=120, check=False)
+        completed = subprocess.run([str(broken), "--verify-payload"], capture_output=True, timeout=HANG_LIMIT_S,
+                                   check=False)
         self.assertEqual(completed.returncode, 1)
 
     def test_extract_writes_every_file_exactly_and_refuses_a_used_folder(self):
@@ -326,14 +333,14 @@ class NativeInstallerTest(unittest.TestCase):
             # A console program has no window to ask politely, so the short timeout
             # exercises the terminate fallback.
             self.run_setup(2, "--files-only", f"--dir={self.target}", "/S", "--close-timeout=1")
-            running_inside.wait(timeout=10)
+            running_inside.wait(timeout=HANG_LIMIT_S)
             self.assertIsNone(running_outside.poll(), "a program outside the installation folder was closed")
             self.assertEqual(self.content("captureengine.exe"), expected(2, "captureengine.exe"))
         finally:
             for process in (running_inside, running_outside):
                 if process.poll() is None:
                     process.kill()
-                process.wait(timeout=10)
+                process.wait(timeout=HANG_LIMIT_S)
 
     def test_the_folders_the_program_writes_to_are_open_to_ordinary_users(self):
         self.install(1)
@@ -449,7 +456,7 @@ class NativeInstallerTest(unittest.TestCase):
         self.install(1)
         uninstaller = self.installed_uninstaller()
         completed = subprocess.run([str(uninstaller), "--files-only", "/S", "--remove-data", "--close-timeout=1"],
-                                   capture_output=True, timeout=20, check=False)
+                                   capture_output=True, timeout=HANG_LIMIT_S, check=False)
         self.assertEqual(completed.returncode, 0)
         for relative in ("captureengine.exe", "mediaengine.dll", "captureengine_install.manifest", "config.ini"):
             self.assertFalse((self.target / relative).exists(), relative)
@@ -462,7 +469,7 @@ class NativeInstallerTest(unittest.TestCase):
         manifest = self.target / "captureengine_install.manifest"
         manifest.write_bytes(manifest.read_bytes() + b"file=maintenance-setup.exe\n")
         completed = subprocess.run([str(setup), "--uninstall", "--files-only", "/S", f"--dir={self.target}",
-                                    "--close-timeout=1"], capture_output=True, timeout=20, check=False)
+                                    "--close-timeout=1"], capture_output=True, timeout=HANG_LIMIT_S, check=False)
         self.assertEqual(completed.returncode, 0)
         self.assertFalse((self.target / "captureengine.exe").exists())
         self.assertFalse(manifest.exists())
@@ -472,7 +479,7 @@ class NativeInstallerTest(unittest.TestCase):
         self.install(1)
         uninstaller = self.installed_uninstaller()
         completed = subprocess.run([str(uninstaller), "--files-only", "/S", "--elevation-launcher=not-a-process"],
-                                   capture_output=True, timeout=20, check=False)
+                                   capture_output=True, timeout=HANG_LIMIT_S, check=False)
         self.assertEqual(completed.returncode, 3)
         self.assertTrue(uninstaller.exists())
         self.assertTrue((self.target / "captureengine.exe").exists())
@@ -481,7 +488,7 @@ class NativeInstallerTest(unittest.TestCase):
         self.target.mkdir()
         uninstaller = self.installed_uninstaller()
         completed = subprocess.run([str(uninstaller), "--files-only", "/S", "--close-timeout=1"],
-                                   capture_output=True, timeout=20, check=False)
+                                   capture_output=True, timeout=HANG_LIMIT_S, check=False)
         self.assertEqual(completed.returncode, 1)
         self.assertTrue(uninstaller.exists())
 

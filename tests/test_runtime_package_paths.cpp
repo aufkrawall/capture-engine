@@ -5,6 +5,7 @@
 #include "common/ipc/process_ipc.h"
 #include "captureengine/app/role_configuration.h"
 #include "source_fragment_reader.h"
+#include "tests/hang_limit.h"
 
 #include <filesystem>
 #include <fstream>
@@ -156,7 +157,7 @@ TEST(RuntimePackagePathsTest, ActualRenamedHelperOutsideClientDirectoryLoadsTheR
                     const bool stopped = TerminateProcess(process, ERROR_PROCESS_ABORTED) != FALSE;
                     EXPECT_TRUE(stopped);
                     if (stopped)
-                        EXPECT_EQ(WaitForSingleObject(process, 10000), WAIT_OBJECT_0);
+                        EXPECT_EQ(WaitForSingleObject(process, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
                 }
                 CloseHandle(process);
             }
@@ -202,7 +203,7 @@ TEST(RuntimePackagePathsTest, ActualRenamedHelperOutsideClientDirectoryLoadsTheR
     } dllPath{std::filesystem::path(image).parent_path()};
     cleanup.process = SpawnChildProcess(ProcessMode::Logger, configAcp.c_str(), nullptr, worker.c_str());
     ASSERT_NE(cleanup.process, nullptr);
-    ASSERT_EQ(WaitForSingleObject(cleanup.process, 15000), WAIT_OBJECT_0);
+    ASSERT_EQ(WaitForSingleObject(cleanup.process, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     DWORD exitCode = ERROR_PROCESS_ABORTED;
     ASSERT_TRUE(GetExitCodeProcess(cleanup.process, &exitCode));
     EXPECT_EQ(exitCode, 0u) << "helper startup must use the supplied INI rather than its own package default";

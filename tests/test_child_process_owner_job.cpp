@@ -6,6 +6,7 @@
 #include "common/platform/raii_helpers.h"
 #include "common/platform/restricted_child_process.h"
 #include "source_fragment_reader.h"
+#include "tests/hang_limit.h"
 
 namespace {
 
@@ -51,11 +52,11 @@ TEST(ChildProcessOwnerJobTest, JobMembershipExistsBeforeSuspendedChildRunsAndClo
 
         // Deterministic owner loss: no sleeps, no executing child and no system-wide state.
         job.reset();
-        const DWORD stopped = WaitForSingleObject(child.processHandle, 5000);
+        const DWORD stopped = WaitForSingleObject(child.processHandle, ce::test_support::kHangLimitMs);
         EXPECT_EQ(stopped, WAIT_OBJECT_0);
         if (stopped != WAIT_OBJECT_0) {
             TerminateProcess(child.processHandle, ERROR_PROCESS_ABORTED);
-            EXPECT_EQ(WaitForSingleObject(child.processHandle, 5000), WAIT_OBJECT_0);
+            EXPECT_EQ(WaitForSingleObject(child.processHandle, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
         }
     }
 }
@@ -69,11 +70,11 @@ TEST(ChildProcessOwnerJobTest, OwnedChildCanExitNormallyAndUnownedLaunchIsCompat
         ASSERT_TRUE(ce::process::LaunchRestrictedChildProcess(
             executable, L"\"" + executable + L"\" /c exit 7", L"", {}, CREATE_NO_WINDOW,
             child, error, owned ? job.get() : nullptr)) << error;
-        const DWORD stopped = WaitForSingleObject(child.processHandle, 5000);
+        const DWORD stopped = WaitForSingleObject(child.processHandle, ce::test_support::kHangLimitMs);
         EXPECT_EQ(stopped, WAIT_OBJECT_0);
         if (stopped != WAIT_OBJECT_0) {
             TerminateProcess(child.processHandle, ERROR_PROCESS_ABORTED);
-            EXPECT_EQ(WaitForSingleObject(child.processHandle, 5000), WAIT_OBJECT_0);
+            EXPECT_EQ(WaitForSingleObject(child.processHandle, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
         }
         DWORD exitCode = STILL_ACTIVE;
         EXPECT_TRUE(GetExitCodeProcess(child.processHandle, &exitCode));
@@ -93,7 +94,7 @@ TEST(ChildProcessOwnerJobTest, InvalidJobNeverLeavesAChildRunning) {
     EXPECT_NE(error, ERROR_SUCCESS);
     if (launched) {
         TerminateProcess(child.processHandle, ERROR_PROCESS_ABORTED);
-        EXPECT_EQ(WaitForSingleObject(child.processHandle, 5000), WAIT_OBJECT_0);
+        EXPECT_EQ(WaitForSingleObject(child.processHandle, ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
     }
 }
 

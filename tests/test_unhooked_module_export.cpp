@@ -6,6 +6,7 @@
 
 #include "hook/hooking/module_export_resolver.h"
 #include "hook/hooking/unhooked_module_export.h"
+#include "tests/hang_limit.h"
 
 namespace {
 
@@ -62,11 +63,12 @@ TEST(UnhookedModuleExportTest, OutOfOrderResolutionKeepsTheModuleAndFunctionToge
         return &replacementCode;
     });
     auto nativeResult = std::async(std::launch::async, [&] { return cache.Get(native); });
-    const bool started = entered.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    const bool started = entered.wait_for(ce::test_support::kHangLimit) == std::future_status::ready;
     EXPECT_TRUE(started);
     auto replacementResult = std::async(std::launch::async, [&] { return cache.Get(replacement); });
     // A timeout is only a deadlock bound; order is controlled by the promises.
-    const bool replacementFinished = replacementResult.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    const bool replacementFinished =
+        replacementResult.wait_for(ce::test_support::kHangLimit) == std::future_status::ready;
     EXPECT_TRUE(replacementFinished);
     releaseNative.set_value();
     EXPECT_EQ(nativeResult.get(), &nativeCode);

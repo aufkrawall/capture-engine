@@ -8,6 +8,7 @@
 #include "common/ipc/media_finalization.h"
 #include "engine_test_fakes.h"
 #include "runtime/core/runtime_internal.h"
+#include "tests/hang_limit.h"
 
 #include <algorithm>
 #include <atomic>
@@ -25,7 +26,7 @@ using ce::runtime::HostChild;
 using engine_test::ChildrenScript;
 using engine_test::FakeChildren;
 
-constexpr uint32_t kWaitMs = 20000;  // upper bound only: every wait ends on an event
+constexpr uint32_t kWaitMs = ce::test_support::kHangLimitMs;  // upper bound only: every wait ends on an event
 
 // Fixed settings; a test can publish one replacement, which the engine fans out.
 struct SettingsScript {

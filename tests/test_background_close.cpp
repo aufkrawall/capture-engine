@@ -15,6 +15,7 @@
 
 #include "captureengine/media/background_close.h"
 #include "captureengine/media/wgc_ended_capture.h"
+#include "tests/hang_limit.h"
 
 #if __has_include(<winrt/Windows.Graphics.Capture.h>)
 #define CE_TEST_WGC 1
@@ -33,7 +34,7 @@ namespace {
 
 using ce::wgc::BackgroundClose;
 
-constexpr DWORD kBoundMs = 60000;  // an upper bound for a hang, never a timing expectation
+constexpr DWORD kBoundMs = ce::test_support::kHangLimitMs;  // an upper bound for a hang, never a timing expectation
 
 struct Event {
     HANDLE handle = CreateEventW(nullptr, TRUE, FALSE, nullptr);

@@ -21,7 +21,12 @@ import time
 import urllib.parse
 from typing import Any, Dict, Optional
 
-STEP_TIMEOUT_S = 15.0
+try:
+    from tools.tests.hang_limit import HANG_LIMIT_S
+except ImportError:
+    from hang_limit import HANG_LIMIT_S  # type: ignore[no-redef]
+
+STEP_TIMEOUT_S = float(HANG_LIMIT_S)
 
 
 def find_browser() -> Optional[str]:
