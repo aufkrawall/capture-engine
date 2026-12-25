@@ -67,8 +67,6 @@ StallTracker g_Tracker;
 FirstChangeWatch g_Watch;
 PresentResultTally g_Tally;
 IDXGISwapChain* g_LastChain = nullptr;
-UINT g_LastSync = 0;
-UINT g_LastFlags = 0;
 // The running episode: its window facts at the start, and the frame statistics to diff against.
 uint32_t g_StartSignature = 0;
 bool g_StartStatsKnown = false;
@@ -439,8 +437,6 @@ void OnPresentReturned(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags,
             g_Tracker.NoteNewSwapchain();
         }
         g_Tally.Note(static_cast<int32_t>(result));
-        g_LastSync = syncInterval;
-        g_LastFlags = flags;
         first = g_Watch.OnPresent(Id(swapChain), nowUs, observation);
         step = g_Tracker.OnPresent(nowUs, observation);
         if (step.event != StallEvent::kNone) {

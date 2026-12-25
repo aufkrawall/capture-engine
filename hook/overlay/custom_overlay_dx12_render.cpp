@@ -13,7 +13,8 @@ static thread_local uint64_t s_RenderCounter = 0;
 
 void DX12Backend::SetRenderTarget(ID3D12GraphicsCommandList* cmdList, D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle) {
     s_FrameCounter++;
-    DX12_DEBUG_FRAME(s_FrameCounter, "SetRenderTarget: cmdList=%p, rtvHandle.ptr=%llx", cmdList, rtvHandle.ptr);
+    DX12_DEBUG_FRAME(s_FrameCounter, "SetRenderTarget: cmdList=%p, rtvHandle.ptr=%llx", cmdList,
+                     static_cast<unsigned long long>(rtvHandle.ptr));
 
     currentCmdList = cmdList;
     currentRTV = rtvHandle;

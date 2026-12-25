@@ -102,7 +102,7 @@ void LogDirectDrawPresentationMix(const char* reason) {
         "rasterAvgUs=%llu rasterMaxUs=%u lockAvgUs=%llu lockMaxUs=%u writeAvgUs=%llu writeMaxUs=%u "
         "vblank=%u vblankFail=%u appVblankReuse=%u vblankAvgUs=%llu vblankMaxUs=%u "
         "queueChecks=%u queueWaits=%u queueFail=%u queueAvgUs=%llu queueMaxUs=%u "
-        "route=%s routeSwitches=%u",
+        "reentrantBypassed=%u reentrantDropped=%u route=%s routeSwitches=%u",
         reason, diag.flips.load(std::memory_order_relaxed), diag.blitPresents.load(std::memory_order_relaxed),
         diag.directScanoutBlits.load(std::memory_order_relaxed), diag.ignoredBlits.load(std::memory_order_relaxed),
         diag.primaryUnlockPresentations.load(std::memory_order_relaxed),

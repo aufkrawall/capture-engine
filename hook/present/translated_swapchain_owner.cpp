@@ -35,7 +35,7 @@ bool PublishOwner(IDXGISwapChain* frontend, const void* native) {
     static ce::log_meter::ChangeGate failure;
     if (failure.Observe(ce::log_meter::FieldKey(frontend, native, hr)))
         HookLogImportant("DXGI translation: could not publish native output ownership "
-                         "(application=%p native=%p hr=0x%08X)", frontend, native, hr);
+                         "(application=%p native=%p hr=0x%08lX)", frontend, native, hr);
     return false;
 }
 }  // namespace

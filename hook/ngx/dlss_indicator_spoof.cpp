@@ -88,7 +88,7 @@ LSTATUS WINAPI DetourRegQueryValueExW(HKEY hKey, LPCWSTR lpValueName, LPDWORD lp
             if (lpcbData)
                 *lpcbData = answer.requiredBytes;
             if (ShouldLogIntercept()) {
-                HookLogImportant("DLSS indicator: answered RegQueryValueExW(%ls) mode=%s value=0x%X status=%ld",
+                HookLogImportant("DLSS indicator: answered RegQueryValueExW(%ls) mode=%s value=0x%lX status=%ld",
                                  kValueName, GetModeName(mode), answer.value, static_cast<long>(answer.status));
             }
             return answer.status;
@@ -120,7 +120,7 @@ LSTATUS WINAPI DetourRegGetValueW(HKEY hkey, LPCWSTR lpSubKey, LPCWSTR lpValue, 
             if (pcbData)
                 *pcbData = answer.requiredBytes;
             if (ShouldLogIntercept()) {
-                HookLogImportant("DLSS indicator: answered RegGetValueW(%ls) mode=%s value=0x%X status=%ld flags=0x%X",
+                HookLogImportant("DLSS indicator: answered RegGetValueW(%ls) mode=%s value=0x%lX status=%ld flags=0x%lX",
                                  kValueName, GetModeName(mode), answer.value, static_cast<long>(answer.status),
                                  dwFlags);
             }

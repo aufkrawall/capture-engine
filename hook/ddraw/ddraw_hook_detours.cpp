@@ -217,7 +217,7 @@ HRESULT STDMETHODCALLTYPE DetourDirectDraw7CreateSurface(IDirectDraw7* pThis,  D
         ddraw_hook_g_PresentationDiagnostics.surfaceCreations.fetch_add(1, std::memory_order_relaxed) + 1;
     const bool logCreate = IsPrimarySurfaceDesc(pDesc) || createOrdinal <= 4 || (createOrdinal % 256) == 0;
     if (logCreate) {
-        HookLog("DDraw: DetourDirectDraw7CreateSurface called (ddraw=%p, flags=0x%08x, caps=0x%08x ordinal=%u)",
+        HookLog("DDraw: DetourDirectDraw7CreateSurface called (ddraw=%p, flags=0x%08lx, caps=0x%08lx ordinal=%u)",
                 pThis, pDesc ? pDesc->dwFlags : 0, pDesc ? pDesc->ddsCaps.dwCaps : 0, createOrdinal);
     }
 
@@ -245,7 +245,7 @@ HRESULT STDMETHODCALLTYPE DetourDirectDraw7CreateSurface(IDirectDraw7* pThis,  D
         ReleaseDirectDrawChainBeforePrimaryCreation("DirectDraw7");
     HRESULT hr = original ? original(pThis, pDesc, ppSurface, ddraw_hook_pUnkOuter) : DDERR_GENERIC;
     if (logCreate) {
-        HookLog("DDraw: DetourDirectDraw7CreateSurface returned hr=0x%08x, surface=%p ordinal=%u", hr,
+        HookLog("DDraw: DetourDirectDraw7CreateSurface returned hr=0x%08lx, surface=%p ordinal=%u", hr,
                 (ppSurface && SUCCEEDED(hr)) ? *ppSurface : nullptr, createOrdinal);
     }
     if (applicationPrimary && FAILED(hr))
@@ -256,7 +256,7 @@ HRESULT STDMETHODCALLTYPE DetourDirectDraw7CreateSurface(IDirectDraw7* pThis,  D
         if (IsPrimarySurfaceDesc(pDesc)) {
             ddraw_hook_g_PrimarySurface = *ppSurface;
             HookLog("DDraw: Tracking primary surface from CreateSurface (%p)", *ppSurface);
-            if (pDesc->ddsCaps.dwCaps & DDSCAPS_COMPLEX) {
+            if (pDesc && (pDesc->ddsCaps.dwCaps & DDSCAPS_COMPLEX)) {
                 InstallAttachedBackBufferHooks(*ppSurface, "CreateSurface attached backbuffer");
             }
         }

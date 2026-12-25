@@ -81,7 +81,7 @@ void DX8Capture::CaptureFrame(IDirect3DDevice8* device,  bool useFrontBuffer,  b
             if (SUCCEEDED(signalHr)) {
                 publishedFenceValue = candidateFenceValue;
             } else {
-                HookLog("DX8: Capture fence Signal failed value=%llu hr=0x%08X; using implicit sync later",
+                HookLog("DX8: Capture fence Signal failed value=%llu hr=0x%08lX; using implicit sync later",
                         static_cast<unsigned long long>(candidateFenceValue), signalHr);
                 useFences = false;
             }
@@ -116,7 +116,7 @@ bool DX8Capture::PresentOverlay() {
         }
 
         if (FAILED(hr) && hr != D3DERR_WASSTILLDRAWING) {
-            HookLog("DX8: Overlay helper present failed (hr=0x%08x)", hr);
+            HookLog("DX8: Overlay helper present failed (hr=0x%08lx)", hr);
         }
 
         return SUCCEEDED(hr);

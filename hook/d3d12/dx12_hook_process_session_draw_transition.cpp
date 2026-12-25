@@ -287,12 +287,12 @@ if (fgChanged || runtimeModeChanged || slSignalChanged) {
                 if (SUCCEEDED(drainHr)) {
                     DWORD waitResult = WaitForSingleObject(drainEvent, 200);
                     HookLogImportant(
-                        "DX12: FG transition — drained overlay GPU work (fenceVal=%llu wait=%u "
+                        "DX12: FG transition — drained overlay GPU work (fenceVal=%llu wait=%lu "
                         "slSignalChanged=%d "
                         "fgChanged=%d)",
                         (unsigned long long)lastVal, waitResult, slSignalChanged ? 1 : 0, fgChanged ? 1 : 0);
                 } else {
-                    HookLogImportant("DX12: FG transition — fence drain failed hr=0x%08X", drainHr);
+                    HookLogImportant("DX12: FG transition — fence drain failed hr=0x%08lX", drainHr);
                 }
                 CloseHandle(drainEvent);
             }
@@ -645,7 +645,7 @@ if (dx12_hook_g_FGTransitionCooldown > 0) {
                 HRESULT cooldownDevHr = cooldownDev->GetDeviceRemovedReason();
                 if (FAILED(cooldownDevHr)) {
                     HookLogImportant(
-                        "DX12: DEVICE REMOVED DURING COOLDOWN (cooldown=%d devRemoved=0x%08X tid=0x%04X)",
+                        "DX12: DEVICE REMOVED DURING COOLDOWN (cooldown=%d devRemoved=0x%08X tid=0x%04lX)",
                         dx12_hook_g_FGTransitionCooldown.load(std::memory_order_acquire), (unsigned)cooldownDevHr,
                         GetCurrentThreadId());
                 }

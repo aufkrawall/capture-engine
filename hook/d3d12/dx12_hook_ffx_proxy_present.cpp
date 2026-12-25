@@ -365,7 +365,7 @@ static void DX12_RunFFXProxyPrePresentWork(IDXGISwapChain* proxy, const char* en
     const int n = s_preworkLog.fetch_add(1, std::memory_order_relaxed);
     if (n < 10 || (n % 600) == 0) {
         HookLogImportant(
-            "DX12: FFX proxy-present prework #%llu via %s (proxy=%p tid=0x%04X composited=%d route=%s) — composite "
+            "DX12: FFX proxy-present prework #%llu via %s (proxy=%p tid=0x%04lX composited=%d route=%s) — composite "
             "on the GAME thread before AMD's Present (log=%d)",
             static_cast<unsigned long long>(preworkNum), entryPoint ? entryPoint : "Present", (void*)proxy,
             GetCurrentThreadId(), composited ? 1 : 0, preworkRouteName, n + 1);

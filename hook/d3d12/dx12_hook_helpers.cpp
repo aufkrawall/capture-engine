@@ -28,7 +28,7 @@ const HRESULT deviceHr = selectedQueue->GetDevice(IID_PPV_ARGS(&queueDevice));
 if (FAILED(deviceHr) || !queueDevice) {
     static std::atomic<int> s_prerenderQueueDeviceLogs{0};
     if (s_prerenderQueueDeviceLogs.fetch_add(1, std::memory_order_relaxed) < 20) {
-        HookLog("DX12: Prerender queue GetDevice failed queue=%p hr=0x%08X", selectedQueue, deviceHr);
+        HookLog("DX12: Prerender queue GetDevice failed queue=%p hr=0x%08lX", selectedQueue, deviceHr);
     }
     return {};
 }

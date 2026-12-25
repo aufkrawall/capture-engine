@@ -105,11 +105,11 @@ bool DX12Backend::ResizeVertexBuffer(int slot, size_t requiredBytes) {
     ComPtr<ID3D12Resource> newBuffer;
     HRESULT hr = device->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                                                  D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&newBuffer));
-    DX12_DEBUG_STEP("ResizeVertexBuffer", "Create result: hr=0x%08X (%s)", hr, SUCCEEDED(hr) ? "OK" : "FAILED");
+    DX12_DEBUG_STEP("ResizeVertexBuffer", "Create result: hr=0x%08lX (%s)", hr, SUCCEEDED(hr) ? "OK" : "FAILED");
     if (FAILED(hr)) {
         HookLog(
             "DX12 Overlay: ResizeVertexBuffer - Failed to create new buffer "
-            "(slot=%d, size=%zu), hr=0x%08X",
+            "(slot=%d, size=%zu), hr=0x%08lX",
             slot, newSize, hr);
         return false;
     }
@@ -118,7 +118,7 @@ bool DX12Backend::ResizeVertexBuffer(int slot, size_t requiredBytes) {
     void* newPointer = nullptr;
     hr = newBuffer->Map(0, &readRange, &newPointer);
     if (FAILED(hr) || !newPointer) {
-        HookLogImportant("DX12 Overlay: ResizeVertexBuffer Map failed (slot=%d hr=0x%08X)", slot, hr);
+        HookLogImportant("DX12 Overlay: ResizeVertexBuffer Map failed (slot=%d hr=0x%08lX)", slot, hr);
         return false;
     }
     // Keep the old mapping usable if allocation or mapping fails. An arena-backed slot owns no resource of
@@ -169,11 +169,11 @@ bool DX12Backend::ResizeIndexBuffer(int slot, size_t requiredBytes) {
     ComPtr<ID3D12Resource> newBuffer;
     HRESULT hr = device->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                                                  D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&newBuffer));
-    DX12_DEBUG_STEP("ResizeIndexBuffer", "Create result: hr=0x%08X (%s)", hr, SUCCEEDED(hr) ? "OK" : "FAILED");
+    DX12_DEBUG_STEP("ResizeIndexBuffer", "Create result: hr=0x%08lX (%s)", hr, SUCCEEDED(hr) ? "OK" : "FAILED");
     if (FAILED(hr)) {
         HookLog(
             "DX12 Overlay: ResizeIndexBuffer - Failed to create new buffer "
-            "(slot=%d, size=%zu), hr=0x%08X",
+            "(slot=%d, size=%zu), hr=0x%08lX",
             slot, newSize, hr);
         return false;
     }
@@ -182,7 +182,7 @@ bool DX12Backend::ResizeIndexBuffer(int slot, size_t requiredBytes) {
     void* newPointer = nullptr;
     hr = newBuffer->Map(0, &readRange, &newPointer);
     if (FAILED(hr) || !newPointer) {
-        HookLogImportant("DX12 Overlay: ResizeIndexBuffer Map failed (slot=%d hr=0x%08X)", slot, hr);
+        HookLogImportant("DX12 Overlay: ResizeIndexBuffer Map failed (slot=%d hr=0x%08lX)", slot, hr);
         return false;
     }
     // Keep the old mapping usable if allocation or mapping fails.

@@ -35,7 +35,7 @@ DX12RetiredQueueBinding DX12_AdoptCommandQueue(ID3D12CommandQueue* queue, bool f
     if (FAILED(hr) || !device) {
         static std::atomic<uint32_t> failures{0};
         if (failures.fetch_add(1, std::memory_order_relaxed) < 10)
-            HookLogImportant("DX12: Queue adoption refused: GetDevice failed queue=%p hr=0x%08X", queue, hr);
+            HookLogImportant("DX12: Queue adoption refused: GetDevice failed queue=%p hr=0x%08lX", queue, hr);
         return retired;
     }
 
@@ -67,7 +67,7 @@ DX12RetiredQueueBinding DX12_AdoptCommandQueue(ID3D12CommandQueue* queue, bool f
         dx12_hook_g_LastProvenOriginalQueueSwapchain.store(nullptr, std::memory_order_release);
         const LUID luid = g_Device.load(std::memory_order_acquire)->GetAdapterLuid();
         ReportLUID(luid.LowPart, luid.HighPart);
-        HookLog("DX12: Reported LUID %08x-%08x", luid.HighPart, luid.LowPart);
+        HookLog("DX12: Reported LUID %08lx-%08lx", luid.HighPart, luid.LowPart);
     }
     return retired;
 }

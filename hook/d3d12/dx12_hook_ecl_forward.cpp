@@ -101,7 +101,7 @@ bool IsPresentedFrameForCapture(int eclSubmissionCount, const present_associatio
         if (uncounted <= 5 || (uncounted % 3000) == 0) {
             HookLogImportant(
                 "DX12: Present without counted command lists is capturable as an application frame - no "
-                "frame-generation runtime can present here (runtime=%s classificationQueue=%p count=%llu tid=0x%04X)",
+                "frame-generation runtime can present here (runtime=%s classificationQueue=%p count=%llu tid=0x%04lX)",
                 fg_runtime::GetRuntimeModeName(runtimeMode), GetFrameClassificationQueue(),
                 static_cast<unsigned long long>(uncounted), GetCurrentThreadId());
         }
@@ -123,7 +123,7 @@ bool IsPresentedFrameForCapture(int eclSubmissionCount, const present_associatio
             HookLogImportant(
                 "DX12: Present callback verdict makes this runtime output capturable "
                 "(callback=%s eclLists=%d bridgeExpected=%d generatedOutputs=%llu applicationOutputs=%llu "
-                "tid=0x%04X)",
+                "tid=0x%04lX)",
                 verdict.generated ? "generated" : "application", eclSubmissionCount,
                 dx12_hook_g_FFXPresentCallbackBridgeExpected.load(std::memory_order_acquire) ? 1 : 0,
                 static_cast<unsigned long long>(generated), static_cast<unsigned long long>(application),

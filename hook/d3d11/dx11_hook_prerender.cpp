@@ -196,7 +196,7 @@ bool WaitFenceLocked(uint64_t target, bool flushFirst, int64_t* waitedUs) {
                              GetLastError(), static_cast<unsigned long long>(target));
         }
     } else if (s_failureLogs.fetch_add(1, std::memory_order_relaxed) < 8) {
-        HookLogImportant("DX11: Prerender SetEventOnCompletion failed hr=0x%08X target=%llu", armed,
+        HookLogImportant("DX11: Prerender SetEventOnCompletion failed hr=0x%08lX target=%llu", armed,
                          static_cast<unsigned long long>(target));
     }
     *waitedUs = PerfLogger::GetQpcUs() - startUs;
@@ -314,7 +314,7 @@ void BeforePresent10(ID3D10Device* device, int limit) {
             const HRESULT hr = dxgi->SetMaximumFrameLatency(wanted);
             static ce::log_meter::ChangeGate s_gate;
             if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(device, current, wanted, hr))) {
-                HookLogImportant("D3D10: Prerender limit as device frame latency %u -> %u hr=0x%08X (device=%p)%s",
+                HookLogImportant("D3D10: Prerender limit as device frame latency %u -> %u hr=0x%08lX (device=%p)%s",
                                  current, wanted, hr, device, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
             }
         }
@@ -418,7 +418,7 @@ void D3D11PrerenderAfterPresent() {
     }
     static std::atomic<int> s_signalLogs{0};
     if (s_signalLogs.fetch_add(1, std::memory_order_relaxed) < 8) {
-        HookLogImportant("DX11: Prerender marker Signal failed hr=0x%08X value=%llu", hr,
+        HookLogImportant("DX11: Prerender marker Signal failed hr=0x%08lX value=%llu", hr,
                          static_cast<unsigned long long>(value));
     }
 }

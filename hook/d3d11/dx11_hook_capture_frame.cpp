@@ -12,7 +12,7 @@ bool IsCaptureCopyQuerySlotReady(bool queryPresent, bool queryIssued, HRESULT qu
     if (state == CaptureCopyQuerySlotState::QueryUnusable) {
         static std::atomic<int> s_queryErrorLogCount{0};
         if (s_queryErrorLogCount.fetch_add(1, std::memory_order_relaxed) < 4) {
-            HookLogImportant("%sCapture: Copy query for slot %d is unusable (hr=0x%08X); treating the slot as reusable",
+            HookLogImportant("%sCapture: Copy query for slot %d is unusable (hr=0x%08lX); treating the slot as reusable",
                              apiTag, slot, queryHr);
         }
     }
@@ -107,7 +107,7 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
                 ID3D11Device* device = nullptr;
                 HRESULT initHr = swapChain->GetDevice(IID_PPV_ARGS(&device));
                 if (FAILED(initHr) || !device) {
-                    HookLog("DX11Capture: [%d] GetDevice failed hr=0x%08X", frameNum, initHr);
+                    HookLog("DX11Capture: [%d] GetDevice failed hr=0x%08lX", frameNum, initHr);
                     return false;
                 }
                 Init(device, swapChain);
@@ -134,7 +134,7 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
             const UINT bufferIndex = kDX11ApplicationBackBuffer;
             HRESULT hr = swapChain->GetBuffer(bufferIndex, __uuidof(ID3D10Texture2D), (void**)&backbuffer10);
             if (FAILED(hr) || !backbuffer10) {
-                HookLog("DX10Capture: [%d] GetBuffer(%u) failed hr=0x%08X", frameNum, bufferIndex, hr);
+                HookLog("DX10Capture: [%d] GetBuffer(%u) failed hr=0x%08lX", frameNum, bufferIndex, hr);
                 return false;
             }
 
@@ -216,7 +216,7 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
         if (!backbuffer) {
             HRESULT hr = swapChain->GetBuffer(bufferIndex, IID_PPV_ARGS(&backbuffer));
             if (FAILED(hr) || !backbuffer) {
-                HookLog("DX11Capture: [%d] GetBuffer(%u) failed hr=0x%08X", frameNum, bufferIndex, hr);
+                HookLog("DX11Capture: [%d] GetBuffer(%u) failed hr=0x%08lX", frameNum, bufferIndex, hr);
                 return false;
             }
         }
@@ -333,7 +333,7 @@ bool DX11Capture::PublishCopiedSlot(int writeIdx, int64_t timestamp, int frameNu
             const HRESULT signalHr = context4->Signal(fence, currentFenceValue);
             if (FAILED(signalHr)) {
                 HookLog(
-                    "DX11Capture: Fence Signal failed value=%llu hr=0x%08X; falling back to implicit shared "
+                    "DX11Capture: Fence Signal failed value=%llu hr=0x%08lX; falling back to implicit shared "
                     "synchronization",
                     static_cast<unsigned long long>(currentFenceValue), signalHr);
                 useFences = false;

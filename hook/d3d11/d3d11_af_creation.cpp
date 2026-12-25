@@ -114,7 +114,7 @@ void RecordTag(ThreadBlock* block, CreationMemoEntry* entry, ID3D11SamplerState*
     } else {
         static ce::log_meter::ChangeGate tagFailures;
         if (const auto verdict = tagFailures.Observe(ce::log_meter::FieldKey(tagHr))) {
-            HookLog("DX11 AF: sampler creation policy tag failed hr=0x%08X; using legacy bind policy%s", tagHr,
+            HookLog("DX11 AF: sampler creation policy tag failed hr=0x%08lX; using legacy bind policy%s", tagHr,
                     ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
         }
         return;
@@ -245,7 +245,7 @@ HRESULT CreateSamplerWithCreationPolicy(const D3D11_SAMPLER_DESC* desc, ID3D11Sa
         static ce::log_meter::ChangeGate failures;
         if (const auto verdict = failures.Observe(ce::log_meter::FieldKey(hr, modified))) {
             HookLogImportant(
-                "DX11: Game CreateSamplerState failed hr=0x%08X path=%s policyModified=%d Filter=0x%X Bias=%.2f "
+                "DX11: Game CreateSamplerState failed hr=0x%08lX path=%s policyModified=%d Filter=0x%X Bias=%.2f "
                 "replacementEntries=%lld%s",
                 hr, path ? path : "?", modified ? 1 : 0, applied.Filter, applied.MipLODBias,
                 static_cast<long long>(SnapshotReplacementStats().entries),

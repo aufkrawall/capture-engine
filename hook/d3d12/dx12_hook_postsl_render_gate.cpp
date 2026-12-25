@@ -353,7 +353,7 @@ HRESULT getBufHr = swapChain3->GetBuffer(bufIdx, IID_PPV_ARGS(&bb));
 swapChain3->Release();
 if (FAILED(getBufHr) || !bb) {
     if (s_callsSinceReactivation <= 20)
-        HookLogImportant("DX12: PostSL EARLY-EXIT: GetBuffer(%u) failed hr=0x%08X (call#%d)", bufIdx, getBufHr,
+        HookLogImportant("DX12: PostSL EARLY-EXIT: GetBuffer(%u) failed hr=0x%08lX (call#%d)", bufIdx, getBufHr,
                          s_callsSinceReactivation);
     return PostSLFlow::kReturn;
 }
@@ -431,7 +431,7 @@ if (dx12_hook_g_State.fence && idx < (int)dx12_hook_g_State.fenceValues.size() &
 HRESULT allocResetHr = alloc->Reset();
 if (FAILED(allocResetHr)) {
     if (s_callsSinceReactivation <= 20)
-        HookLogImportant("DX12: PostSL EARLY-EXIT: alloc->Reset failed hr=0x%08X (call#%d)", allocResetHr,
+        HookLogImportant("DX12: PostSL EARLY-EXIT: alloc->Reset failed hr=0x%08lX (call#%d)", allocResetHr,
                          s_callsSinceReactivation);
     bb->Release();
         return PostSLFlow::kReturn;
@@ -439,7 +439,7 @@ if (FAILED(allocResetHr)) {
 HRESULT listResetHr = list->Reset(alloc, nullptr);
 if (FAILED(listResetHr)) {
     if (s_callsSinceReactivation <= 20)
-        HookLogImportant("DX12: PostSL EARLY-EXIT: list->Reset failed hr=0x%08X (call#%d)", listResetHr,
+        HookLogImportant("DX12: PostSL EARLY-EXIT: list->Reset failed hr=0x%08lX (call#%d)", listResetHr,
                          s_callsSinceReactivation);
     bb->Release();
         return PostSLFlow::kReturn;
@@ -449,7 +449,7 @@ if (FAILED(listResetHr)) {
     if (FAILED(preDevHr)) {
         HookLogImportant(
             "DX12: PostSL EARLY-EXIT: device already removed BEFORE submit "
-            "(hr=0x%08X epoch=%d call#%d)",
+            "(hr=0x%08lX epoch=%d call#%d)",
             preDevHr, s_reactivationEpoch, s_callsSinceReactivation);
         bb->Release();
         return PostSLFlow::kReturn;

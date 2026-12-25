@@ -165,7 +165,7 @@ HRESULT ExecutePresentCore(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT F
                 HookLogImportant(
                     "DetourPresent: App-thread post-FSR Streamline startup-handoff overlayless SL route #%d "
                     "(markedConsumed=%d pending=%d transition=%d runtimeOwnsSwapchain=%d safeBootstrap=%d "
-                    "confirmed=%d oPresent=%p owner=0x%04X depth=%d tid=0x%04X)",
+                    "confirmed=%d oPresent=%p owner=0x%04lX depth=%d tid=0x%04lX)",
                     handoffCount, markedStartupConsumed ? 1 : 0, ctx.streamlineStartupHandoffPending ? 1 : 0,
                     ctx.streamlineStartupTransitionWindowActive ? 1 : 0, ctx.runtimeOwnedSwapchainActive ? 1 : 0,
                     ctx.safePostFSRBootstrapPath ? 1 : 0, ctx.postSLConfirmedRendering ? 1 : 0, (void*)dxgi_shared_oPresent, ctx.presentOwner,
@@ -527,7 +527,7 @@ HRESULT ExecutePresentCore(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT F
             static std::atomic<int> s_diagWaitLog{0};
             const int n = s_diagWaitLog.fetch_add(1, std::memory_order_relaxed);
             if (n < 200 || (n % 50) == 0) {
-                HookLogImportant("DX12 DIAG: overlay-completion wait SLOW %.1fms (tid=0x%04X)", diagWaitMs,
+                HookLogImportant("DX12 DIAG: overlay-completion wait SLOW %.1fms (tid=0x%04lX)", diagWaitMs,
                                  GetCurrentThreadId());
             }
         }
@@ -571,7 +571,7 @@ HRESULT ExecutePresentCore(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT F
             if (bypassNum <= 10 || (bypassNum % 500) == 0) {
                 HookLogImportant(
                     "DetourPresent: Streamline external-overlay transport bypass #%d "
-                    "(sourceTid=0x%04X tid=0x%04X)",
+                    "(sourceTid=0x%04lX tid=0x%04lX)",
                     bypassNum, DX12_GetGamePresentThreadId(), GetCurrentThreadId());
             }
             stallProbe.Restart();
@@ -613,7 +613,7 @@ HRESULT ExecutePresentCore(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT F
             static std::atomic<int> s_slCallCount{0};
             int slCallNum = s_slCallCount.fetch_add(1, std::memory_order_relaxed) + 1;
             if (slCallNum <= 20 || (slCallNum % 500) == 0) {
-                HookLog("DetourPresent: Calling oPresent=%p (SL route, call #%d, tid=0x%04X)", dxgi_shared_oPresent, slCallNum,
+                HookLog("DetourPresent: Calling oPresent=%p (SL route, call #%d, tid=0x%04lX)", dxgi_shared_oPresent, slCallNum,
                         GetCurrentThreadId());
             }
             {
@@ -624,14 +624,14 @@ HRESULT ExecutePresentCore(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT F
             perfRow.BeginPresentCall();
             hr = ForwardPresentThrough(dxgi_shared_oPresent, pSwapChain, SyncInterval, Flags);
             if (slCallNum <= 20 || (slCallNum % 500) == 0) {
-                HookLog("DetourPresent: oPresent returned hr=0x%08X (call #%d)", hr, slCallNum);
+                HookLog("DetourPresent: oPresent returned hr=0x%08lX (call #%d)", hr, slCallNum);
             }
         }
     } else {
         static std::atomic<int> s_nonSlPresentCount{0};
         int nonSlNum = s_nonSlPresentCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if (nonSlNum == 1 || (nonSlNum % 1000) == 0) {
-            HookLog("DetourPresent: non-SL routing path (call #%d, slRouting=%d, tid=0x%04X)", nonSlNum,
+            HookLog("DetourPresent: non-SL routing path (call #%d, slRouting=%d, tid=0x%04lX)", nonSlNum,
                     dxgi_shared_s_slRoutingActive.load(std::memory_order_relaxed), GetCurrentThreadId());
         }
         hr = CallOriginalPresent(pSwapChain, SyncInterval, Flags);

@@ -17,7 +17,7 @@ bool DX8Capture::EnsureSnapshotSurface(IDirect3DDevice8* device) {
         if (FAILED(hr) || !backBuffer) {
             static int getBackBufferFailLogCount = 0;
             if (getBackBufferFailLogCount < 4) {
-                HookLog("DX8: Failed to get backbuffer for overlay composite (hr=0x%08x)", hr);
+                HookLog("DX8: Failed to get backbuffer for overlay composite (hr=0x%08lx)", hr);
                 getBackBufferFailLogCount++;
             }
             return false;
@@ -30,7 +30,7 @@ bool DX8Capture::EnsureSnapshotSurface(IDirect3DDevice8* device) {
         if (FAILED(hr)) {
             static int getDescFailLogCount = 0;
             if (getDescFailLogCount < 4) {
-                HookLog("DX8: Failed to query backbuffer desc for overlay composite (hr=0x%08x)", hr);
+                HookLog("DX8: Failed to query backbuffer desc for overlay composite (hr=0x%08lx)", hr);
                 getDescFailLogCount++;
             }
             return false;
@@ -50,7 +50,7 @@ bool DX8Capture::EnsureSnapshotSurface(IDirect3DDevice8* device) {
         if (FAILED(hr) || !d3d8SnapshotSurface) {
             static int createSnapshotFailLogCount = 0;
             if (createSnapshotFailLogCount < 4) {
-                HookLog("DX8: Failed to create snapshot surface for overlay composite (hr=0x%08x)", hr);
+                HookLog("DX8: Failed to create snapshot surface for overlay composite (hr=0x%08lx)", hr);
                 createSnapshotFailLogCount++;
             }
             return false;
@@ -75,7 +75,7 @@ bool DX8Capture::EnsureFrontBufferSurface(IDirect3DDevice8* device) {
         if (FAILED(hr) || !d3d8FrontBufferSurface) {
             static int createFrontBufferFailLogCount = 0;
             if (createFrontBufferFailLogCount < 4) {
-                HookLog("DX8: Failed to create front-buffer surface for overlay composite (hr=0x%08x)", hr);
+                HookLog("DX8: Failed to create front-buffer surface for overlay composite (hr=0x%08lx)", hr);
                 createFrontBufferFailLogCount++;
             }
             return false;
@@ -97,7 +97,7 @@ bool DX8Capture::CopyLockedPixelsToSurface9(const D3DLOCKED_RECT& sourceLockedRe
         if (FAILED(hr)) {
             static int uploadLockFailLogCount = 0;
             if (uploadLockFailLogCount < 4) {
-                HookLog("DX8: Failed to lock helper upload surface (hr=0x%08x)", hr);
+                HookLog("DX8: Failed to lock helper upload surface (hr=0x%08lx)", hr);
                 uploadLockFailLogCount++;
             }
             return false;
@@ -196,7 +196,7 @@ bool DX8Capture::CopyLockedPixelsToSurface9(const D3DLOCKED_RECT& sourceLockedRe
         if (FAILED(hr)) {
             static int updateSurfaceFailLogCount = 0;
             if (updateSurfaceFailLogCount < 4) {
-                HookLog("DX8: Failed to update helper surface from DX8 snapshot (hr=0x%08x)", hr);
+                HookLog("DX8: Failed to update helper surface from DX8 snapshot (hr=0x%08lx)", hr);
                 updateSurfaceFailLogCount++;
             }
             return false;
@@ -213,7 +213,7 @@ bool DX8Capture::CopyLockedPixelsToOverlayBackbuffer(const D3DLOCKED_RECT& sourc
         if (FAILED(hr) || !backBuffer) {
             static int getBackBufferFailLogCount = 0;
             if (getBackBufferFailLogCount < 4) {
-                HookLog("DX8: Failed to get helper backbuffer for overlay composite (hr=0x%08x)", hr);
+                HookLog("DX8: Failed to get helper backbuffer for overlay composite (hr=0x%08lx)", hr);
                 getBackBufferFailLogCount++;
             }
             return false;
@@ -237,7 +237,7 @@ bool DX8Capture::CopySurfaceToSurface9(IDirect3DSurface8* sourceSurface,  D3DFOR
         if (FAILED(hr)) {
             static int lockFailLogCount = 0;
             if (lockFailLogCount < 4) {
-                HookLog("DX8: Failed to lock DX8 snapshot surface for overlay composite (hr=0x%08x)", hr);
+                HookLog("DX8: Failed to lock DX8 snapshot surface for overlay composite (hr=0x%08lx)", hr);
                 lockFailLogCount++;
             }
             return false;
@@ -263,7 +263,7 @@ bool DX8Capture::CopyBackBufferToSurface9(IDirect3DDevice8* device,  IDirect3DSu
             if (FAILED(hr) || !backBuffer) {
                 static int getBackBufferFailLogCount = 0;
                 if (getBackBufferFailLogCount < 4) {
-                    HookLog("DX8: Failed to reacquire backbuffer for overlay composite (hr=0x%08x)", hr);
+                    HookLog("DX8: Failed to reacquire backbuffer for overlay composite (hr=0x%08lx)", hr);
                     getBackBufferFailLogCount++;
                 }
                 return false;
@@ -276,7 +276,7 @@ bool DX8Capture::CopyBackBufferToSurface9(IDirect3DDevice8* device,  IDirect3DSu
         if (FAILED(hr)) {
             static int copyRectsFailLogCount = 0;
             if (copyRectsFailLogCount < 4) {
-                HookLog("DX8: CopyRects snapshot for overlay composite failed (hr=0x%08x)", hr);
+                HookLog("DX8: CopyRects snapshot for overlay composite failed (hr=0x%08lx)", hr);
                 copyRectsFailLogCount++;
             }
             return false;
@@ -296,7 +296,7 @@ bool DX8Capture::CopyFrontBufferToSurface9(IDirect3DDevice8* device,  IDirect3DS
         if (FAILED(hr)) {
             static int getFrontBufferFailLogCount = 0;
             if (getFrontBufferFailLogCount < 4) {
-                HookLog("DX8: GetFrontBuffer fallback for helper composite failed (hr=0x%08x)", hr);
+                HookLog("DX8: GetFrontBuffer fallback for helper composite failed (hr=0x%08lx)", hr);
                 getFrontBufferFailLogCount++;
             }
             return false;
@@ -307,7 +307,7 @@ bool DX8Capture::CopyFrontBufferToSurface9(IDirect3DDevice8* device,  IDirect3DS
         if (FAILED(hr)) {
             static int frontLockFailLogCount = 0;
             if (frontLockFailLogCount < 4) {
-                HookLog("DX8: Failed to lock front-buffer fallback surface (hr=0x%08x)", hr);
+                HookLog("DX8: Failed to lock front-buffer fallback surface (hr=0x%08lx)", hr);
                 frontLockFailLogCount++;
             }
             return false;
@@ -326,7 +326,7 @@ bool DX8Capture::CopyFrontBufferToOverlayBackbuffer(IDirect3DDevice8* device) {
         if (FAILED(hr) || !backBuffer) {
             static int getBackBufferFailLogCount = 0;
             if (getBackBufferFailLogCount < 4) {
-                HookLog("DX8: Failed to get helper backbuffer for front-buffer fallback (hr=0x%08x)", hr);
+                HookLog("DX8: Failed to get helper backbuffer for front-buffer fallback (hr=0x%08lx)", hr);
                 getBackBufferFailLogCount++;
             }
             return false;

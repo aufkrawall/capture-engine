@@ -4,8 +4,6 @@
 
 static HHOOK g_DDrawBootstrapHook = nullptr;
 
-static DWORD g_DDrawBootstrapThreadId = 0;
-
 static std::atomic<bool> g_DDrawBootstrapQueued{false};
 
 static std::atomic<bool> g_DDrawBootstrapRunning{false};
@@ -78,7 +76,6 @@ static bool QueueDirectDrawBootstrapOnWindowThread() {
     }
 
     ddraw_hook_g_DDrawBootstrapWindow = bootstrapWindow;
-    g_DDrawBootstrapThreadId = bootstrapThreadId;
     g_DDrawBootstrapHook = SetWindowsHookExA(WH_CALLWNDPROC, DirectDrawBootstrapHookProc, NULL, bootstrapThreadId);
     if (!g_DDrawBootstrapHook) {
         HookLog("DDraw: Failed to install bootstrap window hook (hwnd=%p, tid=%lu, err=%lu)", bootstrapWindow,

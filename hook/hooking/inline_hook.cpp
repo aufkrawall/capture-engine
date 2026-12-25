@@ -106,9 +106,7 @@ static bool InstallImpl(void* target, void* detour, void** outTrampoline, Trampo
                         size_t* preparedHookIndex = nullptr,
                         ForeignEntryPolicy foreignEntry = ForeignEntryPolicy::kPrepend,
                         bool* leftToForeignOwner = nullptr) {
-    auto LogDirect = [](const char* fmt, auto... args) {
-        HookLog(fmt, args...);
-    };
+    __attribute__((format(printf, 1, 2))) void (*const LogDirect)(const char*, ...) = &HookLog;
 
     // Every install logs one summary line (or its failure). Per-instruction relocation detail is
     // valuable for the first few installs only, so it is metered: the first 4 installs, then every

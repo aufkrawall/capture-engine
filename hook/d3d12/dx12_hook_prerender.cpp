@@ -12,7 +12,7 @@ bool usesOriginalGameQueue = false;
 ID3D12CommandQueue* currentQueueSnapshot = nullptr;
 DX12Context ctx = GetDX12PrerenderContext(frameGenerationPresentationActive, &usesOriginalGameQueue,
                                           &currentQueueSnapshot);
-if (!ctx.IsValid())
+if (!ctx.IsValid() || !ctx.device || !ctx.queue)
     return;
 
 std::lock_guard<std::mutex> lock(dx12_hook_g_PrerenderMutex);
@@ -71,7 +71,7 @@ auto waitForFence = [&](ID3D12Fence* fenceToWait, HANDLE waitEvent, uint64_t wai
     HRESULT setHr = fenceToWait->SetEventOnCompletion(waitValue, waitEvent);
     if (FAILED(setHr)) {
         if (s_prerenderWarnLogs.fetch_add(1, std::memory_order_relaxed) < 20) {
-            HookLog("DX12: Prerender SetEventOnCompletion failed hr=0x%08X value=%llu", setHr, waitValue);
+            HookLog("DX12: Prerender SetEventOnCompletion failed hr=0x%08lX value=%llu", setHr, waitValue);
         }
         return false;
     }
@@ -98,7 +98,7 @@ if (limit == 0.0f) {
     if (SUCCEEDED(signalHr)) {
         waitForFence(fence, event, value);
     } else if (s_prerenderWarnLogs.fetch_add(1, std::memory_order_relaxed) < 20) {
-        HookLog("DX12: Prerender signal failed hr=0x%08X value=%llu", signalHr, value);
+        HookLog("DX12: Prerender signal failed hr=0x%08lX value=%llu", signalHr, value);
     }
 } else {
     const int lookback = std::clamp(static_cast<int>(limit), 1, 6);
@@ -112,7 +112,7 @@ if (limit == 0.0f) {
     }
     if (FAILED(signalHr)) {
         if (s_prerenderWarnLogs.fetch_add(1, std::memory_order_relaxed) < 20) {
-            HookLog("DX12: Prerender signal failed hr=0x%08X value=%llu", signalHr, signalValue);
+            HookLog("DX12: Prerender signal failed hr=0x%08lX value=%llu", signalHr, signalValue);
         }
         dx12_hook_g_PrerenderFrameIndex++;
         return;

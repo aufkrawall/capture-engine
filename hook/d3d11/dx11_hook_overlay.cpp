@@ -46,6 +46,8 @@ static void DrawDX10Overlay(IDXGISwapChain* pSwapChain, HWND currentHwnd, int fr
             return;
         }
     }
+    if (!device)
+        return;
 
     // Capture/Hook on the real device seen in Present
     static ID3D10Device* s_HookedDevice = nullptr;
@@ -307,7 +309,7 @@ void DrawDX11Overlay(IDXGISwapChain* pSwapChain) {
         ID3D11Device* device11 = NULL;
         HRESULT hrDevice = pSwapChain->GetDevice(IID_PPV_ARGS(&device11));
         if (FAILED(hrDevice) || !device11) {
-            EarlyLog("%s: FAILED to get D3D11 device (hr=0x%08X)", dx11_hook_g_DetectedAPI, hrDevice);
+            EarlyLog("%s: FAILED to get D3D11 device (hr=0x%08lX)", dx11_hook_g_DetectedAPI, hrDevice);
             return;
         }
         EarlyLog("%s: Identified as D3D11 device %p", dx11_hook_g_DetectedAPI, device11);

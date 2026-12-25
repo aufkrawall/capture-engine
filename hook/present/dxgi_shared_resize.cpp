@@ -431,7 +431,7 @@ HRESULT STDMETHODCALLTYPE DetourResizeBuffers(IDXGISwapChain* pSwapChain, UINT B
         HRESULT hr = dxgi_shared_oResizeBuffers(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
         EndD3D12ResizeDiagnostics(preparation, pSwapChain, hr, "DetourResizeBuffers(first)", BufferCount, Width,
                                   Height, NewFormat, SwapChainFlags);
-        HookLog("DXGI: ResizeBuffers - first D3D12 resize returned hr=0x%08X", hr);
+        HookLog("DXGI: ResizeBuffers - first D3D12 resize returned hr=0x%08lX", hr);
         g_SharedState.wrapperResizeDepth.fetch_sub(1);
 
         ReleaseResize();
@@ -447,12 +447,12 @@ HRESULT STDMETHODCALLTYPE DetourResizeBuffers(IDXGISwapChain* pSwapChain, UINT B
     const D3D12ResizePreparation preparation =
         api == APIType::D3D12 ? PrepareD3D12Resize(pSwapChain) : D3D12ResizePreparation{};
     HRESULT hr = dxgi_shared_oResizeBuffers(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
-    HookLog("DXGI: ResizeBuffers - oResizeBuffers returned hr=0x%08X", hr);
+    HookLog("DXGI: ResizeBuffers - oResizeBuffers returned hr=0x%08lX", hr);
     EndD3D12ResizeDiagnostics(preparation, pSwapChain, hr, "DetourResizeBuffers", BufferCount, Width, Height,
                               NewFormat, SwapChainFlags);
 
     if (FAILED(hr)) {
-        HookLog("DXGI: ResizeBuffers FAILED with 0x%08X", hr);
+        HookLog("DXGI: ResizeBuffers FAILED with 0x%08lX", hr);
     } else {
         HookLog("DXGI: ResizeBuffers SUCCESS");
     }
@@ -538,7 +538,7 @@ HRESULT STDMETHODCALLTYPE DetourResizeBuffers1(IDXGISwapChain* pSwapChain, UINT 
                                                  pCreationNodeMask, ppPresentQueue);
         EndD3D12ResizeDiagnostics(preparation, pSwapChain, hr, "DetourResizeBuffers1(first)", BufferCount, Width,
                                   Height, NewFormat, SwapChainFlags);
-        HookLog("DXGI: ResizeBuffers1 - first D3D12 resize returned hr=0x%08X", hr);
+        HookLog("DXGI: ResizeBuffers1 - first D3D12 resize returned hr=0x%08lX", hr);
         g_SharedState.wrapperResizeDepth.fetch_sub(1);
         ReleaseResize();
         return hr;
@@ -557,7 +557,7 @@ HRESULT STDMETHODCALLTYPE DetourResizeBuffers1(IDXGISwapChain* pSwapChain, UINT 
                               NewFormat, SwapChainFlags);
 
     if (FAILED(hr)) {
-        HookLog("DXGI: ResizeBuffers1 FAILED with 0x%08X", hr);
+        HookLog("DXGI: ResizeBuffers1 FAILED with 0x%08lX", hr);
     } else {
         HookLog("DXGI: ResizeBuffers1 SUCCESS");
     }

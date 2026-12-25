@@ -37,7 +37,7 @@ ProcessFrameFlow FrameProcessSession::RecordOverlayDraw() {
             bool dedicated = dx12_hook_g_State.overlayQueue && ShouldUseDedicatedOverlayQueue();
             HookLogImportant(
                 "DX12: SL-FG overlay ENTER #%d (bufIdx=%u bb=%p queue=%p dedQ=%d "
-                "tid=0x%04X devRemoved=0x%08X)",
+                "tid=0x%04lX devRemoved=0x%08X)",
                 fgDraw, bufferIdx, bb, gameQueue, dedicated ? 1 : 0,
                 GetCurrentThreadId(), (unsigned)devHr);
         }
@@ -165,7 +165,7 @@ ProcessFrameFlow FrameProcessSession::RecordOverlayDraw() {
             if (FAILED(preDescFreeDevHr)) {
                 HookLogImportant(
                     "DX12: DEVICE ALREADY REMOVED before DescFree init "
-                    "(devRemoved=0x%08X tid=0x%04X)",
+                    "(devRemoved=0x%08X tid=0x%04lX)",
                     (unsigned)preDescFreeDevHr, GetCurrentThreadId());
             }
         }

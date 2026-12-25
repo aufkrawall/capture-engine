@@ -124,7 +124,7 @@ void OpenGLCapture::CaptureFrame(HDC hDC, const Source& source) {
                             completionPublished = false;
                             useFences = false;
                             HookLog(
-                                "OpenGL: NV interop fence Signal failed value=%llu hr=0x%08X; "
+                                "OpenGL: NV interop fence Signal failed value=%llu hr=0x%08lX; "
                                 "falling back to implicit sync on later frames",
                                 static_cast<unsigned long long>(publishedFenceValue), signalHr);
                         }
@@ -168,7 +168,7 @@ void OpenGLCapture::CaptureFrame(HDC hDC, const Source& source) {
                     if (FAILED(signalHr)) {
                         uploadSubmitted = false;
                         useFences = false;
-                        HookLog("OpenGL: PBO upload fence Signal failed value=%llu hr=0x%08X",
+                        HookLog("OpenGL: PBO upload fence Signal failed value=%llu hr=0x%08lX",
                                 static_cast<unsigned long long>(publishedFenceValue), signalHr);
                     }
                 }

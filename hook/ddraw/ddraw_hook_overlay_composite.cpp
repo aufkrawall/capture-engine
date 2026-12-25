@@ -192,7 +192,7 @@ bool WriteCompositeRegion(DDrawCapture::DDrawCompositeState::SurfaceState& entry
     if (FAILED(lockHr) || !desc.lpSurface) {
         static std::atomic<int> s_lockFailLogCount{0};
         if (s_lockFailLogCount.fetch_add(1, std::memory_order_relaxed) < 4) {
-            HookLogImportant("DDraw: Overlay composite could not lock the presented surface (hr=0x%08x)", lockHr);
+            HookLogImportant("DDraw: Overlay composite could not lock the presented surface (hr=0x%08lx)", lockHr);
         }
         // The write marks were consumed before the lock; put the region back so
         // the next presentation retries instead of trusting a stale backdrop.
@@ -331,7 +331,7 @@ bool WriteCompositeRegion(DDrawCapture::DDrawCompositeState::SurfaceState& entry
     if (FAILED(unlockHr)) {
         static std::atomic<int> s_unlockFailLogCount{0};
         if (s_unlockFailLogCount.fetch_add(1, std::memory_order_relaxed) < 4) {
-            HookLogImportant("DDraw: Overlay composite could not unlock the presented surface (hr=0x%08x)",
+            HookLogImportant("DDraw: Overlay composite could not unlock the presented surface (hr=0x%08lx)",
                              unlockHr);
         }
         RequeueDirectDrawSurfaceWrite(surface);

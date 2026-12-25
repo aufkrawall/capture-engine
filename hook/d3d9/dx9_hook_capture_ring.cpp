@@ -154,7 +154,7 @@ void DX9Capture::SignalPublishedTextureFrame(int idx,  int64_t frameTimestampQpc
             if (SUCCEEDED(signalHr)) {
                 publishedFenceValue = candidateFenceValue;
             } else {
-                HookLog("DX9: Capture fence Signal failed value=%llu hr=0x%08X; using implicit sync later",
+                HookLog("DX9: Capture fence Signal failed value=%llu hr=0x%08lX; using implicit sync later",
                         static_cast<unsigned long long>(candidateFenceValue), signalHr);
                 useFences = false;
             }

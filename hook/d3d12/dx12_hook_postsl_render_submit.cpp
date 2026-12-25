@@ -14,7 +14,7 @@ if (scQueue && scQueue != queue && dx12_hook_g_State.crossQueueFence && !cachedS
         if (SUCCEEDED(waitHr)) {
             crossQueueSynced = true;
         } else {
-            HookLog("DX12: PostSL cross-queue pre-sync Wait failed hr=0x%08X", waitHr);
+            HookLog("DX12: PostSL cross-queue pre-sync Wait failed hr=0x%08lX", waitHr);
         }
     } else {
         static int s_preSyncFail = 0;
@@ -189,7 +189,7 @@ if (g_PostSLECLDiagCount.load(std::memory_order_relaxed) < 10) {
                     liveSLWrapperQueue);
             }
             s_postFSRDirectScQueueLog++;
-        } else if (preferSelectedQueueDirectSubmitAfterFSR) {
+        } else if (preferSelectedQueueDirectSubmitAfterFSR && selectedQueueOrigECL) {
             // After an FSR phase, the selected queue may already expose the real
             // D3D12 submit entrypoint directly. In that case, do not bounce to a
             // different late-captured "wrapper" queue for the first rendered
@@ -464,7 +464,7 @@ if (dx12_hook_g_State.fence) {
                 static int s_waitFail = 0;
                 if (s_waitFail++ < 5)
                     HookLog(
-                        "DX12: PostSL cross-queue Wait failed hr=0x%08X "
+                        "DX12: PostSL cross-queue Wait failed hr=0x%08lX "
                         "(scQueue=%p fence=%p val=%llu)",
                         waitHr, scQueue, dx12_hook_g_State.fence, (unsigned long long)next);
             }
@@ -645,7 +645,7 @@ if (ce::log_meter::ShouldLogCadence(static_cast<uint32_t>(renderNum), 20, 600) |
     FAILED(postDevReason)) {
     HookLogImportant(
         "DX12: Post-SL overlay SUBMIT #%d (bufIdx=%u queue=%p scQueue=%p slWrapper=%d rendered=%d "
-        "virtualCall=%d realECL=%d origECL=%d xqSync=%d tid=0x%04X devRemoved=0x%08X epoch=%d)%s",
+        "virtualCall=%d realECL=%d origECL=%d xqSync=%d tid=0x%04lX devRemoved=0x%08X epoch=%d)%s",
         renderNum, bufIdx, submittedQueue, scQueue, isSLWrapperQ ? 1 : 0, rendered ? 1 : 0, usedVirtualCall ? 1 : 0,
         usedRealECL ? 1 : 0, usedOrigECL ? 1 : 0, crossQueueSynced ? 1 : 0, GetCurrentThreadId(),
         (unsigned)postDevReason, s_reactivationEpoch,

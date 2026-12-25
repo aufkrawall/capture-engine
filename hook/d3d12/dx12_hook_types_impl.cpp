@@ -125,7 +125,7 @@ bool DX12DescFreeBackend::Initialize(int fontWidth, int fontHeight, const uint8_
     HRESULT hr = device_->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &rd,
                                                   D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&fontBuffer_));
     if (FAILED(hr)) {
-        HookLogImportant("DescFree: font default buffer create failed hr=0x%08X", hr);
+        HookLogImportant("DescFree: font default buffer create failed hr=0x%08lX", hr);
         return false;
     }
     fontBuffer_->SetName(L"CE_DescFreeFontDefaultBuffer");
@@ -136,7 +136,7 @@ bool DX12DescFreeBackend::Initialize(int fontWidth, int fontHeight, const uint8_
     hr = device_->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_GENERIC_READ,
                                           nullptr, IID_PPV_ARGS(&fontUploadBuffer_));
     if (FAILED(hr)) {
-        HookLogImportant("DescFree: font upload buffer create failed hr=0x%08X", hr);
+        HookLogImportant("DescFree: font upload buffer create failed hr=0x%08lX", hr);
         fontBuffer_->Release();
         fontBuffer_ = nullptr;
         return false;
@@ -147,7 +147,7 @@ bool DX12DescFreeBackend::Initialize(int fontWidth, int fontHeight, const uint8_
     D3D12_RANGE readRange = {0, 0};
     hr = fontUploadBuffer_->Map(0, &readRange, &mapped);
     if (FAILED(hr)) {
-        HookLogImportant("DescFree: font upload buffer map failed hr=0x%08X", hr);
+        HookLogImportant("DescFree: font upload buffer map failed hr=0x%08lX", hr);
         fontUploadBuffer_->Release();
         fontUploadBuffer_ = nullptr;
         fontBuffer_->Release();
@@ -459,7 +459,7 @@ bool DX12DescFreeBackend::CreateRootSignature() {
     ID3DBlob* err = nullptr;
     HRESULT hr = D3D12SerializeRootSignature(&rsDesc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err);
     if (FAILED(hr)) {
-        HookLogImportant("DescFree: SerializeRootSignature failed hr=0x%08X", hr);
+        HookLogImportant("DescFree: SerializeRootSignature failed hr=0x%08lX", hr);
         if (err)
             err->Release();
         return false;
@@ -469,7 +469,7 @@ bool DX12DescFreeBackend::CreateRootSignature() {
     if (err)
         err->Release();
     if (FAILED(hr)) {
-        HookLogImportant("DescFree: CreateRootSignature failed hr=0x%08X", hr);
+        HookLogImportant("DescFree: CreateRootSignature failed hr=0x%08lX", hr);
         return false;
     }
     return true;
@@ -516,7 +516,7 @@ bool DX12DescFreeBackend::CreatePipelines(DXGI_FORMAT rtvFormat, FormatPipelines
     psoDesc.PS = {g_PS_Textured_DescFree_5_0, sizeof(g_PS_Textured_DescFree_5_0)};
     HRESULT hr = device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&created.textured));
     if (FAILED(hr)) {
-        HookLogImportant("DescFree: CreatePSO(textured) fmt=%d failed hr=0x%08X", static_cast<int>(rtvFormat), hr);
+        HookLogImportant("DescFree: CreatePSO(textured) fmt=%d failed hr=0x%08lX", static_cast<int>(rtvFormat), hr);
         return false;
     }
 
@@ -524,7 +524,7 @@ bool DX12DescFreeBackend::CreatePipelines(DXGI_FORMAT rtvFormat, FormatPipelines
     psoDesc.PS = {g_PS_Solid_5_0, sizeof(g_PS_Solid_5_0)};
     hr = device_->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&created.solid));
     if (FAILED(hr)) {
-        HookLogImportant("DescFree: CreatePSO(solid) fmt=%d failed hr=0x%08X", static_cast<int>(rtvFormat), hr);
+        HookLogImportant("DescFree: CreatePSO(solid) fmt=%d failed hr=0x%08lX", static_cast<int>(rtvFormat), hr);
         created.textured->Release();
         return false;
     }

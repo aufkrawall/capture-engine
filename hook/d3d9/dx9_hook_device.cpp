@@ -283,7 +283,7 @@ HRESULT STDMETHODCALLTYPE DetourCreateDevice(IDirect3D9* self,  UINT Adapter,  D
         UINT originalInterval = pPresentationParameters->PresentationInterval;
         UINT originalBackBufferCount = pPresentationParameters->BackBufferCount;
         UINT originalRefresh = pPresentationParameters->FullScreen_RefreshRateInHz;
-        EarlyLog("DX9: CreateDevice: Requested MSAA Type=%d, Quality=%d", pPresentationParameters->MultiSampleType,
+        EarlyLog("DX9: CreateDevice: Requested MSAA Type=%d, Quality=%lu", pPresentationParameters->MultiSampleType,
                  pPresentationParameters->MultiSampleQuality);
 
         VSyncOverride vsync = GetVSyncOverride();
@@ -318,7 +318,7 @@ HRESULT STDMETHODCALLTYPE DetourCreateDevice(IDirect3D9* self,  UINT Adapter,  D
         // MSAA Override
         ApplyMSAAOverride(self, Adapter, DeviceType, pPresentationParameters);
 
-        HookLogImportant("DX9: CreateDevice Flags In: 0x%X (PUREDEVICE=%d)", BehaviorFlags,
+        HookLogImportant("DX9: CreateDevice Flags In: 0x%lX (PUREDEVICE=%d)", BehaviorFlags,
                          !!(BehaviorFlags & D3DCREATE_PUREDEVICE));
         HookLogImportant("DX9: CreateDevice flags preserved (multithreaded=%d pure=%d)",
                          !!(BehaviorFlags & D3DCREATE_MULTITHREADED), !!(BehaviorFlags & D3DCREATE_PUREDEVICE));
@@ -345,7 +345,7 @@ HRESULT STDMETHODCALLTYPE DetourCreateDevice(IDirect3D9* self,  UINT Adapter,  D
             if (samples > dx9_hook_g_MaxMSAASamples.load()) {
                 dx9_hook_g_MaxMSAASamples.store(samples);
             }
-            EarlyLog("DX9: CreateDevice SUCCESS: Final MSAA Type=%d, Quality=%d",
+            EarlyLog("DX9: CreateDevice SUCCESS: Final MSAA Type=%d, Quality=%lu",
                      pPresentationParameters->MultiSampleType, pPresentationParameters->MultiSampleQuality);
         }
         if (ppReturnedDeviceInterface && *ppReturnedDeviceInterface) {

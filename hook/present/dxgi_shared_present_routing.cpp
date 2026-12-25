@@ -31,7 +31,7 @@ void ApplyFpsLimiterBeforeBypassedFinalOutputPresent(IDXGISwapChain* pSwapChain,
     if (s_lastLoggedLimiting.exchange(limiting, std::memory_order_relaxed) != limiting) {
         const int logCount = s_transitionLogCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if (logCount <= 20 || (logCount % 100) == 0) {
-            HookLogImportant("DetourPresent: FPS limiter %s on %s bypass (transition #%d, sc=%p, tid=0x%04X)",
+            HookLogImportant("DetourPresent: FPS limiter %s on %s bypass (transition #%d, sc=%p, tid=0x%04lX)",
                              limiting ? "pacing" : "idle", route, logCount, (void*)pSwapChain, GetCurrentThreadId());
         }
     }
@@ -180,7 +180,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
             if (logCount <= 10 || (logCount % 100) == 0) {
                 HookLogImportant(
                     "DetourPresent: Keeping Streamline startup-handoff Present on the normal SL route #%d "
-                    "(owner=0x%04X depth=%d expectedTid=0x%04X currentTid=0x%04X recentGap=1)"
+                    "(owner=0x%04lX depth=%d expectedTid=0x%04lX currentTid=0x%04lX recentGap=1)"
                     " — top-level promotion disabled; relying on startup-policy + wrapper-progress activation",
                     logCount, ctx.presentOwner, ctx.presentDepthVal, ctx.expectedPresentThreadId, ctx.currentThreadId);
             }
@@ -225,7 +225,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
                     HookLogImportant(
                         "DetourPresent: Streamline startup-handoff normal-route bypass #%d "
                         "(hadFSR=%d runtimeOwnsSwapchain=%d transportRisk=%d fsrHandoffRisk=%d steamRisk=%d "
-                        "startupPending=%d confirmed=%d settling=%d bypass=%p owner=0x%04X depth=%d tid=0x%04X)",
+                        "startupPending=%d confirmed=%d settling=%d bypass=%p owner=0x%04lX depth=%d tid=0x%04lX)",
                         bypassCount, ctx.hadFSRFGPhase ? 1 : 0, ctx.runtimeOwnedSwapchainActive ? 1 : 0,
                         ctx.streamlineStartupHandoffTransportRisk ? 1 : 0, ctx.postFSRRuntimeStartupHandoffRisk ? 1 : 0,
                         ctx.startupHandoffSteamRisk ? 1 : 0, ctx.streamlineStartupHandoffPending ? 1 : 0,
@@ -260,7 +260,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
                     "DetourPresent: Streamline startup-handoff normal-route transport allowed #%d "
                     "(hadFSR=%d runtimeOwnsSwapchain=%d transportRisk=%d fsrHandoffRisk=%d steamRisk=%d "
                     "startupPending=%d "
-                    "confirmed=%d settling=%d owner=0x%04X depth=%d tid=0x%04X)",
+                    "confirmed=%d settling=%d owner=0x%04lX depth=%d tid=0x%04lX)",
                     allowedCount, ctx.hadFSRFGPhase ? 1 : 0, ctx.runtimeOwnedSwapchainActive ? 1 : 0,
                     ctx.streamlineStartupHandoffTransportRisk ? 1 : 0, ctx.postFSRRuntimeStartupHandoffRisk ? 1 : 0,
                     ctx.startupHandoffSteamRisk ? 1 : 0, ctx.streamlineStartupHandoffPending ? 1 : 0,
@@ -299,7 +299,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
             HookLogImportant(
                 "DetourPresent: Keeping decisive synthetic Streamline startup Present on the normal SL route #%d "
                 "(startupPending=%d unconfirmed=%d activationEntered=%d settling=%d callbackOnNormal=%d consumed=%d "
-                "hadFSR=%d activeDLSSSignal=%d windowActive=%d tid=0x%04X)",
+                "hadFSR=%d activeDLSSSignal=%d windowActive=%d tid=0x%04lX)",
                 logCount, ctx.postSLStartupActivationPending ? 1 : 0, ctx.postSLActiveButUnconfirmed ? 1 : 0,
                 ctx.postSLStartupActivationEntered ? 1 : 0, ctx.postSLConfirmedButStartupSettling ? 1 : 0,
                 shouldInvokePostSLCallbackOnNormalRoute ? 1 : 0,
@@ -324,7 +324,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
                     (callbackLogCount < 10 || (callbackLogCount % 100) == 0)) {
                     HookLogImportant(
                         "DetourPresent: Invoking PostSL on activated-but-unconfirmed Streamline startup normal route "
-                        "#%d (startupPending=%d hadFSR=%d owner=0x%04X depth=%d tid=0x%04X)",
+                        "#%d (startupPending=%d hadFSR=%d owner=0x%04lX depth=%d tid=0x%04lX)",
                         callbackLogCount + 1, ctx.postSLStartupActivationPending ? 1 : 0, ctx.hadFSRFGPhase ? 1 : 0,
                         ctx.presentOwner, ctx.presentDepthVal, ctx.currentThreadId);
                 }
@@ -343,7 +343,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
                 HookLogImportant(
                     "DetourPresent: PostSL callback skipped on normal route despite startup present kept "
                     "(startupPending=%d unconfirmed=%d activationEntered=%d hadFSR=%d explicitSetOptions=%d "
-                    "activeDLSSSignal=%d safeBootstrap=%d tid=0x%04X)",
+                    "activeDLSSSignal=%d safeBootstrap=%d tid=0x%04lX)",
                     ctx.postSLStartupActivationPending ? 1 : 0, ctx.postSLActiveButUnconfirmed ? 1 : 0,
                     ctx.postSLStartupActivationEntered ? 1 : 0, ctx.hadFSRFGPhase ? 1 : 0, ctx.explicitSetOptionsActivation ? 1 : 0,
                     ctx.activeDLSSFGRuntimeSignalObserved ? 1 : 0, ctx.safePostFSRBootstrapPath ? 1 : 0, ctx.currentThreadId);
@@ -368,8 +368,8 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
                     HookLogImportant(
                         "DetourPresent: Streamline startup normal-route bypass #%d "
                         "(hadFSR=%d runtimeOwnsSwapchain=%d transportRisk=%d steamRisk=%d "
-                        "startupPending=%d unconfirmed=%d confirmed=%d settling=%d bypass=%p owner=0x%04X depth=%d "
-                        "tid=0x%04X)",
+                        "startupPending=%d unconfirmed=%d confirmed=%d settling=%d bypass=%p owner=0x%04lX depth=%d "
+                        "tid=0x%04lX)",
                         bypassCount, ctx.hadFSRFGPhase ? 1 : 0, ctx.runtimeOwnedSwapchainActive ? 1 : 0,
                         streamlineStartupNormalRouteTransportRisk ? 1 : 0, startupNormalRouteSteamRisk ? 1 : 0,
                         ctx.postSLStartupActivationPending ? 1 : 0, ctx.postSLActiveButUnconfirmed ? 1 : 0,
@@ -398,7 +398,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
                 HookLogImportant(
                     "DetourPresent: Streamline startup normal-route transport allowed #%d "
                     "(hadFSR=%d runtimeOwnsSwapchain=%d transportRisk=%d steamRisk=%d startupPending=%d "
-                    "unconfirmed=%d confirmed=%d settling=%d owner=0x%04X depth=%d tid=0x%04X)",
+                    "unconfirmed=%d confirmed=%d settling=%d owner=0x%04lX depth=%d tid=0x%04lX)",
                     allowedCount, ctx.hadFSRFGPhase ? 1 : 0, ctx.runtimeOwnedSwapchainActive ? 1 : 0,
                     streamlineStartupNormalRouteTransportRisk ? 1 : 0, startupNormalRouteSteamRisk ? 1 : 0,
                     ctx.postSLStartupActivationPending ? 1 : 0, ctx.postSLActiveButUnconfirmed ? 1 : 0,
@@ -432,7 +432,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
             if (verdict) {
                 HookLogImportant(
                     "DetourPresent: Invoking PostSL on confirmed standalone Streamline Present while keeping the "
-                    "normal SL route #%u (settling=%d owner=0x%04X depth=%d tid=0x%04X)%s",
+                    "normal SL route #%u (settling=%d owner=0x%04lX depth=%d tid=0x%04lX)%s",
                     logCount, ctx.postSLConfirmedButStartupSettling ? 1 : 0, ctx.presentOwner, ctx.presentDepthVal,
                     ctx.currentThreadId, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
             }
@@ -462,7 +462,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
                     if (bypassCount <= 10 || (bypassCount % 100) == 0) {
                         HookLogImportant(
                             "DetourPresent: Post-FSR confirmed standalone normal-route bypass #%d "
-                            "(owner=0x%04X depth=%d limiterActive=%d tid=0x%04X)",
+                            "(owner=0x%04lX depth=%d limiterActive=%d tid=0x%04lX)",
                             bypassCount, ctx.presentOwner, ctx.presentDepthVal,
                             g_SharedFpsLimiter.IsActivelyLimiting() ? 1 : 0, ctx.currentThreadId);
                     }
@@ -512,7 +512,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
             if (syntheticNum <= 10 || syntheticNum == 50 || (syntheticNum % 500) == 0) {
                 HookLogImportant(
                     "DetourPresent: Treating Streamline-originated Present as synthetic re-entrant #%d "
-                    "(postSL=%p, bypass=%p, tid=0x%04X)",
+                    "(postSL=%p, bypass=%p, tid=0x%04lX)",
                     syntheticNum, (void*)postSLCallback, (void*)presentBypass, GetCurrentThreadId());
             }
             *earlyReturn = true;
@@ -570,7 +570,7 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
         static std::atomic<int> s_reentrantLogCount{0};
         int reentrantNum = s_reentrantLogCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if (reentrantNum <= 10 || reentrantNum == 50 || reentrantNum == 100 || (reentrantNum % 500) == 0) {
-            HookLogImportant("DetourPresent: Re-entrant #%d (postSL=%p, trampoline=%p, bypass=%p, tid=0x%04X)",
+            HookLogImportant("DetourPresent: Re-entrant #%d (postSL=%p, trampoline=%p, bypass=%p, tid=0x%04lX)",
                              reentrantNum, (void*)postSLCallback, (void*)dxgi_shared_oPresentTrampoline, (void*)dxgi_shared_oPresentBypass,
                              GetCurrentThreadId());
         }

@@ -612,7 +612,7 @@ if (gameCreatedSwapchain && captureEvidence.callerAddress && captureEvidence.cal
     DXGI_SWAP_CHAIN_DESC desc{};
     // DXGI allows one flip-model swapchain per HWND. The successful native
     // create on this window and a different queue proves the old output is gone.
-    if (replacesConfirmedQueue &&
+    if (replacesConfirmedQueue && returnedQueue &&
         dx12_hook_g_LastSuccessfulPostSLSwapchain.load(std::memory_order_acquire) &&
         returnedQueue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT &&
         SUCCEEDED(returnedSwapchain->GetDesc(&desc)) && desc.OutputWindow &&

@@ -218,7 +218,7 @@ void CreateRTVs(ID3D12Device* device, IDXGISwapChain3* swapChain, int bufferCoun
                                               D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
     HRESULT rtvHeapHr = device->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&dx12_hook_g_State.rtvDescHeap));
     if (FAILED(rtvHeapHr)) {
-        HookLog("CreateRTVs: Failed to create RTV descriptor heap hr=0x%08X (count=%d)", rtvHeapHr, bufferCount);
+        HookLog("CreateRTVs: Failed to create RTV descriptor heap hr=0x%08lX (count=%d)", rtvHeapHr, bufferCount);
         return;
     }
     dx12_hook_g_State.bufferCount = bufferCount;

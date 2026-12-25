@@ -45,19 +45,11 @@ static PFN_glBufferData pglBufferData = nullptr;
 }
 
 namespace {
-static PFN_glBufferSubData pglBufferSubData = nullptr;
-}
-
-namespace {
 static PFN_glVertexAttribPointer pglVertexAttribPointer = nullptr;
 }
 
 namespace {
 static PFN_glEnableVertexAttribArray pglEnableVertexAttribArray = nullptr;
-}
-
-namespace {
-static PFN_glDisableVertexAttribArray pglDisableVertexAttribArray = nullptr;
 }
 
 namespace {
@@ -250,10 +242,8 @@ static bool LoadGLModernFunctions() {
     pglDeleteBuffers = (PFN_glDeleteBuffers)pwglGetProcAddress("glDeleteBuffers");
     custom_overlay_gl_pglBindBuffer = (PFN_glBindBuffer)pwglGetProcAddress("glBindBuffer");
     pglBufferData = (PFN_glBufferData)pwglGetProcAddress("glBufferData");
-    pglBufferSubData = (PFN_glBufferSubData)pwglGetProcAddress("glBufferSubData");
     pglVertexAttribPointer = (PFN_glVertexAttribPointer)pwglGetProcAddress("glVertexAttribPointer");
     pglEnableVertexAttribArray = (PFN_glEnableVertexAttribArray)pwglGetProcAddress("glEnableVertexAttribArray");
-    pglDisableVertexAttribArray = (PFN_glDisableVertexAttribArray)pwglGetProcAddress("glDisableVertexAttribArray");
     pglUseProgram = (PFN_glUseProgram)pwglGetProcAddress("glUseProgram");
     pglCreateShader = (PFN_glCreateShader)pwglGetProcAddress("glCreateShader");
     pglDeleteShader = (PFN_glDeleteShader)pwglGetProcAddress("glDeleteShader");

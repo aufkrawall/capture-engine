@@ -612,7 +612,7 @@ private:
         initialized_ = true;
         signalValue_ = 0;
         initFailureLogCount_ = 0;
-        LayerLog("Vulkan Reflex: native low-latency device ready device=%p semaphore=%p", device_, semaphore_);
+        LayerLog("Vulkan Reflex: native low-latency device ready device=%p semaphore=0x%llx", device_, LayerLogHandle(semaphore_));
     }
 
     bool DetectLegacyGameContextLocked() {
@@ -722,7 +722,7 @@ private:
     bool modernSleepObserved_ = false;
     uint64_t modernLastGameSleepTick_ = 0;
     VkSwapchainKHR modernSwapchain_ = VK_NULL_HANDLE;
-    VkLatencySleepModeInfoNV modernGameSleepMode_{VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
+    VkLatencySleepModeInfoNV modernGameSleepMode_{VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV, nullptr, VK_FALSE, VK_FALSE, 0};
     NvApiVulkanInit init_ = nullptr;
     NvApiVulkanDestroy destroy_ = nullptr;
     NvApiVulkanGetSleepStatus getSleepStatus_ = nullptr;

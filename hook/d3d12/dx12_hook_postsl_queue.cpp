@@ -17,10 +17,10 @@ if (!drainEvent) {
 HRESULT drainHr = dx12_hook_g_State.fence->SetEventOnCompletion(lastVal, drainEvent);
 if (SUCCEEDED(drainHr)) {
     DWORD waitResult = WaitForSingleObject(drainEvent, 200);
-    HookLogImportant("%s — drained overlay GPU work (fenceVal=%llu wait=%u)", reason, (unsigned long long)lastVal,
+    HookLogImportant("%s — drained overlay GPU work (fenceVal=%llu wait=%lu)", reason, (unsigned long long)lastVal,
                      waitResult);
 } else {
-    HookLogImportant("%s — fence drain failed hr=0x%08X", reason, drainHr);
+    HookLogImportant("%s — fence drain failed hr=0x%08lX", reason, drainHr);
 }
 CloseHandle(drainEvent);
 }
@@ -151,7 +151,7 @@ bool realignedCommandQueue = false;
     ID3D12CommandQueue* currentCommandQueue = g_CommandQueue.load(std::memory_order_acquire);
     bool actualFGActive = IsActualFrameGenerationActive();
     bool streamlineFGRunning = DXGIShared::g_StreamlineFGRunning.load(std::memory_order_acquire);
-    if (ce::dx12_overlay_policy::ShouldRealignInactiveCommandQueueToSwapchainQueue(
+    if (swapchainQueue && ce::dx12_overlay_policy::ShouldRealignInactiveCommandQueueToSwapchainQueue(
             actualFGActive, streamlineFGRunning, swapchainQueue != nullptr, originalGameQueue != nullptr,
             currentCommandQueue != nullptr, currentCommandQueue == swapchainQueue,
             currentCommandQueue == originalGameQueue,

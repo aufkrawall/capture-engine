@@ -197,7 +197,7 @@ void SystemMetricsCollector::UpdateVRAMTotal() {
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (!loggedEntry) {
-            EarlyLog("UpdateVRAMTotal: Entry. current.vramTotal=%llu, LUID=%08x:%08x", current.vramTotal,
+            EarlyLog("UpdateVRAMTotal: Entry. current.vramTotal=%llu, LUID=%08lx:%08lx", current.vramTotal,
                      adapterLuid.HighPart, adapterLuid.LowPart);
             loggedEntry = true;
         }
@@ -219,7 +219,7 @@ void SystemMetricsCollector::UpdateVRAMTotal() {
         // Log once per detection attempt
         if (adapterLuid.LowPart != 0 || adapterLuid.HighPart != 0) {
             if (!s_LoggedEnum)
-                EarlyLog("UpdateGPU: Searching for LUID %08x:%08x", adapterLuid.HighPart, adapterLuid.LowPart);
+                EarlyLog("UpdateGPU: Searching for LUID %08lx:%08lx", adapterLuid.HighPart, adapterLuid.LowPart);
         }
 
         for (UINT i = 0; pFactory->EnumAdapters1(i, &tempAdapter) != DXGI_ERROR_NOT_FOUND; ++i) {
@@ -232,7 +232,7 @@ void SystemMetricsCollector::UpdateVRAMTotal() {
             }
 
             if (!s_LoggedEnum) {
-                EarlyLog("UpdateGPU: Checking Adapter %d: LUID %08x:%08x", i, desc.AdapterLuid.HighPart,
+                EarlyLog("UpdateGPU: Checking Adapter %d: LUID %08lx:%08lx", i, desc.AdapterLuid.HighPart,
                          desc.AdapterLuid.LowPart);
             }
 
@@ -319,7 +319,7 @@ static std::string CleanHardwareName(std::string raw, bool isGpu) {
                 // Once anchor found, keep everything (e.g. RTX 4090 Ti)
                 if (!skip) {
                     if (!result.empty())
-                        result += " ";
+                        result += ' ';
                     result += t;
                 }
             } else {
@@ -338,7 +338,7 @@ static std::string CleanHardwareName(std::string raw, bool isGpu) {
                 if (foundAnchor) {
                     if (!skip) {
                         if (!result.empty())
-                            result += " ";
+                            result += ' ';
                         result += t;
                     }
                 }
@@ -362,7 +362,7 @@ static std::string CleanHardwareName(std::string raw, bool isGpu) {
 
                 if (!skip) {
                     if (!result.empty())
-                        result += " ";
+                        result += ' ';
                     result += t;
                 }
             }
@@ -413,7 +413,7 @@ static std::string CleanHardwareName(std::string raw, bool isGpu) {
 
             if (!skip) {
                 if (!result.empty())
-                    result += " ";
+                    result += ' ';
                 result += t;
             }
         }

@@ -260,7 +260,10 @@ bool Hooked_slSetTagV1(const void* resource, uint32_t bufferType, uint32_t id, c
     // The saved original is one process-global slot shared by both generations; only the
     // generation-matched hook is ever installed, so this cast restores the shape the
     // interposer really has.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
     auto original = reinterpret_cast<PFN_slSetTagV1>(GetCallableOriginalSetTag());
+#pragma clang diagnostic pop
     if (!original) {
         return false;
     }
@@ -276,7 +279,11 @@ bool Hooked_slSetTagV1(const void* resource, uint32_t bufferType, uint32_t id, c
 }
 
 bool Hooked_slEvaluateFeatureV1(void* commandBuffer, uint32_t feature, uint32_t frameIndex, uint32_t id) {
+    // The same shared slot as in Hooked_slSetTagV1.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
     auto original = reinterpret_cast<PFN_slEvaluateFeatureV1>(GetCallableOriginalEvaluateFeature());
+#pragma clang diagnostic pop
     if (!original) {
         return false;
     }

@@ -40,7 +40,7 @@ void DrawDX9Overlay(IDirect3DDevice9* device) {
         HRESULT paramsHr = device->GetCreationParameters(&params);
         if (FAILED(paramsHr)) {
             if (initFailCount < 3) {
-                EarlyLog("DX9: GetCreationParameters failed (hr=0x%08X)", paramsHr);
+                EarlyLog("DX9: GetCreationParameters failed (hr=0x%08lX)", paramsHr);
                 initFailCount++;
             }
             return;
@@ -68,7 +68,7 @@ void DrawDX9Overlay(IDirect3DDevice9* device) {
 
     static int vpLogCount = 0;
     if (vpLogCount < 3) {
-        HookLogImportant("DX9: DrawDX9Overlay vp=%ux%u (device=%p, IPC=%p)", vp.Width, vp.Height, (void*)device,
+        HookLogImportant("DX9: DrawDX9Overlay vp=%lux%lu (device=%p, IPC=%p)", vp.Width, vp.Height, (void*)device,
                          (void*)g_IPC);
         vpLogCount++;
     }

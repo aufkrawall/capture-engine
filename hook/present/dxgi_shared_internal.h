@@ -700,7 +700,7 @@ public:
             ce::steam_recovery::g_armedThreads.Arm(GetCurrentThreadId(), &armedSlot_);
         if (armResult == ce::steam_recovery::ArmResult::kFull) {
             HookLogImportant("Guarded Steam Present hook could not arm Steam null-callback VEH recovery: no free "
-                             "armed-thread slot (context=%s tid=0x%04X)",
+                             "armed-thread slot (context=%s tid=0x%04lX)",
                              context ? context : "unknown", GetCurrentThreadId());
             return;
         }
@@ -714,7 +714,7 @@ public:
         if (logCount <= 20 || logCount == 50 || (logCount % 500) == 0) {
             HookLogImportant(
                 "Guarded Steam Present hook armed Steam null-callback VEH recovery #%d "
-                "(context=%s reason=%s hook=%p bypass=%p streamlineStack=%d pluginGuard=%d tid=0x%04X)",
+                "(context=%s reason=%s hook=%p bypass=%p streamlineStack=%d pluginGuard=%d tid=0x%04lX)",
                 logCount, context ? context : "unknown", reason ? reason : "Present", hook, bypass,
                 streamlineStackActive ? 1 : 0, pluginLookupGuardReady ? 1 : 0, GetCurrentThreadId());
         }

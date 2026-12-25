@@ -677,7 +677,7 @@ bool TryInvokeGuardedExternalSteamOverlayPresent(IDXGISwapChain* pSwapChain, UIN
                 HookLogImportant(
                     "DXGIShared: Skipping guarded Steam Present hook #%d for %s because Steam callback state is not "
                     "a real renderer; using bypass trampoline instead (callbackReadable=%d null=%d ceDummy=%d "
-                    "lowAddress=%d callback=%p steamNullGuard=%d streamlineStack=%d pluginGuard=%d tid=0x%04X)",
+                    "lowAddress=%d callback=%p steamNullGuard=%d streamlineStack=%d pluginGuard=%d tid=0x%04lX)",
                     skipNum, reason ? reason : "Present", steamCallbackReadable ? 1 : 0, steamCallbackIsNull ? 1 : 0,
                     steamCallbackIsCEDummy ? 1 : 0, steamCallbackIsInvalidLowAddress ? 1 : 0, steamCallbackBefore,
                     steamNullCallbackRecoveryReady ? 1 : 0, streamlineStackActive ? 1 : 0,
@@ -767,7 +767,7 @@ bool TryInvokeGuardedExternalSteamOverlayPresent(IDXGISwapChain* pSwapChain, UIN
         if (fallbackNum <= 20 || fallbackNum == 50 || (fallbackNum % 500) == 0) {
             HookLogImportant(
                 "DXGIShared: Guarded Steam Present hook fallback #%d for %s via bypass=%p "
-                "(hr=0x%08X bbMeasured=%d bbIdx=%u->%u steamNullGuard=%d tid=0x%04X)",
+                "(hr=0x%08X bbMeasured=%d bbIdx=%u->%u steamNullGuard=%d tid=0x%04lX)",
                 fallbackNum, reason ? reason : "Present", (void*)presentBypass, (unsigned)hr, bbIdxMeasured ? 1 : 0,
                 bbIdxBefore, bbIdxAfter, steamNullCallbackRecoveryReady ? 1 : 0, GetCurrentThreadId());
         }

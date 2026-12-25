@@ -15,7 +15,7 @@ void RecordApplicationPresentPaced(IDXGISwapChain* pSwapChain, const char* site)
         return;
     }
     HookLogImportant(
-        "DXGI limiter: sc=%p is also paced at %s (tid=0x%04X); Streamline outputs on it stay application-present "
+        "DXGI limiter: sc=%p is also paced at %s (tid=0x%04lX); Streamline outputs on it stay application-present "
         "evaluations instead of a final-output boundary",
         (void*)pSwapChain, site, GetCurrentThreadId());
 }
@@ -101,7 +101,7 @@ void ApplyFpsLimiterAtPresentInterposerInput(IDXGISwapChain* pProxySwapChain) {
     static ce::log_meter::ChangeGate s_gate;
     if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(pProxySwapChain))) {
         HookLogImportant("DXGI limiter: the application's Present into the present interposer's proxy sc=%p owns pacing "
-                         "(tid=0x%04X)%s",
+                         "(tid=0x%04lX)%s",
                          (void*)pProxySwapChain, GetCurrentThreadId(),
                          ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }
@@ -126,7 +126,7 @@ bool IsStreamlineFinalOutputForLimiter(IDXGISwapChain* pSwapChain, bool isD3D12S
         static ce::log_meter::ChangeGate s_gate;
         if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(pSwapChain, boundary, applicationPaced))) {
             HookLogImportant(
-                "DXGI limiter: Streamline outputs on sc=%p are %s (applicationPaced=%d d3d12=%d tid=0x%04X)%s",
+                "DXGI limiter: Streamline outputs on sc=%p are %s (applicationPaced=%d d3d12=%d tid=0x%04lX)%s",
                 (void*)pSwapChain, boundary ? "a final-output boundary" : "application-present evaluations",
                 applicationPaced ? 1 : 0, isD3D12SwapChain ? 1 : 0, GetCurrentThreadId(),
                 ce::log_meter::SuppressedNote(verdict.suppressed).c_str());

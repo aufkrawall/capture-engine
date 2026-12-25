@@ -234,7 +234,7 @@ void DX9Capture::CaptureFrame(IDirect3DDevice9* device,  IDirect3DSurface9* back
                     if (FAILED(stretchHr)) {
                         // Fallback: disable intermediates, do direct readback now
                         EarlyLog(
-                            "DX9: StretchRect staging failed (hr=0x%08x), "
+                            "DX9: StretchRect staging failed (hr=0x%08lx), "
                             "falling back to direct readback",
                             stretchHr);
                         stagingUseGpuIntermediate = false;

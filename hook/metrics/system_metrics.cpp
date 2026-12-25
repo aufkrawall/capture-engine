@@ -640,7 +640,7 @@ void SystemMetricsCollector::UpdateCPU() {
         }
 
         // Update previous state
-        prevInfo = currInfo;
+        prevInfo = std::move(currInfo);
     }
     // EarlyLog("SystemMetricsCollector: UpdateCPU done"); // Commented out to
     // avoid spam
@@ -658,7 +658,7 @@ void SystemMetricsCollector::UpdateRAM() {
         // EarlyLog("UpdateRAM: used=%llu total=%llu", used, total); // Uncomment
         // for deep debug
     } else {
-        EarlyLog("UpdateRAM: GlobalMemoryStatusEx failed err=%d", GetLastError());
+        EarlyLog("UpdateRAM: GlobalMemoryStatusEx failed err=%lu", GetLastError());
     }
 }
 

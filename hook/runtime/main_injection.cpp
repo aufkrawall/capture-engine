@@ -265,7 +265,7 @@ static DWORD WINAPI ChildInjectWorker(LPVOID param) {
   LPVOID pRemote =
       VirtualAllocEx(p->hProcess, NULL, pathBytes, MEM_COMMIT, PAGE_READWRITE);
   if (!pRemote) {
-    HookLog("[ChildInject] VirtualAllocEx failed: %d", GetLastError());
+    HookLog("[ChildInject] VirtualAllocEx failed: %lu", GetLastError());
     if (p->resume) ResumeThread(p->hThread);
     CloseHandle(p->hProcess);
     CloseHandle(p->hThread);
@@ -273,7 +273,7 @@ static DWORD WINAPI ChildInjectWorker(LPVOID param) {
   }
 
   if (!WriteProcessMemory(p->hProcess, pRemote, p->dllPath, pathBytes, NULL)) {
-    HookLog("[ChildInject] WriteProcessMemory failed: %d", GetLastError());
+    HookLog("[ChildInject] WriteProcessMemory failed: %lu", GetLastError());
     VirtualFreeEx(p->hProcess, pRemote, 0, MEM_RELEASE);
     if (p->resume) ResumeThread(p->hThread);
     CloseHandle(p->hProcess);
@@ -286,7 +286,7 @@ static DWORD WINAPI ChildInjectWorker(LPVOID param) {
   HANDLE hRemote = CreateRemoteThread(
       p->hProcess, NULL, 0, (LPTHREAD_START_ROUTINE)pLoadLib, pRemote, 0, NULL);
   if (!hRemote) {
-    HookLog("[ChildInject] CreateRemoteThread failed: %d", GetLastError());
+    HookLog("[ChildInject] CreateRemoteThread failed: %lu", GetLastError());
     VirtualFreeEx(p->hProcess, pRemote, 0, MEM_RELEASE);
     if (p->resume) ResumeThread(p->hThread);
     CloseHandle(p->hProcess);
@@ -319,7 +319,7 @@ static DWORD WINAPI ChildInjectWorker(LPVOID param) {
   } else if (gotExitCode) {
     HookLog("[ChildInject] LoadLibraryW failed in child process (module=0).");
   } else {
-    HookLog("[ChildInject] GetExitCodeThread failed: %d", GetLastError());
+    HookLog("[ChildInject] GetExitCodeThread failed: %lu", GetLastError());
   }
 
   VirtualFreeEx(p->hProcess, pRemote, 0, MEM_RELEASE);
@@ -350,7 +350,7 @@ void InjectIntoChild(HANDLE hProcess, HANDLE hThread, bool resume) {
   auto p = std::make_unique<ChildInjectRequest>();
   p->resume = resume;
   if (!ce::child_inject_policy::GetHookModulePathW(g_hModule, p->dllPath, MAX_PATH)) {
-    HookLog("[ChildInject] Could not resolve hook DLL path: %d", GetLastError());
+    HookLog("[ChildInject] Could not resolve hook DLL path: %lu", GetLastError());
     if (resume) ResumeThread(hThread);
     return;
   }
@@ -361,7 +361,7 @@ void InjectIntoChild(HANDLE hProcess, HANDLE hThread, bool resume) {
                        DUPLICATE_SAME_ACCESS) ||
       !DuplicateHandle(hCurrent, hThread, hCurrent, &p->hThread, 0, FALSE,
                        DUPLICATE_SAME_ACCESS)) {
-    HookLog("[ChildInject] DuplicateHandle failed: %d", GetLastError());
+    HookLog("[ChildInject] DuplicateHandle failed: %lu", GetLastError());
     if (p->hProcess) CloseHandle(p->hProcess);
     if (resume) ResumeThread(hThread);
     return;
@@ -373,7 +373,7 @@ void InjectIntoChild(HANDLE hProcess, HANDLE hThread, bool resume) {
     // NOLINTNEXTLINE(bugprone-unused-return-value) - ownership intentionally transferred to the detached worker
     p.release();
   } else {
-    HookLog("[ChildInject] CreateThread failed: %d", GetLastError());
+    HookLog("[ChildInject] CreateThread failed: %lu", GetLastError());
     CloseHandle(p->hProcess);
     CloseHandle(p->hThread);
     if (resume) ResumeThread(hThread); // Release only CE's own suspension.

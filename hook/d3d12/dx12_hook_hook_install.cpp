@@ -628,7 +628,7 @@ if (proxyDXGILoaded) {
                 hr = E_FAIL;
             }
         } else {
-            HookLogImportant("DX12: System-DXGI temp swapchain creation failed (hr=0x%08X); using the live factory",
+            HookLogImportant("DX12: System-DXGI temp swapchain creation failed (hr=0x%08lX); using the live factory",
                              hr);
         }
     }
@@ -665,7 +665,7 @@ if (proxyDXGILoaded) {
         static std::atomic<uint32_t> s_guardedNoProxyFailures{0};
         const uint32_t failures = s_guardedNoProxyFailures.fetch_add(1, std::memory_order_relaxed) + 1;
         if (ce::log_meter::ShouldLogCadence(failures, 5, 120)) {
-            HookLogImportant("DX12: Guarded system-dxgi temp swapchain creation failed (hr=0x%08X attempt=%u)", hr,
+            HookLogImportant("DX12: Guarded system-dxgi temp swapchain creation failed (hr=0x%08lX attempt=%u)", hr,
                              failures);
         }
     }
@@ -729,7 +729,7 @@ if (SUCCEEDED(hr) && pSwapChain) {
     DXGIShared::InstallResizeReconciliationHooks(pSwapChain, "DX12 temp swapchain bootstrap");
     pSwapChain->Release();
 } else {
-    HookLog("DX12: Failed to create temp swapchain (hr=0x%08X)", hr);
+    HookLog("DX12: Failed to create temp swapchain (hr=0x%08lX)", hr);
 }
 
 // Hook ExecuteCommandLists on the temp queue's vtable.

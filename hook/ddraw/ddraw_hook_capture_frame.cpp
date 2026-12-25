@@ -247,7 +247,7 @@ bool DDrawCapture::CaptureScreenshotFromSurface(IDirectDrawSurface7* surface, Sh
     }
 
     HookLogImportant(
-        "[Screenshot] DirectDraw request=%llu read failed (lockHr=0x%08X size=%ux%u source=%ux%u bits=%u)",
+        "[Screenshot] DirectDraw request=%llu read failed (lockHr=0x%08X size=%ux%u source=%lux%lu bits=%u)",
         static_cast<unsigned long long>(requestId), static_cast<unsigned>(lockHr), screenshotWidth,
         screenshotHeight, desc.dwWidth, desc.dwHeight, sourceFormat.bitCount);
     CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Failed,
@@ -399,7 +399,7 @@ void DDrawCapture::CaptureFrame(void* bits, int pitch, uint32_t sourceBitCount, 
             if (SUCCEEDED(signalHr)) {
                 publishedFenceValue = candidateFenceValue;
             } else {
-                HookLog("DDraw: Capture fence Signal failed value=%llu hr=0x%08X; using implicit sync later",
+                HookLog("DDraw: Capture fence Signal failed value=%llu hr=0x%08lX; using implicit sync later",
                         static_cast<unsigned long long>(candidateFenceValue), signalHr);
                 useFences = false;
             }

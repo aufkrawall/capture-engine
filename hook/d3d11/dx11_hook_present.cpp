@@ -18,7 +18,7 @@ void ApplyDeferredSamplerOverrides11(IDXGISwapChain* pSwapChain) {
         static std::atomic<int> s_deviceFailLogs{0};
         int idx = s_deviceFailLogs.fetch_add(1, std::memory_order_relaxed);
         if (idx < 8) {
-            HookLogImportant("DX11: Deferred AF bootstrap skipped GetDevice failed hr=0x%08X sc=%p (#%d)", deviceHr,
+            HookLogImportant("DX11: Deferred AF bootstrap skipped GetDevice failed hr=0x%08lX sc=%p (#%d)", deviceHr,
                              (void*)pSwapChain, idx + 1);
         }
         return;
@@ -168,7 +168,7 @@ HRESULT STDMETHODCALLTYPE DetourResizeBuffers(IDXGISwapChain* pSwapChain, UINT B
 
     {
         ID3D12Device* d12Dev = nullptr;
-        if (SUCCEEDED(pSwapChain->GetDevice(IID_PPV_ARGS(&d12Dev))) && d12Dev) {
+        if (pSwapChain && SUCCEEDED(pSwapChain->GetDevice(IID_PPV_ARGS(&d12Dev))) && d12Dev) {
             d12Dev->Release();
             DX12_OnSwapchainResizeBegin();
 
@@ -247,7 +247,7 @@ HRESULT STDMETHODCALLTYPE DetourResizeBuffers(IDXGISwapChain* pSwapChain, UINT B
     HRESULT hr = dx11_hook_oResizeBuffers(pSwapChain, BufferCount, Width, Height, NewFormat, SwapChainFlags);
 
     if (FAILED(hr)) {
-        HookLog("DX11: ResizeBuffers FAILED hr=0x%08X", hr);
+        HookLog("DX11: ResizeBuffers FAILED hr=0x%08lX", hr);
     } else {
         dx11_hook_g_DX11Capture.RequestGenerationReset(pSwapChain);
         HookLog("DX11: ResizeBuffers SUCCESS");
@@ -375,7 +375,7 @@ HRESULT STDMETHODCALLTYPE DetourCreateSamplerState10(ID3D10Device* pDevice, cons
         const int logIndex = s_fallbackLogCount.fetch_add(1, std::memory_order_relaxed);
         if (logIndex < 8) {
             HookLogImportant(
-                "DX10: Modified sampler rejected; retrying original descriptor hr=0x%08X filter=0x%X aniso=%u "
+                "DX10: Modified sampler rejected; retrying original descriptor hr=0x%08lX filter=0x%X aniso=%u "
                 "bias=%.2f (#%d)",
                 hr, desc.Filter, desc.MaxAnisotropy, desc.MipLODBias, logIndex + 1);
         }

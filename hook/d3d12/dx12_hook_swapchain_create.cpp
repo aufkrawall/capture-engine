@@ -161,7 +161,7 @@ if (deferPresentHookRefreshForStreamlineHandoff) {
 }
 
 HRESULT hr = original(pThis, pDevice, hWnd, pDescToUse, pFDesc, pOut, ppSC);
-HookLogImportant("CreateSwapChainForHwnd INLINE: result hr=0x%08X sc=%p", hr, (ppSC && *ppSC) ? *ppSC : nullptr);
+HookLogImportant("CreateSwapChainForHwnd INLINE: result hr=0x%08lX sc=%p", hr, (ppSC && *ppSC) ? *ppSC : nullptr);
 ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(descriptorDecision.waitableObjectRequested, hr, ppSC ? *ppSC : nullptr,
                                                            "CreateSwapChainForHwnd INLINE");
 if (SUCCEEDED(hr) && ppSC && *ppSC) {
@@ -171,7 +171,7 @@ if (SUCCEEDED(hr) && ppSC && *ppSC) {
 if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
     LogAccessDeniedSwapchainPinDiagnostics(hWnd, "inline-pre-cleanup", true);
     auto recoveryLog = ce::make_scope_guard([&]() {
-        HookLogImportant("CreateSwapChainForHwnd INLINE: recovery complete hwnd=%p hr=0x%08X nestedCalls=%u",
+        HookLogImportant("CreateSwapChainForHwnd INLINE: recovery complete hwnd=%p hr=0x%08lX nestedCalls=%u",
                          hWnd, hr, recoveryScope.NestedCalls());
     });
     // The outermost hook owns recovery across inline/deep/foreign forwarding.
@@ -214,7 +214,7 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
             if (SUCCEEDED(hr)) {
                 HookLogImportant(
                     "CreateSwapChainForHwnd INLINE: runtime-managed minimal-recovery retry %d succeeded "
-                    "hr=0x%08X sc=%p",
+                    "hr=0x%08lX sc=%p",
                     attempt, hr, (ppSC && *ppSC) ? (void*)*ppSC : nullptr);
             }
         }
@@ -243,7 +243,7 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
                 hr = original(pThis, pDevice, hWnd, pDescToUse, pFDesc, pOut, ppSC);
                 if (SUCCEEDED(hr)) {
                     HookLogImportant(
-                        "CreateSwapChainForHwnd INLINE: escalated full-cleanup retry %d succeeded hr=0x%08X",
+                        "CreateSwapChainForHwnd INLINE: escalated full-cleanup retry %d succeeded hr=0x%08lX",
                         attempt, hr);
                 }
             }
@@ -291,7 +291,7 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
             constexpr int attempt = 1;
             hr = original(pThis, pDevice, hWnd, pDescToUse, pFDesc, pOut, ppSC);
             if (SUCCEEDED(hr)) {
-                HookLogImportant("CreateSwapChainForHwnd INLINE: Retry attempt %d succeeded hr=0x%08X", attempt,
+                HookLogImportant("CreateSwapChainForHwnd INLINE: Retry attempt %d succeeded hr=0x%08lX", attempt,
                                  hr);
             }
         }
@@ -653,7 +653,7 @@ if (ce::dx12_overlay_policy::ShouldSkipGlobalCreateSwapchainForHwndSideEffectsAf
     if (logCount < 20 || (logCount % 128) == 0) {
         HookLogImportant(
             "DetourCreateSwapChainForHwndGlobal: inline CreateSwapChainForHwnd hook already handled forwarded "
-            "swapchain side-effects (hr=0x%08X sc=%p hwnd=%p caller=%s count=%d) — skipping duplicate global "
+            "swapchain side-effects (hr=0x%08lX sc=%p hwnd=%p caller=%s count=%d) — skipping duplicate global "
             "processing",
             hr, (ppSC && *ppSC) ? *ppSC : nullptr, hWnd, callerModulePath[0] ? callerModulePath : "unknown",
             logCount + 1);

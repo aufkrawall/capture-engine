@@ -74,7 +74,7 @@ void RegisterShaderMetadata(ID3D11PixelShader* shader, const void* shaderBytecod
         metadata.disassembleFailed = true;
         int idx = g_shaderMetadataFailed.fetch_add(1, std::memory_order_relaxed);
         if (idx < 12) {
-            HookLog("DX11: AF pixel-shader disassembly failed hr=0x%08X bytecode=%zu (#%d)", hr,
+            HookLog("DX11: AF pixel-shader disassembly failed hr=0x%08lX bytecode=%zu (#%d)", hr,
                        static_cast<size_t>(bytecodeLength), idx + 1);
         }
     }
@@ -84,7 +84,7 @@ void RegisterShaderMetadata(ID3D11PixelShader* shader, const void* shaderBytecod
     if (FAILED(storeHr)) {
         const int idx = g_shaderMetadataFailed.fetch_add(1, std::memory_order_relaxed);
         if (idx < 12) {
-            HookLog("DX11: AF pixel-shader metadata store failed hr=0x%08X shader=%p (#%d)", storeHr, shader,
+            HookLog("DX11: AF pixel-shader metadata store failed hr=0x%08lX shader=%p (#%d)", storeHr, shader,
                        idx + 1);
         }
         handle->Release();

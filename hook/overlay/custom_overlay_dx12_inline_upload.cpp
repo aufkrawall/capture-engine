@@ -30,7 +30,7 @@ bool DX12Backend::CreateInlineCompletionBuffer() {
     if (SUCCEEDED(hr))
         hr = inlineCompletionBuffer->Map(0, nullptr, &mapped);
     if (FAILED(hr) || !mapped) {
-        HookLogImportant("DX12 Overlay: inline upload completion allocation failed hr=0x%08X", hr);
+        HookLogImportant("DX12 Overlay: inline upload completion allocation failed hr=0x%08lX", hr);
         return false;
     }
     inlineCompletions = static_cast<volatile uint32_t*>(mapped);

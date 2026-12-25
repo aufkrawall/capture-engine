@@ -125,7 +125,7 @@ bool DX11Capture::CreateSystemD3D11DeviceForLUID(int32_t luidLowPart,  int32_t l
                                         D3D11_SDK_VERSION, &ownedDevice, &featureLevel, &ownedContext);
         matchedAdapter->Release();
         if (FAILED(hr)) {
-            EarlyLog("DX11-DXVK: Failed to create system D3D11 device (hr=0x%08x)", hr);
+            EarlyLog("DX11-DXVK: Failed to create system D3D11 device (hr=0x%08lx)", hr);
             return false;
         }
         EarlyLog("DX11-DXVK: System D3D11 device created for cross-device capture (fl=%d)", featureLevel);
@@ -142,7 +142,7 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
             const HRESULT identityHr =
                 swapChain ? swapChain->QueryInterface(IID_PPV_ARGS(&cachedSwapChainIdentity)) : E_POINTER;
             if (FAILED(identityHr) || !cachedSwapChainIdentity) {
-                EarlyLog("%s Capture Init: failed to retain swapchain identity hr=0x%08X", isDX10Mode ? "DX10" : "DX11",
+                EarlyLog("%s Capture Init: failed to retain swapchain identity hr=0x%08lX", isDX10Mode ? "DX10" : "DX11",
                          identityHr);
                 Cleanup();
                 return;
@@ -179,7 +179,7 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
         }
         if (FAILED(descHr) || desc.BufferDesc.Width == 0 || desc.BufferDesc.Height == 0 ||
             desc.BufferDesc.Format == DXGI_FORMAT_UNKNOWN) {
-            EarlyLog("%s Capture Init: invalid swapchain description hr=0x%08X size=%ux%u format=%d",
+            EarlyLog("%s Capture Init: invalid swapchain description hr=0x%08lX size=%ux%u format=%d",
                      isDX10Mode ? "DX10" : "DX11", descHr, desc.BufferDesc.Width, desc.BufferDesc.Height,
                      static_cast<int>(desc.BufferDesc.Format));
             Cleanup();
@@ -236,7 +236,7 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
                     }
                 } else {
                     success = false;
-                    HookLog("DX10: Failed to create shared texture %d (hr=0x%08x)", i, hr);
+                    HookLog("DX10: Failed to create shared texture %d (hr=0x%08lx)", i, hr);
                 }
             }
 
@@ -248,7 +248,7 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
                 for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++) {
                     HRESULT queryHr = cachedDevice10->CreateQuery(&queryDesc, &copyQueries10[i]);
                     if (FAILED(queryHr)) {
-                        HookLog("DX10: Failed to create copy query %d (hr=0x%08x)", i, queryHr);
+                        HookLog("DX10: Failed to create copy query %d (hr=0x%08lx)", i, queryHr);
                         copyQueries10[i] = nullptr;
                     }
                     copyQueryIssued[i] = false;
@@ -357,7 +357,7 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
 
                 }
             } else {
-                EarlyLog("DX11: Warning - Fence creation failed (hr=0x%08x)", hr);
+                EarlyLog("DX11: Warning - Fence creation failed (hr=0x%08lx)", hr);
             }
             device5->Release();
         } else {
@@ -420,7 +420,7 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
                 }
 
                 success = false;
-                HookLog("%s: Failed to create texture %d (hr=0x%08x)", isDX10Mode ? "DX10" : "DX11", i, hr);
+                HookLog("%s: Failed to create texture %d (hr=0x%08lx)", isDX10Mode ? "DX10" : "DX11", i, hr);
             }
         }
 
@@ -441,7 +441,7 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
                         }
                         HRESULT hr = dxvkDevice1->OpenSharedResource1(ntHandle, IID_PPV_ARGS(&dxvkImportedTextures[i]));
                         if (FAILED(hr)) {
-                            EarlyLog("DX11-DXVK: Failed to open texture %d in DXVK device (hr=0x%08x)", i, hr);
+                            EarlyLog("DX11-DXVK: Failed to open texture %d in DXVK device (hr=0x%08lx)", i, hr);
                             success = false;
                         }
                     }
@@ -466,7 +466,7 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
                 for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++) {
                     HRESULT queryHr = captureDevice->CreateQuery(&queryDesc, &copyQueries[i]);
                     if (FAILED(queryHr)) {
-                        HookLog("%s: Failed to create copy query %d (hr=0x%08x)", isDX10Mode ? "DX10" : "DX11", i,
+                        HookLog("%s: Failed to create copy query %d (hr=0x%08lx)", isDX10Mode ? "DX10" : "DX11", i,
                                 queryHr);
                         copyQueries[i] = nullptr;
                     }

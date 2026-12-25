@@ -92,8 +92,8 @@ void LogMipDecision(DeviceState& deviceState, DWORD stageIndex, StageState& stat
     const int logIndex = g_mipDecisionLogs[ApiIndex(deviceState.api)].fetch_add(1, std::memory_order_relaxed);
     if (logIndex < 32) {
         HookLogImportant(
-            "%s: Sampler mip decision stage=%u decision=%s mode=%s address=%u/%u/%u "
-            "min=%u->%u mag=%u->%u mip=%u->%u policy=%s (#%d)",
+            "%s: Sampler mip decision stage=%lu decision=%s mode=%s address=%lu/%lu/%lu "
+            "min=%lu->%lu mag=%lu->%lu mip=%lu->%lu policy=%s (#%d)",
             ApiName(deviceState.api), stageIndex, MipDecisionLabel(result.decision), gfx.mipMapping.c_str(),
             state.logical[0], state.logical[1], state.logical[2], state.logical[4], result.minFilter,
             state.logical[3], result.magFilter, state.logical[5], result.mipFilter,
@@ -128,8 +128,8 @@ void LogAfDecision(DeviceState& deviceState, DWORD stageIndex, StageState& state
     const int logIndex = g_decisionLogs[ApiIndex(deviceState.api)].fetch_add(1, std::memory_order_relaxed);
     if (logIndex < 32) {
         HookLogImportant(
-            "%s: Sampler AF decision stage=%u decision=%s address=%u/%u/%u min=%u mag=%u mip=%u "
-            "af=%s desiredAnisotropy=%u cap=%u policy=%s (#%d)",
+            "%s: Sampler AF decision stage=%lu decision=%s address=%lu/%lu/%lu min=%lu mag=%lu mip=%lu "
+            "af=%s desiredAnisotropy=%lu cap=%u policy=%s (#%d)",
             ApiName(deviceState.api), stageIndex, DecisionLabel(decision), state.logical[0], state.logical[1],
             state.logical[2], state.logical[4], state.logical[3], state.logical[5],
             gfx.anisotropicFiltering.c_str(), desired[8], deviceState.maxAnisotropy,

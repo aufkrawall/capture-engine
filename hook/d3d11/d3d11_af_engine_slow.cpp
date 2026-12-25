@@ -135,7 +135,7 @@ ID3D11SamplerState* AcquireReplacement(Host& host, ID3D11SamplerState* logical, 
         static ce::log_meter::ChangeGate failures;
         if (const auto verdict = failures.Observe(ce::log_meter::FieldKey(hr))) {
             const ReplacementStats stats = SnapshotReplacementStats();
-            HookLogImportant("DX11: Replacement sampler creation FAILED hr=0x%08X (path=%s slot=%u entries=%lld "
+            HookLogImportant("DX11: Replacement sampler creation FAILED hr=0x%08lX (path=%s slot=%u entries=%lld "
                              "created=%llu)%s",
                              hr, host.PathName(), slot, static_cast<long long>(stats.entries),
                              static_cast<unsigned long long>(stats.created),

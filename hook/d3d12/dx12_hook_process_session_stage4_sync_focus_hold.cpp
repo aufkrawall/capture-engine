@@ -39,7 +39,7 @@ ProcessFrameFlow FrameProcessSession::InitOverlaySyncAndFocusHold() {
             if (cooldownDev) {
                 HRESULT cooldownDevHr = cooldownDev->GetDeviceRemovedReason();
                 if (FAILED(cooldownDevHr)) {
-                    HookLogImportant("DX12: WARNING — device already dead at cooldown end! hr=0x%08X", cooldownDevHr);
+                    HookLogImportant("DX12: WARNING — device already dead at cooldown end! hr=0x%08lX", cooldownDevHr);
                     // Device is dead — skip all overlay GPU work.  The game is about
                     // to show ERR_GFX_STATE and exit; any GPU submit would just add a
                     // secondary crash on top of an already-fatal device removal.

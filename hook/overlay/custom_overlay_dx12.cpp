@@ -254,32 +254,32 @@ bool DX12Backend::CreateRootSignature() {
     ComPtr<ID3DBlob> blob, error;
     DX12_DEBUG_STEP("CreateRootSignature", "Calling D3D12SerializeRootSignature");
     HRESULT hr = D3D12SerializeRootSignature(&rsDesc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &error);
-    DX12_DEBUG_STEP("CreateRootSignature", "Serialization result: hr=0x%08X (%s)", hr, SUCCEEDED(hr) ? "OK" : "FAILED");
+    DX12_DEBUG_STEP("CreateRootSignature", "Serialization result: hr=0x%08lX (%s)", hr, SUCCEEDED(hr) ? "OK" : "FAILED");
     if (FAILED(hr)) {
         if (error) {
             DX12_DEBUG_STEP("CreateRootSignature", "Serialization error message: %s", (char*)error->GetBufferPointer());
             HookLog(
                 "DX12 Overlay: CreateRootSignature - D3D12SerializeRootSignature "
-                "failed, hr=0x%08X, error=%s",
+                "failed, hr=0x%08lX, error=%s",
                 hr, (char*)error->GetBufferPointer());
         } else {
             HookLog(
                 "DX12 Overlay: CreateRootSignature - D3D12SerializeRootSignature "
-                "failed, hr=0x%08X",
+                "failed, hr=0x%08lX",
                 hr);
         }
         return false;
     }
-    DX12_DEBUG_STEP("CreateRootSignature", "Blob size=%zu", blob->GetBufferSize());
+    DX12_DEBUG_STEP("CreateRootSignature", "Blob size=%zu", static_cast<size_t>(blob->GetBufferSize()));
 
     DX12_DEBUG_STEP("CreateRootSignature", "Calling device->CreateRootSignature");
     hr = device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rootSignature));
-    DX12_DEBUG_STEP("CreateRootSignature", "CreateRootSignature result: hr=0x%08X (%s), rootSig=%p", hr,
+    DX12_DEBUG_STEP("CreateRootSignature", "CreateRootSignature result: hr=0x%08lX (%s), rootSig=%p", hr,
                     SUCCEEDED(hr) ? "OK" : "FAILED", rootSignature.Get());
     if (FAILED(hr)) {
         HookLog(
             "DX12 Overlay: CreateRootSignature - CreateRootSignature failed, "
-            "hr=0x%08X",
+            "hr=0x%08lX",
             hr);
         return false;
     }
@@ -328,10 +328,10 @@ bool DX12Backend::CreatePipelineState() {
 
     DX12_DEBUG_STEP("CreatePipelineState", "Creating TEXTURED PSO");
     HRESULT hr = device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pipelineState));
-    DX12_DEBUG_STEP("CreatePipelineState", "Textured PSO result: hr=0x%08X (%s), pso=%p", hr,
+    DX12_DEBUG_STEP("CreatePipelineState", "Textured PSO result: hr=0x%08lX (%s), pso=%p", hr,
                     SUCCEEDED(hr) ? "OK" : "FAILED", pipelineState.Get());
     if (FAILED(hr)) {
-        HookLog("DX12 Overlay: CreatePipelineState failed, hr=0x%08X", hr);
+        HookLog("DX12 Overlay: CreatePipelineState failed, hr=0x%08lX", hr);
         return false;
     }
 
@@ -339,10 +339,10 @@ bool DX12Backend::CreatePipelineState() {
     psoDesc.PS = {g_PS_Textured_SDR_5_0, sizeof(g_PS_Textured_SDR_5_0)};
     DX12_DEBUG_STEP("CreatePipelineState", "PS_Textured_SDR size=%zu", sizeof(g_PS_Textured_SDR_5_0));
     hr = device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pipelineStateTexturedSdr));
-    DX12_DEBUG_STEP("CreatePipelineState", "Textured SDR PSO result: hr=0x%08X (%s), pso=%p", hr,
+    DX12_DEBUG_STEP("CreatePipelineState", "Textured SDR PSO result: hr=0x%08lX (%s), pso=%p", hr,
                     SUCCEEDED(hr) ? "OK" : "FAILED", pipelineStateTexturedSdr.Get());
     if (FAILED(hr)) {
-        HookLog("DX12 Overlay: CreatePipelineState (textured SDR) failed, hr=0x%08X", hr);
+        HookLog("DX12 Overlay: CreatePipelineState (textured SDR) failed, hr=0x%08lX", hr);
         return false;
     }
 
@@ -350,10 +350,10 @@ bool DX12Backend::CreatePipelineState() {
     psoDesc.PS = {g_PS_Solid_5_0, sizeof(g_PS_Solid_5_0)};
     DX12_DEBUG_STEP("CreatePipelineState", "PS_Solid size=%zu", sizeof(g_PS_Solid_5_0));
     hr = device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pipelineStateSolid));
-    DX12_DEBUG_STEP("CreatePipelineState", "Solid PSO result: hr=0x%08X (%s), pso=%p", hr,
+    DX12_DEBUG_STEP("CreatePipelineState", "Solid PSO result: hr=0x%08lX (%s), pso=%p", hr,
                     SUCCEEDED(hr) ? "OK" : "FAILED", pipelineStateSolid.Get());
     if (FAILED(hr)) {
-        HookLog("DX12 Overlay: CreatePipelineState (solid) failed, hr=0x%08X", hr);
+        HookLog("DX12 Overlay: CreatePipelineState (solid) failed, hr=0x%08lX", hr);
         return false;
     }
     DX12_DEBUG_STEP("CreatePipelineState", "SUCCESS - textured=%p texturedSdr=%p solid=%p", pipelineState.Get(),
@@ -386,7 +386,7 @@ bool DX12Backend::CreateBuffers() {
     HRESULT hr = device->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                                                  D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&slotArena));
     if (FAILED(hr)) {
-        HookLog("DX12 Overlay: CreateBuffers - upload slot arena (%zu bytes) creation failed, hr=0x%08X",
+        HookLog("DX12 Overlay: CreateBuffers - upload slot arena (%zu bytes) creation failed, hr=0x%08lX",
                 layout.totalBytes, hr);
         return false;
     }
@@ -394,7 +394,7 @@ bool DX12Backend::CreateBuffers() {
     void* arenaCpu = nullptr;
     hr = slotArena->Map(0, &readRange, &arenaCpu);
     if (FAILED(hr) || !arenaCpu) {
-        HookLogImportant("DX12 Overlay: upload slot arena Map failed (hr=0x%08X)", hr);
+        HookLogImportant("DX12 Overlay: upload slot arena Map failed (hr=0x%08lX)", hr);
         slotArena.Reset();
         return false;
     }
@@ -425,10 +425,10 @@ bool DX12Backend::CreateFontTexture(int width, int height, const uint8_t* data) 
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 
     HRESULT hr = device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&srvHeap));
-    DX12_DEBUG_STEP("CreateFontTexture", "SRV heap result: hr=0x%08X (%s), heap=%p", hr,
+    DX12_DEBUG_STEP("CreateFontTexture", "SRV heap result: hr=0x%08lX (%s), heap=%p", hr,
                     SUCCEEDED(hr) ? "OK" : "FAILED", srvHeap.Get());
     if (FAILED(hr)) {
-        HookLog("DX12 Overlay: CreateFontTexture - SRV heap creation failed, hr=0x%08X", hr);
+        HookLog("DX12 Overlay: CreateFontTexture - SRV heap creation failed, hr=0x%08lX", hr);
         return false;
     }
 
@@ -452,12 +452,12 @@ bool DX12Backend::CreateFontTexture(int width, int height, const uint8_t* data) 
 
     hr = device->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &texDesc, D3D12_RESOURCE_STATE_COPY_DEST,
                                          nullptr, IID_PPV_ARGS(&fontTexture));
-    DX12_DEBUG_STEP("CreateFontTexture", "Texture resource result: hr=0x%08X (%s), texture=%p", hr,
+    DX12_DEBUG_STEP("CreateFontTexture", "Texture resource result: hr=0x%08lX (%s), texture=%p", hr,
                     SUCCEEDED(hr) ? "OK" : "FAILED", fontTexture.Get());
     if (FAILED(hr)) {
         HookLog(
             "DX12 Overlay: CreateFontTexture - Font texture creation failed, "
-            "hr=0x%08X",
+            "hr=0x%08lX",
             hr);
         return false;
     }
@@ -482,12 +482,12 @@ bool DX12Backend::CreateFontTexture(int width, int height, const uint8_t* data) 
 
     hr = device->CreateCommittedResource(&uploadHeapProps, D3D12_HEAP_FLAG_NONE, &uploadDesc,
                                          D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&uploadBuffer));
-    DX12_DEBUG_STEP("CreateFontTexture", "Upload buffer result: hr=0x%08X (%s), buffer=%p", hr,
+    DX12_DEBUG_STEP("CreateFontTexture", "Upload buffer result: hr=0x%08lX (%s), buffer=%p", hr,
                     SUCCEEDED(hr) ? "OK" : "FAILED", uploadBuffer.Get());
     if (FAILED(hr)) {
         HookLog(
             "DX12 Overlay: CreateFontTexture - Upload buffer creation failed, "
-            "hr=0x%08X",
+            "hr=0x%08lX",
             hr);
         return false;
     }

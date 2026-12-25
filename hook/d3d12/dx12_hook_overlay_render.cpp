@@ -91,7 +91,7 @@ if (dx12_hook_g_State.fence) {
             dx12_hook_g_State.fenceValues[allocatorIndex] = next;
         }
     } else {
-        HookLog("DX12: Overlay fence signal failed for %s hr=0x%08X", phase ? phase : "overlay command list",
+        HookLog("DX12: Overlay fence signal failed for %s hr=0x%08lX", phase ? phase : "overlay command list",
                 signalHr);
     }
 }
@@ -192,7 +192,7 @@ rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
 rtvDesc.NumDescriptors = 1;
 HRESULT hr = device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&dx12_hook_g_State.offscreenRtvHeap));
 if (FAILED(hr)) {
-    HookLog("DX12: Failed to create offscreen RTV heap hr=0x%08X", hr);
+    HookLog("DX12: Failed to create offscreen RTV heap hr=0x%08lX", hr);
     return false;
 }
 
@@ -215,7 +215,7 @@ clearVal.Format = format;
 hr = device->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &resDesc, D3D12_RESOURCE_STATE_COMMON,
                                      &clearVal, IID_PPV_ARGS(&dx12_hook_g_State.offscreenRT));
 if (FAILED(hr)) {
-    HookLog("DX12: Failed to create offscreen RT %ux%u fmt=%d hr=0x%08X", width, height, format, hr);
+    HookLog("DX12: Failed to create offscreen RT %ux%u fmt=%d hr=0x%08lX", width, height, format, hr);
     dx12_hook_g_State.offscreenRtvHeap->Release();
     dx12_hook_g_State.offscreenRtvHeap = nullptr;
     return false;

@@ -167,7 +167,7 @@ void WaitBackbufferFrameLatency(IDXGISwapChain* pSwapChain) {
     if (FAILED(hrQI) || !pSC2) {
         static int s_logCount = 0;
         if (s_logCount++ < 5)
-            HookLog("WaitBackbufferFrameLatency: IDXGISwapChain2 QI failed hr=0x%08X", hrQI);
+            HookLog("WaitBackbufferFrameLatency: IDXGISwapChain2 QI failed hr=0x%08lX", hrQI);
         return;
     }
 
@@ -276,7 +276,7 @@ void ApplyPresentFrameLatencyOverrides(IDXGISwapChain* pSwapChain) {
         HookLogImportant("ApplyPresentFrameLatencyOverrides: SetMaximumFrameLatency(%u) OK (%s)", requested,
                          source ? source : "override");
     } else {
-        HookLogImportant("ApplyPresentFrameLatencyOverrides: SetMaximumFrameLatency(%u) failed hr=0x%08X (%s)",
+        HookLogImportant("ApplyPresentFrameLatencyOverrides: SetMaximumFrameLatency(%u) failed hr=0x%08lX (%s)",
                          requested, hr, source ? source : "override");
     }
 

@@ -26,7 +26,7 @@ bool DDrawCapture::CreateD3D11Device() {
                                         &d3d11Device, &featureLevel, &d3d11Context);
 
         if (FAILED(hr)) {
-            HookLog("DDraw: Failed to create D3D11 device (hr=0x%08x)", hr);
+            HookLog("DDraw: Failed to create D3D11 device (hr=0x%08lx)", hr);
             return false;
         }
 
@@ -60,7 +60,7 @@ bool DDrawCapture::CreateD3D11Device() {
                         useFences = true;
                         HookLog("DDraw: D3D11.3 fence sync enabled");
                     } else {
-                        HookLog("DDraw: Fence sharing unavailable (hr=0x%08x); using implicit synchronization",
+                        HookLog("DDraw: Fence sharing unavailable (hr=0x%08lx); using implicit synchronization",
                                 shareHr);
                     }
                 }
@@ -88,7 +88,7 @@ bool DDrawCapture::CreateStagingTexture() {
 
         HRESULT hr = d3d11Device->CreateTexture2D(&texDesc, NULL, &stagingTexture);
         if (FAILED(hr)) {
-            HookLog("DDraw: Failed to create staging texture (hr=0x%08x)", hr);
+            HookLog("DDraw: Failed to create staging texture (hr=0x%08lx)", hr);
             return false;
         }
 
@@ -112,7 +112,7 @@ bool DDrawCapture::CreateSharedTextures() {
         for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++) {
             HRESULT hr = d3d11Device->CreateTexture2D(&texDesc, NULL, &sharedTextures[i]);
             if (FAILED(hr)) {
-                HookLog("DDraw: Failed to create shared texture %d (hr=0x%08x)", i, hr);
+                HookLog("DDraw: Failed to create shared texture %d (hr=0x%08lx)", i, hr);
                 return false;
             }
 
@@ -120,14 +120,14 @@ bool DDrawCapture::CreateSharedTextures() {
             IDXGIResource* resource = nullptr;
             const HRESULT resourceHr = sharedTextures[i]->QueryInterface(IID_PPV_ARGS(&resource));
             if (FAILED(resourceHr) || !resource) {
-                HookLog("DDraw: Shared texture %d has no IDXGIResource (hr=0x%08x)", i, resourceHr);
+                HookLog("DDraw: Shared texture %d has no IDXGIResource (hr=0x%08lx)", i, resourceHr);
                 return false;
             }
             HANDLE hTemp = NULL;
             const HRESULT handleHr = resource->GetSharedHandle(&hTemp);
             resource->Release();
             if (FAILED(handleHr) || !hTemp) {
-                HookLog("DDraw: Failed to export shared texture %d (hr=0x%08x)", i, handleHr);
+                HookLog("DDraw: Failed to export shared texture %d (hr=0x%08lx)", i, handleHr);
                 return false;
             }
             sharedTextureHandles[i].store(hTemp, std::memory_order_release);
@@ -229,7 +229,7 @@ void DDrawCapture::PublishOverlayAdapterLuidOnce() {
         factory->Release();
 
         if ((adapterLuid.LowPart == 0 && adapterLuid.HighPart == 0)) {
-            HookLog("DDraw: Overlay adapter LUID unavailable (hr=0x%08x)", enumHr);
+            HookLog("DDraw: Overlay adapter LUID unavailable (hr=0x%08lx)", enumHr);
             return;
         }
 

@@ -81,7 +81,7 @@ HRESULT STDMETHODCALLTYPE DetourPresentEx(IDirect3DDevice9Ex* device,  CONST REC
 
     static int entryLogCount = 0;
     if (entryLogCount < 5) {
-        EarlyLog("DX9: DetourPresentEx called (device=%p, flags=0x%X, count=%d)", device, dwFlags, entryLogCount);
+        EarlyLog("DX9: DetourPresentEx called (device=%p, flags=0x%lX, count=%d)", device, dwFlags, entryLogCount);
         entryLogCount++;
     }
 
@@ -95,7 +95,7 @@ HRESULT STDMETHODCALLTYPE DetourPresentEx(IDirect3DDevice9Ex* device,  CONST REC
         dwFlags &= ~D3DPRESENT_DONOTWAIT;
         static int logCount = 0;
         if (oldFlags != dwFlags && logCount++ < 10) {
-            HookLog("DX9: PresentEx: Cleared flags for VSync (old=0x%08X new=0x%08X)", oldFlags, dwFlags);
+            HookLog("DX9: PresentEx: Cleared flags for VSync (old=0x%08lX new=0x%08lX)", oldFlags, dwFlags);
         }
     }
     IDirect3DSurface9* backBuffer = nullptr;
@@ -141,7 +141,7 @@ HRESULT STDMETHODCALLTYPE DetourPresentSwap(IDirect3DSwapChain9* swap,  CONST RE
 
     static int entryLogCount = 0;
     if (entryLogCount < 5) {
-        EarlyLog("DX9: DetourPresentSwap called (swap=%p, flags=0x%X, count=%d)", swap, dwFlags, entryLogCount);
+        EarlyLog("DX9: DetourPresentSwap called (swap=%p, flags=0x%lX, count=%d)", swap, dwFlags, entryLogCount);
         entryLogCount++;
     }
 
@@ -155,8 +155,8 @@ HRESULT STDMETHODCALLTYPE DetourPresentSwap(IDirect3DSwapChain9* swap,  CONST RE
         static int logCount = 0;
         if (oldFlags != dwFlags && logCount++ < 10) {
             HookLog(
-                "DX9: SwapChain Present: Cleared flags for VSync (old=0x%08X "
-                "new=0x%08X)",
+                "DX9: SwapChain Present: Cleared flags for VSync (old=0x%08lX "
+                "new=0x%08lX)",
                 oldFlags, dwFlags);
         }
     }
@@ -223,7 +223,7 @@ HRESULT STDMETHODCALLTYPE DetourReset(IDirect3DDevice9* device,  D3DPRESENT_PARA
         UINT originalInterval = pPresentationParameters->PresentationInterval;
         UINT originalBackBufferCount = pPresentationParameters->BackBufferCount;
         UINT originalRefresh = pPresentationParameters->FullScreen_RefreshRateInHz;
-        EarlyLog("DX9: Reset: Requested MSAA Type=%d, Quality=%d", pPresentationParameters->MultiSampleType,
+        EarlyLog("DX9: Reset: Requested MSAA Type=%d, Quality=%lu", pPresentationParameters->MultiSampleType,
                  pPresentationParameters->MultiSampleQuality);
 
         VSyncOverride vsync = GetVSyncOverride();
@@ -283,7 +283,7 @@ HRESULT STDMETHODCALLTYPE DetourReset(IDirect3DDevice9* device,  D3DPRESENT_PARA
             dx9_hook_g_WindowedPresent = !!pPresentationParameters->Windowed;
             dx9_hook_g_LivePresentInterval.store(pPresentationParameters->PresentationInterval,
                                                  std::memory_order_release);
-            EarlyLog("DX9: Reset SUCCESS: Final MSAA Type=%d, Quality=%d", pPresentationParameters->MultiSampleType,
+            EarlyLog("DX9: Reset SUCCESS: Final MSAA Type=%d, Quality=%lu", pPresentationParameters->MultiSampleType,
                      pPresentationParameters->MultiSampleQuality);
         }
     }
@@ -326,7 +326,7 @@ HRESULT STDMETHODCALLTYPE DetourResetEx(IDirect3DDevice9Ex* device,
         UINT originalInterval = pPresentationParameters->PresentationInterval;
         UINT originalBackBufferCount = pPresentationParameters->BackBufferCount;
         UINT originalRefresh = pPresentationParameters->FullScreen_RefreshRateInHz;
-        EarlyLog("DX9: ResetEx: Requested MSAA Type=%d, Quality=%d", pPresentationParameters->MultiSampleType,
+        EarlyLog("DX9: ResetEx: Requested MSAA Type=%d, Quality=%lu", pPresentationParameters->MultiSampleType,
                  pPresentationParameters->MultiSampleQuality);
 
         VSyncOverride vsync = GetVSyncOverride();
@@ -370,7 +370,7 @@ HRESULT STDMETHODCALLTYPE DetourResetEx(IDirect3DDevice9Ex* device,
             dx9_hook_g_WindowedPresent = !!pPresentationParameters->Windowed;
             dx9_hook_g_LivePresentInterval.store(pPresentationParameters->PresentationInterval,
                                                  std::memory_order_release);
-            EarlyLog("DX9: ResetEx SUCCESS: Final MSAA Type=%d, Quality=%d", pPresentationParameters->MultiSampleType,
+            EarlyLog("DX9: ResetEx SUCCESS: Final MSAA Type=%d, Quality=%lu", pPresentationParameters->MultiSampleType,
                      pPresentationParameters->MultiSampleQuality);
         }
     }

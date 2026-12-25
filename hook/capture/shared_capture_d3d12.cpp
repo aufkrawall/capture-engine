@@ -29,19 +29,19 @@ bool CreateSharedCaptureCommandObjects(
         const HRESULT hr =
             pDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocators[i]));
         if (FAILED(hr) || !allocators[i]) {
-            EarlyLog("DX12: SharedCapture - Failed to Create Command Allocator %u hr=0x%08X", i, hr);
+            EarlyLog("DX12: SharedCapture - Failed to Create Command Allocator %u hr=0x%08lX", i, hr);
             return false;
         }
     }
     HRESULT hr = pDevice->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocators[0].Get(), nullptr,
                                             IID_PPV_ARGS(&commandList));
     if (FAILED(hr) || !commandList) {
-        EarlyLog("DX12: SharedCapture - Failed to Create Command List hr=0x%08X", hr);
+        EarlyLog("DX12: SharedCapture - Failed to Create Command List hr=0x%08lX", hr);
         return false;
     }
     hr = commandList->Close();
     if (FAILED(hr)) {
-        EarlyLog("DX12: SharedCapture - Initial command-list Close failed hr=0x%08X", hr);
+        EarlyLog("DX12: SharedCapture - Initial command-list Close failed hr=0x%08lX", hr);
         return false;
     }
     return true;
@@ -625,7 +625,7 @@ bool SharedCaptureD3D12::Initialize(ID3D12Device* pDevice, IDXGISwapChain* pSwap
     ComPtr<ID3D12Resource> backBuffer;
     HRESULT hr = pSwapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
     if (FAILED(hr) || !backBuffer) {
-        EarlyLog("DX12: SharedCapture - GetBuffer(0) failed hr=0x%08X", hr);
+        EarlyLog("DX12: SharedCapture - GetBuffer(0) failed hr=0x%08lX", hr);
         Reset();
         return false;
     }
@@ -643,7 +643,7 @@ bool SharedCaptureD3D12::Initialize(ID3D12Device* pDevice, IDXGISwapChain* pSwap
     // Create fence for synchronization
     hr = pDevice->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&m_Fence));
     if (FAILED(hr) || !m_Fence) {
-        EarlyLog("DX12: SharedCapture - Failed to Create Fence hr=0x%08X", hr);
+        EarlyLog("DX12: SharedCapture - Failed to Create Fence hr=0x%08lX", hr);
         Reset();
         return false;
     }
@@ -651,7 +651,7 @@ bool SharedCaptureD3D12::Initialize(ID3D12Device* pDevice, IDXGISwapChain* pSwap
     // Create shared handle for fence
     hr = pDevice->CreateSharedHandle(m_Fence.Get(), nullptr, GENERIC_ALL, nullptr, &m_FenceShareHandle);
     if (FAILED(hr) || !m_FenceShareHandle) {
-        EarlyLog("DX12: SharedCapture - Failed to Create Shared Handle for Fence hr=0x%08X handle=%p", hr,
+        EarlyLog("DX12: SharedCapture - Failed to Create Shared Handle for Fence hr=0x%08lX handle=%p", hr,
                  m_FenceShareHandle);
         Reset();
         return false;
@@ -734,7 +734,7 @@ bool SharedCaptureD3D12::CreateSharedResources(UINT width, UINT height, DXGI_FOR
     rtvHeapDesc.NumDescriptors = kSharedTextureCount;
     HRESULT rtvHr = m_pDevice->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&m_RtvHeap));
     if (FAILED(rtvHr) || !m_RtvHeap) {
-        EarlyLog("DX12: CreateSharedResources - Failed to create the render-target view heap (hr=0x%08X)", rtvHr);
+        EarlyLog("DX12: CreateSharedResources - Failed to create the render-target view heap (hr=0x%08lX)", rtvHr);
         return false;
     }
     m_RtvIncrement = m_pDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
@@ -750,7 +750,7 @@ bool SharedCaptureD3D12::CreateSharedResources(UINT width, UINT height, DXGI_FOR
         if (FAILED(hr)) {
             EarlyLog(
                 "DX12: CreateSharedResources - Failed to create D3D12 texture "
-                "%u (hr=0x%08X)",
+                "%u (hr=0x%08lX)",
                 i, hr);
             return false;
         }
@@ -768,7 +768,7 @@ bool SharedCaptureD3D12::CreateSharedResources(UINT width, UINT height, DXGI_FOR
         if (FAILED(hr)) {
             EarlyLog(
                 "DX12: CreateSharedResources - Failed to create shared handle "
-                "for texture %u (hr=0x%08X)",
+                "for texture %u (hr=0x%08lX)",
                 i, hr);
             return false;
         }

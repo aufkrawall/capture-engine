@@ -207,7 +207,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
             if (bypassNum <= 10 || (bypassNum % 200) == 0) {
                 HookLogImportant(
                     "DetourPresent1: Treating FFX-originated Present1 as startup handoff bypass #%d (bypass=%p, "
-                    "tid=0x%04X)",
+                    "tid=0x%04lX)",
                     bypassNum, (void*)present1Bypass, GetCurrentThreadId());
             }
             ForwardedPresentRecord record(true, "FFX startup-handoff Present1");
@@ -250,7 +250,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
             if (logCount <= 10 || (logCount % 100) == 0) {
                 HookLogImportant(
                     "DetourPresent1: Keeping Streamline startup-handoff Present1 on the normal SL route #%d "
-                    "(owner=0x%04X depth=%d expectedTid=0x%04X currentTid=0x%04X recentGap=1)"
+                    "(owner=0x%04lX depth=%d expectedTid=0x%04lX currentTid=0x%04lX recentGap=1)"
                     " — top-level promotion disabled; relying on startup-policy + wrapper-progress activation",
                     logCount, presentOwner, presentDepthVal, expectedPresentThreadId, currentThreadId);
             }
@@ -282,7 +282,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
                     HookLogImportant(
                         "DetourPresent1: Streamline startup-handoff normal-route bypass #%d "
                         "(hadFSR=%d runtimeOwnsSwapchain=%d transportRisk=%d fsrHandoffRisk=%d steamRisk=%d "
-                        "startupPending=%d confirmed=%d settling=%d bypass=%p owner=0x%04X depth=%d tid=0x%04X)",
+                        "startupPending=%d confirmed=%d settling=%d bypass=%p owner=0x%04lX depth=%d tid=0x%04lX)",
                         bypassCount, hadFSRFGPhase ? 1 : 0, runtimeOwnedSwapchainActive ? 1 : 0,
                         streamlineStartupHandoffTransportRisk ? 1 : 0, postFSRRuntimeStartupHandoffRisk ? 1 : 0,
                         startupHandoffSteamRisk ? 1 : 0, streamlineStartupHandoffPending ? 1 : 0,
@@ -311,7 +311,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
                     "DetourPresent1: Streamline startup-handoff normal-route transport allowed #%d "
                     "(hadFSR=%d runtimeOwnsSwapchain=%d transportRisk=%d fsrHandoffRisk=%d steamRisk=%d "
                     "startupPending=%d "
-                    "confirmed=%d settling=%d owner=0x%04X depth=%d tid=0x%04X)",
+                    "confirmed=%d settling=%d owner=0x%04lX depth=%d tid=0x%04lX)",
                     allowedCount, hadFSRFGPhase ? 1 : 0, runtimeOwnedSwapchainActive ? 1 : 0,
                     streamlineStartupHandoffTransportRisk ? 1 : 0, postFSRRuntimeStartupHandoffRisk ? 1 : 0,
                     startupHandoffSteamRisk ? 1 : 0, streamlineStartupHandoffPending ? 1 : 0,
@@ -350,7 +350,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
             HookLogImportant(
                 "DetourPresent1: Keeping decisive synthetic Streamline startup Present1 on the normal SL route #%d "
                 "(startupPending=%d unconfirmed=%d activationEntered=%d settling=%d callbackOnNormal=%d consumed=%d "
-                "hadFSR=%d activeDLSSSignal=%d windowActive=%d tid=0x%04X)",
+                "hadFSR=%d activeDLSSSignal=%d windowActive=%d tid=0x%04lX)",
                 logCount, postSLStartupActivationPending ? 1 : 0, postSLActiveButUnconfirmed ? 1 : 0,
                 postSLStartupActivationEntered ? 1 : 0, postSLConfirmedButStartupSettling ? 1 : 0,
                 shouldInvokePostSLCallbackOnNormalRoute ? 1 : 0,
@@ -373,7 +373,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
                     (callbackLogCount < 10 || (callbackLogCount % 100) == 0)) {
                     HookLogImportant(
                         "DetourPresent1: Invoking PostSL on activated-but-unconfirmed Streamline startup normal route "
-                        "#%d (startupPending=%d hadFSR=%d owner=0x%04X depth=%d tid=0x%04X)",
+                        "#%d (startupPending=%d hadFSR=%d owner=0x%04lX depth=%d tid=0x%04lX)",
                         callbackLogCount + 1, postSLStartupActivationPending ? 1 : 0, hadFSRFGPhase ? 1 : 0,
                         presentOwner, presentDepthVal, currentThreadId);
                 }
@@ -392,7 +392,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
                 HookLogImportant(
                     "DetourPresent1: PostSL callback skipped on normal route despite startup present kept "
                     "(startupPending=%d unconfirmed=%d activationEntered=%d hadFSR=%d explicitSetOptions=%d "
-                    "activeDLSSSignal=%d safeBootstrap=%d tid=0x%04X)",
+                    "activeDLSSSignal=%d safeBootstrap=%d tid=0x%04lX)",
                     postSLStartupActivationPending ? 1 : 0, postSLActiveButUnconfirmed ? 1 : 0,
                     postSLStartupActivationEntered ? 1 : 0, hadFSRFGPhase ? 1 : 0, explicitSetOptionsActivation ? 1 : 0,
                     activeDLSSFGRuntimeSignalObserved ? 1 : 0, safePostFSRBootstrapPath ? 1 : 0, currentThreadId);
@@ -408,8 +408,8 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
                     HookLogImportant(
                         "DetourPresent1: Streamline startup normal-route bypass #%d "
                         "(hadFSR=%d runtimeOwnsSwapchain=%d transportRisk=%d steamRisk=%d "
-                        "startupPending=%d unconfirmed=%d confirmed=%d settling=%d bypass=%p owner=0x%04X depth=%d "
-                        "tid=0x%04X)",
+                        "startupPending=%d unconfirmed=%d confirmed=%d settling=%d bypass=%p owner=0x%04lX depth=%d "
+                        "tid=0x%04lX)",
                         bypassCount, hadFSRFGPhase ? 1 : 0, runtimeOwnedSwapchainActive ? 1 : 0,
                         streamlineStartupNormalRouteTransportRisk ? 1 : 0, startupNormalRouteSteamRisk ? 1 : 0,
                         postSLStartupActivationPending ? 1 : 0, postSLActiveButUnconfirmed ? 1 : 0,
@@ -433,7 +433,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
                 HookLogImportant(
                     "DetourPresent1: Streamline startup normal-route transport allowed #%d "
                     "(hadFSR=%d runtimeOwnsSwapchain=%d transportRisk=%d steamRisk=%d startupPending=%d "
-                    "unconfirmed=%d confirmed=%d settling=%d owner=0x%04X depth=%d tid=0x%04X)",
+                    "unconfirmed=%d confirmed=%d settling=%d owner=0x%04lX depth=%d tid=0x%04lX)",
                     allowedCount, hadFSRFGPhase ? 1 : 0, runtimeOwnedSwapchainActive ? 1 : 0,
                     streamlineStartupNormalRouteTransportRisk ? 1 : 0, startupNormalRouteSteamRisk ? 1 : 0,
                     postSLStartupActivationPending ? 1 : 0, postSLActiveButUnconfirmed ? 1 : 0,
@@ -467,7 +467,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
             if (verdict) {
                 HookLogImportant(
                     "DetourPresent1: Invoking PostSL on confirmed standalone Streamline Present1 while keeping the "
-                    "normal SL route #%u (settling=%d owner=0x%04X depth=%d tid=0x%04X)%s",
+                    "normal SL route #%u (settling=%d owner=0x%04lX depth=%d tid=0x%04lX)%s",
                     logCount, postSLConfirmedButStartupSettling ? 1 : 0, presentOwner, presentDepthVal,
                     currentThreadId, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
             }
@@ -490,7 +490,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
                     if (bypassCount <= 10 || (bypassCount % 100) == 0) {
                         HookLogImportant(
                             "DetourPresent1: Post-FSR confirmed standalone normal-route bypass #%d "
-                            "(owner=0x%04X depth=%d limiterActive=%d tid=0x%04X)",
+                            "(owner=0x%04lX depth=%d limiterActive=%d tid=0x%04lX)",
                             bypassCount, presentOwner, presentDepthVal, g_SharedFpsLimiter.IsActivelyLimiting() ? 1 : 0,
                             currentThreadId);
                     }
@@ -527,7 +527,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
             if (syntheticNum <= 10 || syntheticNum == 50 || (syntheticNum % 500) == 0) {
                 HookLogImportant(
                     "DetourPresent1: Treating Streamline-originated Present1 as synthetic re-entrant #%d "
-                    "(postSL=%p, bypass=%p, tid=0x%04X)",
+                    "(postSL=%p, bypass=%p, tid=0x%04lX)",
                     syntheticNum, (void*)postSLCallback, (void*)present1Bypass, GetCurrentThreadId());
             }
             return ForwardPresent1Through(present1Bypass, pSwapChain, SyncInterval, Flags, pPresentParameters);
@@ -567,7 +567,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
             if (bypassNum <= 10 || (bypassNum % 500) == 0) {
                 HookLogImportant(
                     "DetourPresent1: Bypassing recursive external-overlay Present1 #%d while guarded Steam hook is "
-                    "active (depth=%d bypass=%p tid=0x%04X)",
+                    "active (depth=%d bypass=%p tid=0x%04lX)",
                     bypassNum, dxgi_shared_s_externalOverlayPresentInvokeDepth, (void*)recursiveBypass1, GetCurrentThreadId());
             }
             return ForwardPresent1Through(recursiveBypass1, pSwapChain, SyncInterval, Flags, pPresentParameters);
@@ -658,7 +658,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
                 HookLogImportant(
                     "DetourPresent1: App-thread post-FSR Streamline startup-handoff overlayless SL route #%d "
                     "(markedConsumed=%d pending=%d transition=%d runtimeOwnsSwapchain=%d safeBootstrap=%d "
-                    "confirmed=%d oPresent1=%p owner=0x%04X depth=%d tid=0x%04X)",
+                    "confirmed=%d oPresent1=%p owner=0x%04lX depth=%d tid=0x%04lX)",
                     handoffCount, markedStartupConsumed ? 1 : 0, streamlineStartupHandoffPending ? 1 : 0,
                     streamlineStartupTransitionWindowActive ? 1 : 0, runtimeOwnedSwapchainActive ? 1 : 0,
                     safePostFSRBootstrapPath ? 1 : 0, postSLConfirmedRendering ? 1 : 0, (void*)dxgi_shared_oPresent1, presentOwner,

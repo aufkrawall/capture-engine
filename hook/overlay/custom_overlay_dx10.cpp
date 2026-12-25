@@ -247,7 +247,7 @@ bool DX10Backend::ResizeVertexBuffer(size_t requiredBytes) {
     if (FAILED(hr))
         return false;
 
-    vertexBuffer = newBuffer;
+    vertexBuffer = std::move(newBuffer);
     vertexBufferSize = newSize;
     geometryUpload.MarkBufferRecreated();
 
@@ -273,7 +273,7 @@ bool DX10Backend::ResizeIndexBuffer(size_t requiredBytes) {
     if (FAILED(hr))
         return false;
 
-    indexBuffer = newBuffer;
+    indexBuffer = std::move(newBuffer);
     indexBufferSize = newSize;
     geometryUpload.MarkBufferRecreated();
 

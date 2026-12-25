@@ -412,7 +412,7 @@ HRESULT WINAPI DetourDirectDrawCreateEx(GUID* lpGuid,  LPVOID* lplpDD,  REFIID i
     HookLog("DDraw: DetourDirectDrawCreateEx called (iidIsDDraw7=%d, iidIsDDraw4=%d, out=%p)",
             IsEqualIID(iid, IID_IDirectDraw7) ? 1 : 0, IsEqualIID(iid, IID_IDirectDraw4) ? 1 : 0, lplpDD);
     HRESULT hr = ddraw_hook_oDirectDrawCreateEx ? ddraw_hook_oDirectDrawCreateEx(lpGuid, lplpDD, iid, ddraw_hook_pUnkOuter) : DDERR_GENERIC;
-    HookLog("DDraw: DetourDirectDrawCreateEx returned hr=0x%08x, object=%p", hr,
+    HookLog("DDraw: DetourDirectDrawCreateEx returned hr=0x%08lx, object=%p", hr,
             (lplpDD && SUCCEEDED(hr)) ? *lplpDD : nullptr);
     if (!HookIsShuttingDown() && SUCCEEDED(hr) && lplpDD && *lplpDD) {
         HookDirectDrawObject(*lplpDD, iid);

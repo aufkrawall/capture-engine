@@ -95,7 +95,7 @@ void BootstrapDirectDrawHooksOnCurrentThread(const char* ddraw_hook_reason) {
     IDirectDraw7* ddraw7 = nullptr;
     HRESULT hr = createFunction(NULL, (LPVOID*)&ddraw7, IID_IDirectDraw7, NULL);
     if (FAILED(hr) || !ddraw7) {
-        HookLog("DDraw: Failed to create DirectDraw7 (hr=0x%08x)", hr);
+        HookLog("DDraw: Failed to create DirectDraw7 (hr=0x%08lx)", hr);
         InstallDirectDrawCreateExInlineHook(pDirectDrawCreateEx);
         return;
     }
@@ -113,7 +113,7 @@ void BootstrapDirectDrawHooksOnCurrentThread(const char* ddraw_hook_reason) {
 
     hr = ddraw7->SetCooperativeLevel(dummyHwnd, DDSCL_NORMAL);
     if (FAILED(hr)) {
-        HookLog("DDraw: SetCooperativeLevel failed during bootstrap (hr=0x%08x)", hr);
+        HookLog("DDraw: SetCooperativeLevel failed during bootstrap (hr=0x%08lx)", hr);
     }
 
     InstallDirectDrawHooksForInstance(ddraw7, ddraw_hook_reason);
@@ -125,7 +125,7 @@ void BootstrapDirectDrawHooksOnCurrentThread(const char* ddraw_hook_reason) {
 
     IDirectDrawSurface7* dummySurface = nullptr;
     hr = ddraw7->CreateSurface(&ddsd, &dummySurface, NULL);
-    HookLog("DDraw: Bootstrap CreateSurface returned hr=0x%08x, surface=%p", hr, dummySurface);
+    HookLog("DDraw: Bootstrap CreateSurface returned hr=0x%08lx, surface=%p", hr, dummySurface);
 
     if (SUCCEEDED(hr) && dummySurface) {
         InstallSurfaceHooksForSurface(dummySurface, ddraw_hook_reason, true);
@@ -184,7 +184,7 @@ void BootstrapDirectDrawHooksOnCurrentThread(const char* ddraw_hook_reason) {
         dummySurface->Release();
         dummySurface = nullptr;
     } else {
-        HookLog("DDraw: Failed to create primary surface (hr=0x%08x)", hr);
+        HookLog("DDraw: Failed to create primary surface (hr=0x%08lx)", hr);
     }
 
     // Both prototype sentinels named objects that no longer exist. A pointer

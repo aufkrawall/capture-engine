@@ -98,7 +98,7 @@ std::string DescribeDialog(const DialogInfo& info) {
     if (info.title[0] != '\0') {
         description += " '";
         description += info.title;
-        description += "'";
+        description += '\'';
     }
     return description;
 }

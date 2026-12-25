@@ -42,7 +42,7 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
         static std::atomic<int> s_wrongQueueDeviceLog{0};
         if (s_wrongQueueDeviceLog.fetch_add(1, std::memory_order_relaxed) < 10) {
             EarlyLog(
-                "DX12: SharedCapture - Rejected queue from another device hr=0x%08X queueDevice=%p "
+                "DX12: SharedCapture - Rejected queue from another device hr=0x%08lX queueDevice=%p "
                 "captureDevice=%p",
                 hr, queueDevice.Get(), m_pDevice.Get());
         }
@@ -69,7 +69,7 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
     if (FAILED(hr) || !backBuffer) {
         static std::atomic<int> s_getBufferFailureLog{0};
         if (s_getBufferFailureLog.fetch_add(1, std::memory_order_relaxed) < 10) {
-            EarlyLog("DX12: SharedCapture - GetBuffer(%u) failed hr=0x%08X", backBufferIndex, hr);
+            EarlyLog("DX12: SharedCapture - GetBuffer(%u) failed hr=0x%08lX", backBufferIndex, hr);
         }
         return false;
     }
@@ -127,13 +127,13 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
     // Reset and record copy command
     hr = m_CommandAllocators[writeIdx]->Reset();
     if (FAILED(hr)) {
-        EarlyLog("DX12: SharedCapture - Allocator Reset failed slot=%u hr=0x%08X", writeIdx, hr);
+        EarlyLog("DX12: SharedCapture - Allocator Reset failed slot=%u hr=0x%08lX", writeIdx, hr);
         m_Active.store(false, std::memory_order_release);
         return false;
     }
     hr = m_CommandList->Reset(m_CommandAllocators[writeIdx].Get(), nullptr);
     if (FAILED(hr)) {
-        EarlyLog("DX12: SharedCapture - Command-list Reset failed slot=%u hr=0x%08X", writeIdx, hr);
+        EarlyLog("DX12: SharedCapture - Command-list Reset failed slot=%u hr=0x%08lX", writeIdx, hr);
         m_Active.store(false, std::memory_order_release);
         return false;
     }
@@ -186,7 +186,7 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
 
     hr = m_CommandList->Close();
     if (FAILED(hr)) {
-        EarlyLog("DX12: SharedCapture - Command-list Close failed slot=%u hr=0x%08X", writeIdx, hr);
+        EarlyLog("DX12: SharedCapture - Command-list Close failed slot=%u hr=0x%08lX", writeIdx, hr);
         m_Active.store(false, std::memory_order_release);
         return false;
     }
@@ -239,7 +239,7 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
         }
     }
     if (FAILED(hr)) {
-        EarlyLog("DX12: SharedCapture - Queue Signal failed slot=%u fence=%llu hr=0x%08X", writeIdx,
+        EarlyLog("DX12: SharedCapture - Queue Signal failed slot=%u fence=%llu hr=0x%08lX", writeIdx,
                  static_cast<unsigned long long>(fenceVal), hr);
         m_AbandonResourcesOnReset.store(true, std::memory_order_release);
         m_Active.store(false, std::memory_order_release);
@@ -332,7 +332,7 @@ bool SharedCaptureD3D12::ReleaseHeldFrame(SharedFrameDescriptor* frame) {
     const HRESULT hr = held->queue->Signal(held->fence.Get(), held->fenceValue);
     std::lock_guard<std::recursive_mutex> stateLock(m_StateLock);
     if (FAILED(hr)) {
-        EarlyLog("DX12: SharedCapture - held copy Signal failed slot=%u fence=%llu hr=0x%08X", held->slot,
+        EarlyLog("DX12: SharedCapture - held copy Signal failed slot=%u fence=%llu hr=0x%08lX", held->slot,
                  static_cast<unsigned long long>(held->fenceValue), hr);
         if (held->fence.Get() == m_Fence.Get()) {
             m_AbandonResourcesOnReset.store(true, std::memory_order_release);

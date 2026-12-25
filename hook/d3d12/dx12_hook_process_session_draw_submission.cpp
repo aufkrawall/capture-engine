@@ -84,7 +84,7 @@ ProcessFrameFlow FrameProcessSession::SubmitOverlayDraw() {
             if (FAILED(preEclDevHr)) {
                 HookLogImportant(
                     "DX12: DEVICE ALREADY REMOVED before overlay ECL "
-                    "(devRemoved=0x%08X queue=%p realECL=%p origECL=%p tid=0x%04X) "
+                    "(devRemoved=0x%08X queue=%p realECL=%p origECL=%p tid=0x%04lX) "
                     "— SKIPPING",
                     (unsigned)preEclDevHr, eclQueue, (void*)dx12_hook_g_RealD3D12ECL.load(),
                     (void*)origECL, GetCurrentThreadId());
@@ -252,7 +252,7 @@ ProcessFrameFlow FrameProcessSession::SubmitOverlayDraw() {
             HRESULT devHr2 = diagDev2 ? diagDev2->GetDeviceRemovedReason() : E_FAIL;
             HookLogImportant(
                 "DX12: FG overlay SUBMIT #%d (queue=%p descFree=%d realECL=%d "
-                "slFG=%d fsrFG=%d gameQ=%d devRemoved=0x%08X tid=0x%04X)",
+                "slFG=%d fsrFG=%d gameQ=%d devRemoved=0x%08X tid=0x%04lX)",
                 fgSubmit, eclQueue, usedDescFree ? 1 : 0, usedRealECL ? 1 : 0,
                 slFGActive ? 1 : 0, g_FGCompat.IsFGActive() ? 1 : 0,
                 !useDedicated ? 1 : 0, (unsigned)devHr2, GetCurrentThreadId());
@@ -284,7 +284,7 @@ ProcessFrameFlow FrameProcessSession::SubmitOverlayDraw() {
                 HookLogImportant(
                     "DX12: Reinit SUBMIT #%d (queue=%p descFree=%d realECL=%d "
                     "directD3D12=%d offscreen=%d extOverlay=%d bb=%p bufIdx=%d "
-                    "devRemoved=0x%08X tid=0x%04X)%s",
+                    "devRemoved=0x%08X tid=0x%04lX)%s",
                     s_reinitSubmitCount, eclQueue, usedDescFree ? 1 : 0,
                     usedRealECL ? 1 : 0, submitPathIsD3D12Module ? 1 : 0,
                     offscreenCompositeRequired ? 1 : 0, startupOverlayPresent ? 1 : 0,
@@ -333,7 +333,7 @@ ProcessFrameFlow FrameProcessSession::SubmitOverlayDraw() {
                 HookLogImportant(
                     "DX12: Post-transition SUBMIT #%d (queue=%p origQ=%p cmdQ=%p "
                     "fgActive=%d slFG=%d descFree=%d realECL=%d devRemoved=0x%08X "
-                    "bb=%p bufIdx=%d tid=0x%04X)%s",
+                    "bb=%p bufIdx=%d tid=0x%04lX)%s",
                     s_postTransitionFrames, eclQueue, dx12_hook_g_OriginalGameQueue,
                     commandQueue, fgActive ? 1 : 0, slFG ? 1 : 0, usedDescFree ? 1 : 0,
                     usedRealECL ? 1 : 0, (unsigned)devHr3, bb, bufferIdx, GetCurrentThreadId(),

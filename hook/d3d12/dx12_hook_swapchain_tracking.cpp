@@ -282,11 +282,11 @@ if (SUCCEEDED(qiHr) && pQueue) {
 // DXGI callers as ID3D12CommandQueue objects when QI already proved they are not.
 if (IsDX12Swapchain(pSwapChain)) {
     HookLogImportant(
-        "%s: DX12 swapchain created with device=%p but ID3D12CommandQueue QI failed (hr=0x%08X) — "
+        "%s: DX12 swapchain created with device=%p but ID3D12CommandQueue QI failed (hr=0x%08lX) — "
         "leaving swapchain queue unchanged",
         context, pDevice, qiHr);
 } else {
-    HookLogImportant("%s: Non-DX12 swapchain for device=%p (queue QI hr=0x%08X) — skipping queue capture", context,
+    HookLogImportant("%s: Non-DX12 swapchain for device=%p (queue QI hr=0x%08lX) — skipping queue capture", context,
                      pDevice, qiHr);
 }
 }
@@ -541,7 +541,7 @@ PrepareForAuthoritativeFFXSwapchainCreate(captureEvidence, "DeepHook");
 // Try the call first — let the game/SL handle SC lifecycle naturally
 HRESULT hr = dx12_hook_s_deepHookTrampoline(pThis, pDevice, hWnd, pDescToUse, pFDesc, pOut, ppSC);
 ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(descriptorDecision.waitableObjectRequested, hr, ppSC ? *ppSC : nullptr, "DeepHook");
-HookLogImportant("DeepHook: Trampoline returned hr=0x%08X sc=%p", hr, (ppSC ? *ppSC : nullptr));
+HookLogImportant("DeepHook: Trampoline returned hr=0x%08lX sc=%p", hr, (ppSC ? *ppSC : nullptr));
 
 const bool protectedOfficialFFXStartupCreate =
     ShouldUseProtectedOfficialFFXStartupSwapchainCreatePath(captureEvidence);
@@ -559,7 +559,7 @@ if (SUCCEEDED(hr) && ppSC && *ppSC && !callerFromThirdPartyOverlay && !protected
 // multiply recovery or wait for the blocked caller to release its references.
 if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
     auto recoveryLog = ce::make_scope_guard([&]() {
-        HookLogImportant("DeepHook: recovery complete hwnd=%p hr=0x%08X nestedCalls=%u",
+        HookLogImportant("DeepHook: recovery complete hwnd=%p hr=0x%08lX nestedCalls=%u",
                          hWnd, hr, recoveryScope.NestedCalls());
     });
     LogAccessDeniedSwapchainPinDiagnostics(hWnd, "pre-cleanup", true);
@@ -605,7 +605,7 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
         auto forwardingFlagReset =
             ce::make_scope_guard([]() { s_forwardingAccessDeniedCreateThroughEntryChain = false; });
         retryHr = dx12_hook_oCreateSwapChainForHwndGlobal(pThis, pDevice, hWnd, pDescToUse, pFDesc, pOut, ppSC);
-        HookLogImportant("DeepHook: live-entry-chain retry returned hr=0x%08X sc=%p inlineHandled=%d", retryHr,
+        HookLogImportant("DeepHook: live-entry-chain retry returned hr=0x%08lX sc=%p inlineHandled=%d", retryHr,
                          (ppSC && *ppSC) ? (void*)*ppSC : nullptr,
                          inlineSideEffectGuard.InlineHandledForwardedCall() ? 1 : 0);
         return true;
@@ -628,7 +628,7 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
             constexpr int attempt = 1;
             hr = dx12_hook_s_deepHookTrampoline(pThis, pDevice, hWnd, pDescToUse, pFDesc, pOut, ppSC);
             if (SUCCEEDED(hr)) {
-                HookLogImportant("DeepHook: runtime-managed minimal-recovery retry %d succeeded hr=0x%08X sc=%p",
+                HookLogImportant("DeepHook: runtime-managed minimal-recovery retry %d succeeded hr=0x%08lX sc=%p",
                                  attempt, hr, (ppSC && *ppSC) ? (void*)*ppSC : nullptr);
             }
         }
@@ -664,7 +664,7 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
                 constexpr int attempt = 1;
                 hr = dx12_hook_s_deepHookTrampoline(pThis, pDevice, hWnd, pDescToUse, pFDesc, pOut, ppSC);
                 if (SUCCEEDED(hr)) {
-                    HookLogImportant("DeepHook: escalated full-cleanup retry %d succeeded hr=0x%08X", attempt, hr);
+                    HookLogImportant("DeepHook: escalated full-cleanup retry %d succeeded hr=0x%08lX", attempt, hr);
                 }
             }
         }
@@ -725,7 +725,7 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
             constexpr int attempt = 1;
             hr = dx12_hook_s_deepHookTrampoline(pThis, pDevice, hWnd, pDescToUse, pFDesc, pOut, ppSC);
             if (SUCCEEDED(hr)) {
-                HookLogImportant("DeepHook: Retry attempt %d succeeded hr=0x%08X sc=%p", attempt, hr,
+                HookLogImportant("DeepHook: Retry attempt %d succeeded hr=0x%08lX sc=%p", attempt, hr,
                                  (ppSC ? *ppSC : nullptr));
             }
         }
@@ -766,7 +766,7 @@ if (SUCCEEDED(hr) && ppSC && *ppSC && hWnd) {
 
     CaptureSwapchainQueueFromCreateDevice(pDevice, *ppSC, "DeepHook", captureEvidence);
 } else if (FAILED(hr)) {
-    HookLogImportant("DeepHook: CreateSwapChainForHwnd FAILED hr=0x%08X hwnd=%p", hr, hWnd);
+    HookLogImportant("DeepHook: CreateSwapChainForHwnd FAILED hr=0x%08lX hwnd=%p", hr, hWnd);
 }
 
 return hr;

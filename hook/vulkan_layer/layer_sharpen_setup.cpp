@@ -425,15 +425,15 @@ bool InitializeSharpenState(SharpenState& state, DeviceDispatch* disp, VkDevice 
                   CreatePerImageObjects(state, disp, imageCount, images) && CreateSharpenComputeObjects(state, disp) &&
                   CreateCommandObjects(state, disp);
     if (!ready) {
-        LayerLog("Vulkan Layer: Sharpen initialization failed for swapchain %p (%ux%u fmt=%d route=%s family=%u)",
-                 swapchain, extent.width, extent.height, static_cast<int>(format),
+        LayerLog("Vulkan Layer: Sharpen initialization failed for swapchain 0x%llx (%ux%u fmt=%d route=%s family=%u)",
+                 LayerLogHandle(swapchain), extent.width, extent.height, static_cast<int>(format),
                  ce::vulkan_sharpen_route::RouteName(route), queueFamily);
         DestroySharpenState(state, disp);
         return false;
     }
 
     state.initialized = true;
-    LayerLog("Vulkan Layer: Sharpen ready for swapchain %p (%ux%u fmt=%d images=%u family=%u route=%s)", swapchain,
+    LayerLog("Vulkan Layer: Sharpen ready for swapchain 0x%llx (%ux%u fmt=%d images=%u family=%u route=%s)", LayerLogHandle(swapchain),
              extent.width, extent.height, static_cast<int>(format), imageCount, queueFamily,
              ce::vulkan_sharpen_route::RouteName(route));
     return true;
@@ -554,7 +554,7 @@ void DrainDeferredSharpenSemaphoresLocked(VkDevice device, VkSwapchainKHR destro
         batch = layer_sharpen_g_DeferredSemaphores.erase(batch);
     }
     if (destroyed > 0) {
-        LayerLog("Vulkan Layer: destroyed %zu sharpen present semaphores held past swapchain %p%s", destroyed,
-                 destroyedSwapchain, deviceTeardown ? " (device teardown)" : "");
+        LayerLog("Vulkan Layer: destroyed %zu sharpen present semaphores held past swapchain 0x%llx%s", destroyed,
+                 LayerLogHandle(destroyedSwapchain), deviceTeardown ? " (device teardown)" : "");
     }
 }

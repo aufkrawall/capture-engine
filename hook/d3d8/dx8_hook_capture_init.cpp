@@ -25,7 +25,7 @@ bool DX8Capture::CreateD3D9ExWrapper(HWND hwnd) {
 
         HRESULT hr = pDirect3DCreate9Ex(D3D_SDK_VERSION, &d3d9Ex);
         if (FAILED(hr)) {
-            HookLog("DX8: Failed to create D3D9Ex (hr=0x%08x)", hr);
+            HookLog("DX8: Failed to create D3D9Ex (hr=0x%08lx)", hr);
             return false;
         }
 
@@ -49,7 +49,7 @@ bool DX8Capture::CreateD3D9ExWrapper(HWND hwnd) {
         }
 
         if (FAILED(hr)) {
-            HookLog("DX8: Failed to create D3D9Ex device (hr=0x%08x)", hr);
+            HookLog("DX8: Failed to create D3D9Ex device (hr=0x%08lx)", hr);
             d3d9Ex->Release();
             d3d9Ex = nullptr;
             return false;
@@ -61,7 +61,7 @@ bool DX8Capture::CreateD3D9ExWrapper(HWND hwnd) {
         hr = d3d9DeviceEx->CreateOffscreenPlainSurface(width, height, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM,
                                                        &d3d9UploadSurface, nullptr);
         if (FAILED(hr)) {
-            HookLog("DX8: Failed to create D3D9 upload surface (hr=0x%08x)", hr);
+            HookLog("DX8: Failed to create D3D9 upload surface (hr=0x%08lx)", hr);
             d3d9DeviceEx->Release();
             d3d9DeviceEx = nullptr;
             d3d9Ex->Release();
@@ -98,7 +98,7 @@ bool DX8Capture::CreateD3D11Device() {
                                         &d3d11Device, &featureLevel, &d3d11Context);
 
         if (FAILED(hr)) {
-            HookLog("DX8: Failed to create D3D11 device (hr=0x%08x)", hr);
+            HookLog("DX8: Failed to create D3D11 device (hr=0x%08lx)", hr);
             return false;
         }
 
@@ -158,7 +158,7 @@ bool DX8Capture::CreateSharedTextures() {
         for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++) {
             HRESULT hr = d3d11Device->CreateTexture2D(&texDesc, NULL, &sharedTextures[i]);
             if (FAILED(hr)) {
-                HookLog("DX8: Failed to create shared texture %d (hr=0x%08x)", i, hr);
+                HookLog("DX8: Failed to create shared texture %d (hr=0x%08lx)", i, hr);
                 return false;
             }
 
@@ -186,7 +186,7 @@ bool DX8Capture::CreateD3D9ExSharedSurface() {
                                                                  &d3d9SharedSurface, &sharedHandle, 0);
 
         if (FAILED(hr)) {
-            HookLog("DX8: Failed to create D3D9Ex shared surface (hr=0x%08x)", hr);
+            HookLog("DX8: Failed to create D3D9Ex shared surface (hr=0x%08lx)", hr);
             return false;
         }
 

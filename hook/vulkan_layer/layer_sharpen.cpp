@@ -121,7 +121,7 @@ void ReapRetiredSharpenStatesLocked(VkDevice device, DeviceDispatch* disp) {
     std::vector<SharpenState> ready = layer_sharpen_g_Registry.TakeReadyRetired(
         device, [disp](const SharpenState& retired) { return SharpenStateSubmissionsRetired(retired, disp); });
     for (SharpenState& retired : ready) {
-        LayerLog("Vulkan Layer: Released retired sharpen state of swapchain %p (%ux%u route=%s)", retired.swapchain,
+        LayerLog("Vulkan Layer: Released retired sharpen state of swapchain 0x%llx (%ux%u route=%s)", LayerLogHandle(retired.swapchain),
                  retired.extent.width, retired.extent.height, ce::vulkan_sharpen_route::RouteName(retired.route));
         DestroySharpenState(retired, disp);
     }
@@ -262,9 +262,9 @@ bool SharpenPresentedFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue qu
     SharpenState* active = &state;
     if (state.initialized && (ce::vulkan_sharpen_route::MustRebuild(SharpenStateIdentity(state), current) ||
                               state.sourceRaw != target.sourceRaw)) {
-        LayerLog("Vulkan Layer: Sharpen rebuilding (swapchain %p family %u -> %u route %s -> %s) - the old state "
+        LayerLog("Vulkan Layer: Sharpen rebuilding (swapchain 0x%llx family %u -> %u route %s -> %s) - the old state "
                  "is retired until its submissions finish",
-                 swapchain, state.queueFamily, queueFamily, ce::vulkan_sharpen_route::RouteName(state.route),
+                 LayerLogHandle(swapchain), state.queueFamily, queueFamily, ce::vulkan_sharpen_route::RouteName(state.route),
                  ce::vulkan_sharpen_route::RouteName(route));
         // `state` is moved out by the retirement; continue on the fresh one.
         layer_sharpen_g_Registry.Retire(device, SharpenSwapchainKey(swapchain), reinterpret_cast<uintptr_t>(queue));
@@ -443,8 +443,8 @@ void ReleaseSharpenForSwapchain(VkDevice device, VkSwapchainKHR swapchain) {
     for (const SharpenState& state : states)
         built += state.initialized ? 1 : 0;
     if (built > 0) {
-        LayerLog("Vulkan Layer: Releasing %zu sharpen state(s) built over swapchain %p before the driver destroys it",
-                 built, swapchain);
+        LayerLog("Vulkan Layer: Releasing %zu sharpen state(s) built over swapchain 0x%llx before the driver destroys it",
+                 built, LayerLogHandle(swapchain));
     }
     DeviceDispatch* disp = VulkanLayerState::Get().GetDeviceDispatch(device);
     for (SharpenState& state : states)

@@ -271,7 +271,7 @@ void DX9Capture::LogDirectD3D9SharingDiagnostics(IDirect3DDevice9* device,  cons
         HookLogImportant(
             "DX9: %s diagnostics: adapter=%u type=%u flags=0x%08x ex=%d adapterFmt=%s/%d backBufferFmt=%s/%d "
             "sharedFmt=%s/%d capsHr=0x%08x caps2=0x%08x exShareCap=%d fmtCheck=0x%08x conversion=0x%08x "
-            "vendor=%04x device=%04x driver=%s",
+            "vendor=%04lx device=%04lx driver=%s",
             label, params.AdapterOrdinal, (unsigned)params.DeviceType, (unsigned)params.BehaviorFlags, isEx ? 1 : 0,
             D3D9FormatName(adapterFormat), (int)adapterFormat, D3D9FormatName(d3d9Format), (int)d3d9Format,
             D3D9FormatName(d3d9SharedFormat), (int)d3d9SharedFormat, (unsigned)capsHr,

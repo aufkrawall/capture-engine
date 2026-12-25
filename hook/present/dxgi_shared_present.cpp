@@ -395,7 +395,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent(IDXGISwapChain* pSwapChain, UINT SyncInt
             static std::atomic<int> s_diagPresentLog{0};
             const int n = s_diagPresentLog.fetch_add(1, std::memory_order_relaxed);
             if (n < 200 || (n % 50) == 0) {
-                HookLogImportant("DX12 DIAG: DetourPresent TOTAL SLOW %.1fms (tid=0x%04X)", diagPresentMs,
+                HookLogImportant("DX12 DIAG: DetourPresent TOTAL SLOW %.1fms (tid=0x%04lX)", diagPresentMs,
                                  GetCurrentThreadId());
             }
         }
@@ -438,7 +438,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent(IDXGISwapChain* pSwapChain, UINT SyncInt
                 ce::log_meter::FieldKey(pSwapChain, s_presentRecurseDepth, streamlineFGRunning))) {
             HookLogImportant(
                 "DetourPresent: Breaking early Present recursion cycle with S_OK (sc=%p depth=%d slFG=%d "
-                "inWrapper=%d wrapped=%d tid=0x%04X)%s",
+                "inWrapper=%d wrapped=%d tid=0x%04lX)%s",
                 pSwapChain, s_presentRecurseDepth, streamlineFGRunning ? 1 : 0, inWrapperPresent ? 1 : 0,
                 wrappedSwapchain ? 1 : 0, GetCurrentThreadId(),
                 ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
@@ -490,7 +490,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent(IDXGISwapChain* pSwapChain, UINT SyncInt
                 DWORD presentOwner = dxgi_shared_g_presentThreadId.load(std::memory_order_relaxed);
                 int presentDepthVal = dxgi_shared_g_presentDepth.load(std::memory_order_relaxed);
                 HookLogImportant(
-                    "DetourPresent: heartbeat #%llu gap=%.0fms presentOwner=0x%04X depth=%d slFG=%d tid=0x%04X",
+                    "DetourPresent: heartbeat #%llu gap=%.0fms presentOwner=0x%04lX depth=%d slFG=%d tid=0x%04lX",
                     static_cast<unsigned long long>(observation.count), gapMs, presentOwner, presentDepthVal,
                     g_StreamlineFGRunning.load(std::memory_order_acquire) ? 1 : 0, GetCurrentThreadId());
             }
@@ -562,7 +562,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent(IDXGISwapChain* pSwapChain, UINT SyncInt
             if (bypassNum <= 10 || (bypassNum % 500) == 0) {
                 HookLogImportant(
                     "DetourPresent: Bypassing recursive external-overlay Present #%d while guarded Steam hook is "
-                    "active (depth=%d bypass=%p tid=0x%04X)",
+                    "active (depth=%d bypass=%p tid=0x%04lX)",
                     bypassNum, dxgi_shared_s_externalOverlayPresentInvokeDepth, (void*)recursiveBypass, currentThreadId);
             }
             return ForwardPresentThrough(recursiveBypass, pSwapChain, SyncInterval, Flags);
@@ -612,7 +612,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent(IDXGISwapChain* pSwapChain, UINT SyncInt
             if (bypassNum <= 10 || (bypassNum % 200) == 0) {
                 HookLogImportant(
                     "DetourPresent: Treating FFX-originated Present as startup handoff bypass #%d (bypass=%p, "
-                    "tid=0x%04X)",
+                    "tid=0x%04lX)",
                     bypassNum, (void*)presentBypass, GetCurrentThreadId());
             }
             ForwardedPresentRecord record(true, "FFX startup-handoff Present");

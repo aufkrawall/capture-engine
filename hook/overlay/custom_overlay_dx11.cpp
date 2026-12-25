@@ -282,7 +282,7 @@ bool DX11Backend::ResizeVertexBuffer(size_t requiredBytes) {
     if (FAILED(hr))
         return false;
 
-    vertexBuffer = newBuffer;
+    vertexBuffer = std::move(newBuffer);
     vertexBufferSize = newSize;
 
     return true;
@@ -307,7 +307,7 @@ bool DX11Backend::ResizeIndexBuffer(size_t requiredBytes) {
     if (FAILED(hr))
         return false;
 
-    indexBuffer = newBuffer;
+    indexBuffer = std::move(newBuffer);
     indexBufferSize = newSize;
 
     return true;

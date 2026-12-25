@@ -128,13 +128,11 @@ typedef void(APIENTRY* PFN_glBindBuffer)(GLenum, GLuint);
 
 typedef void(APIENTRY* PFN_glBufferData)(GLenum, GLsizeiptr, const void*, GLenum);
 
-typedef void(APIENTRY* PFN_glBufferSubData)(GLenum, GLintptr, GLsizeiptr, const void*);
 
 typedef void(APIENTRY* PFN_glVertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*);
 
 typedef void(APIENTRY* PFN_glEnableVertexAttribArray)(GLuint);
 
-typedef void(APIENTRY* PFN_glDisableVertexAttribArray)(GLuint);
 
 typedef void(APIENTRY* PFN_glUseProgram)(GLuint);
 

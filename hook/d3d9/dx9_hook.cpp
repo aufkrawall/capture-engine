@@ -309,7 +309,7 @@ static HRESULT STDMETHODCALLTYPE DetourD3D9PresentExInline(IDirect3DDevice9Ex* d
     }
     static int entryLogCount = 0;
     if (entryLogCount < 5) {
-        EarlyLog("DX9: DetourD3D9PresentExInline called (device=%p, flags=0x%X, count=%d)", device, dwFlags,
+        EarlyLog("DX9: DetourD3D9PresentExInline called (device=%p, flags=0x%lX, count=%d)", device, dwFlags,
                  entryLogCount);
         entryLogCount++;
     }
@@ -373,7 +373,7 @@ static HRESULT STDMETHODCALLTYPE DetourD3D9SwapChainPresentInline(IDirect3DSwapC
     }
     static int entryLogCount = 0;
     if (entryLogCount < 5) {
-        EarlyLog("DX9: DetourD3D9SwapChainPresentInline called (swap=%p, flags=0x%X, count=%d)", swapChain, dwFlags,
+        EarlyLog("DX9: DetourD3D9SwapChainPresentInline called (swap=%p, flags=0x%lX, count=%d)", swapChain, dwFlags,
                  entryLogCount);
         entryLogCount++;
     }

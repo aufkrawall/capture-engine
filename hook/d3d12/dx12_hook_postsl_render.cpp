@@ -51,7 +51,7 @@ void PostSLRenderSession::Run() {
         static ce::log_meter::ChangeGate admissionFailureGate;
         const auto verdict = admissionFailureGate.Observe(ce::log_meter::FieldKey(entryLifecycleEpoch, currentEpoch, retired));
         if (verdict) {
-            HookLogImportant("[PostSLLifecycle] admission=rejected reason=%s entryEpoch=%u epoch=%u tid=0x%04X%s",
+            HookLogImportant("[PostSLLifecycle] admission=rejected reason=%s entryEpoch=%u epoch=%u tid=0x%04lX%s",
                 retired ? "retired-generation" : "render-busy", entryLifecycleEpoch, currentEpoch, GetCurrentThreadId(),
                 ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
         }

@@ -437,12 +437,16 @@ TEST(GpuLoadSamplerTest, FallsBackToNvmlRateWhenGetSamplesIsUnsupported) {
     FakeDriverEnv::nvmlSamplesStatus = 3;  // NVML_ERROR_NOT_SUPPORTED
     FakeDriverEnv::nvmlRateGpu = 67;
 
-    GpuLoadSampler sampler(
-        FakeDriverEnv::MakeNvml(), FakeDriverEnv::MakeKmt(), []() { return 0; }, []() { return 1u; });
-    const GpuLoadReading reading = sampler.SampleAdapter(kNvidiaLuid);
-    ASSERT_TRUE(reading.valid);
-    EXPECT_EQ(reading.source, GpuLoadSource::NvmlRate);
-    EXPECT_DOUBLE_EQ(reading.percent, 67.0);
+    {
+        GpuLoadSampler sampler(
+            FakeDriverEnv::MakeNvml(), FakeDriverEnv::MakeKmt(), []() { return 0; }, []() { return 1u; });
+        const GpuLoadReading reading = sampler.SampleAdapter(kNvidiaLuid);
+        ASSERT_TRUE(reading.valid);
+        EXPECT_EQ(reading.source, GpuLoadSource::NvmlRate);
+        EXPECT_DOUBLE_EQ(reading.percent, 67.0);
+        EXPECT_EQ(FakeDriverEnv::nvmlShutdowns, 0);
+    }
+    EXPECT_EQ(FakeDriverEnv::nvmlShutdowns, 1) << "an initialized NVML is shut down once";
 }
 
 TEST(GpuLoadSamplerTest, SingleGpuFallbackMatchesNvmlWhenPciQueryUnavailable) {

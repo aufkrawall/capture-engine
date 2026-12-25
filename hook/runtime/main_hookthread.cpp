@@ -267,7 +267,7 @@ DWORD WINAPI HookThread(LPVOID lpParam) {
     }
   }
 
-  EarlyLog("HookThread: Started (PID=%d, priority=normal, timerResolution=default)",
+  EarlyLog("HookThread: Started (PID=%lu, priority=normal, timerResolution=default)",
            GetCurrentProcessId());
 
   // Create Event for Async Hook Checks

@@ -53,12 +53,12 @@ enum class RuntimeMode : int;
 }  // namespace ce
 
 // Logging Helper
-void HookLog(const char* fmt, ...);
-void HookLog(LogLevel level, const char* fmt, ...);
-void EarlyLog(const char* fmt, ...);
+__attribute__((format(printf, 1, 2))) void HookLog(const char* fmt, ...);
+__attribute__((format(printf, 2, 3))) void HookLog(LogLevel level, const char* fmt, ...);
+__attribute__((format(printf, 1, 2))) void EarlyLog(const char* fmt, ...);
 // Logs to hook_debug.log (respects the debugLogging flag, same as HookLog)
-void HookLogImportant(const char* fmt, ...);
-void NVNGXLog(const char* fmt, ...);
+__attribute__((format(printf, 1, 2))) void HookLogImportant(const char* fmt, ...);
+__attribute__((format(printf, 1, 2))) void NVNGXLog(const char* fmt, ...);
 // Canonical cross-layer declaration (defined in hook/d3d12/dx12_hook_helpers.cpp). The dx12 hook
 // internal header and the DXGI swapchain-wrapper internal header used to each declare this with
 // default arguments, which breaks any translation unit that includes both of them ("redefinition

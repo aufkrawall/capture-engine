@@ -476,7 +476,7 @@ HRESULT CallOriginalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
                         if (declineNum <= 20 || (declineNum % 200) == 0) {
                             HookLogImportant(
                                 "CallOriginalPresent: non-SL Steam — E9 JMP invoke "
-                                "declined #%d (presentOriginal=%p, vtableRestored=%d, presentBypass=%p, tid=0x%04X)",
+                                "declined #%d (presentOriginal=%p, vtableRestored=%d, presentBypass=%p, tid=0x%04lX)",
                                 declineNum, (void*)presentOriginal, vtableRestored ? 1 : 0, (void*)presentBypass,
                                 GetCurrentThreadId());
                         }
@@ -535,7 +535,7 @@ HRESULT CallOriginalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
                             HookLogImportant(
                                 "CallOriginalPresent: non-SL Steam overlay — Steam invoke "
                                 "declined, using bypass trampoline at %p (presentOriginal=%p, "
-                                "init done, tid=0x%04X)",
+                                "init done, tid=0x%04lX)",
                                 (void*)presentBypass, (void*)presentOriginal, GetCurrentThreadId());
                         }
                         return presentBypass(pSwapChain, SyncInterval, Flags);
@@ -564,7 +564,8 @@ HRESULT CallOriginalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
     }
 
     const char* thirdPartyBypassOverlay = nullptr;
-    if (ShouldForceThirdPartyOverlayBypass(pSwapChain, presentBypass != nullptr, &thirdPartyBypassOverlay)) {
+    if (ShouldForceThirdPartyOverlayBypass(pSwapChain, presentBypass != nullptr, &thirdPartyBypassOverlay) &&
+        presentBypass) {
         static int s_wrapperBypassLogCount = 0;
         if (s_wrapperBypassLogCount++ < 10) {
             HookLogImportant("CallOriginalPresent: forcing bypass for wrapped present under overlay %s",
@@ -586,7 +587,7 @@ HRESULT CallOriginalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         static std::atomic<int> s_copFastPathCount{0};
         int fastPathNum = s_copFastPathCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if (fastPathNum <= 10 || (fastPathNum % 1000) == 0) {
-            HookLog("CallOriginalPresent: SL fast-path oPresent=%p (#%d, tid=0x%04X)", presentOriginal, fastPathNum,
+            HookLog("CallOriginalPresent: SL fast-path oPresent=%p (#%d, tid=0x%04lX)", presentOriginal, fastPathNum,
                     GetCurrentThreadId());
         }
 

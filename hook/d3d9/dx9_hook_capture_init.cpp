@@ -78,7 +78,7 @@ bool DX9Capture::CreateD3D11Device() {
         if (d3d9)
             d3d9->Release();
         if (hasTargetLuid) {
-            HookLogImportant("DX9: Resolved native device adapter LUID %08x:%08x (ordinal=%u)", targetLuid.HighPart,
+            HookLogImportant("DX9: Resolved native device adapter LUID %08lx:%08lx (ordinal=%u)", targetLuid.HighPart,
                              targetLuid.LowPart, targetAdapterOrdinal);
         } else {
             HookLogImportant("DX9: Exact adapter LUID unavailable; using D3D9 adapter ordinal %u",
@@ -148,7 +148,7 @@ bool DX9Capture::CreateD3D11Device() {
         adapter->Release();
 
         if (FAILED(factoryHr)) {
-            EarlyLog("DX9: Failed to create D3D11 device (hr=0x%08x)", factoryHr);
+            EarlyLog("DX9: Failed to create D3D11 device (hr=0x%08lx)", factoryHr);
             return false;
         }
 
@@ -273,7 +273,7 @@ void DX9Capture::Init(IDirect3DDevice9* device) {
 
         if (FAILED(hr) || !sharedTexture9 || !sharedHandle9) {
             HookLogImportant(
-                "DX9: Shared texture failed (hr=0x%08x, tex=%p, handle=%p), "
+                "DX9: Shared texture failed (hr=0x%08lx, tex=%p, handle=%p), "
                 "trying native D3D9 fallback paths...",
                 hr, sharedTexture9, sharedHandle9);
 
@@ -305,7 +305,7 @@ void DX9Capture::Init(IDirect3DDevice9* device) {
                 hr = device->CreateOffscreenPlainSurface(width, height, d3d9Format, D3DPOOL_SYSTEMMEM,
                                                          &shmemSurfaces[i], nullptr);
                 if (FAILED(hr)) {
-                    EarlyLog("DX9: Failed to create staging surface %d (hr=0x%08x)", i, hr);
+                    EarlyLog("DX9: Failed to create staging surface %d (hr=0x%08lx)", i, hr);
                     stagingOk = false;
                     break;
                 }
@@ -320,7 +320,7 @@ void DX9Capture::Init(IDirect3DDevice9* device) {
 
                 hr = device->CreateQuery(D3DQUERYTYPE_EVENT, &shmemQueries[i]);
                 if (FAILED(hr)) {
-                    EarlyLog("DX9: Failed to create staging query %d (hr=0x%08x)", i, hr);
+                    EarlyLog("DX9: Failed to create staging query %d (hr=0x%08lx)", i, hr);
                     stagingOk = false;
                     break;
                 }
@@ -403,7 +403,7 @@ void DX9Capture::Init(IDirect3DDevice9* device) {
                 hr = d3d11Device->OpenSharedResource(sharedHandle9, __uuidof(ID3D11Texture2D),
                                                      (void**)&d3d11SharedTexture);
                 if (FAILED(hr)) {
-                    EarlyLog("DX9: Failed to open shared resource in D3D11 (hr=0x%08x)", hr);
+                    EarlyLog("DX9: Failed to open shared resource in D3D11 (hr=0x%08lx)", hr);
                     CleanupDX9(true);
                     return;
                 }
@@ -423,7 +423,7 @@ void DX9Capture::Init(IDirect3DDevice9* device) {
             // before D3D11 reads from the same resource.
             hr = device->CreateQuery(D3DQUERYTYPE_EVENT, &zeroCopyQuery);
             if (FAILED(hr)) {
-                HookLogImportant("DX9: Warning: Failed to create zero-copy sync query (hr=0x%08x)", hr);
+                HookLogImportant("DX9: Warning: Failed to create zero-copy sync query (hr=0x%08lx)", hr);
                 zeroCopyQuery = nullptr;
             }
         }
@@ -451,12 +451,12 @@ void DX9Capture::Init(IDirect3DDevice9* device) {
                         EarlyLog("DX9: ID3D11DeviceContext4 QI failed");
                     }
                 } else {
-                    EarlyLog("DX9: CreateFence failed (hr=0x%08x)", fenceHr);
+                    EarlyLog("DX9: CreateFence failed (hr=0x%08lx)", fenceHr);
                 }
                 device5->Release();
             } else {
                 EarlyLog(
-                    "DX9: ID3D11Device5 QI failed (hr=0x%08x), "
+                    "DX9: ID3D11Device5 QI failed (hr=0x%08lx), "
                     "fence not available (feature level=0x%x)",
                     qiHr, d3d11Device->GetFeatureLevel());
             }

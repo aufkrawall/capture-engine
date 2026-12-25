@@ -13,8 +13,6 @@ namespace VkDispatch {
 // Module handle for vulkan-1.dll
 static HMODULE g_VulkanModule = nullptr;
 static bool g_Initialized = false;
-static VkInstance g_LoadedInstance = VK_NULL_HANDLE;
-static VkDevice g_LoadedDevice = VK_NULL_HANDLE;
 
 // ============================================================================
 // Global Function Pointer Definitions
@@ -197,8 +195,6 @@ void LoadInstance(VkInstance instance) {
     if (!instance || !vkGetInstanceProcAddr)
         return;
 
-    g_LoadedInstance = instance;
-
     // Instance destruction
     vkDestroyInstance = reinterpret_cast<PFN_vkDestroyInstance>(vkGetInstanceProcAddr(instance, "vkDestroyInstance"));
 
@@ -245,8 +241,6 @@ void LoadInstance(VkInstance instance) {
 void LoadDevice(VkDevice device) {
     if (!device || !vkGetDeviceProcAddr)
         return;
-
-    g_LoadedDevice = device;
 
     // Device destruction
     vkDestroyDevice = reinterpret_cast<PFN_vkDestroyDevice>(vkGetDeviceProcAddr(device, "vkDestroyDevice"));
@@ -395,8 +389,6 @@ void LoadDevice(VkDevice device) {
 
 void Shutdown() {
     g_Initialized = false;
-    g_LoadedInstance = VK_NULL_HANDLE;
-    g_LoadedDevice = VK_NULL_HANDLE;
 
     // Don't unload vulkan-1.dll as the game might still need it
     // We just loaded function pointers, not created resources

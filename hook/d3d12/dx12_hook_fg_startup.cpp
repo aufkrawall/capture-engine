@@ -392,7 +392,7 @@ bool DX12_TryInvokePostSLStartupActivationCallback(const char* source, bool clea
             HookLogImportant(
                 "DX12: Skipping retained-swapchain PostSL startup activation callback "
                 "(reason=%s source=%s swapchain=%p clearWindow=%d startupPending=%d "
-                "activeButUnconfirmed=%d startupActivationEntered=%d confirmed=%d inProgress=%d tid=0x%04X)",
+                "activeButUnconfirmed=%d startupActivationEntered=%d confirmed=%d inProgress=%d tid=0x%04lX)",
                 reason ? reason : "policy", source ? source : "unknown", activationSwapchain,
                 clearStartupWindow ? 1 : 0,
                 DXGIShared::g_SharedState.postSLSyntheticStartupActivationPending.load(std::memory_order_acquire) ? 1

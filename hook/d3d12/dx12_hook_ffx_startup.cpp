@@ -306,7 +306,7 @@ const int logCount = s_invisibleWindowCreateSkipLogCount.fetch_add(1, std::memor
 if (logCount < 20 || (logCount % 128) == 0) {
     HookLogImportant(
         "%s: Invisible-window swapchain %p for HWND=%p — bypassing CE swapchain side-effects "
-        "(Present refresh, cooldown, wrapper decisions skipped; queue capture parked; hr=0x%08X count=%d)",
+        "(Present refresh, cooldown, wrapper decisions skipped; queue capture parked; hr=0x%08lX count=%d)",
         context && context[0] ? context : "CreateSwapChainForHwnd", swapchain, hWnd, hr, logCount + 1);
 }
 return true;

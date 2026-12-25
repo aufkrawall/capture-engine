@@ -155,7 +155,7 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
             if (pfVerdict) {
                 HookLogImportant(
                     "DX12: PostFGOff-PF #%d (overlayInit=%d syncInit=%d cooldown=%d "
-                    "slFG=%d fgActive=%d devRemoved=0x%08X tid=0x%04X)%s",
+                    "slFG=%d fgActive=%d devRemoved=0x%08X tid=0x%04lX)%s",
                     pfCount + 1, dx12_hook_g_State.overlayInit ? 1 : 0, dx12_hook_g_State.syncInit ? 1 : 0, cooldown,
                     slFGNow ? 1 : 0, fgActive ? 1 : 0, (unsigned)pfDevHr, GetCurrentThreadId(),
                     ce::log_meter::SuppressedNote(pfVerdict.suppressed).c_str());
@@ -323,7 +323,7 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
         if (skipCount <= 20 || (skipCount % 600) == 0) {
             HookLogImportant(
                 "DX12: Skipping CPU prerender limiter on FG runtime-generated Present #%d "
-                "(limit=%.2f currentTid=0x%04X gameTid=0x%04X)",
+                "(limit=%.2f currentTid=0x%04lX gameTid=0x%04lX)",
                 skipCount, prerenderLimit, GetCurrentThreadId(), DX12_GetGamePresentThreadId());
         }
     }

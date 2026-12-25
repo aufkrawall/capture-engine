@@ -2,7 +2,7 @@
 
 namespace CustomOverlay {
 bool VulkanBackend::CreatePipeline(VkRenderPass renderPass) {
-    HookLog("VulkanBackend::CreatePipeline - ENTRY, renderPass=%p", renderPass);
+    HookLog("VulkanBackend::CreatePipeline - ENTRY, renderPass=0x%llx", (unsigned long long)renderPass);
 
     DeviceDispatch* disp = static_cast<DeviceDispatch*>(deviceDispatch);
     if (!disp) {
@@ -226,9 +226,9 @@ bool VulkanBackend::CreatePipeline(VkRenderPass renderPass) {
 
     HookLog("VulkanBackend::CreatePipeline - About to create textured pipeline...");
     HookLog(
-        "VulkanBackend::CreatePipeline - device=%p, pipelineLayout=%p, "
-        "renderPass=%p",
-        device, pipelineLayout, renderPass);
+        "VulkanBackend::CreatePipeline - device=%p, pipelineLayout=0x%llx, "
+        "renderPass=0x%llx",
+        device, (unsigned long long)pipelineLayout, (unsigned long long)renderPass);
 
     // Validate all pipeline info pointers
     HookLog("VulkanBackend::CreatePipeline - Validating pipeline info...");
@@ -240,14 +240,14 @@ bool VulkanBackend::CreatePipeline(VkRenderPass renderPass) {
     HookLog("  pMultisampleState=%p", pipelineInfo.pMultisampleState);
     HookLog("  pColorBlendState=%p", pipelineInfo.pColorBlendState);
     HookLog("  pDynamicState=%p", pipelineInfo.pDynamicState);
-    HookLog("  layout=%p", pipelineInfo.layout);
-    HookLog("  renderPass=%p", pipelineInfo.renderPass);
+    HookLog("  layout=0x%llx", (unsigned long long)pipelineInfo.layout);
+    HookLog("  renderPass=0x%llx", (unsigned long long)pipelineInfo.renderPass);
 
     // Check if shader modules are valid
     VkShaderModule vertMod = pipelineInfo.pStages[0].module;
     VkShaderModule fragMod = pipelineInfo.pStages[1].module;
-    HookLog("  Vertex shader module=%p, name=%s", vertMod, pipelineInfo.pStages[0].pName);
-    HookLog("  Fragment shader module=%p, name=%s", fragMod, pipelineInfo.pStages[1].pName);
+    HookLog("  Vertex shader module=0x%llx, name=%s", (unsigned long long)vertMod, pipelineInfo.pStages[0].pName);
+    HookLog("  Fragment shader module=0x%llx, name=%s", (unsigned long long)fragMod, pipelineInfo.pStages[1].pName);
 
     HookLog("VulkanBackend::CreatePipeline - Calling vkCreateGraphicsPipelines...");
     result = disp->fp_vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline);
@@ -284,7 +284,7 @@ bool VulkanBackend::CreatePipeline(VkRenderPass renderPass) {
 
 namespace CustomOverlay {
 bool VulkanBackend::CreatePipelineForRenderPass(VkRenderPass renderPass) {
-    HookLog("VulkanBackend::CreatePipelineForRenderPass - ENTRY, renderPass=%p", renderPass);
+    HookLog("VulkanBackend::CreatePipelineForRenderPass - ENTRY, renderPass=0x%llx", (unsigned long long)renderPass);
 
     if (!initialized) {
         HookLog("VulkanBackend::CreatePipelineForRenderPass - ERROR: not initialized");

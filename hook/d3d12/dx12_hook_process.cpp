@@ -122,7 +122,7 @@ static void DX12_ProcessFrameExternalForPresent(IDXGISwapChain* pSwapChain, bool
                 "innerOther=%.3fms capture=%.3fms overlay=%.3fms "
                 "[valid=%d acquire=%.3fms record=%.3fms submit=%.3fms post=%.3fms] screenshot=%.3fms "
                 "queueLockWait=%.3fms wrapperInitOverlap=%d wrapperActivity=%llu/%u->%llu/%u "
-                "innerCalled=%d reentrantSkip=%d tid=0x%04X #%d",
+                "innerCalled=%d reentrantSkip=%d tid=0x%04lX #%d",
                 static_cast<double>(timings.totalUs) / 1000.0,
                 static_cast<double>(breakdown.externalUs) / 1000.0,
                 static_cast<double>(timings.innerUs) / 1000.0,

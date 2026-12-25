@@ -39,7 +39,12 @@ namespace {
 // Resolved 2.x entry points
 // ---------------------------------------------------------------------------
 
-PFun_slSetTag* g_slSetTag = nullptr;
+// Deprecated since 2.4 in favour of slSetTagForFrame, but every 2.x runtime a game may bring exports it.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+using SetTagFn = PFun_slSetTag*;
+#pragma clang diagnostic pop
+SetTagFn g_slSetTag = nullptr;
 PFun_slSetConstants* g_slSetConstants = nullptr;
 PFun_slGetNewFrameToken* g_slGetNewFrameToken = nullptr;
 PFun_slEvaluateFeature* g_slEvaluateFeature = nullptr;
@@ -218,7 +223,7 @@ bool ResolveTranslationTargets(void* v2InterposerModule) {
     }
     auto get = [module](const char* name) { return reinterpret_cast<void*>(GetProcAddress(module, name)); };
 
-    g_slSetTag = reinterpret_cast<PFun_slSetTag*>(get("slSetTag"));
+    g_slSetTag = reinterpret_cast<SetTagFn>(get("slSetTag"));
     g_slSetConstants = reinterpret_cast<PFun_slSetConstants*>(get("slSetConstants"));
     g_slGetNewFrameToken = reinterpret_cast<PFun_slGetNewFrameToken*>(get("slGetNewFrameToken"));
     g_slEvaluateFeature = reinterpret_cast<PFun_slEvaluateFeature*>(get("slEvaluateFeature"));
@@ -286,7 +291,7 @@ bool SetV2RuntimeDevice(void* d3d12Device, bool explicitHandoff) {
             g_runtimeUsable.store(false, std::memory_order_release);
             result = g_slSetD3DDevice(nativeDevice.Get());
             if (result == sl::Result::eOk) {
-                g_lastDeviceIdentity = identity;
+                g_lastDeviceIdentity = std::move(identity);
                 g_haveExplicitDevice = g_haveExplicitDevice || explicitHandoff;
             }
             attempted = true;

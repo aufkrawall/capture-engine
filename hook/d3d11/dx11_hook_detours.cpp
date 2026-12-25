@@ -606,7 +606,7 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwnd(IDXGIFactory2* pFactory, 
     HookLog("DX11: BEFORE oCreateSwapChainForHwnd call");
     HRESULT hr = dx11_hook_oCreateSwapChainForHwnd(pFactory, DeWrap(pDevice), hWnd, pDescToUse, pFullscreenDesc,
                                          pRestrictToOutput, ppSwapChain);
-    HookLog("DX11: AFTER oCreateSwapChainForHwnd call (hr=0x%08X)", hr);
+    HookLog("DX11: AFTER oCreateSwapChainForHwnd call (hr=0x%08lX)", hr);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateSwapChainForHwnd");
 

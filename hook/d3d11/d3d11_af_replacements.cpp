@@ -170,7 +170,7 @@ bool AttachSamplerSentinel(ID3D11SamplerState* sampler) {
     if (FAILED(hr)) {
         static ce::log_meter::ChangeGate failures;
         if (const auto verdict = failures.Observe(ce::log_meter::FieldKey(hr))) {
-            HookLogImportant("DX11 AF: attaching the sentinel to the game's sampler failed hr=0x%08X; its "
+            HookLogImportant("DX11 AF: attaching the sentinel to the game's sampler failed hr=0x%08lX; its "
                              "replacement lives only while bound or memoized, its creation tag is read back%s",
                              hr, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
         }

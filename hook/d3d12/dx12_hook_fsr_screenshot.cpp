@@ -297,7 +297,7 @@ CaptureOutcome CaptureLocked(IDXGISwapChain* proxy, SharedMemoryLayout* shm, uin
         return CaptureOutcome::kFailed;
     }
     // Everything recorded below goes to this queue, so it comes from the device view this queue belongs to.
-    device = queueDevice;
+    device = std::move(queueDevice);
 
     UiSnapshot ui = SnapshotGameUiResource();
     D3D12_RESOURCE_DESC uiDesc{};

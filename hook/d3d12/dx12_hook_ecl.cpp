@@ -108,7 +108,7 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
             if (logCount < 20) {
                 HookLogImportant(
                     "DX12: Native FSR app-callback owns overlay/timing; transparently forwarding ECL on this "
-                    "submission thread (queue=%p tid=0x%04X log=%d) - CE discovery, classification, diagnostics "
+                    "submission thread (queue=%p tid=0x%04lX log=%d) - CE discovery, classification, diagnostics "
                     "and observers resume when FSR callback ownership ends",
                     pThis, GetCurrentThreadId(), logCount + 1);
             }
@@ -197,7 +197,7 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
                 HRESULT diagDr = diagDev ? diagDev->GetDeviceRemovedReason() : E_FAIL;
                 HookLogImportant(
                     "DX12 DIAG: ExecuteCommandLists SLOW %.1fms (queue=%p overlayQueue=%d lists=%u "
-                    "devRemoved=0x%08X tid=0x%04X)",
+                    "devRemoved=0x%08X tid=0x%04lX)",
                     diagEclMs, pThis, diagEclIsOverlayQueue ? 1 : 0, NumCommandLists, (unsigned)diagDr,
                     GetCurrentThreadId());
             }
@@ -215,7 +215,7 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
                 // recognise, so each one re-ran queue registration (command-queue mutex + queue calls)
                 // on a submission thread. Under active FG this belongs at or near zero.
                 HookLogImportant(
-                    "DX12 DIAG: ECL timing/10s: count=%u maxMs=%.2f avgMs=%.3f registrations=%u tid=0x%04X", winCnt,
+                    "DX12 DIAG: ECL timing/10s: count=%u maxMs=%.2f avgMs=%.3f registrations=%u tid=0x%04lX", winCnt,
                     winMax, winCnt ? (winSum / (double)winCnt) : 0.0, winRegistrations, GetCurrentThreadId());
             }
         }
@@ -229,7 +229,7 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
         // Every 4096 ECL calls (~every few frames), log a heartbeat
         static std::atomic<uint32_t> s_eclHeartbeatLogCount{0};
         if (s_eclHeartbeatLogCount.fetch_add(1, std::memory_order_relaxed) < 20) {
-            HookLogImportant("DX12: ECL heartbeat #%llu (queue=%p, tid=0x%04X)", (unsigned long long)eclCount, pThis,
+            HookLogImportant("DX12: ECL heartbeat #%llu (queue=%p, tid=0x%04lX)", (unsigned long long)eclCount, pThis,
                              GetCurrentThreadId());
         }
     }
@@ -475,7 +475,7 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
                 HookLogImportant(
                     "DX12: Protected official FFX startup pending - passing ExecuteCommandLists through without CE "
                     "side effects until enabled ffxConfigure or present-callback proof "
-                    "(queue=%p lists=%u eclCount=%llu tid=0x%04X count=%d progress=%u processFrameProgress=%u)%s",
+                    "(queue=%p lists=%u eclCount=%llu tid=0x%04lX count=%d progress=%u processFrameProgress=%u)%s",
                     pThis, NumCommandLists, (unsigned long long)eclCount, GetCurrentThreadId(), logCount + 1,
                     progressCount, dx12_hook_g_ProtectedOfficialFFXStartupProcessFrameSkips.load(std::memory_order_acquire),
                     ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
@@ -758,7 +758,7 @@ skip_command_queue_registration:
                 static std::atomic<int> s_eclDevRemovedLogs{0};
                 if (s_eclDevRemovedLogs.fetch_add(1, std::memory_order_relaxed) < 5) {
                     HookLogImportant(
-                        "DX12: DEVICE REMOVED in ECL detour (eclCount=%llu queue=%p devRemoved=0x%08X tid=0x%04X)",
+                        "DX12: DEVICE REMOVED in ECL detour (eclCount=%llu queue=%p devRemoved=0x%08X tid=0x%04lX)",
                         (unsigned long long)eclCount, pThis, (unsigned)eclDevHr, GetCurrentThreadId());
                 }
             }

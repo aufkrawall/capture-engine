@@ -240,7 +240,7 @@ if (isPostFSRProbe) {
                                     ? probeNames[dx12_hook_g_PostFSRProbeLevel.load(std::memory_order_acquire)]
                                     : "unknown";
         HookLogImportant(
-            "DX12: PostSL post-FSR PROBE level=%d (%s) frame=%d/%d queue=%p devRemoved=0x%08X %s (fast=%d)",
+            "DX12: PostSL post-FSR PROBE level=%d (%s) frame=%d/%d queue=%p devRemoved=0x%08lX %s (fast=%d)",
             dx12_hook_g_PostFSRProbeLevel.load(std::memory_order_acquire), probeName,
             dx12_hook_g_PostFSRProbeFrames.load(std::memory_order_acquire), postFSRProbeFramesPerLevel, probeQueue, probeHr,
             FAILED(probeHr) ? "FAILED" : "OK", fastPostFSRDLSSProbe ? 1 : 0);
@@ -389,7 +389,7 @@ if (isPostTransitionProbe) {
     }
 
     HRESULT probeHr = dev->GetDeviceRemovedReason();
-    HookLogImportant("DX12: PostSL PROBE #%d on queue=%p (scQ=%p epoch=%d slWrapper=%d) — %s devRemoved=0x%08X %s",
+    HookLogImportant("DX12: PostSL PROBE #%d on queue=%p (scQ=%p epoch=%d slWrapper=%d) — %s devRemoved=0x%08lX %s",
                      s_postSLProbeFrames, queue, scQueue, s_reactivationEpoch, isSLWrapperQ ? 1 : 0,
                      s_postSLProbeFrames == 1 ? "empty ECL" : "ClearRTV+barriers", probeHr,
                      FAILED(probeHr) ? "FAILED" : "OK");
@@ -408,7 +408,7 @@ if (willRender && !s_xqSyncFence) {
     if (SUCCEEDED(fhr)) {
         HookLogImportant("DX12: PostSL created cross-queue sync fence for SL↔origGame sync");
     } else {
-        HookLogImportant("DX12: PostSL FAILED to create cross-queue sync fence hr=0x%08X", fhr);
+        HookLogImportant("DX12: PostSL FAILED to create cross-queue sync fence hr=0x%08lX", fhr);
     }
 }
 // The queue the submit chain (SubmitAndConfirmOutput) will run this list on decides its backbuffer barriers.
@@ -684,7 +684,7 @@ HRESULT closeHr = list->Close();
 if (FAILED(closeHr)) {
     static int s_closeFailCount = 0;
     if (s_closeFailCount++ < 10)
-        HookLog("DX12: PostSLOverlayRender — list->Close failed hr=0x%08X", closeHr);
+        HookLog("DX12: PostSLOverlayRender — list->Close failed hr=0x%08lX", closeHr);
     bb->Release();
         return PostSLFlow::kReturn;
 }

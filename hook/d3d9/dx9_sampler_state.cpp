@@ -215,7 +215,7 @@ bool BootstrapSampler(DeviceState& deviceState, DWORD sampler, SamplerState& sta
     if (!stateQueriesSucceeded) {
         const int logIndex = g_bootstrapFailureLogCount.fetch_add(1, std::memory_order_relaxed);
         if (logIndex < 8) {
-            HookLogImportant("DX9: Sampler bootstrap unavailable for s%u; leaving application state untouched (#%d)",
+            HookLogImportant("DX9: Sampler bootstrap unavailable for s%lu; leaving application state untouched (#%d)",
                              sampler, logIndex + 1);
         }
     }
@@ -254,8 +254,8 @@ void LogTransition(DWORD sampler, const SamplerState& state, const std::array<DW
         return;
     }
     HookLogImportant(
-        "DX9: Event-driven sampler reconcile s%u decision=%d texture=%d mips=%u min=%u->%u mag=%u->%u "
-        "mip=%u->%u aniso=%u->%u visibleMips=%u maxMip=%u aggressive=%d (#%d)",
+        "DX9: Event-driven sampler reconcile s%lu decision=%d texture=%d mips=%u min=%lu->%lu mag=%lu->%lu "
+        "mip=%lu->%lu aniso=%lu->%lu visibleMips=%u maxMip=%lu aggressive=%d (#%d)",
         sampler, static_cast<int>(decision), state.textureBound ? 1 : 0, state.textureMipLevels, state.logical[4],
         desired[4], state.logical[3], desired[3], state.logical[5], desired[5], state.logical[8], desired[8],
         VisibleMipLevels(state), state.logical[7], parsed.aggressiveMode ? 1 : 0, index + 1);
@@ -281,7 +281,7 @@ bool WriteCompanionStates(IDirect3DDevice9* device, DWORD sampler, SamplerState&
             succeeded = false;
             const int logIndex = g_failureLogCount.fetch_add(1, std::memory_order_relaxed);
             if (logIndex < 12) {
-                HookLogImportant("DX9: Sampler companion write failed s%u type=%u value=%u hr=0x%08X (#%d)", sampler,
+                HookLogImportant("DX9: Sampler companion write failed s%lu type=%u value=%lu hr=0x%08lX (#%d)", sampler,
                                  static_cast<unsigned>(kTrackedTypes[i]), desired[i], hr, logIndex + 1);
             }
         }
@@ -389,8 +389,8 @@ void RegisterDevice(IDirect3DDevice9* device, bool newDevice, bool intercepted) 
     static std::atomic<int> s_registerLogCount{0};
     if (s_registerLogCount.fetch_add(1, std::memory_order_relaxed) < 8) {
         HookLogImportant(
-            "DX9: Sampler device registered %p (maxAniso=%u texFilterCaps=0x%08X cubeFilterCaps=0x%08X "
-            "volFilterCaps=0x%08X minAniso=%d magAniso=%d tracking=%d intercepted=%d)",
+            "DX9: Sampler device registered %p (maxAniso=%u texFilterCaps=0x%08lX cubeFilterCaps=0x%08lX "
+            "volFilterCaps=0x%08lX minAniso=%d magAniso=%d tracking=%d intercepted=%d)",
             device, deviceState->maxAnisotropy, deviceState->textureFilterCaps,
             deviceState->cubeTextureFilterCaps, deviceState->volumeTextureFilterCaps,
             detail::FilterCapsAllowMinAnisotropy(deviceState->textureFilterCaps) ? 1 : 0,

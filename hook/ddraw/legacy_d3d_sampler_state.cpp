@@ -267,7 +267,7 @@ bool WriteCompanions(DeviceState& deviceState, DWORD stage, StageState& state,
             succeeded = false;
             const int logIndex = g_failureLogs[apiIndex].fetch_add(1, std::memory_order_relaxed);
             if (logIndex < 8) {
-                HookLogImportant("%s: Sampler companion write failed stage=%u type=%u value=%u hr=0x%08X (#%d)",
+                HookLogImportant("%s: Sampler companion write failed stage=%lu type=%lu value=%lu hr=0x%08lX (#%d)",
                                  ApiName(deviceState.api), stage, kTrackedTypes[i], desired[i], hr, logIndex + 1);
             }
         }
@@ -294,8 +294,8 @@ bool ReconcileStage(DeviceState& deviceState, DWORD stageIndex, StageState& stat
     const int logIndex = g_transitionLogs[ApiIndex(deviceState.api)].fetch_add(1, std::memory_order_relaxed);
     if (logIndex < 24) {
         HookLogImportant(
-            "%s: Event-driven sampler reconcile stage=%u decision=%d min=%u->%u mag=%u->%u mip=%u->%u "
-            "aniso=%u policy=%s (#%d)",
+            "%s: Event-driven sampler reconcile stage=%lu decision=%d min=%lu->%lu mag=%lu->%lu mip=%lu->%lu "
+            "aniso=%lu policy=%s (#%d)",
             ApiName(deviceState.api), stageIndex, static_cast<int>(decision), state.logical[4], desired[4],
             state.logical[3], desired[3], state.logical[5], desired[5], desired[8], gfx.samplerOverrideMode.c_str(),
             logIndex + 1);
@@ -508,8 +508,8 @@ HRESULT SetTextureStageState(Api api, void* device, DWORD stage, DWORD type, DWO
         const int logIndex = g_transitionLogs[ApiIndex(api)].fetch_add(1, std::memory_order_relaxed);
         if (logIndex < 24) {
             HookLogImportant(
-                "%s: Event-driven sampler reconcile stage=%u decision=%d min=%u->%u mag=%u->%u mip=%u->%u "
-                "aniso=%u policy=%s (#%d)",
+                "%s: Event-driven sampler reconcile stage=%lu decision=%d min=%lu->%lu mag=%lu->%lu mip=%lu->%lu "
+                "aniso=%lu policy=%s (#%d)",
                 ApiName(api), stage, static_cast<int>(decision), state.logical[4], desired[4], state.logical[3],
                 desired[3], state.logical[5], desired[5], desired[8], gfx.samplerOverrideMode.c_str(), logIndex + 1);
         }

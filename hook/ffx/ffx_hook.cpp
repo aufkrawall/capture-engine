@@ -33,7 +33,7 @@ FFXSubstituteUiReRegistrationResult FFXHook_ReRegisterSubstituteUiResource() {
         if (n < 10 || (n % 600) == 0) {
             HookLogImportant(
                 "FFX Hook: REFUSED substitute UI-resource re-assert outside the proxy-present prework "
-                "(tid=0x%04X log=%d) — registerUiResource takes AMD's swapchain criticalSection, which "
+                "(tid=0x%04lX log=%d) — registerUiResource takes AMD's swapchain criticalSection, which "
                 "deadlocks from the presenter thread (session 20260701_213656)",
                 GetCurrentThreadId(), n + 1);
         }
@@ -74,7 +74,7 @@ FFXSubstituteUiReRegistrationResult FFXHook_ReRegisterSubstituteUiResource() {
     const int n = s_reRegLog.fetch_add(1, std::memory_order_relaxed);
     if (n < 10 || (n % 600) == 0) {
         HookLogImportant(
-            "FFX Hook: re-registered CE substitute UI resource %p (ctx=%p tid=0x%04X) so AMD composites it over "
+            "FFX Hook: re-registered CE substitute UI resource %p (ctx=%p tid=0x%04lX) so AMD composites it over "
             "the game's per-frame placeholder (log=%d)",
             desc.uiResource.resource, (void*)context, GetCurrentThreadId(), n + 1);
     }

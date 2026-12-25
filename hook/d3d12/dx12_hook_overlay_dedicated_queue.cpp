@@ -366,7 +366,7 @@ if (!gameQueue) {
 const UINT64 waitValue = dx12_hook_g_State.crossQueueFenceValue + 1;
 HRESULT signalHr = gameQueue->Signal(dx12_hook_g_State.crossQueueFence, waitValue);
 if (FAILED(signalHr)) {
-    HookLogImportant("DX12: Failed to signal game queue before %s on dedicated overlay queue hr=0x%08X",
+    HookLogImportant("DX12: Failed to signal game queue before %s on dedicated overlay queue hr=0x%08lX",
                      phase ? phase : "overlay submission", signalHr);
     return false;
 }
@@ -378,7 +378,7 @@ if (dx12_hook_g_State.crossQueueFence->GetCompletedValue() >= waitValue) {
 
 HRESULT setHr = dx12_hook_g_State.crossQueueFence->SetEventOnCompletion(waitValue, dx12_hook_g_State.crossQueueFenceEvent);
 if (FAILED(setHr)) {
-    HookLogImportant("DX12: Failed to arm cross-queue wait before %s hr=0x%08X",
+    HookLogImportant("DX12: Failed to arm cross-queue wait before %s hr=0x%08lX",
                      phase ? phase : "overlay submission", setHr);
     return false;
 }

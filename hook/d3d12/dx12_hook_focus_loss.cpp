@@ -201,7 +201,7 @@ extern "C" __declspec(dllexport) void DX12_WaitForOverlayCompletion(ID3D12Comman
         static std::atomic<int> s_setEventFailureLog{0};
         if (ShouldLogOverlayCompletionWaitDiagnostic(s_setEventFailureLog)) {
             HookLog(
-                "DX12: Overlay completion wait skipped (SetEventOnCompletion failed hr=0x%08X fence=%llu event=%p "
+                "DX12: Overlay completion wait skipped (SetEventOnCompletion failed hr=0x%08lX fence=%llu event=%p "
                 "mode=%s pendingHold=%d)",
                 setHr, (unsigned long long)fenceValueToWait, dx12_hook_g_State.fenceEvent, waitMode, focusLossMode ? 1 : 0);
         }

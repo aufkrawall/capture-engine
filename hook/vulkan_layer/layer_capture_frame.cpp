@@ -56,8 +56,8 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
         return;
     }
     if (swapchain == VK_NULL_HANDLE || imageCount == 0 || extent.width == 0 || extent.height == 0) {
-        LayerLog("Vulkan Layer: [Error] Invalid capture initialization inputs (swapchain=%p images=%u size=%ux%u)",
-                 swapchain, imageCount, extent.width, extent.height);
+        LayerLog("Vulkan Layer: [Error] Invalid capture initialization inputs (swapchain=0x%llx images=%u size=%ux%u)",
+                 LayerLogHandle(swapchain), imageCount, extent.width, extent.height);
         return;
     }
     if (VkFormatToDXGI(format) == DXGI_FORMAT_UNKNOWN) {
@@ -96,9 +96,9 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
             const uint64_t deferrals = s_retiredDrainDeferrals.fetch_add(1, std::memory_order_relaxed) + 1;
             if (deferrals <= 12 || (deferrals % 1000) == 0) {
                 LayerLog(
-                    "Vulkan Layer: Deferring capture for swapchain %p until retired generation %p drains "
+                    "Vulkan Layer: Deferring capture for swapchain 0x%llx until retired generation 0x%llx drains "
                     "(ringRead=%u ringWrite=%u copiesComplete=%d deferral=%llu)",
-                    swapchain, retired.swapchain,
+                    LayerLogHandle(swapchain), LayerLogHandle(retired.swapchain),
                     generationSharedMem ? generationSharedMem->frameRing.readIndex.load(std::memory_order_acquire) : 0u,
                     generationSharedMem ? generationSharedMem->frameRing.writeIndex.load(std::memory_order_acquire) : 0u,
                     retiredCopiesComplete ? 1 : 0, static_cast<unsigned long long>(deferrals));
@@ -128,14 +128,14 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
             static std::atomic<int> s_generationDrainLogCount{0};
             if (s_generationDrainLogCount.fetch_add(1, std::memory_order_relaxed) < 12) {
                 LayerLog(
-                    "Vulkan Layer: Deferring capture generation switch %p -> %p until old leases/GPU copies "
+                    "Vulkan Layer: Deferring capture generation switch 0x%llx -> 0x%llx until old leases/GPU copies "
                     "drain",
-                    it->second.swapchain, swapchain);
+                    LayerLogHandle(it->second.swapchain), LayerLogHandle(swapchain));
             }
             return;
         }
-        LayerLog("Vulkan Layer: Retiring capture state for replaced swapchain %p -> %p (%ux%u/%u -> %ux%u/%u)",
-                 it->second.swapchain, swapchain, it->second.captureWidth, it->second.captureHeight,
+        LayerLog("Vulkan Layer: Retiring capture state for replaced swapchain 0x%llx -> 0x%llx (%ux%u/%u -> %ux%u/%u)",
+                 LayerLogHandle(it->second.swapchain), LayerLogHandle(swapchain), it->second.captureWidth, it->second.captureHeight,
                  it->second.captureFormat, extent.width, extent.height, normalizedFormat);
         layer_capture_g_RetiredCaptureStates.emplace_back(std::move(it->second));
         layer_capture_g_CaptureStates.erase(it);
@@ -538,9 +538,9 @@ ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(VkD
         const uint64_t rebuilds = s_hostRebuildCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if (rebuilds <= 16 || (rebuilds % 100) == 0) {
             LayerLog(
-                "[InjectLifecycle] Rebuilding Vulkan capture transport for host generation (swapchain=%p "
+                "[InjectLifecycle] Rebuilding Vulkan capture transport for host generation (swapchain=0x%llx "
                 "stateCurrent=%d entry=%d encoderTextureImport=%d handlesComplete=%d rebuilds=%llu)",
-                swapchain, input.stateCurrent ? 1 : 0, input.entryFound ? 1 : 0,
+                LayerLogHandle(swapchain), input.stateCurrent ? 1 : 0, input.entryFound ? 1 : 0,
                 input.entryIsEncoderTextureImport ? 1 : 0, input.entryHandlesComplete ? 1 : 0,
                 static_cast<unsigned long long>(rebuilds));
         }
@@ -563,9 +563,9 @@ ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(VkD
     HANDLE fenceHandle = relayFence ? state->ipcFenceHandle : state->sharedFenceHandle;
     LayerIPC_SetFence(fenceHandle);
     LayerLog(
-        "[InjectLifecycle] Republished Vulkan capture transport for host generation (swapchain=%p fence=%p "
+        "[InjectLifecycle] Republished Vulkan capture transport for host generation (swapchain=0x%llx fence=%p "
         "relayFence=%d)",
-        swapchain, fenceHandle, relayFence ? 1 : 0);
+        LayerLogHandle(swapchain), fenceHandle, relayFence ? 1 : 0);
     return decision;
 }
 
@@ -579,7 +579,7 @@ void RetireCaptureSwapchain(VkDevice device, VkSwapchainKHR swapchain) {
     it->second.initialized = false;
     layer_capture_g_RetiredCaptureStates.emplace_back(std::move(it->second));
     layer_capture_g_CaptureStates.erase(it);
-    LayerLog("Vulkan Layer: Retired capture state for destroyed swapchain %p", swapchain);
+    LayerLog("Vulkan Layer: Retired capture state for destroyed swapchain 0x%llx", LayerLogHandle(swapchain));
 }
 
 void CleanupCapture(VkDevice device) {

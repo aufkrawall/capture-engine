@@ -269,15 +269,15 @@ void LogUnvalidatedCandidate(const ModuleView& image, const Candidate& raw, std:
       ReadValue(reinterpret_cast<void*>(refBase + qwordIndex * sizeof(uintptr_t)), refQwords[qwordIndex]);
   }
   HookLogImportant(
-      "UE5 overrides: %s raw candidate memory base=0x%llX obj[0x00..0x60]=0x%llX 0x%llX "
-      "0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX",
+      "UE5 overrides: %s raw candidate memory base=0x%llX obj[0x00..0x60]=0x%zX 0x%zX "
+      "0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX",
       ce::ue5_cvar::kSpecs[specIndex].name, static_cast<unsigned long long>(image.base),
       objectQwords[0], objectQwords[1], objectQwords[2], objectQwords[3], objectQwords[4],
       objectQwords[5], objectQwords[6], objectQwords[7], objectQwords[8], objectQwords[9],
       objectQwords[10], objectQwords[11]);
   HookLogImportant(
-      "UE5 overrides: %s raw candidate ref[0x00..0x80]=0x%llX 0x%llX 0x%llX 0x%llX 0x%llX "
-      "0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX",
+      "UE5 overrides: %s raw candidate ref[0x00..0x80]=0x%zX 0x%zX 0x%zX 0x%zX 0x%zX "
+      "0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX 0x%zX",
       ce::ue5_cvar::kSpecs[specIndex].name, refQwords[0], refQwords[1], refQwords[2], refQwords[3],
       refQwords[4], refQwords[5], refQwords[6], refQwords[7], refQwords[8], refQwords[9],
       refQwords[10], refQwords[11], refQwords[12], refQwords[13], refQwords[14], refQwords[15]);

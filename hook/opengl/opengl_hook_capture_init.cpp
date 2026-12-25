@@ -31,7 +31,7 @@ bool OpenGLCapture::CreateD3D11Device() {
                                2, D3D11_SDK_VERSION, &d3d11Device, &featureLevel, &d3d11Context);
 
         if (FAILED(hr)) {
-            HookLog("OpenGL: Failed to create D3D11 device (hr=0x%08x)", hr);
+            HookLog("OpenGL: Failed to create D3D11 device (hr=0x%08lx)", hr);
             return false;
         }
 
@@ -105,7 +105,7 @@ bool OpenGLCapture::InitNVInterop() {
         for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++) {
             HRESULT hr = d3d11Device->CreateTexture2D(&texDesc, NULL, &sharedTextures[i]);
             if (FAILED(hr) || !sharedTextures[i]) {
-                HookLog("OpenGL: Failed to create D3D11 texture %d (hr=0x%08X)", i, hr);
+                HookLog("OpenGL: Failed to create D3D11 texture %d (hr=0x%08lX)", i, hr);
                 return false;
             }
 
@@ -113,14 +113,14 @@ bool OpenGLCapture::InitNVInterop() {
             IDXGIResource* resource = nullptr;
             hr = sharedTextures[i]->QueryInterface(IID_PPV_ARGS(&resource));
             if (FAILED(hr) || !resource) {
-                HookLog("OpenGL: IDXGIResource query failed for NV texture %d (hr=0x%08X)", i, hr);
+                HookLog("OpenGL: IDXGIResource query failed for NV texture %d (hr=0x%08lX)", i, hr);
                 return false;
             }
             HANDLE hShared = NULL;
             hr = resource->GetSharedHandle(&hShared);
             resource->Release();
             if (FAILED(hr) || !hShared) {
-                HookLog("OpenGL: GetSharedHandle failed for NV texture %d (hr=0x%08X handle=%p)", i, hr, hShared);
+                HookLog("OpenGL: GetSharedHandle failed for NV texture %d (hr=0x%08lX handle=%p)", i, hr, hShared);
                 return false;
             }
             sharedTextureHandles[i].store(hShared, std::memory_order_release);
@@ -225,21 +225,21 @@ bool OpenGLCapture::InitPBOFallback() {
         for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++) {
             HRESULT hr = d3d11Device->CreateTexture2D(&texDesc, NULL, &sharedTextures[i]);
             if (FAILED(hr) || !sharedTextures[i]) {
-                HookLog("OpenGL: Failed to create D3D11 texture %d for PBO fallback (hr=0x%08X)", i, hr);
+                HookLog("OpenGL: Failed to create D3D11 texture %d for PBO fallback (hr=0x%08lX)", i, hr);
                 return false;
             }
 
             IDXGIResource* resource = nullptr;
             hr = sharedTextures[i]->QueryInterface(IID_PPV_ARGS(&resource));
             if (FAILED(hr) || !resource) {
-                HookLog("OpenGL: IDXGIResource query failed for PBO texture %d (hr=0x%08X)", i, hr);
+                HookLog("OpenGL: IDXGIResource query failed for PBO texture %d (hr=0x%08lX)", i, hr);
                 return false;
             }
             HANDLE hShared = NULL;
             hr = resource->GetSharedHandle(&hShared);
             resource->Release();
             if (FAILED(hr) || !hShared) {
-                HookLog("OpenGL: GetSharedHandle failed for PBO texture %d (hr=0x%08X handle=%p)", i, hr, hShared);
+                HookLog("OpenGL: GetSharedHandle failed for PBO texture %d (hr=0x%08lX handle=%p)", i, hr, hShared);
 
                 return false;
             }

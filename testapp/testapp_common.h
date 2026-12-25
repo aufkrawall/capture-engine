@@ -484,7 +484,7 @@ inline void CloseLogFile() {
     }
 }
 
-inline void Log(const char* fmt, ...) {
+__attribute__((format(printf, 1, 2))) inline void Log(const char* fmt, ...) {
     char buf[4096];
     va_list args;
     va_start(args, fmt);
