@@ -1,6 +1,6 @@
 # Recording Output Paths
 
-Last cross-checked: 2026-12-20 (fragment length; 2026-12-19 MP4/MOV file types and the recovery of a torn fragment; before: 2026-12-13, staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
+Last cross-checked: 2026-12-26 (what recovery may delete); 2026-12-20 (fragment length; 2026-12-19 MP4/MOV file types and the recovery of a torn fragment; before: 2026-12-13, staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
 
 ## Summary
 
@@ -51,13 +51,22 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
 - **Recovery** (`mediaengine/mux/recording_recovery.h`, export `MediaEngine_RecoverRecording`): exclusive open fails
   while the writer's reservation handle lives (`kWriterAlive`); an unreachable parent directory (offline network share
   or disconnected external drive) returns `kFailed` (non-terminal) so the journal entry and any local `.spool` file stay
-  until the share returns; empty or media-less files are removed; unreadable bytes are kept as `capture_incomplete_*`;
+  until the share returns;
   if a local write-ahead `.spool` file exists for `staging`, `ReplaySpoolForStaging` applies its records first (and
   renames directly to `capture_recovered_*` in O(1) when the spool was already finalized with aligned tracks, index and
   duration); otherwise a stream copy to `capture_recovered_*` with index and duration, every track cut to one end:
   video keeps its decode-order prefix of frames ending by the earliest track end, audio is cut to that video end
   exactly (PCM by bytes, other codecs by `AV_PKT_DATA_SKIP_SAMPLES` -> Matroska DiscardPadding or the MP4 edit list).
   Cancellable (interrupt callback); a canceled or failed file stays for the next pass.
+- **What recovery may delete (2026-12-26):** an empty file, one that holds a container header and nothing else, and an
+  original whose whole content is in the repaired file. `av_read_frame()` reports a failed read, damage and the end of
+  the data alike, so `StagingReader` (`mux/staging_reader.h`) does the file access itself and tells them apart. A failed
+  read ends the pass as `kFailed`; before that it published the part in front of it and deleted the original. Both passes
+  must find the same packets per track, and the repaired file is flushed to the disk before the original goes. Damage in
+  the middle, packets without a usable common end and a file over 1 MiB without a readable packet keep the original as
+  `capture_incomplete_*`.
+- **A damaged spool** gives back the records in front of the damage; the spool stays, because what follows the damage
+  exists nowhere else. A spool or size that cannot be read at the moment is `kFailed`, not corruption.
 - **Runtime:** `ce::role::RecoverInterruptedRecordings` walks the journal (loads mediaengine scoped, only with entries);
   the engine runs it on a worker after READY, after a failed recording, and after any degraded/failed finalization
   (`engine_recovery.cpp`, `Engine::ReportFinalizations`), publishes `CE_EVENT_RECORDING_RECOVERED`, cancels at
@@ -66,7 +75,8 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
   `journal entries=... recovered=...` summary and `pass started/canceled` lines (runtime).
 - Tests: `RecordingRecoveryTest` (crashed MKV with AV1+AAC+FLAC+PCM, MKA with Opus/PCM/AAC, fragmented MP4: equal
   track ends to the sample, index, duration; empty, unreadable, live writer, missing, canceled),
-  `InFlightJournalTest`, `RecordingRecoveryRoleTest`, `EngineRecoveryTest`.
+  `RecordingRecoveryFailureTest` (failed reads in either pass, damaged and unreadable spools), `InFlightJournalTest`,
+  `RecordingRecoveryRoleTest`, `EngineRecoveryTest`.
 
 ## MP4/MOV file types (`[Output] mp4_mode`, 2026-12-19)
 

@@ -88,6 +88,8 @@ interface by describing its implementation.
 ## Lifetime, ownership, concurrency
 
 - Every resource has one owner (RAII); a module that creates a thread joins it before it dies.
+- A wait on a condition goes through `ce::WakeSignal` or `ce::PublishAndNotifyAll` (`common/platform/wake_signal.h`): a
+  change that is published without the waiter's mutex can fall between its check and its sleep.
 - Mutable engine state belongs to one thread; state shared across threads sits in one struct behind one
   mutex (`EngineShared`), with documented publication order (publish state, then signal, then announce:
   DR-27, DR-29).

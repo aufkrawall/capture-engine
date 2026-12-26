@@ -257,7 +257,9 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   (`[D3D11 PRERENDER] path= limit= presents= blocked= wait(meanUs maxUs totalMs) markers=`); flow test
   `tests/flow/test_flow_d3d11_prerender.cpp` (WARP). D3D11 rings and DX12 fence rings are serialized and rebound when
   device/queue identity changes. Configured waits do not silently escape after an 8/16 ms timeout while GPU- or
-  vblank-bound.
+  vblank-bound. That makes one rule necessary: a wait may only name a marker the queue accepted. D3D12 counts them with
+  `MarkerSequence` (`hook/pacing/prerender_lookback.h`, 2026-12-26); before, a refused `Signal` advanced the frame index
+  and a later present waited for a value nobody would ever signal.
 - During DX12 frame generation, the CPU prerender fence ring advances only on a proven application-source Present
   and stays pinned to the retained original game queue, with the fence device queried from that exact queue for
   multi-device Streamline topologies. Streamline/FFX output workers, opt-in eager startup draws, and

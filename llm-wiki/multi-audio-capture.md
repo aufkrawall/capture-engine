@@ -1,6 +1,6 @@
 # Multi Audio Capture
 
-Last cross-checked: 2026-12-19 ("Current model" below; of the older sections only statements about deleted code were
+Last cross-checked: 2026-12-26 (start, stop and thread rules of "Current model"); 2026-12-19 ("Current model" below; of the older sections only statements about deleted code were
 checked and removed)
 Stale-risk: medium below "Current model". Commit f1088b86 deleted the pull-side drift, drain and trim lanes, the startup
 rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evidence section is history. The analyzers in
@@ -25,6 +25,23 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
 - Holes in captured sound: see "Lost packets".
 - Every source's clock drift is bent by the intake resampler, program sources included since 2026-12-18. A program's
   packets get their true time first, see "A program's own stream falls behind".
+- **The packet a recording starts in is kept (2026-12-26).** Only a packet that ends before the start is dropped
+  (`EndsBeforeRecordingStart`, `audio_sync/source_silence_policy.h`); the head trim cuts one that crosses it. Until then a
+  first packet that began more than 5 ms early went as a whole, up to 15 ms of a 20 ms packet.
+- **A stop waits for every packet (2026-12-26).** The worker acknowledges the drain only after a scan that began after the
+  request and found nothing (`AudioLoopState::stopDrain`); every record it takes counts as progress, also a dropped one.
+  A device change that is still open then is completed by the worker, because nobody pulls any more
+  (`CompleteEpochResetForStop`). What is lost after all is counted in the log.
+- **Ingest and pull are two threads.** The ring counts its own startup silence under its mutex
+  (`AudioRingBuffer::GetContent`, `Read`); flags and offsets one side writes and the other reads are
+  `ce::CrossThreadValue` (`common/platform/cross_thread_value.h`). Waits for the audio worker go through
+  `MediaEngine::audioDrainSignal` (`ce::WakeSignal`, `common/platform/wake_signal.h`), whose waker takes the waiter's lock;
+  the older ones notified without it and could be missed for good.
+- **After a device change the resampler's tail** may only fill what the track has not encoded yet
+  (`FlushCaptureResamplerForEpoch`). For one channel the bound overflowed to -1 and a mono microphone stayed silent.
+- **Audio-only recordings** end every track at the longest one's time, through the encoders' own end trim
+  (`MediaEngine::FinishAudioOnlyTracks`), whatever their sample rates. A start in which no capture came up fails and removes
+  its file (`AbandonAudioOnlyStart`); one that lost only some sources is reported as degraded.
 - `audio/live_audio_health.h`: device gone 2 s, or a microphone without one sound for 20 s ->
   `CaptureState::recordingAudioWarnings` -> overlay notice, `ce_status_info_t.recording_audio_warnings` (API 2.4), Home.
 - `audio/track_titles.h` names tracks; the bracketed part of a device name is left out because it can be a person's name.
@@ -388,7 +405,7 @@ Both endpoint and process-loopback workers validate the announced/actual frame c
 
 `IAudioClient::GetStreamLatency` may return `E_NOTIMPL` for a valid process-loopback client. That means client-reported latency telemetry is unavailable, not that capture initialization failed. Process loopback records this in plain language, keeps the value at zero, and continues to use the automatic render-endpoint probe as the authoritative latency model. Endpoint capture uses the same explicit unsupported/unavailable distinction and continues without client-reported latency. Neither case changes packets, synchronization, or recovery policy.
 
-Stop performs exactly one no-wait/no-reactivation final drain of already committed WASAPI packets, bounded by the endpoint buffer (or the universal two-second packet bound when buffer telemetry is unavailable). Capture sources stop while `AudioLoop` is still consuming; a drain request/complete handshake empties their queues before the loop exits. Audio-only recording also flushes source and track resamplers and pulls every exported track to a common final cursor. Any exception escaping `AudioLoop` stops producers, marks the loop stopped, completes the drain handshake, and wakes all waiters, preventing shutdown deadlock.
+Stop performs exactly one no-wait/no-reactivation final drain of already committed WASAPI packets, bounded by the endpoint buffer (or the universal two-second packet bound when buffer telemetry is unavailable). Capture sources stop while `AudioLoop` is still consuming; a drain request/complete handshake empties their queues before the loop exits. Audio-only recording also flushes source and track resamplers and ends every exported track at one time. Any exception escaping `AudioLoop` stops producers, marks the loop stopped, completes the drain handshake, and wakes all waiters, preventing shutdown deadlock.
 
 The audio pipeline supports separate system audio, microphone, and process/app audio sources, with each source assigned to one or more output tracks. Track format is resolved per output track before encoder creation: sample rate, channel count, channel mask/layout, codec, bitrate, and bit depth are no longer hard-coded to stereo.
 
@@ -396,7 +413,7 @@ Recording the same source to multiple output tracks is supported, including dupl
 
 One physical source identity now owns exactly one WASAPI/process-loopback capture across configured sections and output routes: app identity is normalized process name/PID, while endpoint identity is source type plus normalized device ID/default endpoint. `MediaEngine::CoalesceCaptureRoutes` keeps route-local rings, resamplers, mix formats, and encoders, but `AudioLoop` copies each immutable raw packet into the follower-route queues before route-local conversion. App loopback requests the widest routed channel layout once and downmixes/converts per route; endpoint sources keep their native layout. This prevents the same microphone/app source from acquiring independent startup phases, packet queues, and QPC histories on different tracks. Diagnostics: `[AudioRoute] Capture topology`, `shares physical capture`, periodic `Fanned packet`, and the stop line with `fannedPackets`, `batchedPreStartDiscards`, and pending follower packets. A nonzero pending-follower count at stop is a failure signal.
 
-When the shared WGC anchor opens, the audio worker removes up to 512 pre-anchor packets per source pass (more than the capture queue holds before the start) before resampling. The old one-stale-packet-per-outer-loop behavior let a large preserved startup queue remain hundreds of milliseconds behind live content, especially when every multi-track route started another physical process-loopback client. The bounded batch propagates pre-start evidence to every follower so shared startup rebase/priming semantics remain intact. `[AudioLoop] Batched pre-start discard ... nextPacket=...` distinguishes this expected cleanup from a live queue overrun.
+When the shared WGC anchor opens, the audio worker removes up to 512 pre-anchor packets per source pass (more than the capture queue holds before the start) before resampling; a packet that reaches past the anchor is kept. The old one-stale-packet-per-outer-loop behavior let a large preserved startup queue remain hundreds of milliseconds behind live content, especially when every multi-track route started another physical process-loopback client. The bounded batch propagates pre-start evidence to every follower so shared startup rebase/priming semantics remain intact. `[AudioLoop] Batched pre-start discard ... nextPacket=...` distinguishes this expected cleanup from a live queue overrun.
 
 The one narrow exception is two app-audio captures of the *same resolved process feeding the same track*. Those would sum two independent WASAPI process-loopback captures of identical audio (each with its own buffering/packet phase and per-source equalization delay) into one track, which is never desirable: at best +6 dB, in practice comb filtering / a "metallic" timbre. `MediaEngine` dedupes by `ce::audio::AppAudioTrackIdentity` (lowercased process name, or PID when nameless, plus track index): the first capture for a `(process, track)` is created; any later duplicate for the *same track* is skipped with a `WARNING`. This does NOT touch the documented contracts — the same app on track 1 AND track 2 has two distinct identities (different track index) and is preserved, and mixed system/app/mic tracks mix different identities. The runtime per-track source summary `AudioLoop: Track N sources: [...]` plus a duplicate warning surface this at a glance.
 
@@ -551,7 +568,7 @@ Useful logs for this area:
 - `[AudioEncoder] Opus requires 48000 Hz ...`: explicit Opus sample-rate adjustment.
 - `[AudioEncoder] Silence queue ...`: tail or all-track silence is being encoded through the selected codec instead of represented as a container gap.
 - `[AudioEncoder] Clamping final packet duration ...` and `Added packet end-skip side data ...`: AAC/Opus padded final frames are being exposed sample-exactly.
-- `[AudioLoop] Discarding pre-start packet src=... appStartupEvidence=1`: a process-loopback source already produced packets before the shared anchor, so the corresponding app source must not be treated as optional/unstarted for bootstrap.
+- `[AudioLoop] Discarding pre-start packet src=... appStartupEvidence=1`: the packet ended before the recording started; a process-loopback source already produced packets before the shared anchor, so the corresponding app source must not be treated as optional/unstarted for bootstrap.
 - `[A/V START] Audio source reset ... timelineValid=...`: confirms non-app sources are valid at the shared anchor. App sources are optional only until first packet evidence; if sync-pending or pre-start process-loopback packets were seen, bootstrap should wait for post-start real samples instead of encoding a leading silent chunk.
 - `[PullAudio] Track ... bootstrap complete ... forced=0 trimmed=0`: startup settled without the old forced-bootstrap/content-trim path. Any `forced=1` or nonzero `trimmed` is a validation failure.
 - `[PullAudio] Source primed ... lateStart=... app=0|1`: source-type-qualified prime timing. `app=0` covers system/microphone sources and must not be treated as late process-loopback backlog; `app=1` without a matching live-join remains actionable. Historical logs fall back to `[STOP AUDIO] ... process=-|name`, and ambiguous prime-only evidence stays strict.
