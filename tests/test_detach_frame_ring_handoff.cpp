@@ -125,6 +125,30 @@ TEST_F(DetachFrameRingHandoffTest, AStoppingSessionHandsTheLiveRingOverBeforeIts
     EXPECT_EQ(ring.slots[3].valid.load(std::memory_order_acquire), 1u);
 }
 
+// The loop looks at the game's display ten times a second, and not at all before the game reports what it presents. Here
+// it never did, as when a recording starts just before the game's first frame, whose colours decide about the file.
+TEST_F(DetachFrameRingHandoffTest, TheFirstUndeclaredFp16FrameIsJudgedByTheGamesDisplay) {
+    session_.sourceDisplay = std::make_unique<SourceDisplay>([](uint32_t, uint64_t) { return true; });
+    const uint32_t pid = GetCurrentProcessId();
+    live_->SetSourcePid(pid);
+    live_->SetWidth(64);
+    live_->SetHeight(64);
+    const uint32_t generation = live_->BeginTransportGeneration(pid);
+    live_->SetSharedHandle(0, 0x1A4);
+    auto& slot = live_->frameRing.slots[0];
+    slot.sourcePid = pid;
+    slot.transportGeneration = generation;
+    slot.timestamp = 1;
+    slot.captureFlags = SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB;
+    Publish(live_->frameRing, 0);
+    StartIngest();
+
+    QueuedFrame frame;
+    ASSERT_TRUE(session_.frameQueue.Pop(frame, static_cast<int>(ce::test_support::kHangLimitMs)));
+    EXPECT_TRUE(frame.isInjectMode);
+    EXPECT_TRUE(frame.isHDR);
+}
+
 // The same stop once the ingest thread has observed every publication: it dropped frames 1 and 2 (no capture size
 // is published), so it acknowledged them itself, behind the drain's lease on frame 0.
 TEST_F(DetachFrameRingHandoffTest, AStopAfterTheIngestThreadDrainedTheRingKeepsItAcceptable) {

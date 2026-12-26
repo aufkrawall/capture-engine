@@ -107,18 +107,9 @@ HMONITOR MonitorOfProcess(uint32_t pid) {
 
 void WatchSourceDisplay(bool atOnce) {
     MediaSessionState& media = MediaState();
-    const uint64_t nowMs = GetTickCount64();
-    if (!media.pSharedMem || (!atOnce && nowMs - media.sourceDisplayLookedMs < kLookEveryMs))
-        return;
-    media.sourceDisplayLookedMs = nowMs;
-    const PresentedColor color = media.pSharedMem->SourcePresentedColor();
-    if (color != PresentedColor::Undeclared && color != PresentedColor::UndeclaredScRgb)
-        return;
-    const uint32_t pid = media.pSharedMem->GetSourcePid();
-    const bool hdr = media.displays.IsHdr(MonitorOfProcess(pid), nowMs);
-    if (media.sourceDisplayIsHdr.exchange(hdr, std::memory_order_acq_rel) != hdr) {
-        LogInfo("[Media] The game's display shows %s; it presents %s (pid=%u)", hdr ? "HDR" : "SDR",
-                PresentedColorName(color), pid);
+    if (media.pSharedMem) {
+        media.sourceDisplay->Watch(media.pSharedMem->GetSourcePid(), media.pSharedMem->SourcePresentedColor(),
+                                   GetTickCount64(), atOnce);
     }
 }
 
@@ -133,8 +124,9 @@ void WatchCapturedHdrGame(bool atOnce) {
     if (media.pSharedMem) {
         now.pid = media.pSharedMem->GetSourcePid();
         WatchSourceDisplay(atOnce);
-        now.hdr = PresentsHdrOn(media.pSharedMem->SourcePresentedColor(),
-                                media.sourceDisplayIsHdr.load(std::memory_order_acquire));
+        const PresentedColor color = media.pSharedMem->SourcePresentedColor();
+        now.hdr = PresentsHdrOn(color, color == PresentedColor::UndeclaredScRgb &&
+                                           media.sourceDisplay->IsHdr(now.pid, color, nowMs));
     }
     // Without an HDR game there is nothing to look for among the windows.
     now.fillsCapture = (now.hdr || media.capturedHdrGame.Active()) && FillsTheCapture(now.pid);

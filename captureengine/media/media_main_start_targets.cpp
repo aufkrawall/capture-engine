@@ -435,10 +435,11 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
     autoWgcHandoffDeadlineTick = 0;
     MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);
     WatchSourceDisplay(true);  // before the first inject frame
+    const PresentedColor sourceColor =
+        MediaState().pSharedMem ? MediaState().pSharedMem->SourcePresentedColor() : PresentedColor::NotReported;
     const bool injectColorsUnknown =
-        MediaState().pSharedMem &&
-        InjectColorsAreUnknown(MediaState().pSharedMem->SourcePresentedColor(),
-                               MediaState().sourceDisplayIsHdr.load(std::memory_order_acquire));
+        sourceColor == PresentedColor::Undeclared &&
+        InjectColorsAreUnknown(sourceColor, MediaState().sourceDisplay->IsHdr(sourcePid, sourceColor, GetTickCount64()));
 
     std::vector<WhitelistEntry> profileTargets = config.profileWgcTargets;
     profileTargets.insert(profileTargets.end(), config.profileDxgiDupTargets.begin(), config.profileDxgiDupTargets.end());

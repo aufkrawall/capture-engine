@@ -1,12 +1,73 @@
 #include <gtest/gtest.h>
 
 #include "captureengine/media/captured_hdr_game.h"
+#include "captureengine/media/source_display.h"
 
 namespace {
 
 constexpr uint64_t kHold = CapturedHdrGame::kLeftHdrAfterMs;
 
+// The display the game is on, as Windows would describe it.
+struct Display {
+    bool hdr = false;
+    int looks = 0;
+
+    SourceDisplay::Look Look() {
+        return [this](uint32_t, uint64_t) {
+            ++looks;
+            return hdr;
+        };
+    }
+};
+
 }  // namespace
+
+// A recording can start before the game has presented anything. The loop then looks again only a tenth of a second
+// later, and a frame that came first was taken for SDR, which decided about the whole file.
+TEST(SourceDisplayTest, AFrameThatComesBeforeTheNextLookGetsTheTruth) {
+    Display display{.hdr = true};
+    SourceDisplay source(display.Look());
+    source.Watch(7, PresentedColor::NotReported, 1000, true);
+    EXPECT_TRUE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1005));
+}
+
+TEST(SourceDisplayTest, AnotherGameDoesNotInheritTheAnswer) {
+    Display display{.hdr = true};
+    SourceDisplay source(display.Look());
+    source.Watch(7, PresentedColor::UndeclaredScRgb, 1000, true);
+    display.hdr = false;
+    EXPECT_TRUE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1005));
+    EXPECT_FALSE(source.IsHdr(8, PresentedColor::UndeclaredScRgb, 1005));
+}
+
+TEST(SourceDisplayTest, AnAnswerEndsWithTheReportItWasMadeFor) {
+    Display display{.hdr = true};
+    SourceDisplay source(display.Look());
+    source.Watch(7, PresentedColor::UndeclaredScRgb, 1000, false);
+    source.Watch(7, PresentedColor::Hdr, 1100, false);
+    display.hdr = false;  // the window went to another display meanwhile
+    EXPECT_FALSE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1105));
+}
+
+TEST(SourceDisplayTest, FramesReuseTheAnswerTheLoopKeepsFresh) {
+    Display display{.hdr = true};
+    SourceDisplay source(display.Look());
+    source.Watch(7, PresentedColor::UndeclaredScRgb, 1000, false);
+    for (uint64_t ms = 1000; ms < 1100; ms += 4) {
+        source.Watch(7, PresentedColor::UndeclaredScRgb, ms, false);
+        EXPECT_TRUE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, ms));
+    }
+    EXPECT_EQ(display.looks, 1);
+
+    display.hdr = false;
+    source.Watch(7, PresentedColor::UndeclaredScRgb, 1100, false);
+    EXPECT_FALSE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1100));
+    EXPECT_EQ(display.looks, 2);
+
+    source.Watch(7, PresentedColor::Sdr, 1200, false);
+    source.Watch(7, PresentedColor::Hdr, 1300, false);
+    EXPECT_EQ(display.looks, 2) << "a game that says what it presents needs no display";
+}
 
 TEST(CapturedHdrGameTest, AnHdrGameCountsOnlyWhileItFillsThePicture) {
     CapturedHdrGame game;
