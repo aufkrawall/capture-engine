@@ -3,6 +3,7 @@
 #include "postsl_lifecycle.h"
 #include "postsl_queue_owner.h"
 #include "dx12_queue_dispatch.h"
+#include "hook/pacing/prerender_lookback.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -607,7 +608,7 @@ extern std::atomic<int> dx12_hook_s_framesSinceInit;
 extern std::atomic<int> dx12_hook_s_framesBeforeInit;
 extern std::vector<ID3D12Fence*> dx12_hook_g_PrerenderFences;
 extern std::vector<HANDLE> dx12_hook_g_PrerenderEvents;
-extern uint64_t dx12_hook_g_PrerenderFrameIndex;
+extern ce::prerender_lookback::MarkerSequence dx12_hook_g_PrerenderMarkers;
 extern std::mutex dx12_hook_g_PrerenderMutex;
 extern ID3D12Device* dx12_hook_g_PrerenderDevice;
 extern ID3D12CommandQueue* dx12_hook_g_PrerenderQueue;

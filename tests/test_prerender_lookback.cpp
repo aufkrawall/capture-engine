@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <filesystem>
 #include <string>
 
@@ -31,6 +32,32 @@ TEST(PrerenderLookbackTest, DepthIsClampedToTheIntegerContract) {
     EXPECT_EQ(ClampLookback(0), 1);
     EXPECT_EQ(ClampLookback(9), 6);
     EXPECT_EQ(WaitTarget(20, 9), WaitTarget(20, 6));
+}
+
+TEST(PrerenderLookbackTest, WaitsOnlyForMarkersTheQueueAccepted) {
+    // 40 presents, every third marker refused: no wait may name a value that was never signaled on its slot's fence.
+    constexpr size_t kSlots = 16;
+    for (int limit = 1; limit <= 6; ++limit) {
+        ce::prerender_lookback::MarkerSequence markers;
+        std::array<uint64_t, kSlots> fences{};  // the value each slot's fence reaches once the GPU is through
+        uint64_t accepted = 0;
+        for (int present = 0; present < 40; ++present) {
+            const uint64_t marker = markers.Next();
+            const size_t slot = ce::prerender_lookback::MarkerSequence::SlotOf(marker, kSlots);
+            if (present % 3 == 1)
+                continue;  // Signal failed: this present neither counts nor waits
+            EXPECT_GT(marker, fences[slot]) << "a fence only ever goes up";
+            fences[slot] = marker;
+            markers.NextWasAccepted();
+            ++accepted;
+            const uint64_t wait = markers.WaitBehindNewest(limit);
+            EXPECT_EQ(wait, accepted > static_cast<uint64_t>(limit) ? accepted - limit : 0u);
+            if (wait != 0) {
+                EXPECT_GE(fences[ce::prerender_lookback::MarkerSequence::SlotOf(wait, kSlots)], wait)
+                    << "limit " << limit << ", present " << present;
+            }
+        }
+    }
 }
 
 // The marker of a present is signaled after its forwarded down-call: the scope that signals it is

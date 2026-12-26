@@ -463,7 +463,7 @@ void DX12Hook::Shutdown() {
             CloseHandle(event);
     }
     dx12_hook_g_PrerenderEvents.clear();
-    dx12_hook_g_PrerenderFrameIndex = 0;
+    dx12_hook_g_PrerenderMarkers = {};
     if (dx12_hook_g_PrerenderDevice) {
         dx12_hook_g_PrerenderDevice->Release();
         dx12_hook_g_PrerenderDevice = nullptr;

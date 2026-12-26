@@ -278,7 +278,7 @@ std::vector<ID3D12Fence*> dx12_hook_g_PrerenderFences;
 
 std::vector<HANDLE> dx12_hook_g_PrerenderEvents;
 
-uint64_t dx12_hook_g_PrerenderFrameIndex = 0;
+ce::prerender_lookback::MarkerSequence dx12_hook_g_PrerenderMarkers;
 
 std::mutex dx12_hook_g_PrerenderMutex;
 

@@ -28,7 +28,7 @@ if (dx12_hook_g_PrerenderDevice != ctx.device || dx12_hook_g_PrerenderQueue != c
             CloseHandle(event);
     }
     dx12_hook_g_PrerenderEvents.clear();
-    dx12_hook_g_PrerenderFrameIndex = 0;
+    dx12_hook_g_PrerenderMarkers = {};
     if (dx12_hook_g_PrerenderDevice)
         dx12_hook_g_PrerenderDevice->Release();
     if (dx12_hook_g_PrerenderQueue)
@@ -87,50 +87,31 @@ auto waitForFence = [&](ID3D12Fence* fenceToWait, HANDLE waitEvent, uint64_t wai
     return false;
 };
 
-size_t idx = dx12_hook_g_PrerenderFrameIndex % dx12_hook_g_PrerenderFences.size();
-ID3D12Fence* fence = dx12_hook_g_PrerenderFences[idx];
-HANDLE event = dx12_hook_g_PrerenderEvents[idx];
-
-if (limit == 0.0f) {
-    // Strict Serial: Signal and immediately wait
-    uint64_t value = dx12_hook_g_PrerenderFrameIndex + 1;
-    HRESULT signalHr = ctx.queue->Signal(fence, value);
-    if (SUCCEEDED(signalHr)) {
-        waitForFence(fence, event, value);
-    } else if (s_prerenderWarnLogs.fetch_add(1, std::memory_order_relaxed) < 20) {
-        HookLog("DX12: Prerender signal failed hr=0x%08lX value=%llu", signalHr, value);
-    }
-} else {
-    const int lookback = std::clamp(static_cast<int>(limit), 1, 6);
-
-    // Signal current frame
-    uint64_t signalValue = dx12_hook_g_PrerenderFrameIndex + 1;
-    HRESULT signalHr = S_OK;
-    {
-        ce::present_stage_cost::StageScope markerStage(ce::present_stage_cost::Stage::kPrerenderMarker);
-        signalHr = ctx.queue->Signal(fence, signalValue);
-    }
-    if (FAILED(signalHr)) {
-        if (s_prerenderWarnLogs.fetch_add(1, std::memory_order_relaxed) < 20) {
-            HookLog("DX12: Prerender signal failed hr=0x%08lX value=%llu", signalHr, signalValue);
-        }
-        dx12_hook_g_PrerenderFrameIndex++;
-        return;
-    }
-
-    // Wait on N frames ago
-    if (dx12_hook_g_PrerenderFrameIndex >= (uint64_t)lookback) {
-        size_t waitIdx = (dx12_hook_g_PrerenderFrameIndex - lookback) % dx12_hook_g_PrerenderFences.size();
-        ID3D12Fence* waitFence = dx12_hook_g_PrerenderFences[waitIdx];
-        HANDLE waitEvent = dx12_hook_g_PrerenderEvents[waitIdx];
-        uint64_t waitValue = (dx12_hook_g_PrerenderFrameIndex - lookback) + 1;
-
-        if (waitFence->GetCompletedValue() < waitValue) {
-            ce::present_stage_cost::StageScope waitStage(ce::present_stage_cost::Stage::kPrerenderWait);
-            waitForFence(waitFence, waitEvent, waitValue);
-        }
-    }
+const size_t slots = dx12_hook_g_PrerenderFences.size();
+const uint64_t marker = dx12_hook_g_PrerenderMarkers.Next();
+const size_t markerSlot = ce::prerender_lookback::MarkerSequence::SlotOf(marker, slots);
+HRESULT signalHr = S_OK;
+{
+    ce::present_stage_cost::StageScope markerStage(ce::present_stage_cost::Stage::kPrerenderMarker);
+    signalHr = ctx.queue->Signal(dx12_hook_g_PrerenderFences[markerSlot], marker);
 }
+if (FAILED(signalHr)) {
+    if (s_prerenderWarnLogs.fetch_add(1, std::memory_order_relaxed) < 20) {
+        HookLog("DX12: Prerender signal failed hr=0x%08lX value=%llu", signalHr, marker);
+    }
+    return;
+}
+dx12_hook_g_PrerenderMarkers.NextWasAccepted();
 
-dx12_hook_g_PrerenderFrameIndex++;
+// 0 is strictly serial: wait for the marker just signaled. 1-6 wait for the one that many presents back.
+const uint64_t waitValue =
+    limit == 0.0f ? marker : dx12_hook_g_PrerenderMarkers.WaitBehindNewest(static_cast<int>(limit));
+if (waitValue == 0)
+    return;
+const size_t waitSlot = ce::prerender_lookback::MarkerSequence::SlotOf(waitValue, slots);
+ID3D12Fence* waitFence = dx12_hook_g_PrerenderFences[waitSlot];
+if (waitFence->GetCompletedValue() < waitValue) {
+    ce::present_stage_cost::StageScope waitStage(ce::present_stage_cost::Stage::kPrerenderWait);
+    waitForFence(waitFence, dx12_hook_g_PrerenderEvents[waitSlot], waitValue);
+}
 }

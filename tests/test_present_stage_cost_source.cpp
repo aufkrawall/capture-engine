@@ -386,9 +386,9 @@ TEST(PresentStageCostSourceTest, TheD3D12PrerenderLimitSeparatesItsMarkerFromIts
     const std::string prerender = ReadProjectSource("hook/d3d12/dx12_hook_prerender.cpp");
     ASSERT_FALSE(prerender.empty());
     const size_t marker = prerender.find("Stage::kPrerenderMarker");
-    const size_t signal = prerender.find("signalHr = ctx.queue->Signal(fence, signalValue);", marker);
+    const size_t signal = prerender.find("signalHr = ctx.queue->Signal(dx12_hook_g_PrerenderFences[markerSlot], marker);", marker);
     const size_t wait = prerender.find("Stage::kPrerenderWait", signal);
-    const size_t waitCall = prerender.find("waitForFence(waitFence, waitEvent, waitValue);", wait);
+    const size_t waitCall = prerender.find("waitForFence(waitFence, dx12_hook_g_PrerenderEvents[waitSlot], waitValue);", wait);
     ASSERT_NE(marker, std::string::npos);
     ASSERT_NE(signal, std::string::npos);
     ASSERT_NE(wait, std::string::npos);
