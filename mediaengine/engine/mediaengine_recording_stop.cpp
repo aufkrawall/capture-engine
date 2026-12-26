@@ -20,7 +20,7 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
                                                     ? StopCaptureSourcesAndDrainAudioLoop()
                                                     : StopAudioCaptureSources(false);
             audioRunning = false;
-            audioDrainCv.notify_all();
+            audioDrainSignal.Notify();
             if (audioThread.joinable())
                 audioThread.join();
             {
@@ -279,7 +279,7 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
 
         // Stop audio thread first
         audioRunning = false;
-        audioDrainCv.notify_all();
+        audioDrainSignal.Notify();
         if (audioThread.joinable()) {
             audioThread.join();
         }

@@ -180,8 +180,7 @@ void VideoEncoder::Stop() {
 
     if (wasRecording && writerRunning) {
         DLL_Log("[VideoEncoder] Stop: Signaling finalize (queueBytes=%zu)...", currentQueueBytes.load());
-        isStopping = true;
-        queueCV.notify_all();
+        ce::PublishAndNotifyAll(queueMutex, queueCV, [this] { isStopping = true; });
         // Fall through to join — ensures file is fully closed before returning
     }
 

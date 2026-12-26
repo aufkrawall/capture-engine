@@ -75,7 +75,7 @@ bool MediaEngine::ServiceAudioEpochResetOnPull(AudioSource& src,  size_t srcIdx)
         src.pendingUnderrunRecoveryFade = true;
         src.outputBoundaryFade.Arm(0);
         src.epochResetAcknowledged->store(requested, std::memory_order_release);
-        audioDrainCv.notify_all();
+        audioDrainSignal.Notify();
         DLL_Log(
             "[AudioEpoch] Pull owner acknowledged reset src=%zu track=%d generation=%llu ring=0 post=0 "
             "trackCursor=%lld sourceEncoded=%lld",

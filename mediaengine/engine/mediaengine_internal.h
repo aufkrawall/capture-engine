@@ -19,6 +19,7 @@ class MediaEngine;
 #include "common/logging/log_privacy.h"
 
 #include "common/platform/path_utils.h"
+#include "common/platform/wake_signal.h"
 
 #include "common/capture/reserved_capture_output.h"
 
@@ -277,7 +278,7 @@ public:
     // for write-cursor pinning and gap suppression. Deliberately NOT muxMutex: the audio
     // worker must never block on a muxMutex-holder that is itself waiting on the audio worker
     // (e.g. SyncAudioToFirstVideoFrame). It is a true leaf - nothing else is acquired or
-    // awaited while it is held (callers may already hold audioDrainMutex around it, e.g. the
+    // awaited while it is held (a wait on audioDrainSignal may take it in its condition, e.g. the
     // stop-time catch-up wait, but never the other way around) - so no lock-order cycle can
     // form and it cannot deadlock.
     mutable std::mutex audioCursorSyncMutex;  // const readers (GetFinalCfrSourceCatchupStatus) take it too
@@ -294,9 +295,9 @@ public:
     std::atomic<uint64_t> audioResetRequestedGeneration{0};
     std::atomic<uint64_t> audioResetAcknowledgedGeneration{0};
     std::atomic<uint64_t> audioResetCommittedGeneration{0};
-    std::mutex audioDrainMutex;
     std::mutex audioSourceStopMutex;
-    std::condition_variable audioDrainCv;
+    // The audio worker, the thread that pulls audio and start/stop wait for each other's atomics through this.
+    ce::WakeSignal audioDrainSignal;
     std::atomic<bool> audioStopDrainRequested{false};
     std::atomic<bool> audioStopDrainComplete{false};
     std::atomic<bool> audioFinalizingCfrStop{false};

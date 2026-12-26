@@ -620,7 +620,7 @@ TEST(DXGISharedSourceTest, FFXProxyPresentRemovalQuiescesAndDrainsEnteredDetours
 
     EXPECT_NE(text.find("g_FFXProxyPresentDetoursInFlight.fetch_add"), std::string::npos);
     EXPECT_NE(text.find("g_FFXProxyPresentQuiescing.store(true"), std::string::npos);
-    EXPECT_NE(text.find("g_FFXProxyPresentDrainCV.wait"), std::string::npos);
+    EXPECT_NE(text.find("g_FFXProxyPresentDrain.Wait"), std::string::npos);
     EXPECT_NE(text.find("DX12_RemoveFFXProxyPresentHook(\"DX12 shutdown\")"), std::string::npos);
     EXPECT_NE(text.find("if (!lastPrework"), std::string::npos)
         << "a patched but never-entered proxy must keep the real-present fallback alive";

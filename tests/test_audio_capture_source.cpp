@@ -535,7 +535,7 @@ TEST(AudioCaptureSourceTest, AudioWorkerExitAlwaysReleasesDrainWaiters) {
     EXPECT_NE(entryBody.find("catch (...)"), std::string::npos);
     EXPECT_NE(entryBody.find("audioRunning.store(false"), std::string::npos);
     EXPECT_NE(entryBody.find("audioStopDrainComplete.store(true"), std::string::npos);
-    EXPECT_NE(entryBody.find("audioDrainCv.notify_all()"), std::string::npos);
+    EXPECT_NE(entryBody.find("audioDrainSignal.Notify()"), std::string::npos);
 
     const size_t afterStart = source.find("void MediaEngine::DrainStoppedCaptureQueuesBeforeFinalPull", start);
     ASSERT_NE(afterStart, std::string::npos);

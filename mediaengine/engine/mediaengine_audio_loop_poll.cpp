@@ -165,7 +165,7 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                     return false;
                 }
                 src.epochResetRequested->store(packet.captureEpoch, std::memory_order_release);
-                audioDrainCv.notify_all();
+                audioDrainSignal.Notify();
                 gotAnyPacket = true;
                 DLL_Log(
                     "[AudioEpoch] Ordered epoch start requested pull reset src=%zu track=%d type=%d "
@@ -224,7 +224,7 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                         return false;
                     }
                     src.epochResetRequested->store(packet.captureEpoch, std::memory_order_release);
-                    audioDrainCv.notify_all();
+                    audioDrainSignal.Notify();
                     const uint64_t deferredCaptureEpoch = packet.captureEpoch;
                     pendingEpochPackets[srcIdx].push_back(std::move(packet));
                     gotAnyPacket = true;

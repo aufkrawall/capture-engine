@@ -323,7 +323,7 @@ void MediaEngine::CancelUncommittedVideoRecording() {
         audioRunning.store(false, std::memory_order_release);
         audioStopDrainRequested.store(false, std::memory_order_release);
         audioStopDrainComplete.store(true, std::memory_order_release);
-        audioDrainCv.notify_all();
+        audioDrainSignal.Notify();
         if (audioThread.joinable()) {
             audioThread.join();
         }

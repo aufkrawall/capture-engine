@@ -44,7 +44,7 @@ MediaEngine::FinalSourceCatchupStatus MediaEngine::GetFinalCfrSourceCatchupStatu
         for (const auto& kv : cachedTrackToSources) {
             const int track = kv.first;
             // The pull thread advances trackTimelineSamples while this runs (also from
-            // inside the audioDrainMutex-coupled stop wait), so snapshot the cursor
+            // inside the stop wait on audioDrainSignal), so snapshot the cursor
             // under the leaf lock like the audio worker does.
             int64_t trackCursorSamples = 0;
             {
@@ -133,15 +133,13 @@ bool MediaEngine::WaitForFinalCfrAudioSourceCatchup(int64_t targetUs) {
             targetUs, status.track, status.sourceIndex, status.requestedSamples, status.bufferedSamples,
             status.missingSamples);
 
-        std::unique_lock<std::mutex> lock(audioDrainMutex);
-        audioDrainCv.wait_until(lock, deadline, [this, targetUs, &status]() {
+        audioDrainSignal.WaitUntil(deadline, [this, targetUs, &status]() {
             if (!audioRunning.load(std::memory_order_acquire)) {
                 return true;
             }
             status = GetFinalCfrSourceCatchupStatus(targetUs);
             return status.ready;
         });
-        lock.unlock();
 
         status = GetFinalCfrSourceCatchupStatus(targetUs);
         const auto waitedMs =
@@ -169,11 +167,10 @@ size_t MediaEngine::StopCaptureSourcesAndDrainAudioLoop() {
 
         audioStopDrainComplete.store(false, std::memory_order_release);
         audioStopDrainRequested.store(true, std::memory_order_release);
-        audioDrainCv.notify_all();
+        audioDrainSignal.Notify();
 
         {
-            std::unique_lock<std::mutex> lock(audioDrainMutex);
-            audioDrainCv.wait(lock, [this]() {
+            audioDrainSignal.Wait([this]() {
                 return audioStopDrainComplete.load(std::memory_order_acquire) || !audioRunning.load();
             });
         }
@@ -213,7 +210,7 @@ void MediaEngine::AudioThreadEntry() noexcept {
         }
         audioRunning.store(false, std::memory_order_release);
         audioStopDrainComplete.store(true, std::memory_order_release);
-        audioDrainCv.notify_all();
+        audioDrainSignal.Notify();
 
 }
 
@@ -235,7 +232,7 @@ bool MediaEngine::StartAudioThread() {
         audioWorkerFailedThisRecording.store(true, std::memory_order_release);
         audioRunning.store(false, std::memory_order_release);
         audioStopDrainComplete.store(true, std::memory_order_release);
-        audioDrainCv.notify_all();
+        audioDrainSignal.Notify();
         StopAudioCaptureSources(true);
         return false;
 
@@ -533,13 +530,12 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
                 audioWorkerSchedulingDiagnosticsArmTime = lastAudioWorkerIteration + std::chrono::seconds(1);
                 appliedAudioResetGeneration = requestedResetGeneration;
                 audioResetAcknowledgedGeneration.store(requestedResetGeneration, std::memory_order_release);
-                audioDrainCv.notify_all();
+                audioDrainSignal.Notify();
             }
 
             if (requestedResetGeneration > audioResetCommittedGeneration.load(std::memory_order_acquire) &&
                 !audioStopDrainRequested.load(std::memory_order_acquire)) {
-                std::unique_lock<std::mutex> lock(audioDrainMutex);
-                audioDrainCv.wait(lock, [this, requestedResetGeneration]() {
+                audioDrainSignal.Wait([this, requestedResetGeneration]() {
                     return !audioRunning.load(std::memory_order_acquire) ||
                            audioResetCommittedGeneration.load(std::memory_order_acquire) >= requestedResetGeneration ||
                            audioStopDrainRequested.load(std::memory_order_acquire);
@@ -550,8 +546,7 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
             // Until the first video frame fixes the start, packets wait in the capture queues.
             if (audioSyncPending.load(std::memory_order_acquire) &&
                 !audioStopDrainRequested.load(std::memory_order_acquire)) {
-                std::unique_lock<std::mutex> lock(audioDrainMutex);
-                audioDrainCv.wait_for(lock, std::chrono::milliseconds(5), [this]() {
+                audioDrainSignal.WaitFor(std::chrono::milliseconds(5), [this]() {
                     return !audioRunning.load(std::memory_order_acquire) ||
                            !audioSyncPending.load(std::memory_order_acquire) ||
                            audioStopDrainRequested.load(std::memory_order_acquire);
@@ -603,7 +598,7 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
         }
 
         if (gotAnyPacket) {
-            audioDrainCv.notify_all();
+            audioDrainSignal.Notify();
         }
 
         if (!gotAnyPacket) {
@@ -675,11 +670,10 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
                         cachedTrackToSources.size());
                 }
                 audioStopDrainComplete.store(true, std::memory_order_release);
-                audioDrainCv.notify_all();
+                audioDrainSignal.Notify();
             }
 
-            std::unique_lock<std::mutex> lock(audioDrainMutex);
-            audioDrainCv.wait_for(lock, std::chrono::milliseconds(5), [this]() {
+            audioDrainSignal.WaitFor(std::chrono::milliseconds(5), [this]() {
                 return !audioRunning.load(std::memory_order_acquire) ||
                        audioStopDrainRequested.load(std::memory_order_acquire);
             });

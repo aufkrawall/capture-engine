@@ -445,7 +445,7 @@ static HRESULT STDMETHODCALLTYPE DX12_FFXProxyDetourPresent(IDXGISwapChain* self
     g_FFXProxyPresentDetoursInFlight.fetch_add(1, std::memory_order_acq_rel);
     auto inFlightGuard = ce::make_scope_guard([]() {
         if (g_FFXProxyPresentDetoursInFlight.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-            g_FFXProxyPresentDrainCV.notify_all();
+            g_FFXProxyPresentDrain.Notify();
         }
     });
     PFN_FFXProxyPresent original = g_FFXProxyPresentOriginal.load(std::memory_order_acquire);
@@ -490,7 +490,7 @@ static HRESULT STDMETHODCALLTYPE DX12_FFXProxyDetourPresent1(IDXGISwapChain* sel
     g_FFXProxyPresentDetoursInFlight.fetch_add(1, std::memory_order_acq_rel);
     auto inFlightGuard = ce::make_scope_guard([]() {
         if (g_FFXProxyPresentDetoursInFlight.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-            g_FFXProxyPresentDrainCV.notify_all();
+            g_FFXProxyPresentDrain.Notify();
         }
     });
     PFN_FFXProxyPresent1 original = g_FFXProxyPresent1Original.load(std::memory_order_acquire);
@@ -725,9 +725,8 @@ void DX12_RemoveFFXProxyPresentHook(const char* reason) {
         return;
     }
 
-    std::unique_lock<std::mutex> drainLock(g_FFXProxyPresentDrainMutex);
-    g_FFXProxyPresentDrainCV.wait(
-        drainLock, []() { return g_FFXProxyPresentDetoursInFlight.load(std::memory_order_acquire) == 0; });
+    g_FFXProxyPresentDrain.Wait(
+        []() { return g_FFXProxyPresentDetoursInFlight.load(std::memory_order_acquire) == 0; });
     HookLogImportant("DX12: FFX proxy-present detours drained (%s)", reason ? reason : "removed");
 }
 

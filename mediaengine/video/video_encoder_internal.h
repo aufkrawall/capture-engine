@@ -30,6 +30,8 @@ struct FrameStats;
 
 #include "common/platform/secure_dll_loading.h"
 
+#include "common/platform/wake_signal.h"
+
 #include "common/ipc/shared_defs.h"
 
 #include "mediaengine/audio/audio_time_utils.h"  // For ce::audio::ParseSampleRateOr

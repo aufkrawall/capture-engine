@@ -13,12 +13,11 @@ void MediaEngine::SyncAudioToFirstVideoFrame(int64_t startQpcMs, int64_t startQp
             "sources=%zu worker=%d",
             static_cast<unsigned long long>(generation), startQpcMs, startQpc100ns, audioSources.size(),
             audioRunning.load(std::memory_order_acquire) ? 1 : 0);
-        audioDrainCv.notify_all();
+        audioDrainSignal.Notify();
 
         bool resetAppliedByWorker = false;
         if (audioRunning.load(std::memory_order_acquire)) {
-            std::unique_lock<std::mutex> lock(audioDrainMutex);
-            audioDrainCv.wait(lock, [this, generation]() {
+            audioDrainSignal.Wait([this, generation]() {
                 return audioResetAcknowledgedGeneration.load(std::memory_order_acquire) >= generation ||
                        !audioRunning.load(std::memory_order_acquire);
             });
@@ -32,7 +31,7 @@ void MediaEngine::SyncAudioToFirstVideoFrame(int64_t startQpcMs, int64_t startQp
         ResetAudioPullStateForRecording();
         audioResetCommittedGeneration.store(generation, std::memory_order_release);
         audioSyncPending.store(false, std::memory_order_release);
-        audioDrainCv.notify_all();
+        audioDrainSignal.Notify();
         DLL_Log("[A/V START] Shared startup reset committed: generation=%llu routeAcks=%zu encoderAndPullState=ready",
                 static_cast<unsigned long long>(generation), audioSources.size());
 

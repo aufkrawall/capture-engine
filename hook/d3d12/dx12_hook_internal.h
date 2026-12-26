@@ -45,6 +45,7 @@ namespace {
 #include <vector>
 #include "common/capture/frame_timing.h"
 #include "common/platform/raii_helpers.h"
+#include "common/platform/wake_signal.h"
 #include "hook/capture/shared_capture.h"
 #include "hook/capture/capture_base.h"
 #include "hook/pacing/capture_pacing.h"

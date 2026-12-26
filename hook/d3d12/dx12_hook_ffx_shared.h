@@ -91,9 +91,7 @@ inline std::atomic<bool> g_FFXProxyPresentQuiescing{true};
 
 inline std::atomic<uint32_t> g_FFXProxyPresentDetoursInFlight{0};
 
-inline std::mutex g_FFXProxyPresentDrainMutex;
-
-inline std::condition_variable g_FFXProxyPresentDrainCV;
+inline ce::WakeSignal g_FFXProxyPresentDrain;
 
 inline thread_local bool t_InsideFFXProxyPresentPrework = false;
 
