@@ -391,19 +391,31 @@ bool HdrGameFillsMonitor(const ActiveInjectSource& source, HMONITOR monitor) {
 // only while the game is on it. A game that does not fill `monitor` is taken by its window, without what is around it.
 bool RetakeFromTheScreen(const SourceClaim& game, HMONITOR monitor, RawScreenshot& screenshot,
                          WgcScreenshotSource& taken) {
-    const ActiveInjectSource now = QueryActiveInjectSource();
-    if (now.pid == 0 || SourceClaim{now.pid, now.attachment} != game) {
+    const auto stillTheSessions = [&game](const ActiveInjectSource& now) {
+        if (now.pid != 0 && SourceClaim{now.pid, now.attachment} == game)
+            return true;
         LogWarn("[Screenshot] The game (pid=%u) is not the session's any more; no retake", game.pid);
         return false;
-    }
-    if (ProcessFillsMonitor(now.pid, monitor))
-        return TryWgcScreenshot(screenshot, taken, monitor);
+    };
+    const ActiveInjectSource now = QueryActiveInjectSource();
+    if (!stillTheSessions(now))
+        return false;
+    const bool fillsMonitor = ProcessFillsMonitor(now.pid, monitor);
     const HWND window = now.window ? GetAncestor(now.window, GA_ROOT) : nullptr;
-    if (!IsCapturableWindow(window)) {
+    if (!fillsMonitor && !IsCapturableWindow(window)) {
         LogWarn("[Screenshot] The game (pid=%u) is not on the screen any more; no retake", game.pid);
         return false;
     }
-    return TryWgcScreenshot(screenshot, taken, nullptr, window);
+    if (!TryWgcScreenshot(screenshot, taken, fillsMonitor ? monitor : nullptr, fillsMonitor ? nullptr : window))
+        return false;
+    // The capture takes a moment, in which the game can have ended and another one taken its place on the screen.
+    if (!stillTheSessions(QueryActiveInjectSource()))
+        return false;
+    if (fillsMonitor && !ProcessFillsMonitor(game.pid, monitor)) {
+        LogWarn("[Screenshot] The game (pid=%u) left the screen during the retake; not used", game.pid);
+        return false;
+    }
+    return true;
 }
 
 // Saves what WGC took from `monitor`. An HDR game is in absolute nits; anything else may be the SDR desktop, whose
