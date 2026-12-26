@@ -601,6 +601,33 @@ class SettingsPageSteps:
             self.page.evaluate("ce.store.resetAll()")
             self.page.evaluate("location.hash = '#home'")
 
+    def test_8p3_the_rate_control_list_follows_the_encoder(self) -> None:
+        row = '[data-key="Video.rate_control"]'
+        offered = f"[...document.querySelectorAll('{row} option')].filter(o => !o.hidden).map(o => o.value)"
+        note = f"document.querySelector('{row} .setting__note').textContent"
+        try:
+            self.page.evaluate("location.hash = '#recording'")
+            self.page.wait_for(f"Boolean(document.querySelector('{row} select'))", "the rate control list")
+            self.page.evaluate("ce.store.set('Video.encoder', 'hevc_qsv')")
+            self.assertEqual(self.page.evaluate(offered), ["VBR", "CBR", "CQ", "CQP", "QVBR", "ICQ"])
+            self.page.evaluate("ce.store.set('Video.rate_control', 'ICQ')")
+            self.assertEqual(self.page.evaluate(note), "")
+            self.page.evaluate("ce.store.set('Video.encoder', 'hevc_nvenc')")
+            self.assertEqual(self.page.evaluate(offered), ["VBR", "CBR", "CQ", "CQP", "ICQ"],
+                             "the mode in use stays readable until another one is chosen")
+            self.assertIn("NVENC cannot use ICQ", self.page.evaluate(note))
+            self.page.evaluate(f"document.querySelector('{row}').scrollIntoView({{ block: 'center' }})")
+            self.page.screenshot("8p3_rate_control")
+            self.page.evaluate("ce.store.set('Video.rate_control', 'CBR')")
+            self.assertEqual(self.page.evaluate(offered), ["VBR", "CBR", "CQ", "CQP"])
+            self.page.evaluate("ce.store.set('Video.encoder', 'hevc_mf')")
+            self.assertTrue(self.page.evaluate(f"document.querySelector('{row}').hidden"), "WMF has a row of its own")
+            self.assertFalse(self.page.evaluate("document.querySelector('[data-key=\"Video.max_bitrate\"]').hidden"))
+            self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error")
+        finally:
+            self.page.evaluate("ce.store.resetAll()")
+            self.page.evaluate("location.hash = '#home'")
+
     def test_8q_the_bit_depth_list_follows_the_codec(self) -> None:
         """A codec is not offered a depth it cannot write: ALAC stores 16 or 24 bits per sample and records 24 whatever
         it is asked for, so its list leaves 32-bit out, and a settings file that already says 32 keeps its value with

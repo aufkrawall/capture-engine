@@ -1,6 +1,6 @@
 # The fields of the settings pages (web UI)
 
-Last verified: 2026-12-20 against the sources named here. `webui.md` carries the pages around them.
+Last verified: 2026-12-26 against the sources named here. `webui.md` carries the pages around them.
 
 ## Why
 
@@ -22,6 +22,13 @@ file's spelling, and a wrong guess failed in silence:
   chosen (it records 24 whatever it is asked for), and a settings file that already holds `32` keeps its value with the
   sentence that says what is written instead. The layout states both under `depends_on.omit`
   (`frontend/webui/webui_layout.cpp`), so the sentence sits beside the word it explains rather than in a second place.
+- The same for a word the encoder lacks: `Video.rate_control` states the modes of each encoder family in the layout's
+  `encoder_values` (NVENC 4, AMF 8, Quick Sync 6). The engine refuses any other mode: with a named encoder the recording
+  does not start, with `auto` the vendor encoder is passed over (`plan` in the probe trail) and WMF records instead.
+  With `auto` and two vendors' cards only the modes both have are offered; without an encoder list all are. A family
+  with an empty list (WMF, which has `[MediaFoundation] rate_control`) does not read the setting: its row is hidden, and
+  a row that waits for it (`Video.max_bitrate`, which WMF does read) no longer does. A new mode in the engine needs the
+  layout too; `EachEncoderIsOfferedTheRateControlsItHas` compares the lists with `BuildEncoderOptionPlan`.
 - A row that would change nothing is hidden, not explained: `VideoScaling.quality` and `sharpness` need
   `VideoScaling.enabled` (the schema's `depends_on`) and a size other than `native` (the layout's, with `except`, because
   a size can be any WxH). Both conditions have to hold, and values compare the way the loader reads them
@@ -37,7 +44,8 @@ file's spelling, and a wrong guess failed in silence:
 - `layout/settings_layout.json` picks per row: `format` (list in `webui_layout.cpp`), `unit`, `min`/`max`/`step`,
   `start` (where Custom begins), a `depends_on` of its own for keys the schema describes under another section
   (`Audio.bit_depth` is `SystemAudio.bit_depth` there), whose `omit` withholds a word from the list and carries the
-  sentence a file that already holds it gets, and `value_labels` as a name from the document's `value_sets`.
+  sentence a file that already holds it gets, `encoder_values` (rules in `js/encoder_rows.js`), and `value_labels` as a
+  name from the document's `value_sets`.
 - `load_note` in a row: what the setting costs the graphics card, shown in amber under the row while its value is known and
   none of the note's `off`. For NVENC, multi-pass, temporal AQ, lookahead and B-frames have one, each saying what was measured
   beside a game that fills the GPU (`nvenc-encoding.md`, "A game that fills the GPU"). Spatial AQ has none: CE computes it
@@ -60,7 +68,7 @@ file's spelling, and a wrong guess failed in silence:
 
 `tests/test_webui_settings_fields.cpp` (layout rules against the schema, the encoder reads what the page writes),
 `tools/tests/test_webui_value_formats.py` (the rules under node over the shipped layout; the gate's `webui_rules` step), and
-`test_8n`/`test_8p` in `tools/tests/webui_settings_steps.py` (a real browser).
+`test_8n`/`test_8p`/`test_8p3` in `tools/tests/webui_settings_steps.py` (a real browser).
 
 ## Open
 

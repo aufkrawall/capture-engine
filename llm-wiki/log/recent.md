@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-26 - The Web UI offered rate controls the chosen encoder does not have
+
+- All nine modes were listed for every encoder; ICQ with NVENC failed the start, and `auto` passed over NVENC for WMF. The lists per encoder
+  are now in the layout and a test holds them against the media engine (`webui-settings-fields.md`). Checked in the browser suite, not in a recording.
+
 ### 2026-12-26 - An outside review with 15 findings: all of them hold, all are fixed
 
 - Reviewed at `11a08b363`, checked against the source one by one, fixed in `a44e71c7a..5e12d8a94`. Everything is covered by tests on simulated devices, WARP and

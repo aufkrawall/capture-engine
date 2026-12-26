@@ -89,7 +89,9 @@
             const storage = readValue('ReplayBuffer.storage').toLowerCase() === 'disk' ? 'disk' : 'ram';
             const storageWord = storage === 'disk' ? 'Disk' : 'Memory';
             const cap = parseCapMb(readValue(storage === 'disk' ? 'ReplayBuffer.max_disk_mb' : 'ReplayBuffer.max_memory_mb'));
-            const rateControl = readValue('Video.rate_control').toUpperCase();
+            // Windows' encoders do not read it, and a mode left over from another encoder says nothing about them.
+            const rateControl = ce.rowBinding.applies('Video.rate_control')
+                ? readValue('Video.rate_control').toUpperCase() : '';
             const qualityDriven = QUALITY_MODES.indexOf(rateControl) >= 0;
             const bitrateBps = videoBitrateBps('Video.bitrate');
             const maxBitrateBps = videoBitrateBps('Video.max_bitrate');

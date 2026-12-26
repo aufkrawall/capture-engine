@@ -26,11 +26,27 @@
         return TRUE_WORDS.indexOf(fold(String(text || '').trim())) >= 0;
     }
 
+    // The encoder setting and the encoders of this machine, the two things js/encoder_rows.js decides with.
+    function encoderInUse() {
+        return {
+            setting: ce.store.value(ce.encoderRows.ENCODER_KEY),
+            listed: ce.devices && typeof ce.devices.encoders === 'function' ? ce.devices.encoders() : []
+        };
+    }
+
+    // Whether the encoder in use reads the setting (js/encoder_rows.js).
+    function encoderReads(key) {
+        if (!ce.encoderRows) return true;
+        const used = encoderInUse();
+        return ce.encoderRows.applies(key, used.setting, used.listed, ce.store.rowFor(key));
+    }
+
     // Whether a depends_on lets its row apply: the setting it names has one of `values`, or none of `except`. The texts
     // are compared the way the loader reads them, so a file's "1" or "on" is the "true" a switch waits for, and an empty
-    // text is the default.
+    // text is the default. A setting the encoder does not read decides nothing: Windows' encoders take the maximum
+    // bitrate whatever [Video] rate_control says.
     function holds(gate) {
-        if (!gate) return true;
+        if (!gate || !encoderReads(gate.key)) return true;
         const entry = ce.store.entry(gate.key);
         const stored = String(ce.store.value(gate.key) || '').trim();
         const value = stored === '' && entry ? entry.default : stored;
@@ -50,11 +66,7 @@
             ce.gameProfile.editedRoute(ce.store.scope()).capture !== 'inherit') return 'video_capture';
         const entry = ce.store.entry(key);
         const placed = ce.store.rowFor(key);
-        if (ce.encoderRows) {
-            const encoder = ce.encoderRows.ENCODER_KEY;
-            const listed = ce.devices && typeof ce.devices.encoders === 'function' ? ce.devices.encoders() : [];
-            if (!ce.encoderRows.applies(key, ce.store.value(encoder), listed)) return encoder;
-        }
+        if (!encoderReads(key)) return ce.encoderRows.ENCODER_KEY;
         if (entry && !holds(entry.depends_on)) return entry.depends_on.key;
         if (placed && !holds(placed.depends_on)) return placed.depends_on.key;
         return '';
@@ -101,9 +113,16 @@
         const placed = ce.store.rowFor(row.key) || row;
         const gate = placed.depends_on && typeof placed.depends_on.key === 'string' ? placed.depends_on.key : '';
         const gateValue = gate === '' ? '' : ce.store.value(gate);
-        const omit = ce.valueFormats.omittedWords(placed, gateValue);
+        let omit = ce.valueFormats.omittedWords(placed, gateValue);
         const note = omit.length === 0 ? '' : ce.valueFormats.omitNote(placed, value, gateValue);
         if (note !== '') messages.push(note);
+        // The same for a word the encoder in use does not have.
+        if (ce.encoderRows && placed.encoder_values) {
+            const used = encoderInUse();
+            omit = omit.concat(ce.encoderRows.withheldWords(placed, used.setting, used.listed));
+            const refused = ce.encoderRows.withheldNote(placed, value, used.setting, used.listed);
+            if (refused !== '') messages.push(refused);
+        }
         const absent = deviceProblem(row.key, value);
         if (absent !== '') messages.push(absent);
         return {

@@ -206,6 +206,48 @@ answer({
 });
 """
 
+# The rate controls the page offers follow the encoder, and so do the rows that wait for one. The lists are the shipped
+# layout's, which tests/test_webui_settings_fields.cpp holds against the media engine.
+ENCODER_WORDS = r"""
+const layout = JSON.parse(fs.readFileSync(path.join(SCRIPTS, '..', 'layout', 'settings_layout.json'), 'utf8'));
+const ce = load({}, ['store_documents.js', 'value_formats.js', 'encoder_rows.js']);
+const placed = ce.storeDocuments.parseLayout(layout, ['toggle', 'select', 'segmented', 'number', 'choice']).rows;
+const row = placed.get('video.rate_control');
+let values = {};
+let listed = [];
+const none = function () { return false; };
+ce.devices = { encoders: function () { return listed; } };
+ce.store = {
+    scope: function () { return 'global'; },
+    entry: function (key) { return key === 'Video.rate_control' ? { type: 'enum', default: 'VBR' } : null; },
+    rowFor: function (key) { return placed.get(key.toLowerCase()) || null; },
+    value: function (key) { return values[key] || ''; },
+    origin: function () { return 'global'; }, diagnosticsFor: function () { return []; },
+    inherited: none, overridden: none, canReset: none, inheritedFrom: function () { return ''; }
+};
+vm.runInContext(fs.readFileSync(path.join(SCRIPTS, 'row_binding.js'), 'utf8'),
+    vm.createContext({ window: { ce: ce } }));
+function machine(ids) { return ids.map(function (id) { return { id: id, available: true }; }); }
+function look(encoder, ids, mode) {
+    values = { 'Video.encoder': encoder, 'Video.rate_control': mode || 'VBR' };
+    listed = machine(ids);
+    const state = ce.rowBinding.stateOf(row);
+    return {
+        offered: Object.keys(row.value_labels).filter(function (word) { return state.omit.indexOf(word) < 0; }).join(' '),
+        note: state.diagnostics.join(' '),
+        shown: ce.rowBinding.applies('Video.rate_control'),
+        maximum: ce.rowBinding.applies('Video.max_bitrate')
+    };
+}
+answer({
+    nvenc: look('hevc_nvenc', []), amf: look('av1_amf', ['av1_nvenc']), qsv: look('h264_qsv', []),
+    windows: look('h264_mf', ['av1_nvenc'], 'CBR'), constant: look('hevc_nvenc', [], 'CBR'),
+    automatic: look('auto', ['av1_nvenc', 'h264_mf']), laptop: look('auto', ['av1_nvenc', 'hevc_qsv'], 'icq'),
+    windowsOnly: look('auto', ['h264_mf'], 'ICQ'), unknown: look('auto', [], 'ICQ'),
+    stored: look('hevc_nvenc', [], 'ICQ'), alias: look('hevc_nvenc', [], 'constqp')
+});
+"""
+
 ROWS_INPUT = r"""
 const rows = load({}, ['value_formats.js']).valueFormats;
 const fine = { min: 0, max: 1, step: '0.1' };
@@ -320,6 +362,25 @@ class PageRulesTest(unittest.TestCase):
         self.assertEqual(seen["preset"], ["", "", ""])
         self.assertEqual(seen["own"], ["", "", ""], "the file's own spelling of on, and a size of its own")
         self.assertEqual(seen["quantizer"], [True, True, False, False], "a list of values shows its row as before")
+
+    def test_the_rate_controls_follow_the_encoder(self) -> None:
+        seen = self.run_rules(ENCODER_WORDS)
+        common = "VBR CBR CQ CQP"
+        offered = {name: look["offered"] for name, look in seen.items()}
+        self.assertEqual(offered["nvenc"], common)
+        self.assertEqual(offered["amf"], common + " QVBR HQVBR HQCBR VBR_LATENCY", "the named encoder decides")
+        self.assertEqual(offered["qsv"], common + " QVBR ICQ")
+        self.assertEqual(offered["automatic"], common, "Windows' encoder is not picked beside NVIDIA's")
+        self.assertEqual(offered["laptop"], common, "either GPU may encode, so only what both have is offered")
+        self.assertEqual(offered["unknown"], common + " QVBR HQVBR HQCBR VBR_LATENCY ICQ", "an unknown hides nothing")
+        self.assertEqual([name for name, look in seen.items() if not look["shown"]], ["windows", "windowsOnly"],
+                         "WMF has a rate control row of its own")
+        self.assertTrue(seen["windows"]["maximum"], "WMF takes the maximum whatever the unread setting says")
+        self.assertFalse(seen["constant"]["maximum"])
+        self.assertEqual({name: look["note"] for name, look in seen.items() if look["note"] != ""}, {
+            "stored": "NVENC cannot use ICQ, so recordings will not start. Choose another one.",
+            "laptop": "NVENC cannot use ICQ, so Automatic will not pick it. Choose another one."
+        }, "a stored mode the encoder lacks is explained; another spelling of one it has is fine")
 
     def test_one_untimed_frame_and_one_stall_leave_a_readable_chart(self) -> None:
         seen = self.run_rules(UNTIMED)

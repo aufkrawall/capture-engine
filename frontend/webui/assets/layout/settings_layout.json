@@ -243,7 +243,13 @@
                   "tier": "basic",
                   "widget": "select",
                   "label": "Rate control",
-                  "help": "Variable and constant bitrate aim at a size, constant quality aims at a look. AMD and Intel encoders accept a few more modes than NVIDIA.",
+                  "help": "Variable and constant bitrate aim at a size, constant quality aims at a look. The list holds the modes the chosen encoder has.",
+                  "encoder_values": {
+                    "nvenc": ["VBR", "CBR", "CQ", "CQP"],
+                    "amf": ["VBR", "CBR", "CQ", "CQP", "QVBR", "HQVBR", "HQCBR", "VBR_LATENCY"],
+                    "qsv": ["VBR", "CBR", "CQ", "CQP", "QVBR", "ICQ"],
+                    "mf": []
+                  },
                   "value_labels": {
                     "VBR": "VBR (Variable bitrate)",
                     "CBR": "CBR (Constant bitrate)",

@@ -19,6 +19,7 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **Torn or half-drawn pictures in recordings of games:** Capture Engine could read a frame while the game's GPU work on it was still running, because it mistook the signal of an earlier frame for this one's, or went on without a signal it could not open. Such a frame is tried again now, and the previous one is repeated if necessary.
 - **Possible crash with FSR frame generation when a game changes how it hands over its UI:** Capture Engine alternates two overlay textures there but remembered the state of only one, so the other could be used in the wrong one.
 - **Replay clips with sound slightly behind the picture:** AAC, Opus, ALAC and FLAC tracks of saved replays played up to 35 ms late, depending on where the clip started.
+- **The Web UI only offers rate controls the chosen encoder has:** modes such as ICQ (Quick Sync) or HQVBR (AMD) could be picked for any encoder. A recording with NVENC then did not start, and "Automatic" fell back to Windows' own encoder. If a mode you already use does not fit the encoder, a note says so. For Windows' encoders (WMF), which have their own rate control setting, the general one is hidden.
 
 ## v0.1.7169
 

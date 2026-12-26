@@ -9,6 +9,10 @@
 // with two GPUs may use either - and the Windows card is left for a machine with no vendor encoder at all. A machine
 // whose encoders could not be listed shows everything: an unknown is never a reason to hide a setting.
 //
+// A row of [Video] that every encoder shares may still have words only some of them know (the layout's encoder_values):
+// Quick Sync has ICQ, NVENC does not, and Windows' encoders have a rate control row of their own and read none of it. The
+// list keeps the words every encoder that may be used has, because a mode the encoder lacks fails the recording.
+//
 // Pure rules over the settings key, the encoder setting's text and the device list, so tools/tests runs them in Node.
 
 (function (ce) {
@@ -44,15 +48,58 @@
         return found;
     }
 
-    function applies(key, encoder, encoders) {
-        const family = familyOfKey(key);
-        if (family === '') return true;
+    // The families that may encode with this encoder setting; none when the list that settles it never arrived.
+    function usedFamilies(encoder, encoders) {
         const named = familyOfEncoder(encoder);
-        if (named !== '') return named === family;
-        const found = detected(encoders);
-        if (found.length === 0) return true;
-        const vendors = found.filter(function (item) { return VENDOR_FAMILIES.indexOf(item) >= 0; });
-        return family === 'mf' ? vendors.length === 0 : vendors.indexOf(family) >= 0;
+        return named !== '' ? [named] : activeFamilies(encoders);
+    }
+
+    // The words one family has for a row, or null for a row that is the same for every encoder.
+    function wordsOfFamily(row, family) {
+        const words = row && row.encoder_values ? row.encoder_values[family] : null;
+        return Array.isArray(words) ? words : null;
+    }
+
+    // Whether the encoder in use reads the setting at all. `row` is the layout's, where the page has one.
+    function applies(key, encoder, encoders, row) {
+        const used = usedFamilies(encoder, encoders);
+        if (used.length === 0) return true;
+        const family = familyOfKey(key);
+        if (family !== '') return used.indexOf(family) >= 0;
+        return used.some(function (item) {
+            const words = wordsOfFamily(row, item);
+            return words === null || words.length !== 0;
+        });
+    }
+
+    // The families among those in use that do not know a word of the row.
+    function familiesWithout(row, word, used) {
+        return used.filter(function (family) {
+            const words = wordsOfFamily(row, family);
+            return words !== null && words.length !== 0 && words.indexOf(word) < 0;
+        });
+    }
+
+    // The words of the row that an encoder in use does not have, so the list leaves them out.
+    function withheldWords(row, encoder, encoders) {
+        if (!row || !row.encoder_values) return [];
+        const used = usedFamilies(encoder, encoders);
+        return Object.keys(row.value_labels || {}).filter(function (word) {
+            return familiesWithout(row, word, used).length !== 0;
+        });
+    }
+
+    // What becomes of a stored word the list leaves out, '' while the encoder has it. The engine refuses such a word
+    // (video_encoder_codec.cpp), and an automatic choice passes over the encoder instead (encoder_auto_probe.cpp).
+    function withheldNote(row, text, encoder, encoders) {
+        const word = withheldWords(row, encoder, encoders).filter(function (item) { return fold(item) === fold(text); })[0];
+        if (word === undefined) return '';
+        const names = familiesWithout(row, word, usedFamilies(encoder, encoders)).map(function (family) {
+            return FAMILY_LABELS[family];
+        }).join(' and ');
+        return names + ' cannot use ' + word + (familyOfEncoder(encoder) !== ''
+            ? ', so recordings will not start. Choose another one.'
+            : ', so Automatic will not pick it. Choose another one.');
     }
 
     // The codec an automatic encoder picks, as the media engine ranks them (mediaengine/video/encoder_auto_select.cpp):
@@ -176,6 +223,8 @@
         automaticSummary: automaticSummary,
         formatLabel: formatLabel,
         selectGroups: selectGroups,
-        applies: applies
+        applies: applies,
+        withheldNote: withheldNote,
+        withheldWords: withheldWords
     };
 }(window.ce = window.ce || {}));

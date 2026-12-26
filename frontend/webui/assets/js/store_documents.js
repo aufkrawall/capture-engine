@@ -80,6 +80,10 @@
                             depends_on: rawRow.depends_on && typeof rawRow.depends_on.key === 'string'
                                 ? rawRow.depends_on : null,
                             load_note: loadNoteOf(rawRow.load_note),
+                            // The words each encoder family has (js/encoder_rows.js), null for a row that is the same
+                            // for all of them.
+                            encoder_values: rawRow.encoder_values && typeof rawRow.encoder_values === 'object'
+                                ? rawRow.encoder_values : null,
                             value_labels: wordsOf(rawRow.value_labels),
                             // The on/off key a number row also stands for: 0 is off (js/row_binding.js).
                             switch_key: typeof rawRow.switch_key === 'string' ? rawRow.switch_key : ''

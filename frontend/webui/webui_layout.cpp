@@ -279,6 +279,30 @@ bool ParseDependsOn(const JsonValue& value, const std::string& path, LayoutRow& 
     return true;
 }
 
+// The words of a select each encoder family has. A family that is left out, or a word the row has no label for, would
+// make the page hide or offer something by accident, so both are mistakes in the document.
+bool ParseEncoderValues(const JsonValue& value, const std::string& path, LayoutRow& row, std::string& error) {
+    if (!CheckMembers(value, {"nvenc", "amf", "qsv", "mf"}, path, error))
+        return false;
+    if (row.widget != LayoutWidget::kSelect)
+        return Fail(error, path, "only a select row has words for each encoder");
+    for (const char* family : {"nvenc", "amf", "qsv", "mf"}) {
+        const JsonValue* words = nullptr;
+        if (!RequiredArray(value, family, path, words, error))
+            return false;
+        std::vector<std::string> accepted;
+        for (const JsonValue& word : words->items) {
+            const bool labelled = std::any_of(row.value_labels.begin(), row.value_labels.end(),
+                                              [&word](const auto& label) { return label.first == word.text; });
+            if (word.kind != JsonKind::String || !labelled)
+                return Fail(error, Where(path, family), "names " + Quote(word.text) + ", which the row has no label for");
+            accepted.push_back(word.text);
+        }
+        row.encoder_values.emplace_back(family, std::move(accepted));
+    }
+    return true;
+}
+
 // What a setting costs while it is in use: the sentence, and the stored values that switch the setting off.
 bool ParseLoadNote(const JsonValue& value, const std::string& path, LayoutRow& row, std::string& error) {
     return CheckMembers(value, {"off", "text"}, path, error) &&
@@ -296,7 +320,7 @@ bool ParseRow(const JsonValue& value, std::string_view path, const ValueSets& se
               std::string& error) {
     if (!CheckMembers(value,
                       {"key", "tier", "widget", "label", "help", "format", "unit", "min", "max", "step", "start",
-                       "value_labels", "switch_key", "depends_on", "load_note"},
+                       "value_labels", "switch_key", "depends_on", "load_note", "encoder_values"},
                       path, error))
         return false;
     if (!RequiredString(value, "key", path, 128, row.key, error))
@@ -422,7 +446,9 @@ bool ParseRow(const JsonValue& value, std::string_view path, const ValueSets& se
             return Fail(error, Where(path, "depends_on"),
                         "withholds " + Quote(withheld.value) + ", which the row has no label for");
     }
-    return true;
+    const JsonValue* encoder_values = value.Member("encoder_values");
+    return encoder_values == nullptr ||
+           ParseEncoderValues(*encoder_values, Where(path, "encoder_values"), row, error);
 }
 
 bool ParseCard(const JsonValue& value, std::string_view path, const ValueSets& sets, LayoutCard& card,

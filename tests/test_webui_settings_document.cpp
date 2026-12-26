@@ -132,6 +132,22 @@ TEST(SettingsLayoutDocument, RefusesADocumentItCannotRender) {
     EXPECT_FALSE(layout.Parse(one_row("Audio.bit_depth", "number", R"("depends_on":{"key":"Audio.codec",
         "values":["alac"],"omit":{"alac":{"32":"ALAC writes 24-bit."}}})"), error));
     EXPECT_NE(std::string::npos, error.find("only a select")) << error;
+
+    // The words of each encoder: every family is named, with words the row has, and only a list can leave one out.
+    auto per_encoder = [&](const std::string& widget, const std::string& lists) {
+        return one_row("Audio.bit_depth", widget, labels + R"(,"encoder_values":{)" + lists + "}");
+    };
+    ASSERT_TRUE(layout.Parse(per_encoder("select", R"("nvenc":["16","32"],"amf":["16"],"qsv":["16"],"mf":[])"), error))
+        << error;
+    EXPECT_EQ(4u, layout.FindRow("Audio.bit_depth")->encoder_values.size());
+    EXPECT_FALSE(layout.Parse(per_encoder("select", R"("nvenc":["16"],"amf":["16"],"qsv":["16"])"), error));
+    EXPECT_NE(std::string::npos, error.find("mf: missing")) << error;
+    EXPECT_FALSE(layout.Parse(per_encoder("select", R"("nvenc":["24"],"amf":[],"qsv":[],"mf":[])"), error));
+    EXPECT_NE(std::string::npos, error.find("no label for")) << error;
+    EXPECT_FALSE(layout.Parse(per_encoder("select", R"("nvenc":[],"amf":[],"qsv":[],"mf":[],"x264":[])"), error));
+    EXPECT_NE(std::string::npos, error.find("unknown member")) << error;
+    EXPECT_FALSE(layout.Parse(per_encoder("segmented", R"("nvenc":[],"amf":[],"qsv":[],"mf":[])"), error));
+    EXPECT_NE(std::string::npos, error.find("only a select")) << error;
 }
 
 // The shipped bundle stores the layout content-hashed ("layout/settings_layout.9f3c....json"), so the server finds it

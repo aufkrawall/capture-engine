@@ -112,6 +112,10 @@ struct LayoutRow {
     // The words this row withholds for one of those values, each with the sentence that says what happens instead
     // (assets/js/rows.js drops them from a select, assets/js/row_binding.js shows the sentence).
     std::vector<OmittedLayoutWord> omitted;
+    // The words each encoder family has, for a select whose words are not the same for all of them; empty for every
+    // other row. Every family is named, and one without a word does not read the setting, which hides the row
+    // (assets/js/encoder_rows.js). tests/test_webui_settings_fields.cpp holds the lists against the media engine.
+    std::vector<std::pair<std::string, std::vector<std::string>>> encoder_values;
     // The on/off key this number also stands for: 0 switches it off, anything else on. Empty for a row of one key. The
     // layout lists that key as hidden, because this row is where it is edited.
     std::string switch_key;
