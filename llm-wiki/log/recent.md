@@ -1,5 +1,14 @@
 # llm-wiki Log
 
+### 2026-12-26 - HDR state across several games, late attaches and Windows switches
+
+- An audit of what CE believes about HDR found nine weaknesses; a scratch program over the real headers reproduced six. All fixed on the branch `hdr-state-tracking`:
+  one shared field for "who presents HDR" (`recording-output-paths.md`), colour spaces set while CE was closed, FP16 without a declaration and
+  a missing `SetColorSpace1` hook taken for certainty (`screenshots.md`), recordings that ended at every HDR switch, the two-second look at
+  the display (`wgc-capture.md`), and screenshots that judged the primary display.
+- Left alone on purpose: Vulkan HLG and other HDR spaces, HDR through NVAPI/AGS (no swapchain shows it to CE), and following the user between several
+  running games while the source is alive. **No hardware run yet**; the tests use WARP, fakes and the shared memory itself.
+
 ### 2026-12-26 - Automatic bit depth is 8-bit where the encoder has no 10-bit mode
 
 - With `bit_depth=auto` a 10-bit SDR source always asked for 10-bit, and WMF, H.264 on AMF/Quick Sync, AMF's quality rate controls and older GeForce
