@@ -5,22 +5,41 @@
 
 #include "mediaengine/video/cursor_geometry.h"
 #include "mediaengine/video/encode_geometry_policy.h"
+#include "mediaengine/video/output_color_contract.h"
 #include "source_fragment_reader.h"
 
 namespace geo = ce::encode_geometry;
-using Action = geo::SourceChangeAction;
 
-TEST(EncodeGeometryPolicyTest, CommittedOutputNeverReinitializes) {
-    // Before the file is open, a contract change re-initializes (nothing committed).
-    EXPECT_EQ(geo::ClassifySourceChange(false, true, 1920, 1080, 1920, 1080), Action::kReinitialize);
-    EXPECT_EQ(geo::ClassifySourceChange(false, false, 2560, 1440, 1920, 1080), Action::kNone);
-    // After commit: a contract change finalizes (re-opening the output truncated it),
-    // a size change is fitted, an unchanged source passes.
-    EXPECT_EQ(geo::ClassifySourceChange(true, true, 1920, 1080, 1920, 1080), Action::kFinalizeAndStop);
-    EXPECT_EQ(geo::ClassifySourceChange(true, true, 1280, 720, 1920, 1080), Action::kFinalizeAndStop);
-    EXPECT_EQ(geo::ClassifySourceChange(true, false, 1280, 720, 1920, 1080), Action::kFitIntoLockedFrame);
-    EXPECT_EQ(geo::ClassifySourceChange(true, false, 1920, 1080, 1920, 1080), Action::kNone);
-    EXPECT_EQ(geo::ClassifySourceChange(true, false, 1280, 720, 0, 0), Action::kNone);
+TEST(EncodeGeometryPolicyTest, OnlyACommittedOutputFitsADifferentSize) {
+    EXPECT_FALSE(geo::ShouldFitIntoLockedFrame(false, 2560, 1440, 1920, 1080)) << "nothing committed yet";
+    EXPECT_TRUE(geo::ShouldFitIntoLockedFrame(true, 1280, 720, 1920, 1080));
+    EXPECT_FALSE(geo::ShouldFitIntoLockedFrame(true, 1920, 1080, 1920, 1080));
+    EXPECT_FALSE(geo::ShouldFitIntoLockedFrame(true, 1280, 720, 0, 0));
+}
+
+// The file keeps the colour its header states, whatever the source turns into.
+TEST(OutputColorContractTest, CommittedColourWinsUntilTheOutputCloses) {
+    ce::video::OutputColorContract contract;
+    EXPECT_FALSE(contract.Committed());
+    EXPECT_TRUE(contract.Hdr(true));
+    EXPECT_FALSE(contract.Hdr(false));
+    EXPECT_TRUE(contract.TenBit(true));
+
+    contract.Commit(/*hdr=*/true, /*tenBit=*/true);
+    EXPECT_TRUE(contract.Committed());
+    EXPECT_TRUE(contract.Hdr(false)) << "the source left HDR";
+    EXPECT_TRUE(contract.TenBit(false));
+
+    contract.Commit(false, true);
+    EXPECT_FALSE(contract.Hdr(true)) << "the source became HDR";
+    EXPECT_TRUE(contract.TenBit(false));
+    contract.Commit(false, false);
+    EXPECT_FALSE(contract.TenBit(true));
+
+    contract.Clear();
+    EXPECT_FALSE(contract.Committed());
+    EXPECT_TRUE(contract.Hdr(true));
+    EXPECT_TRUE(contract.TenBit(true));
 }
 
 TEST(EncodeGeometryPolicyTest, FitPreservesAspectAndCentres) {
@@ -83,8 +102,7 @@ TEST(EncodeGeometryPolicyTest, EncoderRoutesSourceChangesThroughThePolicy) {
     ASSERT_FALSE(encode.empty());
     ASSERT_FALSE(framegrab.empty());
     for (const std::string* source : {&encode, &framegrab}) {
-        EXPECT_NE(source->find("ClassifySourceChange("), std::string::npos);
-        EXPECT_NE(source->find("RequestStopForSourceContractChange("), std::string::npos);
+        EXPECT_NE(source->find("AdoptSourceColor("), std::string::npos);
         EXPECT_NE(source->find("FitSourceToLockedGeometry("), std::string::npos);
     }
 }

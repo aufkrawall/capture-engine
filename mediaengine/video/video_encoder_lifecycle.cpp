@@ -91,7 +91,7 @@ void VideoEncoder::CleanupResources() {
         av_buffer_unref(&d3d11DeviceCtx);
 
     initDone = false;
-    fileOpened = false;
+    ReleaseOutputContract();
     lockedGeometryWidth = 0;
     lockedGeometryHeight = 0;
     startPts = -1;
@@ -317,7 +317,7 @@ void VideoEncoder::Stop() {
                     RequestOutputFailure("close", closeResult);
                 }
             }
-            fileOpened = false;
+            ReleaseOutputContract();
             const bool published = FinalizeOutputPublication(trailerResult, closeResult, finalDurationUs);
             DLL_Log("[VideoEncoder] mux_closed target='%s' finalDurationUs=%lld", OutputTargetForLog().c_str(),
                     (long long)finalDurationUs);
@@ -344,7 +344,6 @@ bool VideoEncoder::WasLastOutputDegraded() const {
                                               colorMetadataDropCount.load(std::memory_order_acquire),
                                               cfrCoverageIncomplete.load(std::memory_order_acquire),
                                               lastStopFinalizeTimedOut.load(std::memory_order_acquire)) ||
-           sourceContractChanged.load(std::memory_order_acquire) ||
            outputSpoolDegraded.load(std::memory_order_acquire);
 }
 
@@ -591,7 +590,7 @@ void VideoEncoder::AsyncWriteLoop() {
                         RequestOutputFailure("close", closeResult);
                     }
                 }
-                fileOpened = false;
+                ReleaseOutputContract();
                 const bool published = FinalizeOutputPublication(trailerResult, closeResult, finalDurationUs);
                 DLL_Log("[VideoEncoder] mux_closed target='%s' finalDurationUs=%lld", OutputTargetForLog().c_str(),
                         (long long)finalDurationUs);

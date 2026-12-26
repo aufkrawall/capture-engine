@@ -20,6 +20,7 @@
 #include "video_encoder_diagnostics.h"
 #include "common/capture/recording_memory.h"
 #include "mediaengine/engine/retained_frame_desc.h"
+#include "output_color_contract.h"
 #include "overlay_source_restore.h"
 #include "retained_yuv_overlays.h"
 #include "rgb_yuv_draw.h"
@@ -380,9 +381,8 @@ private:
     ce::log_meter::ChangeGate colorHeaderKeptLog;
     std::atomic<bool> cfrCoverageIncomplete{false};
     std::atomic<bool> lastStopFinalizeTimedOut{false};
-    // The capture's colour contract (HDR / 10-bit input) changed after the output
-    // was committed; the recording was ended there instead of re-opening the file.
-    std::atomic<bool> sourceContractChanged{false};
+    ce::video::OutputColorContract outputColor;  // committed while fileOpened
+    uint32_t sourceColorChanges = 0;
     std::atomic<bool> outputSpoolDegraded{false};
     bool liveOutput = false;
     std::atomic<bool> liveOutputFailed{false};
@@ -745,7 +745,11 @@ private:
     // source already matches; *fitted is an owned reference otherwise.
     bool FitSourceToLockedGeometry(ID3D11Texture2D* source, ID3D11Texture2D** fitted);
     void ReleaseGeometryFitResources();
-    void RequestStopForSourceContractChange(const char* reason, bool sourceIsHdr, bool sourceIs10Bit);
+    // Marks the output as open: its geometry and colour are what every later source is converted into.
+    void CommitOutputContract();
+    void ReleaseOutputContract();
+    // The source's colour from this frame on, with the output open.
+    void AdoptSourceColor(const char* route, bool sourceIsHdr, bool sourceIs10Bit);
     CachedHdrP010OutputViews* GetYuvPlaneOutputViews(ID3D11Texture2D* output, UINT outputArraySlice,
                                                      const char* logPrefix);
     // Every RGB source to NV12/P010 with CE's shaders (shader_conversion_route.h).

@@ -63,6 +63,21 @@ float3 ScRgbToHdr10(float3 scRgb)
                   LinearNitsToPQ(rec2020.b * 80.0));
 }
 
+float3 SrgbToLinear(float3 c)
+{
+    float3 lo = c / 12.92;
+    float3 hi = pow(max((c + 0.055) / 1.055, 0.0), 2.4);
+    return float3(c.r <= 0.04045 ? lo.r : hi.r,
+                  c.g <= 0.04045 ? lo.g : hi.g,
+                  c.b <= 0.04045 ? lo.b : hi.b);
+}
+
+float3 LinearSdrToHdr10(float3 linearRgb)
+{
+    // As DWM shows SDR content on an HDR desktop: its white at the Windows SDR white level, no highlights above it.
+    return ScRgbToHdr10(saturate(linearRgb) * (max(sdrWhiteNits, 80.0) / 80.0));
+}
+
 float PQToLinearNits(float pq)
 {
     const float m1 = 0.1593017578125;
@@ -282,6 +297,10 @@ float4 PS_Main(VS_OUT input) : SV_TARGET {
         c.rgb = ScRgbToSdr(c.rgb);
     } else if (colorTransform == 4) {
         c.rgb = Hdr10ToSdr(c.rgb);
+    } else if (colorTransform == 5) {
+        c.rgb = LinearSdrToHdr10(SrgbToLinear(saturate(c.rgb)));
+    } else if (colorTransform == 6) {
+        c.rgb = LinearSdrToHdr10(c.rgb);
     }
     // A presented backbuffer's alpha is not a content-coverage contract. Games
     // commonly leave it at zero, while an injected overlay writes non-zero

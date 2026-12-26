@@ -9,26 +9,30 @@
 
 struct VideoEncoderScreenGrabTestAccess {
     static bool Arm(VideoEncoder& encoder, ID3D11Texture2D* texture, const char* bitDepth, bool input10,
-                    bool display10 = false) {
+                    bool display10 = false, bool hdr = false) {
         if (!encoder.AdoptTextureDevice(texture))
             return false;
         encoder.savedConfig.bitDepth = bitDepth;
+        encoder.savedConfig.colorSpace = "auto";
         encoder.sourcePrefers10Bit_.store(display10, std::memory_order_relaxed);
         encoder.currentUse10BitInput = input10;
-        encoder.currentIsHDR = false;
+        encoder.currentIsHDR = hdr;
         encoder.width = 64;
-        encoder.lockedGeometryWidth = 64;
         encoder.height = 32;
-        encoder.lockedGeometryHeight = 32;
         // Exercise the actual admission path with a committed output contract;
         // EnsureDevice/OpenOutput already succeeded, so no codec or file is needed.
-        encoder.recordingRequested = encoder.fileOpened = encoder.initDone = true;
+        encoder.recordingRequested = encoder.initDone = true;
+        encoder.CommitOutputContract();
         return true;
     }
-    static bool ContractChanged(const VideoEncoder& encoder) { return encoder.sourceContractChanged.load(); }
+    static bool Recording(const VideoEncoder& encoder) { return encoder.fileOpened && encoder.recordingRequested; }
+    static bool OutputHdr(const VideoEncoder& encoder) { return encoder.ShouldEncodeHdrOutput(); }
+    static bool Output10(const VideoEncoder& encoder) { return encoder.ShouldUse10BitOutput(); }
+    static bool SourceHdr(const VideoEncoder& encoder) { return encoder.currentIsHDR; }
     static bool Input10(const VideoEncoder& encoder) { return encoder.currentUse10BitInput; }
     static void Disarm(VideoEncoder& encoder) {
-        encoder.recordingRequested = encoder.fileOpened = encoder.initDone = false;
+        encoder.recordingRequested = encoder.initDone = false;
+        encoder.ReleaseOutputContract();
     }
 };
 
@@ -81,11 +85,11 @@ TEST(ScreenGrabColorContractTest, RetainedToRgbResizeAndReturnKeepTheCommittedBi
         ASSERT_TRUE(VideoEncoderScreenGrabTestAccess::Arm(probe.encoder, retained.Get(), c.depth,
                                                           c.retained == DXGI_FORMAT_P010));
         ASSERT_TRUE(probe.encoder.PrepareFrameD3D11(resized.Get(), 32, 16, false));
-        EXPECT_FALSE(VideoEncoderScreenGrabTestAccess::ContractChanged(probe.encoder));
+        EXPECT_EQ(VideoEncoderScreenGrabTestAccess::Output10(probe.encoder), c.retained == DXGI_FORMAT_P010);
         EXPECT_EQ(VideoEncoderScreenGrabTestAccess::Input10(probe.encoder),
                   ce::video_format::IsHighPrecisionRgbInputFormat(c.rgb));
         ASSERT_TRUE(probe.encoder.PrepareFrameD3D11(retained.Get(), 64, 32, false));
-        EXPECT_FALSE(VideoEncoderScreenGrabTestAccess::ContractChanged(probe.encoder));
+        EXPECT_EQ(VideoEncoderScreenGrabTestAccess::Output10(probe.encoder), c.retained == DXGI_FORMAT_P010);
     }
 }
 
@@ -99,20 +103,34 @@ TEST(ScreenGrabColorContractTest, AutoDepthWithDisplayHintSurvivesP010ToBgraResi
     EncoderProbe probe;
     ASSERT_TRUE(VideoEncoderScreenGrabTestAccess::Arm(probe.encoder, retained.Get(), "auto", true, true));
     EXPECT_TRUE(probe.encoder.PrepareFrameD3D11(rgb.Get(), 32, 16, false));
-    EXPECT_FALSE(VideoEncoderScreenGrabTestAccess::ContractChanged(probe.encoder));
+    EXPECT_TRUE(VideoEncoderScreenGrabTestAccess::Output10(probe.encoder));
 }
 
-TEST(ScreenGrabColorContractTest, ActualAutoDepthAndHdrChangesStillRequestStop) {
+// Switching HDR in the game or in Windows used to end the recording.
+TEST(ScreenGrabColorContractTest, HdrAndDepthChangesKeepTheRecordingAndItsColour) {
     auto device = Device();
     ASSERT_TRUE(device);
     auto rgb = Texture(device.Get(), DXGI_FORMAT_B8G8R8A8_UNORM, 64, 32);
     auto rgb10 = Texture(device.Get(), DXGI_FORMAT_R10G10B10A2_UNORM, 32, 16);
     ASSERT_TRUE(rgb);
     ASSERT_TRUE(rgb10);
+    using Access = VideoEncoderScreenGrabTestAccess;
     for (const bool hdr : {false, true}) {
+        SCOPED_TRACE(hdr);
         EncoderProbe probe;
-        ASSERT_TRUE(VideoEncoderScreenGrabTestAccess::Arm(probe.encoder, rgb.Get(), "auto", false));
-        EXPECT_FALSE(probe.encoder.PrepareFrameD3D11(rgb10.Get(), 32, 16, hdr));
-        EXPECT_TRUE(VideoEncoderScreenGrabTestAccess::ContractChanged(probe.encoder));
+        ASSERT_TRUE(Access::Arm(probe.encoder, rgb.Get(), "auto", false));
+        EXPECT_TRUE(probe.encoder.PrepareFrameD3D11(rgb10.Get(), 32, 16, hdr));
+        EXPECT_TRUE(Access::Recording(probe.encoder));
+        EXPECT_EQ(Access::SourceHdr(probe.encoder), hdr);
+        EXPECT_FALSE(Access::OutputHdr(probe.encoder));
+        EXPECT_FALSE(Access::Output10(probe.encoder));
     }
+    EncoderProbe hdrRecording;
+    ASSERT_TRUE(Access::Arm(hdrRecording.encoder, rgb10.Get(), "auto", true, false, true));
+    ASSERT_TRUE(Access::OutputHdr(hdrRecording.encoder));
+    EXPECT_TRUE(hdrRecording.encoder.PrepareFrameD3D11(rgb.Get(), 64, 32, false));
+    EXPECT_TRUE(Access::Recording(hdrRecording.encoder));
+    EXPECT_FALSE(Access::SourceHdr(hdrRecording.encoder));
+    EXPECT_TRUE(Access::OutputHdr(hdrRecording.encoder));
+    EXPECT_TRUE(Access::Output10(hdrRecording.encoder));
 }

@@ -17,8 +17,9 @@
 //
 // Every case whose encode-time conversion depends on live state or a
 // different pipeline keeps the RGB reservoir: output scaling (VideoProcessor
-// scaler), HDR-to-SDR tone mapping (live SDR white), odd sizes (4:2:0) and HDR
-// sources that are not FP16 scRGB (cursor blending domain). A split capture
+// scaler), HDR-to-SDR tone mapping and SDR in an HDR recording (live SDR
+// white), odd sizes (4:2:0) and HDR sources that are not FP16 scRGB (cursor
+// blending domain). A split capture
 // device (always for DXGI duplication) converts on its own device into a
 // keyed-mutex slot shared with the encoder's device; that needs both devices
 // to share the slot format, otherwise the reservoir stays RGB.
@@ -98,6 +99,8 @@ inline RetainedFrameRouteDecision DecideRetainedFrameRoute(const RetainedFrameRo
         out.reason = "source format";
     } else if (in.sourceIsHdr && !in.hdrOutput) {
         out.reason = "HDR-to-SDR tone map";
+    } else if (in.hdrOutput && !in.sourceIsHdr) {
+        out.reason = "SDR source in an HDR recording";
     } else if (in.hdrOutput && (!IsFp16RgbInputFormat(in.sourceFormat) || !in.use10BitOutput)) {
         out.reason = "HDR source is not FP16 scRGB";
     } else {

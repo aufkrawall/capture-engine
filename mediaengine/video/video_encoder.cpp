@@ -377,5 +377,5 @@ bool VideoEncoder::ShouldUse10BitOutput(bool input10Bit, bool hdrOutput) const {
 }
 
 bool VideoEncoder::ShouldUse10BitOutput() const {
-    return ShouldUse10BitOutput(currentUse10BitInput, ShouldEncodeHdrOutput());
+    return outputColor.TenBit(ShouldUse10BitOutput(currentUse10BitInput, ShouldEncodeHdrOutput()));
 }

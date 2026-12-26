@@ -85,6 +85,18 @@ TEST(VideoFormatPolicyTest, RgbTransformDistinguishesScRgbFromPackedPresentation
     EXPECT_EQ(vf::GetRgbColorTransform(DXGI_FORMAT_B8G8R8A8_UNORM, true), vf::RgbColorTransform::kNone);
 }
 
+TEST(VideoFormatPolicyTest, SdrSourceInAnHdrRecordingIsConvertedToHdr10) {
+    EXPECT_EQ(vf::GetRgbColorTransform(DXGI_FORMAT_B8G8R8A8_UNORM, false, true), vf::RgbColorTransform::kSrgbToHdr10);
+    EXPECT_EQ(vf::GetRgbColorTransform(DXGI_FORMAT_R10G10B10A2_UNORM, false, true),
+              vf::RgbColorTransform::kSrgbToHdr10);
+    EXPECT_EQ(vf::GetRgbColorTransform(DXGI_FORMAT_R16G16B16A16_FLOAT, false, true),
+              vf::RgbColorTransform::kLinearSdrToHdr10);
+    EXPECT_TRUE(vf::IsSdrToHdr10(vf::RgbColorTransform::kSrgbToHdr10));
+    EXPECT_TRUE(vf::IsSdrToHdr10(vf::RgbColorTransform::kLinearSdrToHdr10));
+    EXPECT_FALSE(vf::IsSdrToHdr10(vf::RgbColorTransform::kScRgbToHdr10));
+    EXPECT_FALSE(vf::IsSdrToHdr10(vf::RgbColorTransform::kNone));
+}
+
 TEST(VideoFormatPolicyTest, ForcedSdrOutputToneMapsBothHdrSourceContracts) {
     EXPECT_EQ(vf::GetRgbColorTransform(DXGI_FORMAT_R16G16B16A16_FLOAT, true, false),
               vf::RgbColorTransform::kScRgbToSdr);
