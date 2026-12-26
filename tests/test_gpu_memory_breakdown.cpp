@@ -147,7 +147,7 @@ TEST(GpuMemoryBreakdownTest, CaptureResetKeepsTheRecordingSetup) {
     EXPECT_NE(body.find("impl_->reportsGpuMemory_ = reportsGpuMemory;"), std::string::npos);
     // Only the recording capture reports; the screenshot capture keeps quiet.
     EXPECT_NE(CaptureSource("media_main_wgc.cpp").find("SetReportsGpuMemory(true)"), std::string::npos);
-    EXPECT_EQ(CaptureSource("screenshot.cpp").find("SetReportsGpuMemory"), std::string::npos);
+    EXPECT_EQ(CaptureSource("screenshot_wgc.cpp").find("SetReportsGpuMemory"), std::string::npos);
 }
 
 }  // namespace

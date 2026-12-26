@@ -453,6 +453,14 @@ bool WGCCapture::NeedsReset() const {
 #endif
 }
 
+bool WGCCapture::KnowsDisplay() const {
+#if HAS_WGC
+    return impl_ && impl_->KnowsDisplay();
+#else
+    return false;
+#endif
+}
+
 std::string WGCCapture::ConsumeResetReason() {
 #if HAS_WGC
     return impl_ ? impl_->ConsumeResetReason() : std::string();

@@ -518,6 +518,8 @@ public:
     // Deferred output rechecks run on the consumer thread while frame delivery
     // reads this flag on the WinRT/duplication callback thread.
     std::atomic<bool> captureIsHDR_{false};
+    // Windows has said what the captured display shows; until then captureIsHDR_ is an assumption.
+    std::atomic<bool> displayKnown_{false};
     bool borderlessCapture_ = false;
     UINT outputBitsPerColor_ = 8;
     DXGI_COLOR_SPACE_TYPE outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
@@ -589,6 +591,7 @@ public:
     ce::display_color::Displays displays_;
     void FlagResetNeeded(const char* reason);
     bool NeedsReset() const;
+    bool KnowsDisplay() const { return displayKnown_.load(std::memory_order_acquire); }
     std::string ConsumeResetReason();
     void PerformHDRRecheck();
 

@@ -7,8 +7,8 @@
 
 namespace {
 
-std::string ReadScreenshotSource() {
-    const std::filesystem::path source = std::filesystem::current_path() / "captureengine" / "media" / "screenshot.cpp";
+std::string ReadScreenshotSource(const char* name = "screenshot.cpp") {
+    const std::filesystem::path source = std::filesystem::current_path() / "captureengine" / "media" / name;
     std::ifstream file(source, std::ios::binary);
     std::ostringstream contents;
     contents << file.rdbuf();
@@ -18,11 +18,11 @@ std::string ReadScreenshotSource() {
 }  // namespace
 
 TEST(ScreenshotSourceTest, WgcReadbackUsesTheTextureOwningDevice) {
-    const std::string source = ReadScreenshotSource();
+    const std::string source = ReadScreenshotSource("screenshot_wgc.cpp");
     ASSERT_FALSE(source.empty());
 
     const size_t function = source.find("bool CaptureD3D11Texture(ID3D11Texture2D* texture");
-    const size_t functionEnd = source.find("std::filesystem::path ReadyPathForPart", function);
+    const size_t functionEnd = source.find("bool TryWgcScreenshot(", function);
     ASSERT_NE(function, std::string::npos);
     ASSERT_NE(functionEnd, std::string::npos);
     const std::string body = source.substr(function, functionEnd - function);
@@ -159,8 +159,9 @@ TEST(ScreenshotSourceTest, ExplicitWgcCaptureMethodBypassesHookAndSupportsMonito
     ASSERT_NE(wgcBranch, std::string::npos);
     ASSERT_NE(hookCall, std::string::npos);
     EXPECT_LT(wgcBranch, hookCall) << "explicit WGC modes must bypass TryHookScreenshot";
-    EXPECT_NE(source.find("wgc.InitForWindow(device, targetWindow)"), std::string::npos);
-    EXPECT_NE(source.find("wgc.InitForMonitor(device, targetMonitor)"), std::string::npos);
+    const std::string capture = ReadScreenshotSource("screenshot_wgc.cpp");
+    EXPECT_NE(capture.find("wgc.InitForWindow(device, targetWindow)"), std::string::npos);
+    EXPECT_NE(capture.find("wgc.InitForMonitor(device, targetMonitor)"), std::string::npos);
 }
 
 // The hook of an HDR game that did not deliver leaves the game on the screen. Its picture used to be judged by how
@@ -173,10 +174,45 @@ TEST(ScreenshotSourceTest, TheDesktopFallbackOfAutoAlsoKnowsTheHdrGame) {
     ASSERT_NE(asked, std::string::npos) << "before the capture, which takes a moment";
     EXPECT_GT(asked, source.rfind("if (fallbackDisplay != ce::display_color::Mode::kSdr)", fallback));
     // The game may be on another display than the primary one, which was judged and captured instead.
-    EXPECT_NE(source.find("fallbackMonitor = hookSourceMonitor ? hookSourceMonitor : desktopMonitor;"),
+    EXPECT_NE(source.find("fallbackMonitor = hookedGame.monitor ? hookedGame.monitor : desktopMonitor;"),
               std::string::npos);
     EXPECT_NE(source.find("TakeGdiScreenshot(screenshot, fallbackMonitor)", fallback), std::string::npos);
-    const size_t capture = source.find("TryWgcScreenshot(screenshot, wgcMonitor, fallbackMonitor)", fallback);
+    const size_t capture = source.find("TryWgcScreenshot(screenshot, taken, fallbackMonitor)", fallback);
     ASSERT_NE(capture, std::string::npos);
     EXPECT_NE(source.substr(capture, 300).find("showsHdrGame)"), std::string::npos);
+}
+
+// The hook's image takes its time. By then another window can be in front, or another game attached, and a second image
+// of the whole display would be one of that.
+TEST(ScreenshotSourceTest, ARetakeIsOneOfTheSameGame) {
+    const std::string source = ReadScreenshotSource();
+    const size_t retake = source.find("bool RetakeFromTheScreen(");
+    ASSERT_NE(retake, std::string::npos);
+    const std::string body = source.substr(retake, source.find("\n}\n", retake) - retake);
+    const size_t sameGame = body.find("SourceClaim{now.pid, now.attachment} != game");
+    const size_t fills = body.find("ProcessFillsMonitor(now.pid, monitor)");
+    const size_t window = body.find("TryWgcScreenshot(screenshot, taken, nullptr, window)");
+    ASSERT_NE(sameGame, std::string::npos);
+    ASSERT_NE(fills, std::string::npos);
+    ASSERT_NE(window, std::string::npos);
+    EXPECT_LT(sameGame, fills);
+    EXPECT_LT(fills, window);
+    EXPECT_NE(source.find("if (RetakeFromTheScreen(hookedGame.source, hookMonitor, desktopShot, taken))"),
+              std::string::npos);
+}
+
+// Windows gives no answer about a display while it switches modes. An image taken then was saved as SDR, cut off at
+// white, and nothing said so.
+TEST(ScreenshotSourceTest, AnImageOfADisplayNobodyKnowsIsMarked) {
+    const std::string capture = ReadScreenshotSource("screenshot_wgc.cpp");
+    EXPECT_NE(capture.find("source.colorsUnverified = !wgc.KnowsDisplay();"), std::string::npos);
+    EXPECT_NE(capture.find("again = stale || (source.colorsUnverified && attempt + 1 < kAttempts);"),
+              std::string::npos);
+    const std::string source = ReadScreenshotSource();
+    size_t marked = 0;
+    for (size_t at = source.find("taken.colorsUnverified}"); at != std::string::npos;
+         at = source.find("taken.colorsUnverified}", at + 1)) {
+        ++marked;
+    }
+    EXPECT_EQ(marked, 3u) << "every image taken with WGC says so";
 }

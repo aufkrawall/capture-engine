@@ -68,6 +68,9 @@ void WGCCapture::Impl::PerformHDRRecheck() {
                         captureIsHDR_ ? "HDR" : "SDR", newHDR ? "HDR" : "SDR");
                 FlagResetNeeded("HDR output state changed");
             }
+            if (!displayKnown_.exchange(true, std::memory_order_acq_rel))
+                LogInfo("[WGC] The display shows %s; it was captured as %s until now", newHDR ? "HDR" : "SDR",
+                        captureIsHDR_ ? "HDR" : "SDR");
         }
 
 }

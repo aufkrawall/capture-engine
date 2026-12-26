@@ -110,6 +110,7 @@ CENGINE_ROLE_HOST_SOURCES = (
     "captureengine/media/same_stamp_frames.cpp",
     "captureengine/media/screen_grab_privacy_runtime.cpp",
     "captureengine/media/screenshot.cpp",
+    "captureengine/media/screenshot_wgc.cpp",
     "captureengine/media/screenshot_encoding.cpp",
     "captureengine/media/screenshot_hdr_encoding.cpp",
     "captureengine/media/source_display.cpp",
