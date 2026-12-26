@@ -35,8 +35,8 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
             return false;
         }
 
-        if (hdrSwitch_.Stale()) {
-            RequestHDRRecheck();  // the display may switch back
+        if (hdrSwitch_.Stale() || displayAnswer_.HoldsBack(KnowsDisplay(), GetTickCount64())) {
+            RequestHDRRecheck();  // the display may switch back, or be known by then
             return false;
         }
 

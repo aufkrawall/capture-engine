@@ -571,7 +571,7 @@ void StopWgcCapturePipeline() {
     }
 }
 
-bool StartWgcRecordingCapture(const AppConfig& config) {
+bool StartWgcRecordingCapture(const AppConfig& config, bool beginsRecording) {
     MediaState().wgcRuntimeLogSnapshot.Reset();
 
     if (MediaState().wgcCaptureThread.joinable()) {
@@ -701,6 +701,8 @@ bool StartWgcRecordingCapture(const AppConfig& config) {
         publication->runtimeState.wgcSelectionEarlyMaxUs.store(0, std::memory_order_relaxed);
         publication->runtimeState.wgcSelectionLateMaxUs.store(0, std::memory_order_relaxed);
     }
+    if (beginsRecording)
+        capture->WaitForDisplayAnswer();
     if (!capture->StartCapture()) {
         capture->SetDirectFrameCallback(nullptr);
         capture->SetDirectCursorCallback(nullptr);

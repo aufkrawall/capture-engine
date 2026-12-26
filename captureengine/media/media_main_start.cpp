@@ -606,7 +606,7 @@ bool StartRecording(const AppConfig& config) {
     }
 
     if (useScreenGrab && MediaState().wgcCap) {
-        if (!StartWgcRecordingCapture(config)) {
+        if (!StartWgcRecordingCapture(config, true)) {
             LogError("[Media] Failed to start WGC capture");
             MediaState().encoderRunning = false;
             JoinThreadWithTimeout(MediaState().encoderThread, 10000, "encoder");

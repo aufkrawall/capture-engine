@@ -47,9 +47,18 @@ void SourceDisplay::Watch(const SourcePresentation& source, uint64_t nowMs, bool
         LookAgain(source, monitor, nowMs);
 }
 
-bool SourceDisplay::IsHdr(const SourcePresentation& source, uint64_t nowMs) {
-    const HMONITOR monitor = desktop_.monitorOf(source);
+bool SourceDisplay::IsHdr(const SourcePresentation& source, uint64_t nowMs, HMONITOR presentedOn) {
     const uint64_t answer = answer_.load(std::memory_order_acquire);
+    if (presentedOn && (answer & ~kHdr) == AnswerKey(presentedOn))
+        return (answer & kHdr) != 0;
+    const HMONITOR monitor = desktop_.monitorOf(source);
+    if (presentedOn && presentedOn != monitor) {
+        // The answer the loop keeps is that of the window's display now, so this one is not remembered.
+        std::lock_guard<std::mutex> lock(mutex_);
+        const ce::display_color::Mode mode = desktop_.modeOf(presentedOn, nowMs);
+        if (mode != ce::display_color::Mode::kUnknown)
+            return mode == ce::display_color::Mode::kHdr;
+    }
     if ((answer & ~kHdr) == AnswerKey(monitor))
         return (answer & kHdr) != 0;
     return LookAgain(source, monitor, nowMs);

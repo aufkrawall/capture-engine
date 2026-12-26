@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "captureengine/media/captured_hdr_game.h"
+#include "captureengine/media/recorded_frame_color.h"
 #include "captureengine/media/source_display.h"
 
 namespace {
@@ -65,6 +66,27 @@ TEST(SourceDisplayTest, AnotherDisplayIsAskedAboutAtOnce) {
 
     display.silent = true;
     EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb, 3), 1003)) << "nothing is known of that one";
+}
+
+// The last frames a game presents before its window goes to the SDR monitor are looked at when the window is there.
+TEST(SourceDisplayTest, AFrameIsJudgedByTheDisplayItWasPresentedOn) {
+    const auto monitor = [](uintptr_t number) { return reinterpret_cast<HMONITOR>(number); };
+    uintptr_t gone = 0;
+    SourceDisplay source(SourceDisplay::Desktop{
+        [&](const SourcePresentation& shown) { return monitor(shown.window); },
+        [&](HMONITOR asked, uint64_t) {
+            return asked == monitor(gone) ? Mode::kUnknown : asked == monitor(1) ? Mode::kHdr : Mode::kSdr;
+        }});
+    const SourcePresentation moved = Game(7, PresentedColor::UndeclaredScRgb, 2);
+    source.Watch(moved, 1000, true);
+    EXPECT_TRUE(source.IsHdr(moved, 1001, monitor(1)));
+    EXPECT_FALSE(source.IsHdr(moved, 1001, monitor(2)));
+    EXPECT_FALSE(source.IsHdr(moved, 1001)) << "the frame before changed nothing for the others";
+    const SourcePresentation back = Game(7, PresentedColor::UndeclaredScRgb, 1);
+    source.Watch(back, 1002, true);
+    EXPECT_FALSE(source.IsHdr(back, 1003, monitor(2)));
+    gone = 2;
+    EXPECT_TRUE(source.IsHdr(back, 1004, monitor(2))) << "nobody knows that display any more: the one it is on now";
 }
 
 TEST(SourceDisplayTest, AnAnswerEndsWithTheReportItWasMadeFor) {
@@ -184,4 +206,25 @@ TEST(CapturedHdrGameTest, OnlyALayeredWindowThatLetsSomethingThroughIsSeeThrough
     EXPECT_TRUE(IsSeeThroughWindow(clickThrough)) << "an overlay that passes clicks on";
     for (const HWND created : {plain, layered, clickThrough})
         DestroyWindow(created);
+}
+
+// An HDR10 game that made a new swapchain, whose colour space was set unseen, was recorded as SDR from there on.
+TEST(RecordedFrameColorTest, UnknownColoursAreThoseOfTheFramesBefore) {
+    constexpr SourceClaim kGame{7, 1};
+    RecordedFrameColor color;
+    EXPECT_FALSE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true).hdr) << "nothing is known";
+    EXPECT_TRUE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_HDR, false).hdr);
+    for (int frame = 0; frame < 3; ++frame) {
+        const auto verdict = color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true);
+        EXPECT_TRUE(verdict.hdr);
+        EXPECT_TRUE(verdict.unknown);
+    }
+    EXPECT_FALSE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, false).hdr) << "an SDR display";
+    EXPECT_FALSE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true).hdr) << "SDR before";
+
+    ASSERT_TRUE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB, true).hdr);
+    EXPECT_TRUE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true).hdr);
+    EXPECT_FALSE(color.Judge({8, 2}, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true).hdr) << "another game";
+    EXPECT_FALSE(color.Judge(kGame, SHARED_FRAME_CAPTURE_NONE, true).hdr);
+    EXPECT_FALSE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true).hdr) << "it had left HDR";
 }

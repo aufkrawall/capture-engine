@@ -588,6 +588,7 @@ public:
     // Windows is then asked again although it reported no display change.
     std::atomic<bool> hdrRecheckUrgent_{false};
     HdrSwitchWatch hdrSwitch_;
+    DisplayAnswerWait displayAnswer_;
     ce::display_color::Displays displays_;
     void FlagResetNeeded(const char* reason);
     bool NeedsReset() const;

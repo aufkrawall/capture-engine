@@ -32,8 +32,9 @@ public:
     // For `source` presenting its colour. Asks where the game's window is, and one atomic more while the loop's answer is
     // for that display: a window that was moved to another one, or another game's, is judged by its own at once. Any
     // thread. While Windows gives no answer the last one for the display holds; without any it is HDR, since taking HDR
-    // pixels for SDR loses their highlights for good.
-    bool IsHdr(const SourcePresentation& source, uint64_t nowMs);
+    // pixels for SDR loses their highlights for good. `presentedOn`: the display of a frame, which the window can have
+    // left since; nullptr, or one that is gone: where the window is now.
+    bool IsHdr(const SourcePresentation& source, uint64_t nowMs, HMONITOR presentedOn = nullptr);
 
 private:
     static constexpr uint64_t kLookEveryMs = 100;

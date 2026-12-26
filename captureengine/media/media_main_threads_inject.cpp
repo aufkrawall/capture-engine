@@ -6,6 +6,7 @@
 #include "common/capture/inject_frame_ring_ingest.h"
 #include "common/capture/inject_frame_source_policy.h"
 #include "common/ipc/inject_transport_snapshot.h"
+#include "recorded_frame_color.h"
 #include "source_window.h"
 
 namespace {
@@ -57,32 +58,37 @@ bool KeepSourceForRecording(const SourceClaim& source) {
                                                                      : shared.HoldSource(source);
 }
 
+// Whether the display a frame was presented on is HDR, for a frame whose colours depend on that.
+bool FrameDisplayIsHdr(const FrameSlot& slot) {
+    const bool scRgb = (slot.captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB) != 0;
+    if (!scRgb && (slot.captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED) == 0)
+        return false;
+    SourcePresentation source = MediaState().pSharedMem->ReadSourcePresentation();
+    source.color = scRgb ? PresentedColor::UndeclaredScRgb : PresentedColor::Undeclared;  // of this frame
+    const HMONITOR presentedOn = static_cast<HMONITOR>(LongToHandle(static_cast<LONG>(slot.monitor)));
+    return MediaState().sourceDisplay->IsHdr(source, GetTickCount64(), presentedOn);
+}
+
 // The first frame decides about the file's colours. A game that had presented nothing when the recording began can turn
 // out to have set its colours before the hook could see it; on an HDR display the composed picture has the right ones.
 // Once one is recorded the file stays with the game; `reported` keeps what such a frame means then to one line.
-InjectHandover::Take OfferToRecording(uint32_t captureFlags, bool& reported) {
-    MediaSessionState& media = MediaState();
-    InjectHandover& handover = media.injectHandover;
-    bool unknown = false;
-    SourcePresentation source;
-    if ((captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED) != 0 && (!reported || handover.Waits())) {
-        source = media.pSharedMem->ReadSourcePresentation();
-        source.color = PresentedColor::Undeclared;  // of this frame
-        unknown = InjectColorsAreUnknown(source.color, media.sourceDisplay->IsHdr(source, GetTickCount64()));
-    }
+InjectHandover::Take OfferToRecording(const RecordedFrameColor::Verdict& color, uint32_t pid, bool& reported) {
+    InjectHandover& handover = MediaState().injectHandover;
     const bool held = handover.Holds();
-    const InjectHandover::Take take = handover.Offer(unknown);
+    const InjectHandover::Take take = handover.Offer(color.unknown);
     if (take == InjectHandover::Take::kHold && !held) {
         LogWarn("[Inject Thread] The game's first frame has unknown colours on an HDR display; holding inject frames "
                 "back for the screen capture (pid=%u)",
-                source.source.pid);
+                pid);
     } else if (take == InjectHandover::Take::kRecord && held) {
         LogInfo("[Inject Thread] The game's colours are known now; its frames are recorded");
-    } else if (take == InjectHandover::Take::kRecord && unknown && !reported) {
+    } else if (take == InjectHandover::Take::kRecord && color.unknown && !reported) {
         reported = true;
-        LogWarn("[Inject Thread] The game presents colours nobody knows on an HDR display; its frames are taken for SDR "
+        LogWarn("[Inject Thread] The game presents colours nobody knows on an HDR display; its frames are taken for %s "
                 "(pid=%u)",
-                source.source.pid);
+                color.hdr ? "HDR, as those before" : "SDR", pid);
+    } else if (take == InjectHandover::Take::kRecord && !color.unknown) {
+        reported = false;
     }
     return take;
 }
@@ -124,6 +130,7 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
     FrameRingBuffer& ring = MediaState().pSharedMem->frameRing;
     std::shared_ptr<ce::InjectFrameRingLeaseState> injectRingLeaseState;
     bool unknownColorsReported = false;
+    RecordedFrameColor frameColor;
     try {
         injectRingLeaseState = std::make_shared<ce::InjectFrameRingLeaseState>(&ring);
     } catch (const std::exception& error) {
@@ -434,16 +441,11 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     qf.format = slot.geometry.format;
                     qf.luidLow = slot.geometry.adapterLuidLow;
                     qf.luidHigh = slot.geometry.adapterLuidHigh;
-                    const bool displayDecides =
-                        sourceAdmitted && (slot.captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB) != 0;
-                    SourcePresentation presentation;
-                    if (displayDecides) {
-                        presentation = MediaState().pSharedMem->ReadSourcePresentation();
-                        presentation.color = PresentedColor::UndeclaredScRgb;  // of this frame
+                    RecordedFrameColor::Verdict color;
+                    if (sourceAdmitted) {
+                        color = frameColor.Judge(sessionSource, slot.captureFlags, FrameDisplayIsHdr(slot));
+                        qf.isHDR = color.hdr;
                     }
-                    qf.isHDR = FramePresentsHdrOn(
-                        slot.captureFlags,
-                        displayDecides && MediaState().sourceDisplay->IsHdr(presentation, GetTickCount64()));
                     if (qf.isShmem) {
                         const auto geometry = MediaState().pShmem
                             ? MediaState().pShmem->ReadGeometry(
@@ -518,7 +520,7 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     }
                     if (!dropFrame && validHandles) {
                         const bool firstFrame = !MediaState().injectHandover.GameDelivers();
-                        if (OfferToRecording(slot.captureFlags, unknownColorsReported) !=
+                        if (OfferToRecording(color, sessionSource.pid, unknownColorsReported) !=
                             InjectHandover::Take::kRecord) {
                             droppedCount++;
                             dropFrame = true;

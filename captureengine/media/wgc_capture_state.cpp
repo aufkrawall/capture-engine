@@ -113,7 +113,8 @@ void WGCCapture::Impl::RequestHDRRecheckUrgent(DXGI_FORMAT deliveredFormat) {
 void WGCCapture::Impl::MaybePerformDeferredHDRRecheck() {
 
         const bool urgent = hdrRecheckUrgent_.exchange(false, std::memory_order_relaxed);
-        if (!hdrRecheckPending_.exchange(false, std::memory_order_relaxed) && !urgent) {
+        const bool awaited = displayAnswer_.Pending();
+        if (!hdrRecheckPending_.exchange(false, std::memory_order_relaxed) && !urgent && !awaited) {
             return;
         }
 
@@ -125,6 +126,8 @@ void WGCCapture::Impl::MaybePerformDeferredHDRRecheck() {
         }
 
         PerformHDRRecheck();
+        if (awaited && displayAnswer_.EndsWithoutFrame(KnowsDisplay(), now))
+            FlagResetNeeded("the first frame waited for the display's answer");
 
 }
 

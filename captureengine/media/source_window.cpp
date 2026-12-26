@@ -7,7 +7,7 @@ HWND WindowOfSource(const SourcePresentation& source) {
         return nullptr;
     // Handles outlive their windows and are handed out again, so the owner is checked. A split renderer presents in its
     // client's window.
-    const HWND reported = static_cast<HWND>(ULongToHandle(source.window));
+    const HWND reported = static_cast<HWND>(LongToHandle(static_cast<LONG>(source.window)));
     DWORD owner = 0;
     if (reported && GetWindowThreadProcessId(reported, &owner) != 0 &&
         (owner == source.source.pid || owner == source.rendererPid)) {

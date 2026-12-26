@@ -461,6 +461,13 @@ bool WGCCapture::KnowsDisplay() const {
 #endif
 }
 
+void WGCCapture::WaitForDisplayAnswer() {
+#if HAS_WGC
+    if (impl_ && !impl_->KnowsDisplay())
+        impl_->displayAnswer_.Begin(GetTickCount64());
+#endif
+}
+
 std::string WGCCapture::ConsumeResetReason() {
 #if HAS_WGC
     return impl_ ? impl_->ConsumeResetReason() : std::string();

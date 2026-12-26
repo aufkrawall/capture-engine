@@ -275,6 +275,8 @@ public:
     bool NeedsReset() const;
     // Whether Windows has said what the captured display shows. Until then frames are taken as HDR (SelectScreenGrabFormat).
     bool KnowsDisplay() const;
+    // Frames of a recording that begins wait a moment for that (DisplayAnswerWait). Before StartCapture().
+    void WaitForDisplayAnswer();
     std::string ConsumeResetReason();
 
     // Force-reset WGC session to stop in-flight callbacks (emergency cleanup)
