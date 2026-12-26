@@ -447,6 +447,10 @@ void RunPreThirdPartySnapshot(const ce::third_party_capture::PreOverlayTriggerPl
             // between the two calls, which is what the setting excludes.
             taken = true;
         } else {
+            // The copy keeps what is presented now, and the Present site that reports it comes after this one.
+            DXGI_SWAP_CHAIN_DESC desc{};
+            if (SUCCEEDED(swapChain->GetDesc(&desc)))
+                DXGIShared::ReportPresentedColor(live.shm, swapChain, desc);
             // Back buffer 0 straight from the swap chain: CE's overlay RTV would
             // need the pipeline state this runs between.
             const bool usesOverlayRTV = dx11_hook_g_CaptureUsesOverlayRTV;

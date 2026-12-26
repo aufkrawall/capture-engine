@@ -302,6 +302,7 @@ private:
         int slot = -1;
         int64_t timestamp = 0;
         int frameNum = 0;
+        uint32_t presentedColor = SHARED_FRAME_CAPTURE_NONE;
     };
     // Guarded by captureMutex. CaptureFrame refuses while a copy is held: its slot is not published yet, and a
     // later copy must not reach the ring ahead of it.
@@ -310,8 +311,9 @@ private:
     ID3D11RenderTargetView* slotRenderTargets[CAPTURE_TEXTURE_COUNT]{};
     ID3D10RenderTargetView* slotRenderTargets10[CAPTURE_TEXTURE_COUNT]{};
 
-    // The copy's completion query, its fence signal (or flush) and its ring entry.
-    bool PublishCopiedSlot(int slot, int64_t timestamp, int frameNum);
+    // The copy's completion query, its fence signal (or flush) and its ring entry. `presentedColor` is that of the
+    // moment it was copied.
+    bool PublishCopiedSlot(int slot, int64_t timestamp, int frameNum, uint32_t presentedColor);
     void ReleaseSlotRenderTargets();
 };
 
