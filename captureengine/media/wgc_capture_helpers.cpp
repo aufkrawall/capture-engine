@@ -306,22 +306,6 @@ int64_t HundredNanosecondsToQpcTicks(int64_t value100ns,  int64_t qpcFreq) {
 
 #if HAS_WGC
 
-bool IsHdrOutputColorSpace(DXGI_COLOR_SPACE_TYPE colorSpace) {
-
-
-    switch (colorSpace) {
-        case DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020:
-        case DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020:
-        case DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020:
-        case DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_TOPLEFT_P2020:
-        case DXGI_COLOR_SPACE_YCBCR_STUDIO_GHLG_TOPLEFT_P2020:
-        case DXGI_COLOR_SPACE_YCBCR_FULL_GHLG_TOPLEFT_P2020:
-            return true;
-        default:
-            return false;
-    }
-
-}
 
 #endif
 

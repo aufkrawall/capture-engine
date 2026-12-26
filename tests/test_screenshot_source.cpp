@@ -57,7 +57,7 @@ TEST(ScreenshotSourceTest, DesktopScreenshotSkipsAnIdleInjectServiceWithoutWaiti
     ASSERT_FALSE(source.empty());
 
     const size_t function = source.find("bool TryHookScreenshot(");
-    const size_t functionEnd = source.find("bool IsHdrDesktop()", function);
+    const size_t functionEnd = source.find("float QuerySdrWhiteNits(", function);
     ASSERT_NE(function, std::string::npos);
     ASSERT_NE(functionEnd, std::string::npos);
     const std::string body = source.substr(function, functionEnd - function);
@@ -83,7 +83,7 @@ TEST(ScreenshotSourceTest, DesktopScreenshotSkipsDeadInjectedSourceWithoutWaitin
     ASSERT_FALSE(source.empty());
 
     const size_t function = source.find("bool TryHookScreenshot(");
-    const size_t functionEnd = source.find("bool IsHdrDesktop()", function);
+    const size_t functionEnd = source.find("float QuerySdrWhiteNits(", function);
     ASSERT_NE(function, std::string::npos);
     ASSERT_NE(functionEnd, std::string::npos);
     const std::string body = source.substr(function, functionEnd - function);
@@ -132,7 +132,7 @@ TEST(ScreenshotSourceTest, FailedHookRequestLeavesCleanProtocolState) {
     ASSERT_FALSE(source.empty());
 
     const size_t function = source.find("bool TryHookScreenshot(");
-    const size_t functionEnd = source.find("bool IsHdrDesktop()", function);
+    const size_t functionEnd = source.find("float QuerySdrWhiteNits(", function);
     ASSERT_NE(function, std::string::npos);
     ASSERT_NE(functionEnd, std::string::npos);
     const std::string body = source.substr(function, functionEnd - function);
@@ -169,10 +169,14 @@ TEST(ScreenshotSourceTest, TheDesktopFallbackOfAutoAlsoKnowsTheHdrGame) {
     const std::string source = ReadScreenshotSource();
     const size_t fallback = source.find("HDR desktop detected; using WGC readback");
     ASSERT_NE(fallback, std::string::npos);
-    const size_t asked = source.rfind("HdrGameFillsMonitor(QueryActiveInjectSource(), desktopMonitor)", fallback);
+    const size_t asked = source.rfind("HdrGameFillsMonitor(QueryActiveInjectSource(), fallbackMonitor)", fallback);
     ASSERT_NE(asked, std::string::npos) << "before the capture, which takes a moment";
-    EXPECT_GT(asked, source.rfind("if (IsHdrDesktop())", fallback));
-    const size_t capture = source.find("TryWgcScreenshot(screenshot, wgcMonitor)", fallback);
+    EXPECT_GT(asked, source.rfind("if (IsHdrMonitor(fallbackMonitor))", fallback));
+    // The game may be on another display than the primary one, which was judged and captured instead.
+    EXPECT_NE(source.find("fallbackMonitor = hookSourceMonitor ? hookSourceMonitor : desktopMonitor;"),
+              std::string::npos);
+    EXPECT_NE(source.find("TakeGdiScreenshot(screenshot, fallbackMonitor)", fallback), std::string::npos);
+    const size_t capture = source.find("TryWgcScreenshot(screenshot, wgcMonitor, fallbackMonitor)", fallback);
     ASSERT_NE(capture, std::string::npos);
     EXPECT_NE(source.substr(capture, 300).find("showsHdrGame)"), std::string::npos);
 }

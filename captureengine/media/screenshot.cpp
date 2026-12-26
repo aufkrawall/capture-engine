@@ -12,6 +12,7 @@
 #include "common/ipc/session_ipc_security.h"
 #include "common/ipc/shared_defs.h"
 #include "captured_hdr_game.h"
+#include "display_color.h"
 #include "screenshot_encoding.h"
 #include "wgc_capture.h"
 
@@ -245,9 +246,7 @@ HMONITOR ResolveHookSourceMonitor(uint32_t sourcePid) {
 }
 
 bool IsHdrMonitor(HMONITOR monitor) {
-    DXGI_OUTPUT_DESC1 description{};
-    return WGCCapture::QueryOutputDesc1ForMonitor(monitor, description) &&
-           WGCCapture::IsHdrOutputColorSpace(description.ColorSpace);
+    return ce::display_color::Displays().IsHdr(monitor);
 }
 
 bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreenshot& screenshot,
@@ -367,10 +366,6 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
     return false;
 }
 
-bool IsHdrDesktop() {
-    return IsHdrMonitor(ResolveDesktopCaptureMonitor());
-}
-
 float QuerySdrWhiteNits(HMONITOR monitor) {
     // Tone-map calibration must use the SDR content brightness of the display
     // the captured content lives on; it differs per monitor in HDR setups.
@@ -465,7 +460,9 @@ ActiveInjectSource QueryActiveInjectSource() {
     const uint32_t sourcePid = sharedMemory->GetSourcePid();
     if (sourcePid == 0 || !IsSourceProcessAlive(sourcePid))
         return {};
-    return {sourcePid, sharedMemory->SourcePresentsHDR()};
+    const PresentedColor color = sharedMemory->SourcePresentedColor();
+    return {sourcePid, PresentsHdrOn(color, color == PresentedColor::UndeclaredScRgb &&
+                                                IsHdrMonitor(MonitorOfProcess(sourcePid)))};
 }
 
 bool IsWindowOwnedByPid(HWND hwnd, uint32_t pid) {
@@ -586,9 +583,14 @@ void LogPublication(const char* source, const ScreenshotPublication& published) 
     }
 }
 
-bool TakeGdiScreenshot(RawScreenshot& screenshot) {
-    const int width = GetSystemMetrics(SM_CXSCREEN);
-    const int height = GetSystemMetrics(SM_CYSCREEN);
+bool TakeGdiScreenshot(RawScreenshot& screenshot, HMONITOR monitor) {
+    MONITORINFO monitorInfo{};
+    monitorInfo.cbSize = sizeof(monitorInfo);
+    if (!GetMonitorInfoW(monitor, &monitorInfo))
+        return false;
+    const RECT& area = monitorInfo.rcMonitor;
+    const int width = area.right - area.left;
+    const int height = area.bottom - area.top;
     if (width <= 0 || height <= 0 || width > static_cast<int>(kMaximumScreenshotDimension) ||
         height > static_cast<int>(kMaximumScreenshotDimension)) {
         return false;
@@ -607,7 +609,7 @@ bool TakeGdiScreenshot(RawScreenshot& screenshot) {
         return false;
     }
     HGDIOBJ previous = SelectObject(memory, bitmap);
-    const BOOL copied = BitBlt(memory, 0, 0, width, height, screen, 0, 0, SRCCOPY | CAPTUREBLT);
+    const BOOL copied = BitBlt(memory, 0, 0, width, height, screen, area.left, area.top, SRCCOPY | CAPTUREBLT);
 
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -751,14 +753,16 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         return {false, PublishedScreenshotPaths(published), colorUnverified};
     }
 
-    if (IsHdrDesktop()) {
-        // A game whose hook did not deliver its screenshot is still on this screen.
-        const bool showsHdrGame = HdrGameFillsMonitor(QueryActiveInjectSource(), desktopMonitor);
-        LogInfo("[Screenshot] HDR desktop detected; using WGC readback (hdrGame=%d)", showsHdrGame ? 1 : 0);
+    // A game whose hook did not deliver its screenshot is still on its screen, which need not be the primary one.
+    const HMONITOR fallbackMonitor = hookSourceMonitor ? hookSourceMonitor : desktopMonitor;
+    if (IsHdrMonitor(fallbackMonitor)) {
+        const bool showsHdrGame = HdrGameFillsMonitor(QueryActiveInjectSource(), fallbackMonitor);
+        LogInfo("[Screenshot] HDR desktop detected; using WGC readback (hdrGame=%d gameMonitor=%d)",
+                showsHdrGame ? 1 : 0, hookSourceMonitor ? 1 : 0);
         HMONITOR wgcMonitor = nullptr;
-        if (TryWgcScreenshot(screenshot, wgcMonitor)) {
+        if (TryWgcScreenshot(screenshot, wgcMonitor, fallbackMonitor)) {
             if (SaveWgcScreenshot(outputDirectory, screenshot, published, outputColorSpace,
-                                  wgcMonitor ? wgcMonitor : desktopMonitor, showsHdrGame)) {
+                                  wgcMonitor ? wgcMonitor : fallbackMonitor, showsHdrGame)) {
                 LogPublication("WGC", published);
                 return {true, PublishedScreenshotPaths(published)};
             }
@@ -768,7 +772,7 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         return {false, PublishedScreenshotPaths(published)};
     }
 
-    if (!TakeGdiScreenshot(screenshot) ||
+    if (!TakeGdiScreenshot(screenshot, fallbackMonitor) ||
         !SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace)) {
         LogPublication("GDI", published);
         LogError("[Screenshot] GDI capture failed%s",
