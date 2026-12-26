@@ -25,6 +25,7 @@
 #include "retained_yuv_overlays.h"
 #include "rgb_yuv_draw.h"
 #include "sampleable_source_copy.h"
+#include "sdr_white_level.h"
 #include "source_read_markers.h"
 #include <d3d12.h>
 #include <windows.h>
@@ -87,10 +88,10 @@ public:
     // Start (Write Header)
     bool Start();
 
-    // Encode a shared handle (width/height from captured frame) - inject mode
+    // Encode a shared handle (width/height from captured frame, origin on the desktop) - inject mode
     bool EncodeFrame(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t fenceValue, int64_t timestamp,
                      uint32_t sourcePid, int width, int height, int format, bool isHDR, bool isShmem = false,
-                     int shmemSlot = 0);
+                     int shmemSlot = 0, int captureOriginX = 0, int captureOriginY = 0);
 
     // Re-emit the previously encoded video frame content as a true duplicate: a live CFR
     // tick without a fresh source frame, or a deferred inject frame.
@@ -279,7 +280,7 @@ private:
     bool WaitForFrameFence(ID3D11Fence*& d3d11Fence, uint64_t fenceValue, ID3D11Texture2D* bgraTex,
                            FrameStats& stats, std::chrono::high_resolution_clock::time_point& afterFence, HANDLE inputFenceHandle, uint32_t sourcePid);
     bool ConvertFrameToYuv(ID3D11Texture2D* bgraTex, bool useDirectRgbPath, AVFrame** outFrame, FrameStats& stats,
-                           std::chrono::high_resolution_clock::time_point& afterConvert);
+                           std::chrono::high_resolution_clock::time_point& afterConvert, POINT origin);
     bool SubmitFrameForEncode(AVFrame* d3d11Frame, int64_t timestamp, int64_t effectiveStartPts,
                               std::chrono::high_resolution_clock::time_point frameStart,
                               std::chrono::high_resolution_clock::time_point afterOpen,
@@ -649,8 +650,8 @@ private:
     bool vpColorContractLogged = false;
     bool hdrP010DirectLogged = false;
     ce::log_meter::ChangeGate hdrToSdrLog;
-    HMONITOR sdrWhiteMonitor = nullptr;
-    float sdrWhiteNits = 203.0f;
+    SdrWhiteLevel sdrWhiteLevel;
+    float sdrWhiteNits = SdrWhiteLevel::kUnknownNits;  // for the frame being converted
     bool sourceIsAbsoluteHdr = false;  // SetSourceIsAbsoluteHdr
     ce::hdr_tonemap::ToneMapParams ToneMapFor(ce::video_format::RgbColorTransform transform) const;
     enum class Fp16VpInputStrategy {
@@ -708,8 +709,7 @@ private:
     bool ConfigureAndOpenCodec();
     AVFrame* PrepareEncoderInputFrame(AVFrame* d3d11Frame);
     bool ShouldEncodeHdrOutput() const;
-    void UpdateSdrWhiteLevelForCaptureArea(int captureOriginX, int captureOriginY, UINT captureWidth,
-                                           UINT captureHeight);
+    void UpdateSdrWhiteLevelForCaptureArea(int originX, int originY, UINT captureWidth, UINT captureHeight);
     bool ShouldUse10BitOutput(bool input10Bit, bool hdrOutput) const;
     bool ShouldUse10BitOutput() const;
 
