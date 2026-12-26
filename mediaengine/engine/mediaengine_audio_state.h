@@ -189,6 +189,7 @@ struct AudioLoopState {
     int64_t lastAudioWorkerSchedulingGapLogMs{};
     uint64_t appliedAudioResetGeneration{};
     bool audioOnlyStopTailFinalized{};
+    bool stopDrain{};  // this pass began after a stop asked for the captures to be emptied; nobody pulls meanwhile
     std::vector<int64_t> audioEqualizationDelaySamples{};
     bool gotAnyPacket{};
     std::chrono::steady_clock::time_point now{};

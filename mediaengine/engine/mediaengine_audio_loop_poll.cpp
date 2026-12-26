@@ -4,6 +4,8 @@
 
 namespace {
 
+constexpr int kEpochJoinFadeSamples = 48000 / 750;  // 1.3 ms, as at every other seam
+
 // Whether a source's first packet can be dropped because all of it was played before the recording began.
 bool EndsBeforeStart(const AudioPacket& packet, int64_t startQpc100ns) {
     if (packet.data.empty() || packet.blockAlign <= 0)
@@ -35,7 +37,9 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
         if (requestedEpochReset != 0 && requestedEpochReset != acknowledgedEpochReset) {
             // The pull owner is still encoding the previous epoch's ring/sync/post tail.
             // Do not poll new capture data into route state until it acknowledges the reset.
-            return false;
+            if (!s.stopDrain)
+                return false;
+            CompleteEpochResetForStop(src, srcIdx);
         }
 
         if (!pendingEpochPackets[srcIdx].empty()) {
@@ -269,7 +273,8 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                 // bootstrapComplete stays as it is, and is not written back: the pull owner may just have set it.
                 src.sawSyncPendingPackets = false;
                 src.startupGapProtectionSamples = 0;
-                src.ingestBoundaryFade.Arm(0);
+                // The pull side fades the new device in, unless a stop has it follow the old one in the ring.
+                src.ingestBoundaryFade.Arm(s.stopDrain ? kEpochJoinFadeSamples : 0);
                 src.gapConcealer.Reset();
                 // Diagnostics read of a pull-thread-owned cursor: snapshot it under the
                 // leaf lock (see audio_fault_accounting.h).
@@ -330,10 +335,29 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                         playsAlready ? 1 : 0);
                     sourceLoggedPreStartDrop[srcIdx] = true;
                 }
+                gotAnyPacket = true;
                 return false;
             }
         }
+    // Whatever becomes of it, a record was taken and more may follow; a stop waits until there is none.
+    if (gotPacket)
+        gotAnyPacket = true;
     return gotPacket && !packet.data.empty() && !IsHeardThroughAnotherSource(s, packet, srcIdx);
+}
+
+// A stop has the worker empty the captures while nobody pulls, so a device change would wait for the pull owner until
+// the end, and everything the new device recorded would be missing. The worker takes the hand-over itself: the new
+// device's sound follows the old one's in the ring, each at its own position on the timeline.
+void MediaEngine::CompleteEpochResetForStop(AudioSource& src, size_t srcIdx) {
+    const uint64_t requested = src.epochResetRequested->load(std::memory_order_acquire);
+    // The pull owner may have emptied its resampler already; an emptied one must not be fed again.
+    if (src.epochSyncTailFlushedGeneration == requested && src.syncResampler && src.syncResampler->IsReady())
+        src.syncResampler->Reset();
+    src.epochResetAcknowledged->store(requested, std::memory_order_release);
+    DLL_Log("[AudioEpoch] Stop drain took over the hand-over src=%zu track=%d generation=%llu ringBuffered=%zu", srcIdx,
+            src.track, static_cast<unsigned long long>(requested),
+            src.ringBuffer ? src.ringBuffer->GetAvailable() / static_cast<size_t>(std::clamp(src.mixChannels, 1, 8))
+                           : 0);
 }
 
 // The same endpoint can reach a track through two sources: one follows the Windows default, the other names the device,

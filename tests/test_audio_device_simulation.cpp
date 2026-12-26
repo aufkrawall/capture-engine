@@ -10,82 +10,12 @@
 #include <cmath>
 #include <vector>
 
-#include "audio_device_simulation.h"
+#include "audio_device_readings.h"
 
 namespace {
 
 using namespace ce::audio_sim;
 using Session = MediaEngineAudioTestAccess;
-
-std::unique_ptr<Machine> Devices(const std::vector<Device>& devices) {
-    auto machine = std::make_unique<Machine>();
-    for (const Device& device : devices)
-        machine->Add(device);
-    return machine;
-}
-
-struct Span {
-    double fromSeconds = 0.0;  // on the recorded timeline
-    double toSeconds = 0.0;
-};
-
-struct Reading {
-    int compared = 0;
-    double worstMs = 0.0;       // furthest a recorded sample is from its place
-    double worstAtSeconds = 0.0;
-    double meanMs = 0.0;        // positive: the sound is in the file too late
-};
-
-// Compares one channel of a track with the time code of what was captured there. `delayMs`: how much later than its
-// capture the sound belongs in the file. The code's wrap once a second is skipped, with the resampler ringing it causes.
-Reading Read(Session& session, int track, int channel, Span span, double delayMs = 0.0) {
-    const std::vector<float>& samples = session.Track(track);
-    const int channels = session.Channels(track);
-    Reading reading;
-    double sum = 0.0;
-    const double origin = static_cast<double>(session.start - kBoot) / kSecond;
-    for (int64_t index = std::llround(span.fromSeconds * kRate); index < std::llround(span.toSeconds * kRate); ++index) {
-        const double captured = origin + static_cast<double>(index) / kRate - delayMs / 1000.0;
-        const double phase = captured - std::floor(captured);
-        if (phase < 0.02 || phase > 0.98)
-            continue;
-        const size_t at = static_cast<size_t>(index) * channels + channel;
-        if (at >= samples.size()) {
-            ADD_FAILURE() << "track " << track << " ends before " << span.toSeconds << " s";
-            return reading;
-        }
-        double errorMs = (TimeCode(captured) - samples[at]) / kCodeSpan * 1000.0;
-        errorMs -= std::round(errorMs / 1000.0) * 1000.0;  // the code repeats every second
-        sum += errorMs;
-        ++reading.compared;
-        if (std::abs(errorMs) > std::abs(reading.worstMs)) {
-            reading.worstMs = errorMs;
-            reading.worstAtSeconds = static_cast<double>(index) / kRate;
-        }
-    }
-    reading.meanMs = reading.compared ? sum / reading.compared : 0.0;
-    return reading;
-}
-
-#define EXPECT_IN_PLACE(reading, toleranceMs)                                                                  \
-    do {                                                                                                       \
-        const Reading result = (reading);                                                                      \
-        EXPECT_GT(result.compared, 1000);                                                                      \
-        EXPECT_LE(std::abs(result.worstMs), toleranceMs)                                                       \
-            << "worst sample at " << result.worstAtSeconds << " s, mean " << result.meanMs << " ms";           \
-    } while (false)
-
-double Loudest(Session& session, int track, int channel, Span span) {
-    const std::vector<float>& samples = session.Track(track);
-    const int channels = session.Channels(track);
-    double loudest = 0.0;
-    for (int64_t index = std::llround(span.fromSeconds * kRate); index < std::llround(span.toSeconds * kRate); ++index) {
-        const size_t at = static_cast<size_t>(index) * channels + channel;
-        if (at < samples.size())
-            loudest = std::max(loudest, std::abs(static_cast<double>(samples[at])));
-    }
-    return loudest;
-}
 
 TEST(AudioDeviceSimulationTest, OneOutputIsRecordedWhereItWasHeard) {
     Session session(Devices({{.id = "speakers"}}), {Output("", {1})});
@@ -259,10 +189,6 @@ TEST(AudioDeviceSimulationTest, WithoutAConstantFrameRateEveryDeviceStaysInPlace
             EXPECT_IN_PLACE(Read(session, track, 0, {0.4, 39.8}, slow), 2.5);
         }
     }
-}
-
-int64_t At(double seconds) {
-    return kBoot + std::llround(seconds * kSecond);
 }
 
 // A microphone pulled out and put back: silence meanwhile, and its sound in place again, while the rest of the track goes

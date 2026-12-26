@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mediaengine/audio/audio_backend.h"
@@ -92,8 +93,10 @@ public:
             queue_.clear();
     }
     bool GetNextPacket(AudioPacket& packet) override {
-        if (queue_.empty())
+        if (queue_.empty()) {
+            NoteEmpty();
             return false;
+        }
         packet = std::move(queue_.front());
         queue_.pop_front();
         return true;
@@ -111,6 +114,7 @@ public:
     void Service();
 
 private:
+    void NoteEmpty();
     AudioPacket Packet(const Device& device, int64_t firstFrame) const;
     void ServiceProgram();
 
@@ -222,6 +226,7 @@ public:
     int outputsAskedFor = 0;
     std::vector<std::string> measured;  // the outputs whose delay was asked for
     std::vector<std::string> refused;   // devices whose capture cannot even be started
+    std::function<void()> whenFoundEmpty;  // runs once, right after a capture told the engine that it has nothing
 
     Device& Add(Device device) {
         devices_.push_back(std::make_unique<Device>(std::move(device)));
@@ -276,6 +281,11 @@ inline Capture::~Capture() {
 
 inline bool Capture::Start(const std::string& deviceId, bool isLoopback) {
     return std::ranges::find(machine_.refused, deviceId) == machine_.refused.end() && Begin(deviceId, isLoopback);
+}
+
+inline void Capture::NoteEmpty() {
+    if (machine_.whenFoundEmpty)
+        std::exchange(machine_.whenFoundEmpty, nullptr)();
 }
 
 inline double FrameTime(const Device& device, int64_t frame) {
@@ -455,8 +465,8 @@ struct MediaEngineAudioTestAccess {
     int64_t Finish() {
         const int64_t endUs = (machine.NowQpc100ns() - opened) / 10;
         const int64_t samples = ce::audio::ComputeDurationUsToSamples(endUs, ce::audio_sim::kRate);
-        engine->StopAudioCaptureSources(false);
-        Pump();
+        RequestStopDrain();
+        AwaitStopDrain();
         for (auto& source : engine->audioSources)
             source.sharedEncoderPtr->SetRecordingEndUs(endUs);
         engine->audioFinalizingCfrStop = true;
@@ -468,6 +478,25 @@ struct MediaEngineAudioTestAccess {
                 source.encoder->Stop();
         }
         return samples;
+    }
+
+    // The engine's stop protocol (StopCaptureSourcesAndDrainAudioLoop), with this thread as the audio worker.
+    void RequestStopDrain() {
+        engine->StopAudioCaptureSources(false);
+        engine->audioStopDrainComplete = false;
+        engine->audioStopDrainRequested = true;
+    }
+    void AwaitStopDrain() {
+        while (!engine->audioStopDrainComplete)
+            engine->AudioLoopIteration(loop);
+        engine->audioStopDrainRequested = false;
+    }
+    void ServeAudioLoopOnce() {
+        engine->AudioLoopIteration(loop);
+    }
+    // What the captures and the engine's hand-over queues still hold.
+    size_t Pending() const {
+        return engine->CountUndeliveredRecords(loop);
     }
 
     // One recorded track, interleaved stereo or as many channels as the track has.
@@ -523,18 +552,6 @@ private:
             engine->AudioLoopIteration(loop);
             idle = Pending() < before ? 0 : idle + 1;
         }
-    }
-    size_t Pending() const {
-        size_t pending = 0;
-        for (size_t index = 0; index < engine->audioSources.size(); ++index) {
-            const auto& source = engine->audioSources[index];
-            if (source.capture)
-                pending += source.capture->PendingPacketCount();
-            if (source.appCapture)
-                pending += source.appCapture->PendingPacketCount();
-            pending += loop.captureFanoutQueues[index].size() + loop.pendingEpochPackets[index].size();
-        }
-        return pending;
     }
     void Collect(const AVPacket* packet) {
         auto& samples = tracks[packet->stream_index];

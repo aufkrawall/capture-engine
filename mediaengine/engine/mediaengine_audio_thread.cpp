@@ -554,6 +554,9 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
 
             gotAnyPacket = false;
             now = std::chrono::steady_clock::now();
+            // Only a scan that began after the request proves that the stopped captures are empty: a source this one had
+            // already looked at may have received its last packets since.
+            s.stopDrain = audioStopDrainRequested.load(std::memory_order_acquire);
 
 
         ObserveOutputs();
@@ -600,7 +603,9 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
         }
 
         if (!gotAnyPacket) {
-            if (audioStopDrainRequested.load(std::memory_order_acquire)) {
+            if (s.stopDrain) {
+                if (const size_t left = CountUndeliveredRecords(s); left > 0 && !audioStopDrainComplete.load())
+                    DLL_Log("[StopAudio] WARNING: %zu captured records could not be taken over before the end", left);
                 if (audioOnly && recording && !audioOnlyStopTailFinalized) {
                     // All capture queues are now empty. Flush both resampler
                     // layers on their owning audio worker before selecting the
@@ -677,6 +682,20 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
             });
         }
 return true;
+}
+
+// What the captures and the hand-over queues still hold.
+size_t MediaEngine::CountUndeliveredRecords(const AudioLoopState& s) const {
+    size_t records = 0;
+    for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
+        const AudioSource& src = audioSources[srcIdx];
+        records += s.pendingEpochPackets[srcIdx].size() + s.captureFanoutQueues[srcIdx].size();
+        if (src.appCapture)
+            records += src.appCapture->PendingPacketCount();
+        else if (src.capture)
+            records += src.capture->PendingPacketCount();
+    }
+    return records;
 }
 
 bool MediaEngine::AudioLoopTail(AudioLoopState& s) {

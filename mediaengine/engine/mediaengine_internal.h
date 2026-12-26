@@ -471,6 +471,8 @@ public:
     bool PumpSourceRingThroughSyncResampler(AudioSource& src, size_t srcIdx, int channels, size_t maxFloats);
     bool FlushCaptureResamplerForEpoch(AudioSource& src, size_t srcIdx, uint64_t oldEpoch, uint64_t newEpoch);
     bool ServiceAudioEpochResetOnPull(AudioSource& src, size_t srcIdx);
+    void CompleteEpochResetForStop(AudioSource& src, size_t srcIdx);
+    size_t CountUndeliveredRecords(const AudioLoopState& s) const;
     void FlushAudioOnlyResamplerTails();
 
     // PULL MODEL: Pull audio from RingBuffers and encode against the relative

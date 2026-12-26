@@ -541,7 +541,9 @@ bool MediaEngine::FlushCaptureResamplerForEpoch(AudioSource& src,  size_t srcIdx
 
         const size_t requiredFloats = static_cast<size_t>(delayedSamples) * channels;
         const size_t freeFloats = src.ringBuffer->GetFree();
-        if (requiredFloats > freeFloats) {
+        // During a stop nobody pulls, so there never will be room: a full ring gives up its oldest samples then.
+        const bool stopDrain = audioStopDrainRequested.load(std::memory_order_acquire);
+        if (requiredFloats > freeFloats && !stopDrain) {
             const uint64_t nowTick = AudioNowMs();
             if (nowTick - src.lastEpochTransitionWaitLogTick >= 1000) {
                 DLL_Log(
@@ -591,8 +593,9 @@ bool MediaEngine::FlushCaptureResamplerForEpoch(AudioSource& src,  size_t srcIdx
                 lateSamples += late;
                 src.qpcAlignedWrittenSamples += late;
                 const size_t tailFloats = (static_cast<size_t>(tailSamples) - late) * channels;
-                const size_t writtenFloats =
-                    src.ringBuffer->Write(reinterpret_cast<const float*>(tailData[0]) + late * channels, tailFloats);
+                const float* const tail = reinterpret_cast<const float*>(tailData[0]) + late * channels;
+                const size_t writtenFloats = stopDrain ? src.ringBuffer->WriteRetainNew(tail, tailFloats)
+                                                       : src.ringBuffer->Write(tail, tailFloats);
                 if (writtenFloats != tailFloats) {
                     DLL_Log(
                         "[AudioEpoch] ERROR: Capture tail could not be preserved src=%zu track=%d "
