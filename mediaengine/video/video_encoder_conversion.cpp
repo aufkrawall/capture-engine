@@ -550,8 +550,8 @@ void VideoEncoder::CleanupVideoProcessor() {
     vpColorContractLogged = false;
     hdrP010DirectLogged = false;
     hdrToSdrLog.Reset();
-    sdrWhiteMonitor = nullptr;
-    sdrWhiteNits = 203.0f;
+    sdrWhiteLevel.Forget();
+    sdrWhiteNits = SdrWhiteLevel::kUnknownNits;
     fp16VpInputStrategy = Fp16VpInputStrategy::kUnknown;
     cursorPrecompositionLogged = false;
     cursorFullCopyFallbackLogged = false;

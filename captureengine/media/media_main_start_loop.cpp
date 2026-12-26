@@ -1,6 +1,7 @@
 #include "media_main_internal.h"
 
 #include "common/logging/log_meter.h"
+#include "source_window.h"
 
 void MediaProcessSession::Loop() {
     while (MediaState().running) {
@@ -342,7 +343,7 @@ void MediaProcessSession::Loop() {
                 }
 
                 if (MediaState().recording && !IsActiveScreenGrab() && injectWhitelisted &&
-                    MediaState().injectDeliveredFirstFrame.load(std::memory_order_acquire) &&
+                    MediaState().injectHandover.GameDelivers() &&
                     MediaState().autoWgcFallbackArmed.exchange(false, std::memory_order_acq_rel)) {
                     LogInfo("[Media] Inject delivery confirmed for %s; disarming WGC startup fallback",
                             procName.c_str());
@@ -370,7 +371,8 @@ void MediaProcessSession::Loop() {
                     } else {
                         SetPreferredScreenGrab(true);
 
-                        HWND hGameWindow = GetMainWindowForProcess(currentSourcePid);
+                        HWND hGameWindow =
+                            ScreenCaptureWindowOfSource(MediaState().pSharedMem->ReadSourcePresentation());
                         if (isExplicitDxgiDupConfig()) {
                             if (!primeConfiguredMonitorTarget(hGameWindow, NULL, config.captureMonitor,
                                                               "connected overlay DXGI target")) {
@@ -412,7 +414,8 @@ void MediaProcessSession::Loop() {
                     clearCurrentWgcTarget();
                     LogInfo("[Media] Injection whitelist matched %s; using inject capture", procName.c_str());
                 } else if (!MediaState().recording && isAutoCaptureConfig()) {
-                    HWND hGameWindow = GetMainWindowForProcess(currentSourcePid);
+                    HWND hGameWindow =
+                        ScreenCaptureWindowOfSource(MediaState().pSharedMem->ReadSourcePresentation());
                     const bool monitorRouteRequested =
                         hGameWindow && ce::capture_policy::ShouldPreferDxgiDuplicationForFullscreenAutoTarget(
                                            isAutoCaptureConfig(), isExplicitInjectConfig(), injectWhitelisted,
@@ -489,14 +492,12 @@ void MediaProcessSession::Loop() {
             if (MediaState().injectSessionReset.exchange(false, std::memory_order_acq_rel)) {
                 MediaState().sessionInitialized = false;
                 MediaState().localReadIdx = 0;
-                MediaState().receivedFirstFrame = false;
                 MediaState().injectModeStartTime = 0;
                 MediaState().sharedTexturesCreated = false;
             }
 
             if (!MediaState().sessionInitialized) {
                 MediaState().localReadIdx = wIdx;
-                MediaState().receivedFirstFrame = false;
                 MediaState().injectModeStartTime = 0;
                 MediaState().sessionInitialized = true;
                 LogInfo("[Media] Inject mode session initialized, MediaState().localReadIdx=%u, wIdx=%u", MediaState().localReadIdx, wIdx);
@@ -510,121 +511,9 @@ void MediaProcessSession::Loop() {
 
             if (MediaState().injectModeStartTime == 0) {
                 MediaState().injectModeStartTime = GetTickCount();
-                MediaState().receivedFirstFrame = false;
             }
 
-            if (!MediaState().receivedFirstFrame && MediaState().injectDeliveredFirstFrame.load(std::memory_order_acquire)) {
-                MediaState().receivedFirstFrame = true;
-                LogInfo("[Media] Inject delivery confirmed before monitor observed ring activity");
-            }
-
-            if (autoWgcHandoff.GetPhase() == ce::capture_handoff::Phase::kStarting) {
-                if (MediaState().receivedFirstFrame) {
-                    const auto transition = autoWgcHandoff.OnInjectFrame();
-                    if (transition.action == ce::capture_handoff::Action::kStopWgcKeepInject) {
-                        StopWgcCapturePipeline();
-                        MediaState().rejectInjectFrames.store(false, std::memory_order_release);
-                        LogInfo(
-                            "[Media] Inject delivered while WGC fallback was warming; WGC standby stopped and "
-                            "inject remains authoritative");
-                    }
-                } else {
-                    bool wgcReady = false;
-                    bool wgcFailed = false;
-                    uint32_t observedFrames = 0;
-                    if (auto capture = MediaState().wgcCap.Read()) {
-                        observedFrames = capture->GetCallbackFrameCount();
-                        wgcFailed = !capture->IsCapturing() || capture->NeedsReset();
-                        wgcReady = !wgcFailed && (config.video.useVFR ? HasStandbyWgcHandoffFrame()
-                                                                      : observedFrames > autoWgcHandoffBaselineFrames);
-                    } else {
-                        wgcFailed = true;
-                    }
-
-                    if (wgcReady) {
-                        const auto transition = autoWgcHandoff.OnWgcFirstFrame();
-                        if (transition.action == ce::capture_handoff::Action::kCommitWgcStopInject) {
-                            // Invalidate every cached/queued frame from the old
-                            // inject/WGC lineage before the encoder observes the
-                            // new active path. The CFR/audio clock itself is not
-                            // restarted.
-                            // Keep the standby capture's publication epoch. Its
-                            // proven first frame already carries that identity;
-                            // advancing here would discard the proof, clear the
-                            // inject repeat cache, and create a handoff hole
-                            // before any replacement-epoch frame exists.
-                            MediaState().rejectInjectFrames.store(true, std::memory_order_release);
-                            MediaState().retainStandbyWgcFrameForHandoff.store(false, std::memory_order_release);
-                            QueuedFrame retainedVfrFrame;
-                            const bool hasRetainedVfrFrame =
-                                config.video.useVFR && TakeStandbyWgcHandoffFrame(retainedVfrFrame);
-                            SetActiveScreenGrab(true);
-                            SetInjectVideoCaptureRequestedState(false, "auto inject-to-WGC handoff committed");
-                            if (hasRetainedVfrFrame) {
-                                SubmitWgcQueuedFrame(std::move(retainedVfrFrame));
-                            }
-                            StopInjectCapturePipeline();
-                            LogInfo(
-                                "[Media] Active recording path switched to WGC after first-frame proof "
-                                "(inputFrames=%u); inject stopped only after the replacement was delivering",
-                                observedFrames);
-                        }
-                    } else if (wgcFailed) {
-                        const auto transition = autoWgcHandoff.OnWgcFailure();
-                        if (transition.action == ce::capture_handoff::Action::kStopWgcKeepInject) {
-                            StopWgcCapturePipeline();
-                            MediaState().rejectInjectFrames.store(false, std::memory_order_release);
-                            LogWarn(
-                                "[Media] WGC fallback stopped before first-frame proof; inject capture remains "
-                                "active");
-                        }
-                    } else if (GetTickCount64() >= autoWgcHandoffDeadlineTick) {
-                        const auto transition = autoWgcHandoff.OnWgcReadinessTimeout();
-                        if (transition.action == ce::capture_handoff::Action::kStopWgcKeepInject) {
-                            StopWgcCapturePipeline();
-                            MediaState().rejectInjectFrames.store(false, std::memory_order_release);
-                            LogWarn(
-                                "[Media] WGC fallback produced no frame within %llums; inject capture remains "
-                                "active",
-                                static_cast<unsigned long long>(kAutoWgcHandoffReadyTimeoutMs));
-                        }
-                    }
-                }
-            }
-
-            if (!MediaState().receivedFirstFrame && autoWgcHandoff.GetPhase() == ce::capture_handoff::Phase::kIdle &&
-                isAutoCaptureConfig() && MediaState().autoWgcFallbackArmed.load(std::memory_order_acquire) && MediaState().wgcCap) {
-                DWORD elapsed = GetTickCount() - MediaState().injectModeStartTime;
-                const uint32_t activeSourcePid = MediaState().pSharedMem ? MediaState().pSharedMem->GetSourcePid() : 0;
-                if (ce::capture_policy::ShouldTriggerAutoWgcFallback(
-                        MediaState().receivedFirstFrame, isAutoCaptureConfig(),
-                        MediaState().autoWgcFallbackArmed.load(std::memory_order_acquire), MediaState().wgcCap != nullptr, elapsed,
-                        activeSourcePid)) {
-                    LogInfo("[Media] No frames from inject mode after %lums - starting WGC standby handoff", elapsed);
-
-                    const auto transition = autoWgcHandoff.Begin();
-                    MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);
-                    ClearStandbyWgcHandoffFrame();
-                    MediaState().retainStandbyWgcFrameForHandoff.store(config.video.useVFR, std::memory_order_release);
-                    if (transition.action == ce::capture_handoff::Action::kStartWgcKeepInject &&
-                        StartWgcRecordingCapture(config)) {
-                        autoWgcHandoffBaselineFrames = 0;
-                        autoWgcHandoffDeadlineTick = GetTickCount64() + kAutoWgcHandoffReadyTimeoutMs;
-                        LogInfo(
-                            "[Media] WGC fallback session started; inject remains active pending first-frame "
-                            "proof (timeout=%llums)",
-                            static_cast<unsigned long long>(kAutoWgcHandoffReadyTimeoutMs));
-                    } else {
-                        MediaState().retainStandbyWgcFrameForHandoff.store(false, std::memory_order_release);
-                        ClearStandbyWgcHandoffFrame();
-                        autoWgcHandoff.OnWgcFailure();
-                        MediaState().rejectInjectFrames.store(false, std::memory_order_release);
-                        LogWarn("[Media] WGC fallback failed to start; inject capture remains active");
-                    }
-
-                    MediaState().injectModeStartTime = 0;
-                }
-            }
+            followInjectHandover();
 
             if (!MediaState().sharedTexturesCreated && MediaState().pSharedMem->GetWidth() > 0 && MediaState().pSharedMem->GetHeight() > 0) {
                 if (MediaState().pSharedMem->encoderTextures.ready.load(std::memory_order_acquire)) {
@@ -637,13 +526,8 @@ void MediaProcessSession::Loop() {
                 MediaState().localReadIdx = newReadIdx;
             }
 
-            if (MediaState().localReadIdx < wIdx) {
-                if (!MediaState().receivedFirstFrame) {
-                    MediaState().receivedFirstFrame = true;
-                    LogInfo("[Media] First frame detected (monitoring)");
-                }
+            if (MediaState().localReadIdx < wIdx)
                 MediaState().localReadIdx = wIdx;
-            }
 
             hasPendingInputs = false;
         } else {

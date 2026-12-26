@@ -1,5 +1,6 @@
 #pragma once
 
+#include "display_color.h"
 #include "common/ipc/shared_defs.h"
 
 #include <cstdint>
@@ -100,21 +101,23 @@ bool ConvertHdrPixelToSdrBgra(ScreenshotPixelFormat format, const uint8_t* pixel
 // from there; on an SDR display the guess stands. FP16 pixels are always retaken: what the game did not declare as
 // HDR is HDR or not depending on the display, and the desktop is composed for the display.
 inline bool ShouldRetakeHookScreenshotFromComposedDesktop(const ScreenshotRawHeaderV2& header,
-                                                          bool sourceMonitorIsHdr) {
+                                                          ce::display_color::Mode display) {
     return (header.flags & ScreenshotRawHeaderV2::kFlagColorSpaceUnknown) != 0 &&
-           (sourceMonitorIsHdr || header.pixelFormat == static_cast<uint32_t>(ScreenshotPixelFormat::RGBA16F));
+           (display != ce::display_color::Mode::kSdr ||
+            header.pixelFormat == static_cast<uint32_t>(ScreenshotPixelFormat::RGBA16F));
 }
 
 // Settles the encoding of such an image when it is saved after all, because the retake failed. FP16 pixels are known
 // then: Windows shows them as HDR on an HDR display and cuts them off at white on an SDR one. The hook marks them as HDR
-// either way. False for 10-bit pixels, whose encoding stays a guess.
-inline bool SettleUndeclaredScRgb(ScreenshotRawHeaderV2& header, bool sourceMonitorIsHdr) {
-    if ((header.flags & ScreenshotRawHeaderV2::kFlagColorSpaceUnknown) == 0 ||
+// either way. False for 10-bit pixels, and without knowing the display: the encoding stays a guess.
+inline bool SettleUndeclaredScRgb(ScreenshotRawHeaderV2& header, ce::display_color::Mode display) {
+    if (display == ce::display_color::Mode::kUnknown || (header.flags & ScreenshotRawHeaderV2::kFlagColorSpaceUnknown) == 0 ||
         header.pixelFormat != static_cast<uint32_t>(ScreenshotPixelFormat::RGBA16F)) {
         return false;
     }
-    header.colorEncoding = static_cast<uint32_t>(sourceMonitorIsHdr ? ScreenshotColorEncoding::LinearScRGB
-                                                                    : ScreenshotColorEncoding::LinearScRGBSdr);
+    header.colorEncoding = static_cast<uint32_t>(display == ce::display_color::Mode::kHdr
+                                                     ? ScreenshotColorEncoding::LinearScRGB
+                                                     : ScreenshotColorEncoding::LinearScRGBSdr);
     header.flags &= ~ScreenshotRawHeaderV2::kFlagColorSpaceUnknown;
     return true;
 }

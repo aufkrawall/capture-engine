@@ -11,11 +11,10 @@
 
 namespace DXGIShared {
 namespace {
-// What CE knew of the swapchain when it first met it: at its creation when CE wraps it, else at the first Present CE
-// intercepts.
+// What CE knew of the swapchain when it first met it.
 struct FirstSight {
-    uint32_t presentCount = 0;
-    uint32_t watched = 0;  // CE saw SetColorSpace1 calls on it from then on
+    uint32_t presentCount = 0;          // UINT32_MAX: it does not count
+    uint32_t watchedSinceCreation = 0;  // CE saw its creation and every SetColorSpace1 call on it since
 };
 // {9E4B2F07-6C31-4A58-B2D9-1F7A3C5E8D40}
 constexpr GUID kCESwapChainFirstSightGuid = {
@@ -27,13 +26,8 @@ bool QueryFirstSight(IDXGISwapChain* swapChain, FirstSight* sight) {
            storedSize == sizeof(*sight);
 }
 
-FirstSight RecordFirstSight(IDXGISwapChain* swapChain, bool watched) {
-    UINT presentCount = 0;
-    if (FAILED(swapChain->GetLastPresentCount(&presentCount)))
-        presentCount = 0;
-    const FirstSight sight{presentCount, watched ? 1u : 0u};
+void RecordFirstSight(IDXGISwapChain* swapChain, const FirstSight& sight) {
     swapChain->SetPrivateData(kCESwapChainFirstSightGuid, sizeof(sight), &sight);
-    return sight;
 }
 
 // The number of the Present this swapchain is in or preparing: all sites of one Present see the same count, the next one
@@ -47,42 +41,61 @@ uint64_t PresentOf(IDXGISwapChain* swapChain) {
 }
 }  // namespace
 
+void NoteSwapChainCreated(HRESULT hr, IUnknown* created) {
+    IDXGISwapChain* swapChain = nullptr;
+    if (FAILED(hr) || !created || FAILED(created->QueryInterface(IID_PPV_ARGS(&swapChain))) || !swapChain)
+        return;
+    // Several creation hooks can sit in one chain of calls; the innermost one is the first to see it.
+    FirstSight sight;
+    if (!QueryFirstSight(swapChain, &sight)) {
+        sight.watchedSinceCreation =
+            dxgi_shared_oSetColorSpace1Trampoline.load(std::memory_order_acquire) || IsWrappedSwapChainObject(swapChain);
+        RecordFirstSight(swapChain, sight);
+    }
+    swapChain->Release();
+}
+
+void NoteSwapChainWrapped(IDXGISwapChain* swapChain) {
+    // The wrapper sees every later call, also where no hook does. Swapchains are wrapped where they are created; one
+    // that has presented already was not.
+    FirstSight sight;
+    if (!swapChain || (QueryFirstSight(swapChain, &sight) && (sight.watchedSinceCreation || sight.presentCount != 0)))
+        return;
+    UINT presentCount = 0;
+    if (SUCCEEDED(swapChain->GetLastPresentCount(&presentCount)) && presentCount == 0)
+        RecordFirstSight(swapChain, FirstSight{0, 1});
+}
+
 void NoteSwapChainPresentedThroughCe(IDXGISwapChain* swapChain) {
     // Asked of the swapchain every time: a remembered address would take a new swapchain that got it for the old one,
     // also one the game created while CaptureEngine was closed.
     FirstSight sight;
     if (!swapChain || QueryFirstSight(swapChain, &sight))
         return;
-    sight = RecordFirstSight(swapChain, dxgi_shared_oSetColorSpace1Trampoline.load(std::memory_order_acquire) ||
-                                            IsWrappedSwapChainObject(swapChain));
+    UINT presentCount = 0;
+    sight.presentCount = SUCCEEDED(swapChain->GetLastPresentCount(&presentCount)) ? presentCount : UINT32_MAX;
+    RecordFirstSight(swapChain, sight);
     DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-    if ((sight.presentCount != 0 || sight.watched == 0) && !QuerySwapChainColorSpace(swapChain, colorSpace)) {
-        // One line per swapchain CE meets mid-stream: a late attach, a swapchain created before CE's hooks or while
-        // CaptureEngine was closed, or no SetColorSpace1 hook.
+    if (!QuerySwapChainColorSpace(swapChain, colorSpace)) {
+        // One line per swapchain CE meets mid-stream: a late attach, or one created before CE's hooks or while
+        // CaptureEngine was closed.
         static std::atomic<uint32_t> s_lateSightCount{0};
         const uint32_t count = s_lateSightCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if (count <= 8 || (count & (count - 1)) == 0) {
             HookLogImportant(
-                "DXGI: sc=%p first intercepted after %u Presents (colorSpaceWatched=%u #%u) - a colour space it set "
-                "before is invisible; an R10G10B10A2 chain stays HDR-unknown until it sets one again",
-                static_cast<void*>(swapChain), sight.presentCount, sight.watched, count);
+                "DXGI: sc=%p first met after %d Presents (#%u) - a colour space it set before is invisible; an "
+                "R10G10B10A2 chain stays HDR-unknown until it sets one again",
+                static_cast<void*>(swapChain), static_cast<int>(sight.presentCount), count);
         }
     }
-}
-
-void NoteSwapChainWrapped(IDXGISwapChain* swapChain) {
-    FirstSight sight;
-    if (swapChain && !QueryFirstSight(swapChain, &sight))
-        RecordFirstSight(swapChain, /*watched=*/true);
 }
 
 ce::presentation_color::ColorSpaceKnowledge QuerySwapChainColorSpaceKnowledge(IDXGISwapChain* swapChain) {
     DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     const bool tracked = QuerySwapChainColorSpace(swapChain, colorSpace);
     FirstSight sight;
-    const bool recorded = !tracked && swapChain && QueryFirstSight(swapChain, &sight);
-    return ce::presentation_color::ClassifyColorSpaceKnowledge(tracked, recorded, sight.presentCount,
-                                                               sight.watched != 0);
+    return ce::presentation_color::ClassifyColorSpaceKnowledge(
+        tracked, !tracked && swapChain && QueryFirstSight(swapChain, &sight) && sight.watchedSinceCreation != 0);
 }
 
 ce::presentation_color::PresentationContract ResolveSwapChainPresentationContract(IDXGISwapChain* swapChain,
@@ -93,30 +106,42 @@ ce::presentation_color::PresentationContract ResolveSwapChainPresentationContrac
     return {encoding, unknown};
 }
 
-void ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
+uint32_t PresentedColorFlagOf(const SharedMemoryLayout& sharedMemory, IDXGISwapChain* swapChain, DXGI_FORMAT format) {
+    DXGI_SWAP_CHAIN_DESC desc{};
+    const HWND window = swapChain && SUCCEEDED(swapChain->GetDesc(&desc)) ? desc.OutputWindow : nullptr;
+    return sharedMemory.FrameColorCaptureFlag(
+        GetCurrentProcessId(),
+        ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format)),
+        PresentedColorObserver::kDxgi, HandleToULong(window));
+}
+
+bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
                           const DXGI_SWAP_CHAIN_DESC& desc) {
     static ce::SpeakingSwapchain s_speaker;
+    const uint64_t pixels = static_cast<uint64_t>(desc.BufferDesc.Width) * desc.BufferDesc.Height;
     if (!sharedMemory || !swapChain ||
-        !s_speaker.Speaks(reinterpret_cast<uintptr_t>(swapChain),
-                          static_cast<uint64_t>(desc.BufferDesc.Width) * desc.BufferDesc.Height,
+        !s_speaker.Speaks(reinterpret_cast<uintptr_t>(swapChain), pixels,
                           [swapChain] { return PresentOf(swapChain); })) {
-        return;
+        return false;
     }
     const DXGI_FORMAT format = desc.BufferDesc.Format;
     const uint32_t pid = GetCurrentProcessId();
+    PresentedColorReports& reports = sharedMemory->PresentedColors();
+    reports.ReportWindow(pid, HandleToULong(desc.OutputWindow), pixels, PresentedColorObserver::kDxgi);
     const PresentedColor color =
         ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format));
-    const PresentedColor before = sharedMemory->PresentedColors().Of(pid);
+    const PresentedColor before = reports.Of(pid, PresentedColorObserver::kDxgi);
     if (color == before)
-        return;
-    const bool taken = sharedMemory->PresentedColors().Report(pid, color);
+        return true;
+    const bool taken = reports.Report(pid, color, PresentedColorObserver::kDxgi);
     static ce::log_meter::ChangeGate s_gate;
     if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapChain, format, color, before, taken))) {
-        HookLogImportant("DXGI: Presented color %s reported (was %s, sc=%p format=%d taken=%d)%s",
+        HookLogImportant("DXGI: Presented color %s reported (was %s, sc=%p format=%d window=%p taken=%d)%s",
                          PresentedColorName(color), PresentedColorName(before), static_cast<void*>(swapChain),
-                         static_cast<int>(format), taken ? 1 : 0,
+                         static_cast<int>(format), static_cast<void*>(desc.OutputWindow), taken ? 1 : 0,
                          ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }
+    return true;
 }
 
 }  // namespace DXGIShared

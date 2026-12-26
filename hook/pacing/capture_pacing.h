@@ -39,7 +39,7 @@ inline bool ShouldSkipCaptureForTargetCadenceAtUs(
         return false;
     }
 
-    if (!shm->runtimeState.IsInjectVideoCaptureRequested()) {
+    if (!shm->InjectVideoWantedFrom(GetCurrentProcessId())) {
         return false;
     }
 
@@ -114,7 +114,7 @@ inline bool ShouldSkipFinalOutputCaptureForTargetCadenceAtUs(
     SharedMemoryLayout* shm, const char* apiTag, int64_t nowUs, CaptureCadenceGateState& gate,
     bool clampedVirtualLead, int64_t estimatedIntervalUs,
     uint32_t headroomPermille = ce::capture_policy::kFinalOutputCfrPublicationHeadroomPermille) {
-    if (shm && shm->runtimeState.IsInjectVideoCaptureRequested()) {
+    if (shm && shm->InjectVideoWantedFrom(GetCurrentProcessId())) {
         const int captureFps = shm->fpsLimiter.GetCaptureFps();
         if (captureFps > 0) {
             const int64_t targetIntervalUs = ce::capture_policy::GetInjectCfrSourcePublicationIntervalUs(

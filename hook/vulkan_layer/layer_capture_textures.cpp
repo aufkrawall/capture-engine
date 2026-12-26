@@ -52,7 +52,7 @@ bool CreateSharedTextures(D3D11InteropDevice* interopDev,  VkDevice vkDev,  Devi
     texDesc.Height = height;
     texDesc.MipLevels = 1;
     texDesc.ArraySize = 1;
-    texDesc.Format = (DXGI_FORMAT)VkFormatToDXGI(vkFormat);
+    texDesc.Format = DxgiFormat(static_cast<VkFormat>(vkFormat));
     texDesc.SampleDesc.Count = 1;
     texDesc.Usage = D3D11_USAGE_DEFAULT;
     texDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;

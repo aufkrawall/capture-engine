@@ -188,7 +188,7 @@ VkSemaphore RunPreOverlayWork(VkQueue queue, const void* callerAddress, const Wa
     const OverlayConfig overlayConfig = shm->ReadOverlayConfig();
     NoteCaptureExclusionConfigured(shm, overlayConfig.captureIncludeThirdPartyOverlays,
                                    overlayConfig.screenshotIncludeThirdPartyOverlays);
-    const bool recording = shm->runtimeState.IsInjectVideoCaptureRequested();
+    const bool recording = shm->InjectVideoWantedFrom(GetCurrentProcessId());
     const uint64_t requestId = GetPendingScreenshotRequestId(shm);
     const ce::third_party_capture::CaptureExclusionDemand demand = ce::third_party_capture::EvaluateDemand(
         recording, recording, overlayConfig.captureIncludeThirdPartyOverlays, requestId != 0,

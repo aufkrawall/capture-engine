@@ -358,9 +358,7 @@ void SystemMetricsCollector::Initialize(int32_t luidLow, int32_t luidHigh) {
 
         // Publish LUID to shared memory for Host (sensors.exe)
         if (g_IPC && g_IPC->GetSharedMem()) {
-            g_IPC->GetSharedMem()->SetLuidLowPart(luidLow);
-            g_IPC->GetSharedMem()->SetLuidHighPart(luidHigh);
-            g_IPC->GetSharedMem()->SetLuidSourcePid(GetCurrentProcessId());
+            g_IPC->GetSharedMem()->PublishAdapter(GetCurrentProcessId(), luidLow, luidHigh);
             // EarlyLog("SystemMetricsCollector: Published LUID to Shared Memory:
             // %08X-%08X", luidHigh, luidLow);
         }
@@ -495,13 +493,9 @@ void SystemMetricsCollector::BackgroundUpdateLoop(uint64_t run) {
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 if (adapterLuid.LowPart != 0 || adapterLuid.HighPart != 0) {
-                    if (g_IPC->GetSharedMem()->GetLuidLowPart() != (int32_t)adapterLuid.LowPart ||
-                        g_IPC->GetSharedMem()->GetLuidHighPart() != (int32_t)adapterLuid.HighPart) {
-                        // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-                        g_IPC->GetSharedMem()->SetLuidLowPart(adapterLuid.LowPart);
-                        g_IPC->GetSharedMem()->SetLuidHighPart(adapterLuid.HighPart);
-                    }
-                    g_IPC->GetSharedMem()->SetLuidSourcePid(GetCurrentProcessId());
+                    g_IPC->GetSharedMem()->PublishAdapter(GetCurrentProcessId(),
+                                                          static_cast<int32_t>(adapterLuid.LowPart),
+                                                          static_cast<int32_t>(adapterLuid.HighPart));
                 }
             }
 

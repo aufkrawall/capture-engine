@@ -448,7 +448,7 @@ for (uint32_t extraTick = 1; extraTick < catchupTicksThisLoop; ++extraTick) {
                                  cadenceCounters.consecutiveDeferredFrames);
                     lastDeferredLineage = catchupLineage;
                     catchupFrame.deferCount++;
-                    if (!MediaState().rejectInjectFrames.load(std::memory_order_acquire) &&
+                    if (!MediaState().injectHandover.ScreenDelivers() &&
                         catchupFrame.deferCount <= ce::capture_policy::kMaxInjectDeferredFrameRetries) {
                         bufferedInjectFrames.push_front(std::move(catchupFrame));
                         ++injectDeferredRequeuedThisWindow;

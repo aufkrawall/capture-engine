@@ -209,6 +209,8 @@ typedef HRESULT(STDMETHODCALLTYPE* CreateSamplerState10_t)(ID3D10Device* pDevice
 
 #include "dx11_hook_types.h"
 
+#include "hook/capture/captured_source.h"
+
 #include "dx11_hook_state_types.h"
 
 class DX11Capture : public HookCaptureBase {
@@ -223,7 +225,7 @@ public:
     bool copyQueryIssued[CAPTURE_TEXTURE_COUNT]{};
     ID3D11Device* cachedDevice = nullptr;
     ID3D11DeviceContext* cachedContext = nullptr;
-    IUnknown* cachedSwapChainIdentity = nullptr;
+    ce::capture::CapturedSource source;
     bool generationResetPending = false;
 
     // DX10 capture must stay on the real D3D10 device to avoid invalid

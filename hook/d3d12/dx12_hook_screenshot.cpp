@@ -72,6 +72,12 @@ void CaptureRequestedDX12Screenshot(IDXGISwapChain* swapChain, SharedMemoryLayou
                                     ID3D12CommandQueue* queueOverride) {
     if (!shm || requestId == 0 || GetPendingScreenshotRequestId(shm) != requestId)
         return;
+    // The game's picture answers, not a tool window that presents in turn with it.
+    DXGI_SWAP_CHAIN_DESC presented{};
+    if (swapChain && SUCCEEDED(swapChain->GetDesc(&presented)) &&
+        !DXGIShared::ReportPresentedColor(shm, swapChain, presented)) {
+        return;
+    }
 
     ComPtr<ID3D12CommandQueue> queue;
     if (queueOverride) {
@@ -188,18 +194,17 @@ std::atomic<bool> g_HeldWantsOwnOverlay{false};
 bool PublishFrameToRing(SharedMemoryLayout* shm, const CopiedFrame& frame, int64_t sourceTimestampQpc,
                         const FrameCaptureMetadata* metadata) {
     const SharedFrameDescriptor& desc = frame.desc;
-    for (UINT i = 0; i < SharedCaptureD3D12::kSharedTextureCount; ++i) {
-        shm->SetSharedHandle(static_cast<int>(i), (uint64_t)dx12_hook_g_SharedCaptureD3D12.GetSharedHandle((int)i));
-    }
-    shm->SetFenceShareHandle((uint64_t)dx12_hook_g_SharedCaptureD3D12.GetFenceShareHandle());
-    shm->SetWidth(desc.width);
-    shm->SetHeight(desc.height);
-    shm->SetFormat(desc.format);
+    ce::producer::Transport transport;
+    static_assert(SharedCaptureD3D12::kSharedTextureCount <= SHARED_TEXTURE_SLOT_COUNT);
+    for (UINT i = 0; i < SharedCaptureD3D12::kSharedTextureCount; ++i)
+        transport.textures[i] = (uint64_t)dx12_hook_g_SharedCaptureD3D12.GetSharedHandle((int)i);
+    transport.fence = (uint64_t)dx12_hook_g_SharedCaptureD3D12.GetFenceShareHandle();
 
-    const auto entry = ce::dx12_frame_publication::WriteRingEntry(*shm, frame, sourceTimestampQpc, metadata);
+    const auto entry =
+        ce::dx12_frame_publication::WriteRingEntry(*shm, frame, sourceTimestampQpc, metadata, transport);
     if (!entry)
         return false;
-    if (entry->wasEmpty && g_IPC) {
+    if (entry.wasEmpty && g_IPC) {
         g_IPC->SignalInjectFrameReady();
     }
     DXGIShared::SetLatestSourceFrameIndex(desc.frameNumber);
@@ -207,11 +212,12 @@ bool PublishFrameToRing(SharedMemoryLayout* shm, const CopiedFrame& frame, int64
     uint64_t nowTick = ce::hook_clock::TickCount64();
     if (nowTick - s_lastPublishLineageLogTick >= 1000) {
         HookLog("DX12: Publish frame=%u ring=%u tex=%d fence=%llu ts=%llu bb=%u depth=%u flags=0x%X "
-                "displaySequence=%llu/%u", desc.frameNumber, entry->index,
+                "displaySequence=%llu/%u", desc.frameNumber, entry.index,
                 desc.textureIndex, static_cast<unsigned long long>(desc.fenceValue),
-                static_cast<unsigned long long>(desc.presentTime), frame.bbIdx, entry->depth,
-                entry->slot->captureFlags, static_cast<unsigned long long>(entry->slot->displayTimingSequence),
-                entry->slot->displayTimingGeneration);
+                static_cast<unsigned long long>(desc.presentTime), frame.bbIdx, entry.depth,
+                (metadata ? metadata->captureFlags : 0u) | frame.presentedColor,
+                static_cast<unsigned long long>(metadata ? metadata->displayTimingSequence : 0),
+                metadata ? metadata->displayTimingGeneration : 0u);
         s_lastPublishLineageLogTick = nowTick;
     }
     return true;
@@ -290,10 +296,13 @@ if (shm->throttleCapture.load(std::memory_order_acquire))
     return false;
 
 DXGI_SWAP_CHAIN_DESC swapChainDesc{};
-if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc)))
-    DXGIShared::ReportPresentedColor(shm, pSwapChain, swapChainDesc);
+if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc)) &&
+    !DXGIShared::ReportPresentedColor(shm, pSwapChain, swapChainDesc)) {
+    return false;  // a tool window beside the game's picture
+}
 // Of the picture copied below, whenever it is published.
-const uint32_t presentedColor = shm->PresentedColorCaptureFlag(GetCurrentProcessId());
+const uint32_t presentedColor =
+    DXGIShared::PresentedColorFlagOf(*shm, pSwapChain, swapChainDesc.BufferDesc.Format);
 
 std::unique_lock<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex, std::try_to_lock);
 if (!capLock.owns_lock()) {
@@ -339,7 +348,10 @@ if (newTransportGeneration) {
     // Before Initialize() closes the previous handles, not after: a frame of the
     // outgoing generation that media reads in between must already fail the
     // generation check instead of resolving a reused handle value to a new texture.
-    g_TransportGeneration = shm->BeginTransportGeneration(GetCurrentProcessId());
+    ce::producer::Turn turn(*shm, GetCurrentProcessId());
+    if (!turn)
+        return false;  // another game's generation stays; the next frame asks again
+    g_TransportGeneration = turn.BeginTransport();
     g_TransportGenerationShm = shm;
 }
 if (!captureInitialized && !dx12_hook_g_SharedCaptureD3D12.Initialize(captureDevice, pSwapChain, embeddedCopy)) {
@@ -385,7 +397,8 @@ if (!held && !dx12_hook_g_SharedCaptureD3D12.GetCurrentFrame(&desc))
 const int64_t sourceTimestampQpc = timestampQpc > 0 ? static_cast<int64_t>(desc.presentTime)
                                                     : g_SharedFpsLimiter.StampPreLimiterCapture(
                                                           static_cast<int64_t>(desc.presentTime));
-const CopiedFrame frame{desc, g_TransportGeneration, presentedColor, bbIdx};
+const CopiedFrame frame{desc, g_TransportGeneration, presentedColor, bbIdx,
+                        captureDevice ? captureDevice->GetAdapterLuid() : LUID{}};
 if (embeddedCopy && !metadata && !held) {
     // Copied in the runtime's composition batch, ahead of its pacing wait: published by the Present that shows it.
     // One still waiting here met no Present on its thread; it keeps the time it was copied.

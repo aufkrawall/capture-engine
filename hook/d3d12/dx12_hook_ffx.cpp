@@ -126,9 +126,8 @@ D3D12_RESOURCE_STATES GetDX12StateFromFFXResourceState(uint32_t state) {
 }
 
 bool DX12_ResolveRuntimeOwnedOverlayTargetHDRState(DXGI_FORMAT format) {
-    const bool cachedHDRStateValid = dx12_hook_g_LastKnownSwapchainHDRStateValid.load(std::memory_order_acquire);
-    const bool cachedHDRState = dx12_hook_g_LastKnownSwapchainIsHDR.load(std::memory_order_acquire);
-    const int cachedColorSpace = dx12_hook_g_LastKnownSwapchainColorSpace.load(std::memory_order_acquire);
+    const auto [cachedHDRStateValid, cachedHDRState, cachedColorSpace, cachedWindow] =
+        dx12_hook_g_KnownPresentation.Get();
     const bool resolvedHDR = ce::dx12_overlay_policy::ResolveRuntimeOwnedCallbackHDRStateFromCachedState(
         static_cast<int>(format), cachedHDRStateValid, cachedHDRState);
 
@@ -138,9 +137,9 @@ bool DX12_ResolveRuntimeOwnedOverlayTargetHDRState(DXGI_FORMAT format) {
         if (logCount < 10 || !cachedHDRStateValid) {
             HookLogImportant(
                 "DX12: Runtime-owned overlay target using cached presentation HDR state "
-                "(fmt=%d cachedValid=%d cachedHDR=%d cachedColorSpace=%d resolvedHDR=%d)",
+                "(fmt=%d cachedValid=%d cachedHDR=%d cachedColorSpace=%d window=0x%X resolvedHDR=%d)",
                 static_cast<int>(format), cachedHDRStateValid ? 1 : 0, cachedHDRState ? 1 : 0, cachedColorSpace,
-                resolvedHDR ? 1 : 0);
+                cachedWindow, resolvedHDR ? 1 : 0);
         }
     }
 
@@ -166,8 +165,7 @@ void DX12_TryCacheRuntimeOwnedCallbackHDRStateFromSwapchain(void* swapChain) {
         &presentationContractSupported);
     DX12_LogRuntimeOwnedCallbackHDRSourceChange(desc.BufferDesc.Format, outputColorSpace,
                                                 presentationContractSupported, isActualHDR);
-    UpdateLastKnownSwapchainHDRStateCache(desc.BufferDesc.Format, isActualHDR, outputColorSpace,
-                                          presentationContractSupported);
+    NotePresentation(dxgiSwapChain, desc);
 
     // Cache backbuffer geometry for the no-callback FSR FG UI-resource substitution path: CE sizes its own
     // substitute UI texture to the backbuffer and uses these dims to tell a usable game UI texture apart from

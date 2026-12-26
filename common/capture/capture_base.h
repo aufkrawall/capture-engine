@@ -7,8 +7,8 @@
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
-#include <optional>
 #include <thread>
+#include "common/capture/frame_ring_publication.h"
 #include "common/ipc/shared_defs.h"
 
 // Shared capture constants
@@ -226,6 +226,9 @@ public:
     // Transport generation stamped on every published frame (see
     // SharedMemoryLayout::BeginTransportGeneration).
     std::atomic<uint32_t> publishedTransportGeneration{0};
+    // The textures exist and shared memory does not name them: the session follows another game, or that one was still
+    // writing.
+    bool transportUnpublished = false;
 
     // Initialization state
     bool initialized = false;
@@ -313,25 +316,20 @@ public:
     // to support both hook (g_IPC->GetSharedMem()) and WGC (g_pSharedMem)
     // These handles are being published for the first time on this thread,
     // so relaxed loads are safe — no concurrent consumer can read them yet.
+    // A game the session does not follow keeps its textures to itself and publishes them with its first frame that is
+    // wanted (SignalFrameReady).
     void PublishToSharedMemory(SharedMemoryLayout* sharedMem) {
         if (!sharedMem)
             return;
-
-        // A new generation must be visible before any of its handles: a
-        // re-created texture or fence can reuse a closed handle's value.
-        publishedTransportGeneration.store(sharedMem->BeginTransportGeneration(GetCurrentProcessId()),
-                                           std::memory_order_release);
-        for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++) {
-            sharedMem->SetSharedHandle(i, (uint64_t)sharedTextureHandles[i].load(std::memory_order_relaxed));
-        }
-        sharedMem->SetFenceShareHandle((uint64_t)sharedFenceHandle.load(std::memory_order_relaxed));
-        sharedMem->SetWidth(width);
-        sharedMem->SetHeight(height);
-        sharedMem->SetFormat(format);
-        sharedMem->SetLuidLowPart(luidLow);
-        sharedMem->SetLuidHighPart(luidHigh);
-        sharedMem->SetLuidSourcePid(GetCurrentProcessId());
-        sharedMem->SetSourcePid(GetCurrentProcessId());
+        ce::producer::Transport transport;
+        for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++)
+            transport.textures[i] = (uint64_t)sharedTextureHandles[i].load(std::memory_order_relaxed);
+        transport.fence = (uint64_t)sharedFenceHandle.load(std::memory_order_relaxed);
+        transport.geometry = {width, height, format, luidLow, luidHigh};
+        const uint32_t generation = ce::producer::PublishTransport(*sharedMem, GetCurrentProcessId(), transport);
+        transportUnpublished = generation == 0;
+        if (!transportUnpublished)
+            publishedTransportGeneration.store(generation, std::memory_order_release);
     }
 
     // Advance write index (called after copy completes)
@@ -349,55 +347,34 @@ public:
         }
     }
 
-    // Signal frame ready to IPC ring buffer. `presentedColor`: what the frame was presented as, for a copy published
-    // later than it was made (SharedMemoryLayout::PresentedColorCaptureFlag); without it, what the process presents now.
+    // Signal frame ready to IPC ring buffer. `presentedColor`: what the frame was presented as
+    // (PresentedColorCaptureFlagOf); an API without HDR leaves it out.
     bool SignalFrameReady(SharedMemoryLayout* sharedMem, int textureIndex, int64_t timestamp, uint64_t gpuFenceValue,
                           bool* transitionedFromEmpty = nullptr,
-                          std::optional<uint32_t> presentedColor = std::nullopt) {
+                          uint32_t presentedColor = SHARED_FRAME_CAPTURE_NONE) {
         if (transitionedFromEmpty)
             *transitionedFromEmpty = false;
         if (!sharedMem)
             return false;
 
-        if (sharedMem->TransportReplacedByAnother(GetCurrentProcessId(),
-                                                  publishedTransportGeneration.load(std::memory_order_acquire))) {
+        const uint32_t pid = GetCurrentProcessId();
+        if (transportUnpublished ||
+            sharedMem->TransportReplacedByAnother(pid, publishedTransportGeneration.load(std::memory_order_acquire))) {
             PublishToSharedMemory(sharedMem);
+            if (transportUnpublished)
+                return false;
         }
-        auto& ring = sharedMem->frameRing;
-        // CRITICAL FIX: Use acquire ordering to see consumer's readIndex updates
-        uint32_t wIdx = ring.writeIndex.load(std::memory_order_acquire);
-        uint32_t rIdx = ring.readIndex.load(std::memory_order_acquire);
-        if ((uint32_t)(wIdx - rIdx) >= (uint32_t)FRAME_RING_SIZE) {
-            ring.droppedFrames.fetch_add(1, std::memory_order_relaxed);
-            sharedMem->runtimeState.injectProducerMetadataFullDrops.fetch_add(1, std::memory_order_relaxed);
-            return false;
-        }
-        // readIndex is a texture-lease acknowledgement and may deliberately
-        // lag after the consumer has ingested all metadata. Event coalescing
-        // must compare against the independent ingest cursor or a refill can
-        // leave the consumer asleep forever.
-        const bool wasEmpty = wIdx == ring.ingestIndex.load(std::memory_order_acquire);
-        auto& slot = ring.slots[wIdx % FRAME_RING_SIZE];
-
-        // Write frame metadata
-        slot.timestamp = timestamp;
-        slot.displayTimingSequence = 0;
-        slot.textureIndex = textureIndex;
-        slot.fenceValue = gpuFenceValue;
-        slot.frameIndex = wIdx;
-        slot.sourcePid = GetCurrentProcessId();
-        slot.captureFlags =
-            presentedColor ? *presentedColor : sharedMem->PresentedColorCaptureFlag(GetCurrentProcessId());
-        slot.displayTimingGeneration = 0;
-        slot.transportGeneration = publishedTransportGeneration.load(std::memory_order_acquire);
-
-        slot.valid.store(1, std::memory_order_release);
-
-        // Publish write index with release semantics to synchronize with reader
-        ring.writeIndex.store(wIdx + 1, std::memory_order_release);
+        ce::frame_ring::Frame frame;
+        frame.timestampQpc = timestamp;
+        frame.fenceValue = gpuFenceValue;
+        frame.textureIndex = textureIndex;
+        frame.transportGeneration = publishedTransportGeneration.load(std::memory_order_acquire);
+        frame.geometry = {width, height, format, luidLow, luidHigh};
+        frame.presentedColor = presentedColor;
+        const ce::frame_ring::Publication published = ce::frame_ring::Publish(*sharedMem, pid, frame);
         if (transitionedFromEmpty)
-            *transitionedFromEmpty = wasEmpty;
-        return true;
+            *transitionedFromEmpty = published && published.wasEmpty;
+        return static_cast<bool>(published);
     }
 
     // Start async capture thread

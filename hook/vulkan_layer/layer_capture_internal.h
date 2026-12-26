@@ -42,6 +42,12 @@ struct VulkanCaptureState;
 
 #include "vulkan_presentation_color.h"
 
+#include "vulkan_transport_copy.h"
+#include "vulkan_transport_format.h"
+
+using ce::vulkan_transport::DxgiFormat;
+using ce::vulkan_transport::TextureFormat;
+
 using Microsoft::WRL::ComPtr;
 
 enum class VulkanCaptureInteropMode {
@@ -123,13 +129,6 @@ bool IsSpecificDxvkWrapperLoaded(const char* dllName);
 VulkanCaptureInteropMode DetectVulkanInteropMode();
 const char* VulkanInteropModeToString(VulkanCaptureInteropMode mode);
 D3D11InteropDevice* GetOrCreateD3D11Device(const LUID& luid);
-uint32_t VkFormatToDXGI(VkFormat vkFormat);
-
-// Normalize SRGB swapchain formats to their UNORM equivalents for D3D11 interop.
-// D3D11 KMT textures are created as UNORM (SRGB isn't needed for byte-level copies),
-// so the VkImage used to import them must also be UNORM for a valid format match.
-// vkCmdCopyImage between compatible 32-bit format classes (SRGB↔UNORM) is spec-valid.
-VkFormat NormalizeVkFormat(VkFormat fmt);
 bool CreateSharedTextures(D3D11InteropDevice* interopDev, VkDevice vkDev, DeviceDispatch* disp,
                           VkPhysicalDevice physDev, const LUID& luid, uint32_t width, uint32_t height,
                           uint32_t vkFormat, SharedTextureEntry& entry);
@@ -155,6 +154,7 @@ struct VulkanCaptureState {
     uint32_t captureWidth = 0;
     uint32_t captureHeight = 0;
     uint32_t captureFormat = 0;
+    bool convertsFormat = false;  // vulkan_transport_copy.h
     VkColorSpaceKHR colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 
     struct CommandResources {

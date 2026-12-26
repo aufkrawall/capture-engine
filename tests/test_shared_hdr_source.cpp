@@ -6,9 +6,9 @@
 #include <string>
 
 #include "common/ipc/shared_defs.h"
+#include "hook/present/known_presentation.h"
 #include "hook/present/presented_color_report.h"
 #include "hook/present/speaking_swapchain.h"
-#include "hook/vulkan_layer/vulkan_presented_color.h"
 #include "source_fragment_reader.h"
 
 // What each game presents (SharedMemoryLayout::PresentedColors). The layout lives as long as CaptureEngine, so it sees
@@ -95,9 +95,6 @@ TEST_F(SharedHdrSourceTest, AnHdrGameOutlivesAnotherHdrGame) {
     layout_->SetSourcePid(0);
     EXPECT_FALSE(layout_->PresentsHDR(kOther)) << "its process id can come back as another game's";
     EXPECT_TRUE(layout_->PresentsHDR(kGame));
-    EXPECT_EQ(layout_->PresentedColorCaptureFlag(kGame),
-              static_cast<uint32_t>(SHARED_FRAME_CAPTURE_PRESENTED_HDR));
-
     ASSERT_TRUE(layout_->ClaimVacantSource(kGame));
     EXPECT_TRUE(layout_->SourcePresentsHDR());
 }
@@ -200,13 +197,177 @@ TEST_F(SharedHdrSourceTest, UndeclaredScRgbIsHdrOnAnHdrDisplayOnly) {
     EXPECT_TRUE(PresentsHdrOn(PresentedColor::Hdr, false));
     EXPECT_FALSE(PresentsHdrOn(PresentedColor::Undeclared, true));
     EXPECT_FALSE(PresentsHdrOn(PresentedColor::Sdr, true));
+}
 
-    EXPECT_EQ(layout_->PresentedColorCaptureFlag(kGame), static_cast<uint32_t>(SHARED_FRAME_CAPTURE_NONE));
+// The label of a frame is that of the swapchain it was copied from. It used to be the last report of the process, which
+// a tool window or the swapchain before could have made.
+TEST_F(SharedHdrSourceTest, AFrameIsLabelledByItsOwnSwapchain) {
+    const auto flagOf = [&](PresentedColor color, PresentedColorObserver observer) {
+        return layout_->FrameColorCaptureFlag(kGame, color, observer, 0);
+    };
+    Report(kGame, PresentedColor::Hdr);
+    EXPECT_EQ(flagOf(PresentedColor::Sdr, PresentedColorObserver::kDxgi), SHARED_FRAME_CAPTURE_NONE);
+    EXPECT_EQ(flagOf(PresentedColor::UndeclaredScRgb, PresentedColorObserver::kDxgi),
+              SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB);
+    EXPECT_EQ(flagOf(PresentedColor::Undeclared, PresentedColorObserver::kDxgi),
+              SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED);
+    EXPECT_EQ(flagOf(PresentedColor::Sdr, PresentedColorObserver::kVulkan), SHARED_FRAME_CAPTURE_NONE);
+
     Report(kGame, PresentedColor::UndeclaredScRgb);
-    EXPECT_EQ(layout_->PresentedColorCaptureFlag(kGame),
-              static_cast<uint32_t>(SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB));
+    EXPECT_EQ(flagOf(PresentedColor::Hdr, PresentedColorObserver::kVulkan),
+              SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB)
+        << "the translation passes on FP16 pixels the game declared nothing about";
+}
+
+// The driver presents a Vulkan game through DXGI: CE attached too late to see HDR10 set there, and the layer knows it.
+TEST_F(SharedHdrSourceTest, VulkanAnswersWhatDxgiLeavesOpen) {
     Report(kGame, PresentedColor::Undeclared);
-    EXPECT_EQ(layout_->PresentedColorCaptureFlag(kGame), static_cast<uint32_t>(SHARED_FRAME_CAPTURE_NONE));
+    ASSERT_TRUE(layout_->PresentedColors().Report(kGame, PresentedColor::Hdr, PresentedColorObserver::kVulkan));
+    EXPECT_EQ(layout_->PresentedColors().Of(kGame), PresentedColor::Hdr);
+    EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Undeclared, PresentedColorObserver::kDxgi, 0),
+              SHARED_FRAME_CAPTURE_PRESENTED_HDR);
+    // Its last swapchain is gone: a Direct3D swapchain of the process speaks again.
+    layout_->PresentedColors().Withdraw(kGame, PresentedColorObserver::kVulkan);
+    EXPECT_EQ(layout_->PresentedColors().Of(kGame), PresentedColor::Undeclared);
+    layout_->PresentedColors().Withdraw(kOther, PresentedColorObserver::kVulkan);
+    EXPECT_EQ(layout_->PresentedColors().Of(kOther), PresentedColor::NotReported);
+}
+
+// Of the two observers the later report used to win, so what a translated game was recorded as depended on which of them
+// spoke last.
+TEST_F(SharedHdrSourceTest, TheOrderOfTheTwoReportsDoesNotMatter) {
+    constexpr PresentedColor kColors[] = {PresentedColor::NotReported, PresentedColor::Sdr, PresentedColor::Hdr,
+                                          PresentedColor::Undeclared, PresentedColor::UndeclaredScRgb};
+    for (const PresentedColor dxgi : kColors) {
+        for (const PresentedColor vulkan : kColors) {
+            auto& reports = layout_->PresentedColors();
+            ASSERT_TRUE(reports.Report(kGame, dxgi, PresentedColorObserver::kDxgi));
+            ASSERT_TRUE(reports.Report(kGame, vulkan, PresentedColorObserver::kVulkan));
+            ASSERT_TRUE(reports.Report(kOther, vulkan, PresentedColorObserver::kVulkan));
+            ASSERT_TRUE(reports.Report(kOther, dxgi, PresentedColorObserver::kDxgi));
+            EXPECT_EQ(reports.Of(kGame), reports.Of(kOther));
+            EXPECT_EQ(reports.Of(kGame), SettlePresentedColor(dxgi, vulkan));
+        }
+    }
+    EXPECT_EQ(SettlePresentedColor(PresentedColor::Sdr, PresentedColor::Hdr), PresentedColor::Hdr);
+    EXPECT_EQ(SettlePresentedColor(PresentedColor::Hdr, PresentedColor::Sdr), PresentedColor::Sdr);
+    EXPECT_EQ(SettlePresentedColor(PresentedColor::Hdr, PresentedColor::NotReported), PresentedColor::Hdr);
+    EXPECT_EQ(SettlePresentedColor(PresentedColor::Hdr, PresentedColor::Undeclared), PresentedColor::Hdr);
+}
+
+// A game can open a window of its own for each API, as one that shows a launcher or video beside its picture. What one of
+// them presents used to answer for the other.
+TEST_F(SharedHdrSourceTest, TwoWindowsAreTwoPictures) {
+    constexpr uint32_t kPicture = 0x10;
+    constexpr uint32_t kTool = 0x20;
+    constexpr uint64_t kLarge = 3840ull * 2160;
+    constexpr uint64_t kSmall = 640ull * 480;
+    auto& reports = layout_->PresentedColors();
+    const auto dxgi = PresentedColorObserver::kDxgi;
+    const auto vulkan = PresentedColorObserver::kVulkan;
+    ASSERT_TRUE(reports.ReportWindow(kGame, kPicture, kLarge, dxgi));
+    ASSERT_TRUE(reports.Report(kGame, PresentedColor::Undeclared, dxgi));
+    ASSERT_TRUE(reports.ReportWindow(kGame, kTool, kSmall, vulkan));
+    ASSERT_TRUE(reports.Report(kGame, PresentedColor::Sdr, vulkan));
+    EXPECT_EQ(reports.Of(kGame), PresentedColor::Undeclared);
+    EXPECT_EQ(reports.WindowOf(kGame), kPicture);
+    EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Undeclared, dxgi, kPicture),
+              SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED)
+        << "the tool's colours are not the game's";
+
+    // The other way round: a Vulkan game with a Direct3D tool.
+    ASSERT_TRUE(reports.ReportWindow(kOther, kTool, kSmall, dxgi));
+    ASSERT_TRUE(reports.Report(kOther, PresentedColor::UndeclaredScRgb, dxgi));
+    ASSERT_TRUE(reports.ReportWindow(kOther, kPicture, kLarge, vulkan));
+    ASSERT_TRUE(reports.Report(kOther, PresentedColor::Hdr, vulkan));
+    EXPECT_EQ(reports.Of(kOther), PresentedColor::Hdr);
+    EXPECT_EQ(reports.WindowOf(kOther), kPicture);
+    EXPECT_EQ(layout_->FrameColorCaptureFlag(kOther, PresentedColor::Hdr, vulkan, kPicture),
+              SHARED_FRAME_CAPTURE_PRESENTED_HDR);
+
+    // One window: the same picture, seen twice. The translated game declared nothing about its FP16 pixels.
+    ASSERT_TRUE(reports.ReportWindow(kOther, kPicture, kLarge, dxgi));
+    EXPECT_EQ(reports.Of(kOther), PresentedColor::UndeclaredScRgb);
+    EXPECT_EQ(layout_->FrameColorCaptureFlag(kOther, PresentedColor::Hdr, vulkan, kPicture),
+              SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB);
+
+    reports.Withdraw(kOther);
+    EXPECT_EQ(reports.WindowOf(kOther, dxgi), 0u);
+    EXPECT_EQ(reports.WindowOf(kOther, vulkan), 0u);
+}
+
+// Every reader takes the source, its renderer, colour and window from one moment.
+TEST_F(SharedHdrSourceTest, OneReadingSaysWhoPresentsWhatAndWhere) {
+    EXPECT_FALSE(layout_->ReadSourcePresentation().source);
+    const SourceClaim claim = layout_->BeginSource(kGame);
+    Report(kGame, PresentedColor::Sdr);
+    ASSERT_TRUE(layout_->PresentedColors().ReportWindow(kGame, 0x1234));
+    SourcePresentation now = layout_->ReadSourcePresentation();
+    EXPECT_EQ(now.source, claim);
+    EXPECT_EQ(now.rendererPid, kGame);
+    EXPECT_EQ(now.color, PresentedColor::Sdr);
+    EXPECT_EQ(now.window, 0x1234u);
+
+    layout_->runtimeState.vulkanLayerClaim.store(ce::vulkan_layer_claim::Make(kOther, kGame));
+    Report(kOther, PresentedColor::Hdr);
+    ASSERT_TRUE(layout_->PresentedColors().ReportWindow(kOther, 0x5678));
+    now = layout_->ReadSourcePresentation();
+    EXPECT_EQ(now.source, claim);
+    EXPECT_EQ(now.rendererPid, kOther);
+    EXPECT_EQ(now.color, PresentedColor::Hdr);
+    EXPECT_EQ(now.window, 0x5678u);
+}
+
+// A Vulkan game keeps running while another one starts and ends. It never created a swapchain again, so it had lost the
+// layer's place for good and with it its overlay, its colour as a split renderer and its recordings.
+TEST_F(SharedHdrSourceTest, ALiveVulkanRendererTakesItsPlaceBack) {
+    CaptureState& state = layout_->runtimeState;
+    layout_->SetSourcePid(kGame);
+    state.PublishVulkanLayerClaim(kGame, kGame);
+    EXPECT_FALSE(state.ReclaimVulkanLayer(kGame, kGame, kGame)) << "it has it";
+
+    layout_->SetSourcePid(kOther);
+    state.PublishVulkanLayerClaim(kOther, kOther);
+    EXPECT_FALSE(state.ReclaimVulkanLayer(kGame, kGame, kOther)) << "the other game is the source";
+    EXPECT_TRUE(state.ReleaseVulkanLayerClaim(kOther));
+    EXPECT_TRUE(state.ReclaimVulkanLayer(kGame, kGame, kOther));
+    EXPECT_EQ(state.vulkanLayerClaim.load(), ce::vulkan_layer_claim::Make(kGame, kGame));
+
+    state.PublishVulkanLayerClaim(kOther, kOther);
+    EXPECT_TRUE(state.ReclaimVulkanLayer(kGame, kGame, kGame)) << "the source's renderer wins over another game's";
+}
+
+// FSR's own swapchain takes the place of the game's in the same window, and Capture Engine sees no colour space set on
+// it. It counted as SDR there although the game's was HDR: a dull overlay and dull screenshots.
+TEST(KnownPresentationTest, AnUnknownSwapchainGoesOnWithWhatItsWindowShowed) {
+    using ce::presentation_color::Encoding;
+    using ce::presentation_color::KnownPresentation;
+    using ce::presentation_color::PresentationContract;
+    constexpr int kPq = 12;
+    KnownPresentation known;
+    EXPECT_FALSE(known.Get().known);
+    KnownPresentation::State before;
+    const auto hdr = known.Observe(1, Encoding::Hdr10Pq, kPq, &before);
+    EXPECT_FALSE(before.known);
+    EXPECT_TRUE(hdr.known);
+    EXPECT_TRUE(hdr.hdr);
+    EXPECT_EQ(hdr.colorSpace, kPq);
+
+    const PresentationContract unknown(Encoding::Sdr709, true);
+    EXPECT_EQ(known.Observe(1, unknown, -1, &before), hdr);
+    EXPECT_EQ(before, hdr);
+    EXPECT_EQ(known.Observe(0, unknown, -1), hdr) << "made for composition: it names no window";
+    EXPECT_EQ(known.Observe(1, Encoding::Unsupported, -1), hdr);
+    EXPECT_FALSE(known.Observe(2, unknown, -1).known) << "another window, about which nothing is known";
+    EXPECT_FALSE(known.Get().hdr);
+
+    EXPECT_FALSE(known.Observe(1, Encoding::Sdr709, -1).hdr);
+    EXPECT_TRUE(known.Get().known);
+    EXPECT_EQ(known.Get().colorSpace, -1);
+    EXPECT_TRUE(known.Observe(1, PresentationContract(Encoding::LinearScRgb, true), -1).hdr)
+        << "FP16 without a colour space is scRGB for certain";
+    known.Forget();
+    EXPECT_EQ(known.Get(), KnownPresentation::State{});
 }
 
 TEST(PresentedColorReportTest, AContractIsReportedAsWhatIsKnownOfIt) {
@@ -265,30 +426,22 @@ TEST(SpeakingSwapchainTest, AGameThatLowersItsResolutionSpeaksOn) {
     EXPECT_TRUE(windows.Present(4, 1280ull * 720));
 }
 
-TEST(VulkanPresentedColorReporterTest, AnEmptyEntryIsFilledAgain) {
-    ce::vulkan_presented_color::Reporter reporter;
-    EXPECT_TRUE(reporter.ShouldReport(PresentedColor::Hdr, PresentedColor::NotReported));
-    EXPECT_FALSE(reporter.ShouldReport(PresentedColor::Hdr, PresentedColor::Hdr));
-    EXPECT_TRUE(reporter.ShouldReport(PresentedColor::Hdr, PresentedColor::NotReported)) << "a new host's layout";
-}
-
-TEST(VulkanPresentedColorReporterTest, ADxgiHookInTheSameProcessKnowsBetterUntilThePictureChanges) {
-    ce::vulkan_presented_color::Reporter reporter;
-    EXPECT_TRUE(reporter.ShouldReport(PresentedColor::Hdr, PresentedColor::NotReported));
-    EXPECT_FALSE(reporter.ShouldReport(PresentedColor::Hdr, PresentedColor::Sdr)) << "the game declared SDR";
-    EXPECT_FALSE(reporter.ShouldReport(PresentedColor::Sdr, PresentedColor::Sdr));
-    EXPECT_TRUE(reporter.ShouldReport(PresentedColor::Hdr, PresentedColor::Sdr));
-}
-
-// A CaptureEngine restarted beside a running game gets a new layout. It learns what the game presents before media can
-// open the game's textures, and before a capture that can fail.
-TEST(SharedHdrSourceVulkanTest, TheLayerReportsWithEveryPresentBeforeItHandsOverTextures) {
+// The layer's place decides about what follows. What the process presents is said once it is on the screen: a swapchain
+// that is out of date fails to present, and had named its colours and window by then. A frame carries its own colours.
+TEST(SharedHdrSourceVulkanTest, TheLayerReportsWhatHasBeenPresented) {
     const std::string source = ce::test_source::ReadFile("hook/vulkan_layer/vulkan_layer_present.cpp");
+    const size_t claim = source.find("LayerIPC_ClaimPresentation(");
+    ASSERT_NE(claim, std::string::npos);
+    EXPECT_LT(claim, source.find("RepublishCaptureTransportForHost("));
+    EXPECT_LT(claim, source.find("InitializeCapture("));
+    EXPECT_LT(claim, source.find("CaptureFrame("));
+    const size_t present = source.find("disp->fp_vkQueuePresentKHR(queue,");
+    ASSERT_NE(present, std::string::npos);
+    const size_t shown = source.find("ce::vulkan_present::Presented(res,", present);
+    ASSERT_NE(shown, std::string::npos);
     const size_t report = source.find("LayerIPC_ReportPresentedColor(");
-    ASSERT_NE(report, std::string::npos);
-    EXPECT_LT(report, source.find("RepublishCaptureTransportForHost("));
-    EXPECT_LT(report, source.find("InitializeCapture("));
-    EXPECT_LT(report, source.find("CaptureFrame("));
+    EXPECT_GT(report, shown);
+    EXPECT_LT(report, shown + 250);
 }
 
 // FP16 pixels a game declares nothing about are HDR where the display is, and that is decided when they are recorded.

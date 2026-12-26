@@ -1,9 +1,8 @@
 #pragma once
 
+#include "common/capture/frame_ring_publication.h"
 #include "common/ipc/shared_defs.h"
 #include "hook/capture/shared_capture.h"
-
-#include <optional>
 
 namespace ce::dx12_frame_publication {
 
@@ -12,43 +11,28 @@ namespace ce::dx12_frame_publication {
 struct CopiedFrame {
     SharedFrameDescriptor desc{};
     uint32_t transportGeneration = 0;
-    uint32_t presentedColor = SHARED_FRAME_CAPTURE_NONE;  // PresentedColorCaptureFlag() when it was copied
+    uint32_t presentedColor = SHARED_FRAME_CAPTURE_NONE;  // PresentedColorCaptureFlagOf() when it was copied
     UINT bbIdx = 0;                                       // for the log only
+    LUID adapter{};                                       // of the device that made the textures
 };
 
-struct RingEntry {
-    const FrameSlot* slot = nullptr;
-    uint32_t index = 0;
-    uint32_t depth = 0;     // entries media had not released before this one
-    bool wasEmpty = false;  // media waits for the signal
-};
-
-// Writes `frame` as the ring's next entry; the ring has one producer. Nothing when the ring is full.
-inline std::optional<RingEntry> WriteRingEntry(SharedMemoryLayout& shm, const CopiedFrame& frame, int64_t timestampQpc,
-                                               const FrameCaptureMetadata* metadata) {
-    FrameRingBuffer& ring = shm.frameRing;
-    const uint32_t write = ring.writeIndex.load(std::memory_order_acquire);
-    const uint32_t depth = write - ring.readIndex.load(std::memory_order_acquire);
-    if (depth >= static_cast<uint32_t>(FRAME_RING_SIZE)) {
-        ring.droppedFrames.fetch_add(1, std::memory_order_relaxed);
-        shm.runtimeState.injectProducerMetadataFullDrops.fetch_add(1, std::memory_order_relaxed);
-        return std::nullopt;
-    }
-    const bool wasEmpty = write == ring.ingestIndex.load(std::memory_order_acquire);
-    FrameSlot& slot = ring.slots[write % FRAME_RING_SIZE];
-    slot.fenceValue = frame.desc.fenceValue;
-    slot.timestamp = timestampQpc;
-    slot.displayTimingSequence = metadata ? metadata->displayTimingSequence : 0;
-    slot.frameIndex = frame.desc.frameNumber;
-    slot.textureIndex = frame.desc.textureIndex;
-    slot.sourcePid = GetCurrentProcessId();
-    slot.captureFlags = (metadata ? metadata->captureFlags : 0u) | frame.presentedColor;
-    slot.displayTimingGeneration = metadata ? metadata->displayTimingGeneration : 0;
-    slot.transportGeneration = frame.transportGeneration;
-    std::atomic_thread_fence(std::memory_order_release);
-    slot.valid.store(1, std::memory_order_release);
-    ring.writeIndex.store(write + 1, std::memory_order_release);
-    return RingEntry{&slot, write, depth, wasEmpty};
+// Writes `frame` as the ring's next entry, along with the handles of the textures it is one of: a replacement host starts
+// with none.
+inline ce::frame_ring::Publication WriteRingEntry(SharedMemoryLayout& shm, const CopiedFrame& frame,
+                                                  int64_t timestampQpc, const FrameCaptureMetadata* metadata,
+                                                  ce::producer::Transport transport) {
+    ce::frame_ring::Frame entry;
+    entry.timestampQpc = timestampQpc;
+    entry.fenceValue = frame.desc.fenceValue;
+    entry.textureIndex = frame.desc.textureIndex;
+    entry.transportGeneration = frame.transportGeneration;
+    entry.geometry = {frame.desc.width, frame.desc.height, static_cast<uint32_t>(frame.desc.format),
+                      static_cast<int32_t>(frame.adapter.LowPart), static_cast<int32_t>(frame.adapter.HighPart)};
+    entry.presentedColor = frame.presentedColor;
+    entry.metadata = metadata;
+    entry.frameNumber = frame.desc.frameNumber;
+    transport.geometry = entry.geometry;
+    return ce::frame_ring::Publish(shm, GetCurrentProcessId(), entry, &transport);
 }
 
 }  // namespace ce::dx12_frame_publication

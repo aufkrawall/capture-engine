@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string_view>
 #include <intrin.h>  // for _mm_pause
 #include <atomic>
 #include <cstddef>
@@ -202,6 +203,9 @@ struct alignas(8) CaptureState {
     std::atomic<uint64_t> screenshotRequestId{0};
     std::atomic<uint64_t> screenshotCompletedRequestId{0};
     std::atomic<uint32_t> screenshotStatus{static_cast<uint32_t>(ScreenshotRequestStatus::Idle)};
+    // The game the request is for. Only it, or the renderer that presents for it, may answer: another hooked game sees
+    // the request as well.
+    std::atomic<uint32_t> screenshotTargetPid{0};
     std::atomic<uint32_t> screenshotError{0};
     std::atomic<uint32_t> screenshotPayloadKind{static_cast<uint32_t>(ScreenshotPayloadKind::None)};
     char screenshotPath[512]{};
@@ -424,6 +428,92 @@ struct alignas(8) CaptureState {
             }
         }
         return false;
+    }
+
+    // Withdraws the claims of renderers that ended without their layer's shutdown.
+    template <typename IsAlive>
+    void RetireEndedRenderers(IsAlive&& isAlive) {
+        const uint32_t layerRenderer =
+            ce::vulkan_layer_claim::RendererPid(vulkanLayerClaim.load(std::memory_order_acquire));
+        if (layerRenderer != 0 && !isAlive(layerRenderer))
+            ReleaseVulkanLayerClaim(layerRenderer);
+        uint64_t inherited = inheritedRendererClaim.load(std::memory_order_acquire);
+        const uint32_t inheritedRenderer = ce::inherited_renderer::RendererPid(inherited);
+        if (inheritedRenderer != 0 && !isAlive(inheritedRenderer))
+            inheritedRendererClaim.compare_exchange_strong(inherited, 0, std::memory_order_acq_rel);
+    }
+
+    // Takes back the claim of a live renderer after another game had it: a renderer claims with its first swapchain
+    // only. The place is free, or somebody else has it although `clientPid` is the session's source.
+    bool ReclaimVulkanLayer(uint32_t rendererPid, uint32_t clientPid, uint32_t sourcePid) {
+        const uint64_t own = ce::vulkan_layer_claim::Make(rendererPid, clientPid);
+        uint64_t claim = vulkanLayerClaim.load(std::memory_order_acquire);
+        return claim != own && rendererPid != 0 && clientPid != 0 && (claim == 0 || clientPid == sourcePid) &&
+               vulkanLayerClaim.compare_exchange_strong(claim, own, std::memory_order_acq_rel);
+    }
+
+    // Asks the hook of `targetPid` for a screenshot. One request at a time: the caller has seen the last one end. The id
+    // goes out last, with all it stands for in place. False when a text does not fit.
+    bool PostScreenshotRequest(uint64_t requestId, uint32_t targetPid, std::string_view path,
+                               std::string_view completionEvent) {
+        if (requestId == 0 || targetPid == 0 || path.size() >= sizeof(screenshotPath) ||
+            completionEvent.size() >= sizeof(screenshotCompletionEventName)) {
+            return false;
+        }
+        screenshotRequestId.store(0, std::memory_order_release);
+        memset(screenshotPath, 0, sizeof(screenshotPath));
+        memcpy(screenshotPath, path.data(), path.size());
+        memset(screenshotCompletionEventName, 0, sizeof(screenshotCompletionEventName));
+        memcpy(screenshotCompletionEventName, completionEvent.data(), completionEvent.size());
+        screenshotTargetPid.store(targetPid, std::memory_order_relaxed);
+        screenshotError.store(0, std::memory_order_relaxed);
+        screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None), std::memory_order_relaxed);
+        screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Pending), std::memory_order_release);
+        screenshotRequestId.store(requestId, std::memory_order_release);
+        return true;
+    }
+
+    // The request `pid` is to answer now; 0: none, or it is another game's.
+    uint64_t ScreenshotRequestFor(uint32_t pid) const {
+        const uint64_t request = screenshotRequestId.load(std::memory_order_acquire);
+        const uint32_t target = screenshotTargetPid.load(std::memory_order_acquire);
+        if (request == 0 || pid == 0 || target == 0 ||
+            screenshotCompletedRequestId.load(std::memory_order_acquire) == request ||
+            screenshotStatus.load(std::memory_order_acquire) !=
+                static_cast<uint32_t>(ScreenshotRequestStatus::Pending)) {
+            return 0;
+        }
+        const uint64_t claim = vulkanLayerClaim.load(std::memory_order_acquire);
+        const bool rendersForTarget = ce::vulkan_layer_claim::ClientPid(claim) == target &&
+                                      ce::vulkan_layer_claim::RendererPid(claim) == pid;
+        return pid == target || rendersForTarget ? request : 0;
+    }
+
+    // `pid` starts to answer `requestId`: the only one, and not one that has replaced it since.
+    bool ClaimScreenshotRequest(uint32_t pid, uint64_t requestId) {
+        uint32_t pending = static_cast<uint32_t>(ScreenshotRequestStatus::Pending);
+        constexpr auto kWriting = static_cast<uint32_t>(ScreenshotRequestStatus::Writing);
+        if (requestId == 0 || ScreenshotRequestFor(pid) != requestId ||
+            !screenshotStatus.compare_exchange_strong(pending, kWriting, std::memory_order_acq_rel)) {
+            return false;
+        }
+        if (screenshotRequestId.load(std::memory_order_acquire) == requestId)
+            return true;
+        uint32_t writing = kWriting;
+        screenshotStatus.compare_exchange_strong(writing, static_cast<uint32_t>(ScreenshotRequestStatus::Pending),
+                                                 std::memory_order_acq_rel);
+        return false;
+    }
+
+    // Withdraws the request meant for a game that has ended. The status leaves its waiting state last: until then
+    // nobody makes another request.
+    void WithdrawScreenshotRequestOf(uint32_t pid) {
+        uint64_t request = screenshotRequestId.load(std::memory_order_acquire);
+        if (pid == 0 || request == 0 || screenshotTargetPid.load(std::memory_order_acquire) != pid ||
+            !screenshotRequestId.compare_exchange_strong(request, 0, std::memory_order_acq_rel)) {
+            return;
+        }
+        screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Idle), std::memory_order_release);
     }
 
     bool IsInjectVideoCaptureRequested() const {

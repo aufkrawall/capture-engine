@@ -63,7 +63,7 @@ FrameSubmissionResultV1 MediaEngine::SubmitInjectFrame(const VideoFrameSubmissio
         return videoEnc->EncodeFrame((HANDLE)desc.textureHandle, (HANDLE)desc.fenceHandle, desc.fenceValue,
                                      realElapsedUs, desc.sourcePid, static_cast<int>(desc.width),
                                      static_cast<int>(desc.height), static_cast<int>(desc.format),
-                                     desc.isHDR, desc.isShmem, desc.shmemSlot);
+                                     desc.isHDR, desc.isShmem, desc.shmemSlot, desc.captureLeft, desc.captureTop);
     }, [&] { return videoEnc->WasLastFrameDeferred(); }, [&] {
         bool committedFirstNow = false;
         if (commitsFirstVideoFrame) {

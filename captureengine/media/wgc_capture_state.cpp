@@ -60,11 +60,7 @@ void WGCCapture::Impl::PerformHDRRecheck() {
         DXGI_OUTPUT_DESC1 desc1 = {};
         if (displays_.Describe(monitor, desc1)) {
             const bool newHDR = ce::display_color::IsHdr(desc1.ColorSpace);
-            const ULONGLONG now = GetTickCount64();
-            // The recreation takes a few frames, and is asked for again if it fails.
-            const ULONGLONG requested = hdrResetRequestedTick_.load(std::memory_order_relaxed);
-            if (newHDR != captureIsHDR_ && (requested == 0 || now - requested >= kHdrRecheckIntervalMs)) {
-                hdrResetRequestedTick_.store(now, std::memory_order_relaxed);
+            if (hdrSwitch_.Observe(newHDR, captureIsHDR_, GetTickCount64())) {
                 // The WGC frame-pool pixel format is immutable. Merely changing
                 // the metadata flag would mislabel frames and apply the wrong
                 // color conversion; recreate the source/pool on the new mode.
@@ -72,6 +68,9 @@ void WGCCapture::Impl::PerformHDRRecheck() {
                         captureIsHDR_ ? "HDR" : "SDR", newHDR ? "HDR" : "SDR");
                 FlagResetNeeded("HDR output state changed");
             }
+            if (!displayKnown_.exchange(true, std::memory_order_acq_rel))
+                LogInfo("[WGC] The display shows %s; it was captured as %s until now", newHDR ? "HDR" : "SDR",
+                        captureIsHDR_ ? "HDR" : "SDR");
         }
 
 }

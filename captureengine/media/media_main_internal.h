@@ -446,6 +446,10 @@ private:
     uint32_t autoWgcHandoffBaselineFrames = 0;
     uint64_t autoWgcHandoffDeadlineTick = 0;
     static constexpr uint64_t kAutoWgcHandoffReadyTimeoutMs = 2000;
+    // The game had no window when the recording began: when the loop last looked for one, and since when frames of the
+    // game are held back.
+    uint64_t injectFallbackLookTick = 0;
+    uint64_t injectHeldSinceTick = 0;
 
     void unloadMediaEngineIdle();
     void releaseMediaEngine();
@@ -483,6 +487,13 @@ private:
     bool primeWgcWindowTarget(HWND targetWindow, bool logPrimed, bool allowMonitorFallback = true);
     bool applyPendingWgcRetarget();
     void prepareCaptureForRecordingStart();
+    enum class InjectFallback {
+        kReady,         // a screen capture of the game stands by
+        kNoWindowYet,
+        kUnavailable,
+    };
+    InjectFallback armInjectFallback(const SourcePresentation& source, bool recordingStarts);
+    void followInjectHandover();
     int Init();
     void Loop();
     void Shutdown();

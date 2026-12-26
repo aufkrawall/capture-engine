@@ -158,6 +158,10 @@ bool CaptureRequestedDX11Screenshot(IDXGISwapChain* pSwapChain,  SharedMemoryLay
 
     if (!shm || requestId == 0)
         return false;  // nothing was attempted: the caller's own fallback still owns the request
+    // The game's picture answers, not a tool window that presents in turn with it.
+    DXGI_SWAP_CHAIN_DESC presented{};
+    if (SUCCEEDED(pSwapChain->GetDesc(&presented)) && !DXGIShared::ReportPresentedColor(shm, pSwapChain, presented))
+        return false;
 
     const DXGIShared::APIType swapChainApi = DetectSwapChainAPITypeForDX11Hook(pSwapChain);
     if (swapChainApi == DXGIShared::APIType::D3D10) {

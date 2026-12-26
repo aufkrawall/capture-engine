@@ -294,6 +294,13 @@ TEST(SharpenPolicy, ResolveFilterSpaceSelectsPqForScrgb) {
     EXPECT_EQ(ResolveFilterSpace(TargetEncoding::Pq, false, ConfiguredSpace::Auto), FilterSpace::Direct);
 }
 
+// An undeclared FP16 game on an HDR display lost everything above white as soon as sharpening was on: the filters clamp
+// at 1, which the gamma space puts at SDR white.
+TEST(SharpenPolicy, UndeclaredFp16KeepsItsHighlights) {
+    EXPECT_EQ(ResolveFilterSpace(TargetEncoding::SdrLinear, false, ConfiguredSpace::Auto), FilterSpace::ScrgbToPq);
+    EXPECT_EQ(ResolveFilterSpace(TargetEncoding::SdrLinear, false, ConfiguredSpace::Gamma), FilterSpace::ScrgbToPq);
+}
+
 TEST(SharpenConstants, ZeroExtentsDoNotUnderflowTheClampCoordinates) {
     Decision decision;
     decision.run = true;

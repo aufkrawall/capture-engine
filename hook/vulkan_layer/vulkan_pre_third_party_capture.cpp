@@ -89,7 +89,8 @@ ce::third_party_capture::PresentSitePlan StatusQuoPlan(bool isRecording, bool sc
 
 ce::third_party_capture::PresentSitePlan TakePresentPlanForSwapchains(const VkSwapchainKHR* swapchains,
                                                                      const uint32_t* imageIndices,
-                                                                     uint32_t swapchainCount, bool isRecording,
+                                                                     uint32_t swapchainCount, uint32_t mainSwapchain,
+                                                                     bool isRecording,
                                                                      bool screenshotRequested,
                                                                      uint64_t pendingScreenshotRequestId) {
     // Zero-lock fast path: with no accumulated frame state and no acquire in
@@ -115,7 +116,7 @@ ce::third_party_capture::PresentSitePlan TakePresentPlanForSwapchains(const VkSw
             // Every swapchain of the present is popped, not just the one the
             // capture reads, so a second swapchain cannot saturate its FIFO.
             detail::g_Tracker.NotePresented(swapchain, imageIndex);
-            if (i == 0) {
+            if (i == mainSwapchain) {
                 plan = ce::third_party_capture::PlanPresentSite(isRecording, screenshotRequested,
                                                                 pendingScreenshotRequestId, frameState);
             }
@@ -132,7 +133,7 @@ ce::third_party_capture::PresentSitePlan TakePresentPlan(VkSwapchainKHR swapchai
                                                          uint64_t pendingScreenshotRequestId) {
     const VkSwapchainKHR swapchains[1] = {swapchain};
     const uint32_t imageIndices[1] = {imageIndex};
-    return TakePresentPlanForSwapchains(swapchains, imageIndices, 1, isRecording, screenshotRequested,
+    return TakePresentPlanForSwapchains(swapchains, imageIndices, 1, 0, isRecording, screenshotRequested,
                                         pendingScreenshotRequestId);
 }
 
@@ -146,12 +147,12 @@ void NotePresentedWithoutCapture(const VkPresentInfoKHR* pPresentInfo) {
     // the acquire FIFO. Skipping it while the application is ineligible left
     // those acquisitions in place for the next recording to read.
     (void)TakePresentPlanForSwapchains(pPresentInfo->pSwapchains, pPresentInfo->pImageIndices,
-                                       pPresentInfo->swapchainCount, false, false, 0);
+                                       pPresentInfo->swapchainCount, 0, false, false, 0);
 }
 
 ce::third_party_capture::PresentSitePlan BeginVulkanPresent(SharedMemoryLayout* sharedMemory,
                                                             const VkPresentInfoKHR* pPresentInfo,
-                                                            const OverlayConfig& overlayConfig,
+                                                            uint32_t mainSwapchain, const OverlayConfig& overlayConfig,
                                                             bool videoCaptureRequested, bool screenshotRequested,
                                                             uint64_t pendingScreenshotRequestId) {
     NoteCaptureExclusionConfigured(sharedMemory, overlayConfig.captureIncludeThirdPartyOverlays,
@@ -161,7 +162,7 @@ ce::third_party_capture::PresentSitePlan BeginVulkanPresent(SharedMemoryLayout* 
         return StatusQuoPlan(videoCaptureRequested, screenshotRequested, pendingScreenshotRequestId);
     }
     return TakePresentPlanForSwapchains(pPresentInfo->pSwapchains, pPresentInfo->pImageIndices,
-                                        pPresentInfo->swapchainCount, videoCaptureRequested, screenshotRequested,
+                                        pPresentInfo->swapchainCount, mainSwapchain, videoCaptureRequested, screenshotRequested,
                                         pendingScreenshotRequestId);
 }
 

@@ -2,6 +2,7 @@
 #include "hook/runtime/hook_clock.h"
 #include "hook/fg/fg_presenter.h"
 
+#include "common/logging/log_meter.h"
 #include "common/platform/ansi_path.h"
 
 
@@ -129,11 +130,24 @@ if (expectedPostSLSwapchain == swapchain &&
 }
 
 
-void UpdateLastKnownSwapchainHDRStateCache(DXGI_FORMAT format, bool isActualHDR, int swapChainColorSpace, bool presentationContractSupported) {
-(void)format;
-dx12_hook_g_LastKnownSwapchainColorSpace.store(swapChainColorSpace, std::memory_order_release);
-dx12_hook_g_LastKnownSwapchainIsHDR.store(isActualHDR, std::memory_order_release);
-dx12_hook_g_LastKnownSwapchainHDRStateValid.store(presentationContractSupported, std::memory_order_release);
+ce::presentation_color::KnownPresentation::State NotePresentation(IDXGISwapChain* swapchain, const DXGI_SWAP_CHAIN_DESC& desc) {
+const DXGI_FORMAT format = desc.BufferDesc.Format;
+DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+const bool tracked = DXGIShared::QuerySwapChainColorSpace(swapchain, colorSpace);
+const auto contract = DXGIShared::ResolveSwapChainPresentationContract(swapchain, format);
+ce::presentation_color::KnownPresentation::State before;
+const auto now = dx12_hook_g_KnownPresentation.Observe(HandleToULong(desc.OutputWindow), contract,
+                                                       tracked ? static_cast<int>(colorSpace) : -1, &before);
+static std::atomic<uint32_t> s_changes{0};
+if (now != before && ce::log_meter::ShouldLogCadence(s_changes.fetch_add(1, std::memory_order_relaxed) + 1, 32, 256)) {
+    HookLogImportant("DX12: Presentation color state changed format=%d tracked=%d colorSpace=%d encoding=%s known=%d "
+                     "hdr=%d (was known=%d hdr=%d) sc=%p window=%p",
+                     static_cast<int>(format), tracked ? 1 : 0, now.colorSpace,
+                     ce::presentation_color::Describe(contract.encoding), now.known ? 1 : 0, now.hdr ? 1 : 0,
+                     before.known ? 1 : 0, before.hdr ? 1 : 0, static_cast<void*>(swapchain),
+                     static_cast<void*>(desc.OutputWindow));
+}
+return now;
 }
 
 

@@ -427,19 +427,20 @@ void MediaProcessSession::queueWgcRetarget(HWND targetWindow, HMONITOR targetMon
 
 void MediaProcessSession::prepareCaptureForRecordingStart() {
     std::string processName = refreshActiveConfig(false);
-    uint32_t sourcePid = MediaState().pSharedMem ? MediaState().pSharedMem->GetSourcePid() : 0;
+    const SourcePresentation source =
+        MediaState().pSharedMem ? MediaState().pSharedMem->ReadSourcePresentation() : SourcePresentation{};
+    uint32_t sourcePid = source.source.pid;
     bool injectWhitelisted = isInjectCaptureTarget(processName, activeConfigProcessPath);
 
     autoWgcHandoff.Reset();
     autoWgcHandoffBaselineFrames = 0;
     autoWgcHandoffDeadlineTick = 0;
     MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);
+    MediaState().injectHandover.Begin(false);
     WatchSourceDisplay(true);  // before the first inject frame
-    const PresentedColor sourceColor =
-        MediaState().pSharedMem ? MediaState().pSharedMem->SourcePresentedColor() : PresentedColor::NotReported;
     const bool injectColorsUnknown =
-        sourceColor == PresentedColor::Undeclared &&
-        InjectColorsAreUnknown(sourceColor, MediaState().sourceDisplay->IsHdr(sourcePid, sourceColor, GetTickCount64()));
+        source.color == PresentedColor::Undeclared &&
+        InjectColorsAreUnknown(source.color, MediaState().sourceDisplay->IsHdr(source, GetTickCount64()));
 
     std::vector<WhitelistEntry> profileTargets = config.profileWgcTargets;
     profileTargets.insert(profileTargets.end(), config.profileDxgiDupTargets.begin(), config.profileDxgiDupTargets.end());
@@ -518,63 +519,27 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
     }
 
     if (isAutoCaptureConfig() && injectWhitelisted) {
-        // Auto mode prefers inject for known-compatible games, but a hook
-        // connection is not proof that frames will arrive. Keep a fully
-        // initialized screen-grab target for the SAME game/window/monitor
-        // as a startup fallback. The generic primary-monitor standby is not
-        // sufficient on multi-monitor systems.
-        bool fallbackReady = false;
-        HWND fallbackWindow = sourcePid != 0 ? GetMainWindowForProcess(sourcePid) : NULL;
-        if (!fallbackWindow) {
-            const ForegroundWgcWindowCandidate candidate = GetForegroundWgcWindowCandidate();
-            // A foreground window is a valid fallback only when it belongs
-            // to the requested source process (or no source PID is known).
-            // Otherwise a transiently missing game window could silently
-            // redirect an auto recording to an unrelated foreground app.
-            if (candidate.usable && (sourcePid == 0 || candidate.pid == sourcePid)) {
-                fallbackWindow = candidate.hwnd;
-            }
-        }
-        HMONITOR fallbackMonitor =
-            fallbackWindow ? MonitorFromWindow(fallbackWindow, MONITOR_DEFAULTTONEAREST) : NULL;
-        if (fallbackWindow && IsWindowFullscreenLike(fallbackWindow) && config.autoFullscreenPrefersDxgiDup) {
-            fallbackReady =
-                primeDxgiDupForWindowMonitor(fallbackWindow, config.captureMonitor, "inject startup fallback");
-        }
-        const bool explicitMonitorFallbackFailed =
-            !fallbackReady && fallbackWindow && IsWindowFullscreenLike(fallbackWindow) &&
-            config.autoFullscreenPrefersDxgiDup && monitorSelectorIsExplicit(config.captureMonitor);
-        if (explicitMonitorFallbackFailed) {
-            LogError(
-                "[CaptureTarget] explicit monitor startup fallback is unavailable; leaving inject fallback "
-                "unarmed instead of selecting another display or window");
-        }
-        if (!fallbackReady && !explicitMonitorFallbackFailed && fallbackWindow) {
-            fallbackReady = primeWgcWindowTarget(fallbackWindow, false, false);
-        }
-        if (!fallbackReady && !explicitMonitorFallbackFailed && fallbackMonitor && WGCCapture::IsSupported()) {
-            fallbackReady = primeConfiguredMonitorTarget(fallbackWindow, fallbackMonitor, config.captureMonitor,
-                                                           "inject startup monitor fallback");
-        }
-        if (!fallbackReady && !fallbackWindow) {
-            LogWarn(
-                "[Media] Auto inject fallback could not resolve a window/monitor for source PID %lu; "
-                "leaving fallback unarmed instead of capturing an unrelated primary monitor",
-                static_cast<unsigned long>(sourcePid));
-        }
+        SourcePresentation target = source;
+        target.source.pid = sourcePid;
+        const InjectFallback fallback = armInjectFallback(target, true);
+        const bool fallbackReady = fallback == InjectFallback::kReady;
         if (fallbackReady && injectColorsUnknown) {
             LogWarn("[Media] %s set its colours before Capture Engine could see it, on an HDR display: recording the "
-                    "composed picture, which has the right ones, instead of inject capture (hwnd=0x%p hmon=0x%p)",
-                    processName.c_str(), fallbackWindow, fallbackMonitor);
+                    "composed picture, which has the right ones, instead of inject capture",
+                    processName.c_str());
             SetPreferredScreenGrab(true);
             return;
         }
+        // Without a window there may be one by the time the game shows something.
+        MediaState().injectHandover.Begin(fallback != InjectFallback::kUnavailable);
         MediaState().autoWgcFallbackArmed.store(fallbackReady, std::memory_order_release);
+        injectFallbackLookTick = injectHeldSinceTick = 0;
         SetPreferredScreenGrab(false);
-        LogInfo(
-            "[Media] Injection whitelist matched %s; auto mode will use inject capture "
-            "(WGC fallback=%s hwnd=0x%p hmon=0x%p)",
-            processName.c_str(), fallbackReady ? "armed" : "unavailable", fallbackWindow, fallbackMonitor);
+        LogInfo("[Media] Injection whitelist matched %s; auto mode will use inject capture (WGC fallback=%s)",
+                processName.c_str(),
+                fallbackReady                                ? "armed"
+                : fallback == InjectFallback::kNoWindowYet ? "waiting for the game's window"
+                                                             : "unavailable");
         return;
     }
 

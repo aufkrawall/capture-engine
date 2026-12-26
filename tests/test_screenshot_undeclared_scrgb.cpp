@@ -13,6 +13,7 @@
 // A game that presents FP16 pixels and declares nothing: the hook marks its image as linear scRGB of an unknown colour
 // space, and it is retaken from the composed desktop. These are about the image that is saved when that fails.
 
+using ce::display_color::Mode;
 using ce::screenshot::RawScreenshot;
 using ce::screenshot::ScreenshotOutputColorSpace;
 using ce::screenshot::SettleUndeclaredScRgb;
@@ -38,7 +39,7 @@ RawScreenshot UndeclaredHookImage() {
 TEST(ScreenshotUndeclaredScRgbTest, OnAnSdrDisplayTheHooksImageIsOnePng) {
     RawScreenshot screenshot = UndeclaredHookImage();
     ASSERT_TRUE(ce::screenshot::IsHdrScreenshotSource(screenshot)) << "what the hook calls it";
-    EXPECT_TRUE(SettleUndeclaredScRgb(screenshot.header, false));
+    EXPECT_TRUE(SettleUndeclaredScRgb(screenshot.header, Mode::kSdr));
     EXPECT_EQ(screenshot.header.colorEncoding, kScRgbSdr);
     EXPECT_FALSE(ce::screenshot::IsHdrScreenshotSource(screenshot));
 
@@ -66,7 +67,7 @@ TEST(ScreenshotUndeclaredScRgbTest, OnAnSdrDisplayTheHooksImageIsOnePng) {
 
 TEST(ScreenshotUndeclaredScRgbTest, OnAnHdrDisplayItStaysHdr) {
     RawScreenshot screenshot = UndeclaredHookImage();
-    EXPECT_TRUE(SettleUndeclaredScRgb(screenshot.header, true));
+    EXPECT_TRUE(SettleUndeclaredScRgb(screenshot.header, Mode::kHdr));
     EXPECT_EQ(screenshot.header.colorEncoding, kScRgb);
     EXPECT_EQ(screenshot.header.flags, 0u) << "nothing is left open";
 }
@@ -74,24 +75,28 @@ TEST(ScreenshotUndeclaredScRgbTest, OnAnHdrDisplayItStaysHdr) {
 TEST(ScreenshotUndeclaredScRgbTest, OnlyWhatTheHookLeftOpenIsSettled) {
     ScreenshotRawHeaderV2 declared = UndeclaredHookImage().header;
     declared.flags = 0;
-    EXPECT_FALSE(SettleUndeclaredScRgb(declared, false)) << "the game said scRGB";
+    EXPECT_FALSE(SettleUndeclaredScRgb(declared, Mode::kSdr)) << "the game said scRGB";
     EXPECT_EQ(declared.colorEncoding, kScRgb);
 
     ScreenshotRawHeaderV2 tenBit = UndeclaredHookImage().header;
     tenBit.pixelFormat = static_cast<uint32_t>(ScreenshotPixelFormat::R10G10B10A2);
     tenBit.colorEncoding = static_cast<uint32_t>(ScreenshotColorEncoding::BT709_G22);
-    EXPECT_FALSE(SettleUndeclaredScRgb(tenBit, true)) << "SDR or HDR10, the display does not tell";
+    EXPECT_FALSE(SettleUndeclaredScRgb(tenBit, Mode::kHdr)) << "SDR or HDR10, the display does not tell";
     EXPECT_NE(tenBit.flags, 0u);
+
+    ScreenshotRawHeaderV2 noDisplay = UndeclaredHookImage().header;
+    EXPECT_FALSE(SettleUndeclaredScRgb(noDisplay, Mode::kUnknown)) << "Windows described no display";
+    EXPECT_NE(noDisplay.flags, 0u);
 }
 
 // The desktop could not be captured here; TakeScreenshot has to settle the image before it saves it, and only by a
 // display Windows described.
 TEST(ScreenshotUndeclaredScRgbTest, AFailedRetakeSettlesTheImageBeforeItIsSaved) {
     const std::string source = ce::test_source::ReadFile("captureengine/media/screenshot.cpp");
-    const size_t retake = source.find("ShouldRetakeHookScreenshotFromComposedDesktop(screenshot.header, displayIsHdr)");
+    const size_t retake = source.find("ShouldRetakeHookScreenshotFromComposedDesktop(screenshot.header, display)");
     ASSERT_NE(retake, std::string::npos);
     const size_t settle =
-        source.find("!displayKnown || !ce::screenshot::SettleUndeclaredScRgb(screenshot.header, displayIsHdr)", retake);
+        source.find("colorUnverified = !ce::screenshot::SettleUndeclaredScRgb(screenshot.header, display)", retake);
     ASSERT_NE(settle, std::string::npos);
     EXPECT_LT(settle, source.find("SaveRawScreenshot(outputDirectory, screenshot, published", retake));
 }

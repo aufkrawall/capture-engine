@@ -496,7 +496,8 @@ void ClearDeferredOfficialFFXTakeoverSideEffects(const char* reason);
 void ClearProtectedOfficialFFXStartupSwapchainPending(const char* reason);
 void SetNativeFSRStartupConfigureArmingPending(bool pending, const char* reason);
 void RememberOriginalQueueSwapchainIdentity(IDXGISwapChain* swapchain, const char* reason);
-void UpdateLastKnownSwapchainHDRStateCache(DXGI_FORMAT format, bool isActualHDR, int swapChainColorSpace, bool presentationContractSupported);
+// Remembers what the game's `swapchain` presents (KnownPresentation) and returns what is known from now on.
+ce::presentation_color::KnownPresentation::State NotePresentation(IDXGISwapChain* swapchain, const DXGI_SWAP_CHAIN_DESC& desc);
 bool IsReadableSwapchainPointer(const void* ptr);
 bool IsExecutableCodePointer(const void* ptr);
 void* ResolveLoadedOrLoadableExport(const char* moduleName, const char* functionName);

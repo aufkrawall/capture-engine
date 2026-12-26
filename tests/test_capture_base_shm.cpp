@@ -180,12 +180,10 @@ TEST(CaptureBaseShmTest, ACopyPublishedLaterKeepsTheColourItWasPresentedWith) {
     MockCapture capture;
     SharedMemoryLayout shm{};
     InitShm(shm);
-    const uint32_t pid = GetCurrentProcessId();
-    ASSERT_TRUE(shm.PresentedColors().Report(pid, PresentedColor::Hdr));
-    const uint32_t copiedAs = shm.PresentedColorCaptureFlag(pid);
-    ASSERT_TRUE(shm.PresentedColors().Report(pid, PresentedColor::Sdr));
+    ASSERT_TRUE(shm.PresentedColors().Report(GetCurrentProcessId(), PresentedColor::Sdr));
 
-    ASSERT_TRUE(capture.SignalFrameReady(&shm, 0, 1000, 1, nullptr, copiedAs));
+    ASSERT_TRUE(capture.SignalFrameReady(&shm, 0, 1000, 1, nullptr,
+                                         PresentedColorCaptureFlagOf(PresentedColor::Hdr)));
     ASSERT_TRUE(capture.SignalFrameReady(&shm, 1, 2000, 2));
     EXPECT_EQ(shm.frameRing.slots[0].captureFlags, static_cast<uint32_t>(SHARED_FRAME_CAPTURE_PRESENTED_HDR));
     EXPECT_EQ(shm.frameRing.slots[1].captureFlags, static_cast<uint32_t>(SHARED_FRAME_CAPTURE_NONE));
@@ -223,15 +221,17 @@ TEST(CaptureBaseShmTest, TransportSnapshotReadsTheEncoderTextureFenceWhenAdopted
 TEST(CaptureBaseShmTest, FenceRepublishedAfterResizeReachesTheSlotMediaReads) {
     SharedMemoryLayout shm{};
     InitShm(shm);
-    shm.BeginTransportGeneration(kProducerPid);
-    ASSERT_FALSE(ce::PublishInjectFenceHandle(shm, 0x2050));
+    shm.SetSourcePid(kProducerPid);
+    ce::producer::Transport transport;
+    transport.fence = 0x2050;
+    ASSERT_NE(ce::producer::PublishTransport(shm, kProducerPid, transport), 0u);
 
     shm.encoderTextures.SetFenceHandle(0xB0C);
     shm.encoderTextures.ready.store(true, std::memory_order_release);
     shm.useEncoderTextures.store(false, std::memory_order_release);
 
-    const uint32_t resizedGeneration = shm.BeginTransportGeneration(kProducerPid);
-    EXPECT_FALSE(ce::PublishInjectFenceHandle(shm, 0x2184));
+    transport.fence = 0x2184;
+    const uint32_t resizedGeneration = ce::producer::PublishTransport(shm, kProducerPid, transport);
 
     const ce::InjectTransportSnapshot snapshot =
         ce::ReadInjectTransportSnapshot(shm, 0, ce::InjectFenceUsesEncoderTextureSlot(shm), resizedGeneration);
@@ -246,14 +246,17 @@ TEST(CaptureBaseShmTest, FenceRepublishedAfterResizeReachesTheSlotMediaReads) {
 TEST(CaptureBaseShmTest, LateEncoderTextureAdoptionPublishesTheProducerFence) {
     SharedMemoryLayout shm{};
     InitShm(shm);
-    shm.BeginTransportGeneration(kProducerPid);
-    ASSERT_FALSE(ce::PublishInjectFenceHandle(shm, 0x2200));
+    shm.SetSourcePid(kProducerPid);
+    ce::producer::Transport transport;
+    transport.fence = 0x2200;
+    ASSERT_NE(ce::producer::PublishTransport(shm, kProducerPid, transport), 0u);
 
     shm.encoderTextures.kmtReady.store(true, std::memory_order_release);
     shm.encoderTextures.ready.store(true, std::memory_order_release);
 
-    const uint32_t adoptedGeneration = shm.BeginTransportGeneration(kProducerPid);
-    ce::AdoptEncoderTexturesWithFence(shm, 0x2210);
+    transport.fence = 0x2210;
+    transport.encoderTextures = true;
+    const uint32_t adoptedGeneration = ce::producer::PublishTransport(shm, kProducerPid, transport);
 
     ASSERT_TRUE(ce::InjectFenceUsesEncoderTextureSlot(shm));
     const ce::InjectTransportSnapshot snapshot =
@@ -353,10 +356,14 @@ TEST(CaptureBaseShmTest, SharedPixelGeometryBelongsToTheLeasedSlot) {
 TEST(CaptureBaseShmTest, FencePublishFollowsEncoderTextureAdoption) {
     SharedMemoryLayout shm{};
     InitShm(shm);
-    shm.useEncoderTextures.store(true, std::memory_order_release);
-    const uint32_t generation = shm.BeginTransportGeneration(kProducerPid);
-    shm.SetFenceShareHandle(0x400);
-    EXPECT_TRUE(ce::PublishInjectFenceHandle(shm, 0x600));
+    shm.SetSourcePid(kProducerPid);
+    ce::producer::Transport transport;
+    transport.fence = 0x400;
+    ce::producer::PublishTransport(shm, kProducerPid, transport);
+    transport.fence = 0x600;
+    transport.encoderTextures = true;
+    const uint32_t generation = ce::producer::PublishTransport(shm, kProducerPid, transport);
+    ASSERT_NE(generation, 0u);
 
     const ce::InjectTransportSnapshot snapshot =
         ce::ReadInjectTransportSnapshot(shm, 0, ce::InjectFenceUsesEncoderTextureSlot(shm), generation);

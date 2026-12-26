@@ -1,5 +1,7 @@
 #include "wgc_capture_internal.h"
 
+#include "screen_grab_format.h"
+
 
 #if HAS_WGC
 
@@ -43,38 +45,31 @@ int64_t WGCCapture::Impl::NormalizeSourceFrameQpc(int64_t sourceFrameQpc,  bool*
 void WGCCapture::Impl::UpdateCaptureFormatSelection() {
 
 
-        useHighPrecisionCapture_ = false;
-        captureIsHDR_ = false;
+        hdrSwitch_.Reset();
         outputBitsPerColor_ = 8;
         outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-        capturePixelFormat_ = winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized;
-        captureDxgiFormat_ = DXGI_FORMAT_B8G8R8A8_UNORM;
 
         DXGI_OUTPUT_DESC1 desc1 = {};
-        const HMONITOR monitor = ResolveTargetMonitor();
-        if (!displays_.Describe(monitor, desc1)) {
-            if (requireHighPrecisionCapture_) {
-                useHighPrecisionCapture_ = true;
-                capturePixelFormat_ = winrt::DirectXPixelFormat::R10G10B10A2UIntNormalized;
-                captureDxgiFormat_ = DXGI_FORMAT_R10G10B10A2_UNORM;
-                LogWarn("[WGC] Output probe unavailable; explicit 10-bit request requires high-precision capture");
-            } else {
-                LogInfo("[WGC] Output probe unavailable, using BGRA8 capture");
-            }
-            return;
+        auto display = ce::display_color::Mode::kUnknown;
+        if (displays_.Describe(ResolveTargetMonitor(), desc1)) {
+            outputBitsPerColor_ = desc1.BitsPerColor;
+            outputColorSpace_ = desc1.ColorSpace;
+            display = ce::display_color::IsHdr(desc1.ColorSpace) ? ce::display_color::Mode::kHdr
+                                                                 : ce::display_color::Mode::kSdr;
         }
-
-        outputBitsPerColor_ = desc1.BitsPerColor;
-        outputColorSpace_ = desc1.ColorSpace;
-        captureIsHDR_ = ce::display_color::IsHdr(desc1.ColorSpace);
-        if (captureIsHDR_) {
-            useHighPrecisionCapture_ = true;
-            capturePixelFormat_ = winrt::DirectXPixelFormat::R16G16B16A16Float;
-            captureDxgiFormat_ = DXGI_FORMAT_R16G16B16A16_FLOAT;
-        } else if (desc1.BitsPerColor > 8 || requireHighPrecisionCapture_) {
-            useHighPrecisionCapture_ = true;
-            capturePixelFormat_ = winrt::DirectXPixelFormat::R10G10B10A2UIntNormalized;
-            captureDxgiFormat_ = DXGI_FORMAT_R10G10B10A2_UNORM;
+        displayKnown_.store(display != ce::display_color::Mode::kUnknown, std::memory_order_release);
+        const ScreenGrabFormat selected =
+            SelectScreenGrabFormat(display, outputBitsPerColor_, requireHighPrecisionCapture_);
+        useHighPrecisionCapture_ = selected.highPrecision;
+        captureIsHDR_ = selected.hdr;
+        captureDxgiFormat_ = selected.format;
+        capturePixelFormat_ = selected.hdr ? winrt::DirectXPixelFormat::R16G16B16A16Float
+                              : selected.highPrecision ? winrt::DirectXPixelFormat::R10G10B10A2UIntNormalized
+                                                       : winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized;
+        if (display == ce::display_color::Mode::kUnknown) {
+            LogWarn("[WGC] Windows does not say what the display shows; capturing it as HDR (%s) until it does",
+                    DescribeCaptureFormat());
+            return;
         }
 
         LogInfo(

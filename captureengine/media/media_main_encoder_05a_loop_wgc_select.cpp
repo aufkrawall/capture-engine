@@ -32,12 +32,12 @@ void MediaEncoderSession::LoopWgcSelect() {
             MediaState().hasLastFrame = false;
         }
 
-        if (popped && frame.isInjectMode && MediaState().rejectInjectFrames.load(std::memory_order_acquire)) {
+        if (popped && frame.isInjectMode && MediaState().injectHandover.ScreenDelivers()) {
             DiscardQueuedFrame(frame);
             popped = false;
         }
 
-        if (MediaState().hasLastFrame && MediaState().lastFrame.isInjectMode && MediaState().rejectInjectFrames.load(std::memory_order_acquire) &&
+        if (MediaState().hasLastFrame && MediaState().lastFrame.isInjectMode && MediaState().injectHandover.ScreenDelivers() &&
             !canPreserveLastFrameAcrossPathHandoff) {
             MediaState().lastFrame = QueuedFrame{};
             MediaState().hasLastFrame = false;
@@ -624,7 +624,7 @@ if (scheduledWgcTelemetryTick) {
 
 void MediaEncoderSession::SelectWgcFrameUniformVfr() {
 while (MediaState().frameQueue.Pop(temp, 0)) {
-    if (MediaState().rejectInjectFrames.load(std::memory_order_acquire) && temp.isInjectMode) {
+    if (MediaState().injectHandover.ScreenDelivers() && temp.isInjectMode) {
         DiscardQueuedFrame(temp);
         continue;
     }

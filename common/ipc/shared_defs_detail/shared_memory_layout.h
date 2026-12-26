@@ -14,33 +14,13 @@
 #define MAX_PATH 260
 #endif
 
+#include "dlss_fg_publication.h"
 #include "frame_ring.h"
 #include "presented_color_reports.h"
+#include "session_source.h"
+#include "shared_system_metrics.h"
 
 // SharedMemoryLayout: the top-level mapped region every process agrees on.
-
-namespace ce::dlss_fg_publication {
-
-struct Snapshot {
-    uint32_t publisherPid = 0;
-    bool belongsToProcessTree = false;
-    bool active = false;
-    int32_t multiplier = 0;
-};
-
-inline constexpr uint32_t MakePayload(bool active, int32_t multiplier) {
-    return active ? 1u | ((static_cast<uint32_t>(multiplier) & 0xFFu) << 8) : 0u;
-}
-
-inline constexpr bool Active(uint32_t payload) {
-    return (payload & 1u) != 0;
-}
-
-inline constexpr int32_t Multiplier(uint32_t payload) {
-    return Active(payload) ? static_cast<int32_t>((payload >> 8) & 0xFFu) : 0;
-}
-
-}  // namespace ce::dlss_fg_publication
 
 #pragma pack(push, 8)
 
@@ -283,7 +263,7 @@ private:
     std::atomic<int32_t> luidLowPart_{0};
     std::atomic<int32_t> luidHighPart_{0};
     std::atomic<uint32_t> luidSourcePid_{0};
-    std::atomic<uint32_t> sourcePid_{0};
+    SessionSource source_;
     PresentedColorReports presentedColors_;
 
 public:
@@ -312,7 +292,7 @@ public:
     // consumer must never identify a transport by handle value alone.
     //
     // Protocol (lock-free, seqlock-like):
-    //  - The producer calls BeginTransportGeneration() BEFORE storing the new
+    //  - The producer (ce::producer::Turn) calls BeginTransportGeneration() BEFORE storing the new
     //    handles and stamps every frame it publishes afterwards with the value
     //    returned (FrameSlot::transportGeneration).
     //  - The consumer reads the generation, then the handles, then the
@@ -387,30 +367,34 @@ public:
         return presentedColors_.Of(pid) == PresentedColor::Hdr;
     }
     // What the game of this session presents, by itself or through its split renderer, which then has the last word.
-    PresentedColor SourcePresentedColor() const {
-        const uint32_t source = GetSourcePid();
-        const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
-        if (source != 0 && ce::vulkan_layer_claim::ClientPid(claim) == source) {
-            const PresentedColor renderer = presentedColors_.Of(ce::vulkan_layer_claim::RendererPid(claim));
-            if (renderer != PresentedColor::NotReported)
-                return renderer;
+    SourcePresentation ReadSourcePresentation() const {
+        for (;;) {
+            SourcePresentation now{GetSource()};
+            now.rendererPid = now.source.pid;
+            const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
+            if (now.source && ce::vulkan_layer_claim::ClientPid(claim) == now.source.pid &&
+                presentedColors_.Of(ce::vulkan_layer_claim::RendererPid(claim)) != PresentedColor::NotReported) {
+                now.rendererPid = ce::vulkan_layer_claim::RendererPid(claim);
+            }
+            const PresentedColorReports::Picture picture = presentedColors_.PictureOf(now.rendererPid);
+            now.color = picture.color;
+            now.window = picture.window;
+            if (GetSource() == now.source)
+                return now;
         }
-        return presentedColors_.Of(source);
+    }
+    PresentedColor SourcePresentedColor() const {
+        return ReadSourcePresentation().color;
     }
     bool SourcePresentsHDR() const {
         return SourcePresentedColor() == PresentedColor::Hdr;
     }
-    // SharedFrameCaptureFlags of a frame `pid` publishes now: the frame keeps what it was presented as, however late
-    // it is read.
-    uint32_t PresentedColorCaptureFlag(uint32_t pid) const {
-        switch (presentedColors_.Of(pid)) {
-            case PresentedColor::Hdr:
-                return SHARED_FRAME_CAPTURE_PRESENTED_HDR;
-            case PresentedColor::UndeclaredScRgb:
-                return SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB;
-            default:
-                return SHARED_FRAME_CAPTURE_NONE;
-        }
+    // SharedFrameCaptureFlags of a frame whose own swapchain in `window` presents `color`, as `observer` sees it. What the process
+    // presents (SourcePresentedColor) can be another swapchain's, a tool window's or the one before; a frame is only
+    // labelled with it where its own swapchain leaves the question open.
+    uint32_t FrameColorCaptureFlag(uint32_t pid, PresentedColor color, PresentedColorObserver observer,
+                                   uint32_t window) const {
+        return PresentedColorCaptureFlagOf(presentedColors_.FrameColor(pid, color, observer, window));
     }
 
     int32_t GetLuidLowPart() const {
@@ -434,16 +418,70 @@ public:
         luidSourcePid_.store(val, std::memory_order_release);
     }
 
-    uint32_t GetSourcePid() const {
-        return sourcePid_.load(std::memory_order_acquire);
+    // The game the session follows (session_source.h).
+    SourceClaim GetSource() const {
+        return source_.Get();
     }
-    void SetSourcePid(uint32_t val) {
-        sourcePid_.store(val, std::memory_order_release);
+    uint32_t GetSourcePid() const {
+        return source_.Get().pid;
+    }
+    // A hook attached and makes its process the source, whoever was before.
+    SourceClaim BeginSource(uint32_t pid) {
+        ForgetProcessBefore(pid);
+        return source_.Begin(pid);
+    }
+    // The same, unless a recording is made of another game: that one keeps the place, as its recording would stand still
+    // without it. False then; TakeSourcePlace() tries again later.
+    bool AttachSource(uint32_t pid) {
+        ForgetProcessBefore(pid);
+        return TakeSourcePlace(pid);
+    }
+    bool TakeSourcePlace(uint32_t pid) {
+        if (runtimeState.IsInjectVideoCaptureRequested())
+            return source_.BeginUnlessHeld(pid);
+        source_.Begin(pid);
+        return true;
+    }
+    // A frame of `pid` went into a recording, which keeps to its game from then on.
+    void HoldSource(uint32_t pid) {
+        source_.Hold(pid);
+    }
+    // The next recording has recorded nothing yet.
+    void LetSourceGo() {
+        source_.LetGo();
+    }
+    void SetSourcePid(uint32_t pid) {
+        if (pid == 0)
+            source_.Release(source_.Get().pid);
+        else if (source_.Get().pid != pid)
+            source_.Begin(pid);
     }
     // Makes `pid` the source when there is none: its game ended or went dormant while this one kept running.
     bool ClaimVacantSource(uint32_t pid) {
-        uint32_t vacant = 0;
-        return pid != 0 && sourcePid_.compare_exchange_strong(vacant, pid, std::memory_order_acq_rel);
+        return source_.ClaimVacant(pid);
+    }
+    // The hook of `pid` stops speaking for its process. What another game has published since stays.
+    void ReleaseSource(uint32_t pid) {
+        presentedColors_.Withdraw(pid);
+        source_.Release(pid);
+    }
+    // The source's process has ended, and with it everything it published. False, and nothing touched, when the next
+    // game had already taken its place.
+    bool RetireSource(const SourceClaim& ended) {
+        if (!source_.Retire(ended))
+            return false;
+        presentedColors_.Withdraw(ended.pid);
+        uint32_t adapterOwner = ended.pid;
+        luidSourcePid_.compare_exchange_strong(adapterOwner, 0, std::memory_order_acq_rel);
+        runtimeState.WithdrawScreenshotRequestOf(ended.pid);
+        return true;
+    }
+    // What ended processes left behind that never were the source, or are it no more. The host asks for it regularly.
+    template <typename IsAlive>
+    void RetireEndedProcesses(IsAlive&& isAlive) {
+        presentedColors_.RetireEnded(isAlive);
+        runtimeState.RetireEndedRenderers(isAlive);
+        frameRing.RetireEndedWriter(isAlive);
     }
     // Whether `pid` is the session's source, or the renderer that presents for it (Portal RTX: NvRemixBridge.exe).
     bool SpeaksForSource(uint32_t pid) const {
@@ -456,46 +494,76 @@ public:
         return ce::vulkan_layer_claim::ClientPid(claim) == source && ce::vulkan_layer_claim::RendererPid(claim) == pid;
     }
 
+    // Whether frames of `pid` are the session's, so it may write to the frame ring and publish its textures and adapter.
+    // Another hooked game sees the recording just as well. Without a source, whoever presents may.
+    bool MayProduceFrames(uint32_t pid) const {
+        return pid != 0 && (GetSourcePid() == 0 || SpeaksForSource(pid));
+    }
+    // Whether `pid` is a child process that presents for a hooked game. It never becomes the source itself: the game's
+    // name and settings are its parent's.
+    bool IsSplitRenderer(uint32_t pid) const {
+        const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
+        return pid != 0 && ce::vulkan_layer_claim::RendererPid(claim) == pid &&
+               ce::vulkan_layer_claim::ClientPid(claim) != pid;
+    }
+    // MayProduceFrames for a process that has a frame to write now: without a source it becomes the source, so of two
+    // games in the background only the first one is recorded.
+    bool TakeProduction(uint32_t pid) {
+        return SpeaksForSource(pid) || (!IsSplitRenderer(pid) && ClaimVacantSource(pid));
+    }
+    // Whether a recording wants video of `pid`.
+    bool InjectVideoWantedFrom(uint32_t pid) const {
+        return runtimeState.IsInjectVideoCaptureRequested() && MayProduceFrames(pid);
+    }
+
+    // The adapter `pid` renders with, for media and the sensors. Every hooked process offers its own again and again; that
+    // of one the session does not follow is not taken. Returns whether it is news.
+    bool PublishAdapter(uint32_t pid, int32_t luidLow, int32_t luidHigh) {
+        if (!MayProduceFrames(pid))
+            return false;
+        const bool changed = GetLuidLowPart() != luidLow || GetLuidHighPart() != luidHigh || GetLuidSourcePid() != pid;
+        if (changed) {
+            SetLuidLowPart(luidLow);
+            SetLuidHighPart(luidHigh);
+            SetLuidSourcePid(pid);
+        }
+        return changed;
+    }
+
     // Whether another process has published its textures over those `pid` published as `generation`, although `pid` is
     // the source (again): the game that did has ended, and its handles are what media would open. Not to be told from
     // GetLuidSourcePid(): every hooked process keeps publishing its adapter for the sensors, textures or not.
     bool TransportReplacedByAnother(uint32_t pid, uint32_t generation) const {
         const uint64_t transport = transport_.load(std::memory_order_acquire);
         return generation != 0 && static_cast<uint32_t>(transport) != generation &&
-               static_cast<uint32_t>(transport >> 32) != pid && SpeaksForSource(pid);
+               static_cast<uint32_t>(transport >> 32) != pid && MayProduceFrames(pid);
+    }
+
+private:
+    // A process id may have been another game's: its report would speak for the new one until that presents, and a
+    // screenshot asked of it would show the new one.
+    void ForgetProcessBefore(uint32_t pid) {
+        presentedColors_.Withdraw(pid);
+        runtimeState.WithdrawScreenshotRequestOf(pid);
+    }
+
+public:
+    // Whether the textures in shared memory are those `pid` published as `generation`. 0 is that of a layout into which
+    // nobody has published any.
+    bool TransportInPlace(uint32_t pid, uint32_t generation) const {
+        const uint64_t transport = transport_.load(std::memory_order_acquire);
+        return static_cast<uint32_t>(transport) == generation &&
+               (generation == 0 || static_cast<uint32_t>(transport >> 32) == pid);
+    }
+    // Whether the textures in shared memory are any of `pid`.
+    bool TransportIsOf(uint32_t pid) const {
+        return pid != 0 && static_cast<uint32_t>(transport_.load(std::memory_order_acquire) >> 32) == pid;
     }
 
     CaptureState runtimeState;
 
-    // System Metrics (Host -> Hook)
-    // Collected by Host Process to avoid Anti-Cheat interference in Hook
-    struct SharedSystemMetrics {
-        // Even while stable, odd while the host is publishing a new snapshot.
-        std::atomic<uint32_t> publicationSequence{0};
-        std::atomic<float> cpuUsage{0.0f};
-        std::atomic<float> ramUsage{0.0f};  // GB
-        std::atomic<float> gpuUsage{0.0f};
-        std::atomic<float> vramUsage{0.0f};    // MB
-        std::atomic<uint64_t> vramTotal{0};    // Bytes
-        std::atomic<uint32_t> maxCoreLoad{0};  // NEW: Max single core load
-        std::atomic<float> cpuTemperatureC{0.0f};
-        std::atomic<float> gpuTemperatureC{0.0f};
-        std::atomic<float> cpuPackagePowerW{0.0f};
-        std::atomic<float> gpuPackagePowerW{0.0f};
-        std::atomic<float> gpuFanRpm{0.0f};
-        std::atomic<float> cpuCoreClockMhz{0.0f};
-        std::atomic<float> gpuCoreClockMhz{0.0f};
-        std::atomic<float> gpuMemoryClockMhz{0.0f};
-        std::atomic<float> gpuCoreVoltageV{0.0f};
-        std::atomic<uint32_t> validityMask{0};
-        std::atomic<uint32_t> sourcePid{0};
-        std::atomic<int32_t> adapterLuidLow{0};
-        std::atomic<int32_t> adapterLuidHigh{0};
-        std::atomic<uint32_t> adapterSource{0};
-        std::atomic<float> cpuMaxCoreClockMhz{0.0f};
-        std::atomic<float> gpuHotspotTemperatureC{0.0f};
-        std::atomic<float> gpuMemoryTemperatureC{0.0f};
-    } systemMetrics;
+    using SharedSystemMetrics = ::SharedSystemMetrics;
+    SharedSystemMetrics systemMetrics;
 
     // Actual screen-change timestamps collected out of process. Presentation
     // timing remains process-local and is used whenever this stream is not

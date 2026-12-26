@@ -741,7 +741,6 @@
       "hook/vulkan_layer/layer_capture_frame.cpp",
       "hook/vulkan_layer/layer_capture_state.cpp",
       "hook/vulkan_layer/layer_capture_textures.cpp",
-      "hook/vulkan_layer/layer_format_mapping.cpp",
       "hook/vulkan_layer/layer_gate.cpp",
       "hook/vulkan_layer/layer_hooks.cpp",
       "hook/vulkan_layer/layer_ipc.cpp",

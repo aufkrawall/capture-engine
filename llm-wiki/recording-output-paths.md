@@ -248,32 +248,82 @@ another monitor changes nothing. It is looked at ten times a second and stamped 
 frames of a mode switch are bridged for 2 s; a minimized game is the desktop at once. Log: `[Media] The captured picture is
 ...` and `[HDR->SDR] ... content=absolute-HDR|desktop-1:1`, both on change.
 
-What a game presents is kept per process: `SharedMemoryLayout::PresentedColors()` (`presented_color_reports.h`, ABI 87,
-2026-12-26) holds eight entries of PID and `PresentedColor`. `Undeclared` is a 10-bit swapchain whose colour space CE could
-not see, `UndeclaredScRgb` an FP16 one that declared nothing. Before that one field named the one process that presents
-HDR (ABI 84): a second HDR game took it, left it empty when it ended, and the first game was SDR from then on. Rules:
+What a game presents is kept per process: `SharedMemoryLayout::PresentedColors()` (`presented_color_reports.h`, ABI 90,
+2026-12-26) holds sixteen entries of PID, `PresentedColor`, the window it presents in and how large. `Undeclared` is a 10-bit swapchain
+whose colour space CE could not see, `UndeclaredScRgb` an FP16 one that declared nothing. Before ABI 87 one field named the
+one process that presents HDR (ABI 84): a second HDR game took it, left it empty when it ended, and the first game was SDR
+from then on. Rules:
 - A process reports only itself, with every Present. Of several swapchains the largest speaks
   (`hook/present/speaking_swapchain.h`), so a tool window does not decide. A smaller one takes over with its second Present
   in a row, told by the swapchain's own count (`GetLastPresentCount`): the capture and the overlay both report the same
-  Present, and counting reports let a tool window win with its first one. A hook withdraws its entry when it goes dormant,
-  the inject role that of an ended process (`RetireEnded`).
-- Readers ask for the source (`SourcePresentedColor`, the split renderer's entry first). Each inject frame carries the
-  answer of the moment it was copied (`SHARED_FRAME_CAPTURE_PRESENTED_HDR`, `..._UNDECLARED_SCRGB`). Copies that wait for
-  CE's overlay or for the Present that shows them keep it with them (`hook/d3d12/dx12_frame_publication.h`, D3D11's
-  `HeldFrame`): by the time they are published the next capture may have reported something else. A capture reports first,
-  also the one in front of a third-party overlay, which comes before the Present site.
-- Undeclared FP16 is HDR on an HDR display only (`PresentsHdrOn`). `SourceDisplay` (`captureengine/media/source_display.h`)
-  answers for one process and one report; the session's loop keeps that fresh ten times a second. A frame without an
-  answer for both looks itself on the inject thread: the first one decides about the whole file, and a recording can start
-  before the game reported anything, so waiting for the loop's next look opened it as SDR.
+  Present, and counting reports let a tool window win with its first one. `ReportPresentedColor` returns whether the
+  swapchain speaks; captures and screenshots of the others are left out. A hook withdraws its entry when it goes dormant,
+  the inject role that of an ended process (`RetireEndedProcesses`).
+- DXGI and the Vulkan layer watch the same process (DXVK, NVIDIA's DXGI transport), so an entry has one half for each
+  (`PresentedColorObserver`) and `SettlePresentedColor` joins them: the Vulkan swapchain decides while there is one, since
+  its colour space is never in doubt; DXGI only adds what it left undeclared. With one value the last of the two to
+  present won, frame by frame. That holds for one window (ABI 90): in two they see two swapchains, the larger picture is
+  the game's (`PictureOf`), and a frame takes nothing from the other observer (`FrameColor`).
+- The Vulkan layer reports after a Present that succeeded (`ce::vulkan_present::Presented`, own result in `pResults`), and
+  only takes its place back before it (`LayerIPC_ClaimPresentation`). DXGI reports before: a DXGI Present fails when the
+  device is lost, and the next one corrects it.
+- D3D12 keeps what is known of the game's swapchain for everything drawn elsewhere (overlay under FG, FSR screenshots) in
+  `KnownPresentation` (`hook/present/known_presentation.h`), written only through `NotePresentation`. A 10-bit chain CE could
+  not see inherits the state in the same window and clears it in another. Two of three writers used to store it as SDR.
+- Readers take one snapshot of the source, its renderer, colour and window (`ReadSourcePresentation`), never single
+  fields one after another: the source can change in between.
+- Each inject frame carries what it is: colour (`SHARED_FRAME_CAPTURE_PRESENTED_HDR`, `..._UNDECLARED`,
+  `..._UNDECLARED_SCRGB`) and `FrameGeometry` (size, format, adapter), all of the swapchain it was copied from. The layout's
+  own width/format/LUID describe the textures on offer, not a frame. Copies that wait for CE's overlay or for the Present
+  that shows them keep it with them (`hook/d3d12/dx12_frame_publication.h`, D3D11's `HeldFrame`, the Vulkan capture state):
+  by the time they are published the next capture may have reported something else.
+- Undeclared FP16 is HDR on an HDR display only (`PresentsHdrOn`), the one the reported window is on (`MonitorOfSource`,
+  `captureengine/media/source_window.h`; the owner is checked, the process's main window is the fallback). A display Windows
+  does not describe is `display_color::Mode::kUnknown`, not SDR: `SourceDisplay` keeps its last answer for the display and
+  says HDR without one. `SourceDisplay` (`captureengine/media/source_display.h`) answers for one display, and every question
+  asks anew which one the game's window is on; the session's loop keeps the answer fresh ten times a second. A frame without
+  one looks itself on the inject thread: the first one decides about the whole file, and a recording can start before the
+  game reported anything, so waiting for the loop's next look opened it as SDR.
 - An undeclared 10-bit swapchain on an HDR display (`InjectColorsAreUnknown`): `capture_method=auto` records the composed
-  picture instead of inject capture, explicit `inject` warns in the log and records it as SDR.
+  picture instead of inject capture, explicit `inject` warns in the log and records it as SDR. When only the first frame
+  shows it (the game had presented nothing at the start), the inject thread holds the frames back and the auto hand-over to
+  WGC runs at once; if WGC cannot deliver, they are let through. `InjectHandover` (`captureengine/media/inject_handover.h`)
+  is the one place that decides which of the two is recorded: the inject thread offers each frame, the loop claims the
+  recording for the screen, and only one of them gets it. A frame of known colours ends the wait. Without a window at the
+  start the loop looks for one while nothing is recorded (`armInjectFallback`, `followInjectHandover`).
+- Once the file is open it stays with inject capture, also when later frames are undeclared (one warning in the log): the
+  encoder is bound to the game's device and codec context, and `ReleaseInjectDeviceStateForScreenGrab` works only before the
+  first frame. Swapchains made during a recording are seen from their creation, so this is rare.
+- The file takes over size and colours of the first frame whose texture was opened (`VideoEncoder::EncodeFrame` opens the
+  output after `WaitForFrameFence`).
 - When the source ends, the hooked game in front takes the vacant place (`ClaimVacantSource`, from the hook thread's loop)
   and publishes its own textures again if another process had replaced them (`TransportReplacedByAnother`). The transport
   generation itself names the process that began it (ABI 88). `GetLuidSourcePid()` does not answer that: the metrics thread
   of every hooked game writes it several times a second, which hid the replacement, and media dropped every frame as stale.
-Tests: `test_shared_hdr_source.cpp`, `test_dxgi_color_space_knowledge.cpp`. Not followed: which of several running games is
+- One game at a time writes (`MayProduceFrames`, `TakeProduction`; `session_source.h`): the source, or its split renderer.
+  Every hook sees the recording request, and before ABI 89 all of them filled the one ring. The source has a session number,
+  so a PID that Windows hands out again is not the old game. `ce::frame_ring::Publish` (`common/capture/frame_ring_publication.h`)
+  is the only way into the ring for all APIs, textures of a game that is not followed are withheld until it is, and what an
+  ended writer holds is taken from it by the inject role (`RetireEndedWriter`).
+- Textures, fence, size, format, adapter and `useEncoderTextures` go out together (`ce::producer::PublishTransport`,
+  `common/capture/producer_turn.h`, 2026-12-26). A `Turn` holds the ring and the place, so a game that loses it in between
+  finishes first. The Vulkan layer makes its textures with the swapchain, long before a recording, so it leaves a vacant
+  place alone (`VacantPlace::kLeave`); only a frame to record takes it. Before, the handles were written without the
+  ring, and a late one ended up under the next game's generation, where nothing tells it from that game's own. A frame
+  whose (PID, generation) is not in place is refused (`kTransportReplaced`). A refused producer publishes with its
+  next chance: D3D9/11 and OpenGL through `transportUnpublished`, D3D12 by not initializing, Vulkan through
+  `LayerIPC_ReplacingTransport`, which gives each refusal a number of its own because `HandoverDue` ignores a value it
+  has seen.
+- A recording holds its game (`HoldSource` with each recorded frame, a bit in the source word, ABI 90): a hook that attaches
+  meanwhile does not become the source (`AttachSource`), or the recording would stand still. It takes the place when the
+  recording has ended and its window is in front (`ServiceSessionSource`). A replay buffer does not hold, since it runs for
+  hours. Log: `[InjectLifecycle] A recording of another game is running`.
+- The D3D11 capture follows its swapchain without a COM reference (`hook/capture/captured_source.h`): the retained one kept
+  the game's old swapchain alive. Size, format or device changes rebuild the textures with the next Present.
+Tests: `test_shared_hdr_source.cpp`, `test_dxgi_color_space_knowledge.cpp`, `test_frame_ring_publication.cpp`,
+`test_captured_source.cpp`, `test_inject_source_lifecycle.cpp`, `test_captured_hdr_game.cpp`, `test_inject_handover.cpp`. Not followed: which of several running games is
 in front while the source is still alive. No hardware run yet.
 
 Limits: an HDR game CE is not hooked into counts as the desktop, so its highlights above the slider's white are cut off. The
-slider is read when the captured monitor changes, not while a recording runs. No hardware run yet (2026-12-22).
+slider is read again once a second on a pool thread (`mediaengine/video/sdr_white_level.h`, 2026-12-26), for inject capture on
+the display the game is on (`VideoFrameSubmissionDesc::captureLeft/Top`; it used to be the primary one). No hardware run yet.

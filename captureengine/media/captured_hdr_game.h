@@ -38,9 +38,6 @@ bool IsSeeThroughWindow(HWND window);
 // monitor changes nothing; a window laid over the game does.
 bool ProcessFillsMonitor(uint32_t pid, HMONITOR monitor);
 
-// The display `pid` shows its window on; the primary one without a window.
-HMONITOR MonitorOfProcess(uint32_t pid);
-
 // Keeps MediaSessionState::sourceDisplay up to date with what the attached game presents. Called like
 // WatchCapturedHdrGame.
 void WatchSourceDisplay(bool atOnce);

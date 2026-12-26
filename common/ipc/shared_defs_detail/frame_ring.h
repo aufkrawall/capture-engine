@@ -15,6 +15,7 @@
 #endif
 
 #include "capture_state.h"
+#include "presented_color_reports.h"
 
 // Frame slots, the frame ring buffer, and the shared staging buffer.
 
@@ -28,7 +29,23 @@ enum SharedFrameCaptureFlags : uint32_t {
     // What the process presented when it published the frame (PresentedColor::Hdr, PresentedColor::UndeclaredScRgb).
     SHARED_FRAME_CAPTURE_PRESENTED_HDR = 1u << 3,
     SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB = 1u << 4,
+    // It may hold HDR10 pixels and nobody knows (PresentedColor::Undeclared).
+    SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED = 1u << 5,
 };
+
+// The flag of a frame that was presented as `color`.
+inline uint32_t PresentedColorCaptureFlagOf(PresentedColor color) {
+    switch (color) {
+        case PresentedColor::Hdr:
+            return SHARED_FRAME_CAPTURE_PRESENTED_HDR;
+        case PresentedColor::UndeclaredScRgb:
+            return SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB;
+        case PresentedColor::Undeclared:
+            return SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED;
+        default:
+            return SHARED_FRAME_CAPTURE_NONE;
+    }
+}
 
 // Whether a frame with these flags is HDR, given what the display its process is on shows (PresentsHdrOn).
 inline bool FramePresentsHdrOn(uint32_t captureFlags, bool displayIsHdr) {
@@ -43,6 +60,16 @@ struct FrameCaptureMetadata {
     uint32_t captureFlags = SHARED_FRAME_CAPTURE_NONE;
 };
 
+// What the shared texture of a frame is, and where. It belongs to the frame: the fields of the same meaning in
+// SharedMemoryLayout are those of the textures published last.
+struct FrameGeometry {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t format = 0;  // DXGI_FORMAT
+    int32_t adapterLuidLow = 0;
+    int32_t adapterLuidHigh = 0;
+};
+
 struct alignas(8) FrameSlot {
     uint64_t fenceValue;                  // GPU fence value for synchronization
     int64_t timestamp;                    // QPC timestamp (ticks, not ms - use QPCToMs for conversion)
@@ -53,6 +80,7 @@ struct alignas(8) FrameSlot {
     uint32_t captureFlags;                // SharedFrameCaptureFlags
     uint32_t displayTimingGeneration;     // Low 32 bits of the publication generation
     uint32_t transportGeneration;         // Low 32 bits of the shared transport generation
+    FrameGeometry geometry;
     std::atomic<uint32_t> valid{0};       // 1 if slot has unread data, 0 if empty/consumed
 };
 
@@ -68,6 +96,9 @@ struct FrameRingBuffer {
 
     // Producer index - isolated on its own cache line
     alignas(64) std::atomic<uint32_t> writeIndex{0};  // Next slot to write (hook/producer)
+    // The process writing a slot right now. Producers change with the session's source, and the outgoing one can still
+    // be at it when the next one begins.
+    std::atomic<uint32_t> writerPid{0};
 
     // Lease acknowledgement index - isolated on its own cache line. This can
     // intentionally trail ingestion while queued frames still reference the
@@ -97,6 +128,21 @@ struct FrameRingBuffer {
     }
     uint32_t load_read_index_relaxed() const {
         return readIndex.load(std::memory_order_relaxed);
+    }
+
+    bool TryBeginWrite(uint32_t pid) {
+        uint32_t nobody = 0;
+        return pid != 0 && writerPid.compare_exchange_strong(nobody, pid, std::memory_order_acquire);
+    }
+    void EndWrite() {
+        writerPid.store(0, std::memory_order_release);
+    }
+    // A process terminated while it wrote a slot, which it had not published.
+    template <typename IsAlive>
+    void RetireEndedWriter(IsAlive&& isAlive) {
+        uint32_t writer = writerPid.load(std::memory_order_acquire);
+        if (writer != 0 && !isAlive(writer))
+            writerPid.compare_exchange_strong(writer, 0, std::memory_order_acq_rel);
     }
 
     void store_write_index_release(uint32_t idx) {

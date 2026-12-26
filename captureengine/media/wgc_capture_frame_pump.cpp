@@ -117,6 +117,21 @@ size_t WGCCapture::Impl::DrainPendingFrames(std::vector<WGCCapturedFrame>& frame
         MaybePerformDeferredHDRRecheck();
         frames.clear();
         std::lock_guard<std::mutex> lock(frameMutex_);
+        if (hdrSwitch_.Stale()) {
+            // Labelled with the colours of before the switch. The last good frame is repeated until the capture that
+            // is made anew delivers.
+            if (!pendingFrames_.empty()) {
+                static std::atomic<uint32_t> s_staleLogCount{0};
+                if (s_staleLogCount.fetch_add(1, std::memory_order_relaxed) < 8)
+                    LogInfo("[WGC] Dropping %zu frame(s) of before the HDR switch", pendingFrames_.size());
+            }
+            while (!pendingFrames_.empty()) {
+                WGCCapturedFrame stale = std::move(pendingFrames_.front());
+                pendingFrames_.pop_front();
+                ReleaseCapturedFrame(stale);
+            }
+            return 0;
+        }
         while (!pendingFrames_.empty()) {
             frames.push_back(std::move(pendingFrames_.front()));
             pendingFrames_.pop_front();

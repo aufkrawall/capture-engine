@@ -273,6 +273,8 @@ public:
     bool IsTargetWindowValid() const;
     void GetTargetIdentity(HWND* hwnd, HMONITOR* hmonitor) const;
     bool NeedsReset() const;
+    // Whether Windows has said what the captured display shows. Until then frames are taken as HDR (SelectScreenGrabFormat).
+    bool KnowsDisplay() const;
     std::string ConsumeResetReason();
 
     // Force-reset WGC session to stop in-flight callbacks (emergency cleanup)

@@ -229,21 +229,21 @@ TEST(SharedDefsTest, NameGeneratorsIncludeExpectedPidFormatting) {
     GenerateVulkanDormantEventName(vulkanDormantEventName, std::size(vulkanDormantEventName), 0x1234ABCDu);
 
     // Generated names live in the build's session namespace (session_namespace.h).
-    EXPECT_EQ(std::wcscmp(sharedMemName, CE_SESSION_NAMESPACE L"SM_88_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(SHARED_MEM_DISCOVERY, CE_SESSION_NAMESPACE L"Disc_88"), 0);
+    EXPECT_EQ(std::wcscmp(sharedMemName, CE_SESSION_NAMESPACE L"SM_90_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(SHARED_MEM_DISCOVERY, CE_SESSION_NAMESPACE L"Disc_90"), 0);
     EXPECT_EQ(std::wcscmp(shutdownEventName, CE_SESSION_NAMESPACE L"Shutdown_89ABCDEF"), 0);
     EXPECT_EQ(std::wcscmp(shmemName, CE_SESSION_NAMESPACE L"SHM_00ABCDEF"), 0);
-    EXPECT_EQ(std::wcscmp(hostStoppingEventName, CE_SESSION_NAMESPACE L"InjectHostStopping_88"), 0);
-    EXPECT_EQ(std::wcscmp(injectReactivateEventName, CE_SESSION_NAMESPACE L"InjectReactivate_88_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(vulkanReactivateEventName, CE_SESSION_NAMESPACE L"VulkanReactivate_88_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(injectDormantEventName, CE_SESSION_NAMESPACE L"InjectDormant_88_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(vulkanDormantEventName, CE_SESSION_NAMESPACE L"VulkanDormant_88_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(hostStoppingEventName, CE_SESSION_NAMESPACE L"InjectHostStopping_90"), 0);
+    EXPECT_EQ(std::wcscmp(injectReactivateEventName, CE_SESSION_NAMESPACE L"InjectReactivate_90_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(vulkanReactivateEventName, CE_SESSION_NAMESPACE L"VulkanReactivate_90_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(injectDormantEventName, CE_SESSION_NAMESPACE L"InjectDormant_90_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(vulkanDormantEventName, CE_SESSION_NAMESPACE L"VulkanDormant_90_1234ABCD"), 0);
 }
 
 // The shipped spellings that games, the Vulkan layer and installed peers open.
 TEST(SharedDefsTest, ProductSessionNamesKeepTheirShippedSpelling) {
-    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"SM_88_", L"Local\\CE_SM_88_");
-    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"Disc_88", L"Local\\CE_Disc_88");
+    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"SM_90_", L"Local\\CE_SM_90_");
+    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"Disc_90", L"Local\\CE_Disc_90");
     EXPECT_STREQ(CE_PRODUCT_SESSION_CLAIM_NAME, L"Local\\CaptureEngine_Instance_Mutex");
 }
 
@@ -251,8 +251,8 @@ TEST(SharedDefsTest, ProductSessionNamesKeepTheirShippedSpelling) {
 TEST(SharedDefsTest, TestBuildsNameSessionObjectsOutsideTheShippedNamespace) {
     wchar_t hostStopping[64]{};
     GenerateInjectHostStoppingEventName(hostStopping, std::size(hostStopping));
-    EXPECT_STRNE(SHARED_MEM_DISCOVERY, L"Local\\CE_Disc_88");
-    EXPECT_STRNE(hostStopping, L"Local\\CE_InjectHostStopping_88");
+    EXPECT_STRNE(SHARED_MEM_DISCOVERY, L"Local\\CE_Disc_90");
+    EXPECT_STRNE(hostStopping, L"Local\\CE_InjectHostStopping_90");
     EXPECT_STRNE(CE_SESSION_CLAIM_NAME, CE_PRODUCT_SESSION_CLAIM_NAME);
 }
 
@@ -691,4 +691,34 @@ TEST(SharedDefsTest, FrameRingWindowValidationHandlesWrapAndRejectsCorruption) {
     EXPECT_TRUE(IsFrameRingWindowValid(5, UINT32_MAX - 4));
     EXPECT_FALSE(IsFrameRingWindowValid(1000, 10));
     EXPECT_FALSE(IsFrameRingWindowValid(0x6C75765Bu, 0x6579616Cu));
+}
+
+// A screenshot is of one game. Every hooked game sees the request, and whichever presented next used to answer it.
+TEST(ScreenshotRequestTest, OnlyTheGameItIsForAnswers) {
+    constexpr uint32_t kGame = 100;
+    constexpr uint32_t kOther = 200;
+    CaptureState state;
+    EXPECT_EQ(state.ScreenshotRequestFor(kGame), 0u);
+    EXPECT_FALSE(state.PostScreenshotRequest(0, kGame, "path", "event"));
+    EXPECT_FALSE(state.PostScreenshotRequest(1, 0, "path", "event"));
+    EXPECT_FALSE(state.PostScreenshotRequest(1, kGame, std::string(sizeof(state.screenshotPath), 'x'), "event"));
+    ASSERT_TRUE(state.PostScreenshotRequest(1, kGame, "path", "event"));
+    EXPECT_STREQ(state.screenshotPath, "path");
+    EXPECT_STREQ(state.screenshotCompletionEventName, "event");
+
+    EXPECT_EQ(state.ScreenshotRequestFor(kOther), 0u);
+    EXPECT_FALSE(state.ClaimScreenshotRequest(kOther, 1));
+    EXPECT_EQ(state.ScreenshotRequestFor(kGame), 1u);
+    EXPECT_FALSE(state.ClaimScreenshotRequest(kGame, 2)) << "a request that has been replaced";
+    EXPECT_TRUE(state.ClaimScreenshotRequest(kGame, 1));
+    EXPECT_FALSE(state.ClaimScreenshotRequest(kGame, 1)) << "it is being answered";
+    EXPECT_EQ(state.ScreenshotRequestFor(kGame), 0u);
+}
+
+TEST(ScreenshotRequestTest, TheRendererOfASplitGameAnswersForIt) {
+    CaptureState state;
+    ASSERT_TRUE(state.PostScreenshotRequest(1, 100, "path", "event"));
+    state.PublishVulkanLayerClaim(200, 100);
+    EXPECT_EQ(state.ScreenshotRequestFor(200), 1u);
+    EXPECT_TRUE(state.ClaimScreenshotRequest(200, 1));
 }

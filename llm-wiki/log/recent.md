@@ -1,5 +1,34 @@
 # llm-wiki Log
 
+### 2026-12-26 - Review of PR 25: who writes was settled, what is written was not one step
+
+- Reviewed at `1fe0e3677`. All four main points hold, most smaller ones too. Rules are in `recording-output-paths.md`, `screenshots.md` and `wgc-capture.md`.
+  What went wrong:
+- The right to write was asked for and then used without being held: texture and fence handles went out before the ring was taken.
+- Three flags written by two threads described one decision (game or screen capture), so both could win, and a frame that settled it was thrown away.
+- A format was normalized for the texture and not for its description (A2R10G10B10 went out as `DXGI_FORMAT_UNKNOWN`). Two copies of the mapping expected
+  the caller to do it.
+- "Windows did not answer" was still SDR in the screen capture, and a display's answer was kept for the process instead of the display.
+- Found on the way: a second hooked game that attached during a recording took the source away and the recording stood still; two of three writers of D3D12's
+  HDR state stored an unknown 10-bit chain as SDR; `useEncoderTextures` of one game stayed set for the next, whose fence media then looked for in the wrong place.
+- Left out: switching to the screen capture once the file is open (the encoder is bound to the game's device), a monitor stamped on every frame (it is read
+  within milliseconds of the frame), moving DXGI's report behind the Present (it repeats with every Present, and a failure means a lost device).
+- **No hardware run yet.**
+
+### 2026-12-26 - Second audit of HDR and source tracking: the colours were right per game, their transport was not
+
+- Checked finding by finding against `ca7288279`; nearly all hold. Rules are in `recording-output-paths.md`, `screenshots.md` and `wgc-capture.md`. What went wrong:
+- One ring, one screenshot request and one set of width/format/LUID fields for all hooked games, and each hook acted on "a recording is running" instead of
+  "I am recorded".
+- Two observers of one process (DXGI and the Vulkan layer) shared one value.
+- State of the process was used for one of its swapchains: D3D11 capture, D3D12's HDR cache, Vulkan's first swapchain of a Present.
+- "Windows did not answer" was stored as SDR.
+- Found on the way: the D3D11 capture held a reference on the game's swapchain, and CAS/RCAS clamped undeclared FP16 at SDR white on the screen itself.
+- Left out: reports of failed Presents (harmless now that frames carry their colour), HLG and other Vulkan HDR spaces, HDR through NVAPI/AGS, studio-range PQ,
+  the two-second hold after a game leaves HDR (it keeps mode switches from flickering), HDR calibration of games CE is not hooked into. Desktop duplication
+  needs no label per frame: on an HDR display it negotiates FP16 only and checks the first frame.
+- A 10-bit swapchain whose creation CE did not see now counts as undeclared, no longer as certain SDR. **No hardware run yet.**
+
 ### 2026-12-26 - Review of the HDR branch: five findings, all hold, all fixed
 
 - Reviewed at `05bcab362` (PR 24), checked against the source one by one. Rules are in `recording-output-paths.md` and `screenshots.md`; what went wrong:

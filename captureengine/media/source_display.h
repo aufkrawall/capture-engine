@@ -6,6 +6,7 @@
 // recording would open its file as SDR for good.
 
 #include "common/ipc/shared_defs.h"
+#include "display_color.h"
 
 #include <atomic>
 #include <cstdint>
@@ -14,27 +15,34 @@
 
 class SourceDisplay {
 public:
-    // Asks Windows about the display `pid` shows its window on.
-    using Look = std::function<bool(uint32_t pid, uint64_t nowMs)>;
+    // Windows, as far as it is asked.
+    struct Desktop {
+        // The display `source` shows its picture on now.
+        std::function<HMONITOR(const SourcePresentation& source)> monitorOf;
+        std::function<ce::display_color::Mode(HMONITOR monitor, uint64_t nowMs)> modeOf;
+    };
 
     SourceDisplay();
-    explicit SourceDisplay(Look look) : look_(std::move(look)) {}
+    explicit SourceDisplay(Desktop desktop) : desktop_(std::move(desktop)) {}
 
-    // The loop's turn: what the source `pid` presents now. It looks ten times a second while that depends on the
-    // display, and at once with `atOnce`. An answer does not outlive the report it was made for.
-    void Watch(uint32_t pid, PresentedColor color, uint64_t nowMs, bool atOnce);
+    // The loop's turn: what the source presents now. It looks ten times a second while that depends on the display, and
+    // at once with `atOnce`.
+    void Watch(const SourcePresentation& source, uint64_t nowMs, bool atOnce);
 
-    // For `pid` presenting `color`. Costs one atomic read while the loop's answer is for both. Any thread.
-    bool IsHdr(uint32_t pid, PresentedColor color, uint64_t nowMs);
+    // For `source` presenting its colour. Asks where the game's window is, and one atomic more while the loop's answer is
+    // for that display: a window that was moved to another one, or another game's, is judged by its own at once. Any
+    // thread. While Windows gives no answer the last one for the display holds; without any it is HDR, since taking HDR
+    // pixels for SDR loses their highlights for good.
+    bool IsHdr(const SourcePresentation& source, uint64_t nowMs);
 
 private:
     static constexpr uint64_t kLookEveryMs = 100;
 
-    bool LookAgain(uint32_t pid, PresentedColor color, uint64_t nowMs);
+    bool LookAgain(const SourcePresentation& source, HMONITOR monitor, uint64_t nowMs);
 
     std::mutex mutex_;  // one look at a time
-    Look look_;
-    std::atomic<uint64_t> answer_{0};  // process id << 32 | PresentedColor << 1 | HDR; 0: none
+    Desktop desktop_;
+    std::atomic<uint64_t> answer_{0};  // display << 32 | HDR << 1 | 1; 0: none
     std::atomic<uint64_t> lookedMs_{0};
     uint64_t logged_ = 0;
 };

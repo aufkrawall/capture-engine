@@ -538,8 +538,8 @@ bool StartRecording(const AppConfig& config) {
     MediaState().frameQueue.Clear();
     ResetLastQueuedFrameCache();
     ResetInjectFrameRingToLatest("recording start");
-    MediaState().injectDeliveredFirstFrame.store(false, std::memory_order_release);
-    MediaState().rejectInjectFrames.store(false, std::memory_order_release);
+    if (MediaState().pSharedMem)
+        MediaState().pSharedMem->LetSourceGo();
     MediaState().isEncoderBottlenecked.store(false, std::memory_order_relaxed);
     MediaState().injectBufferedTrimmedFrames.store(0, std::memory_order_relaxed);
     MediaState().injectCadenceDroppedFrames.store(0, std::memory_order_relaxed);
@@ -721,8 +721,7 @@ void StopRecording() {
         MediaState().encoderRunning = false;
     }
 
-    MediaState().injectDeliveredFirstFrame.store(false, std::memory_order_release);
-    MediaState().rejectInjectFrames.store(false, std::memory_order_release);
+    MediaState().injectHandover.Begin(false);
     MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);
 
     const bool encoderJoined = JoinThreadWithTimeout(MediaState().encoderThread, 60000, "encoder");

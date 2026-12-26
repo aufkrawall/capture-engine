@@ -21,4 +21,7 @@ struct VideoFrameSubmissionDesc {
     const ce::cursor::CaptureState* cursorState = nullptr;  // borrowed for this submission only
     // CFR frame zero: the instant it was selected for (the live grid's anchor, cfr_startup.h). 0 for every other frame.
     int64_t startSelectionQpc = 0;
+    // Where the game shows the picture on the desktop.
+    int32_t captureLeft = 0;
+    int32_t captureTop = 0;
 };

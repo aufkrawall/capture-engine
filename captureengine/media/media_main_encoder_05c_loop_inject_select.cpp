@@ -12,7 +12,7 @@ void MediaEncoderSession::SelectInjectFrame() {
 if (!bufferedWgcFrames.empty()) {
     ClearBufferedWgcFrames();
 }
-if (MediaState().rejectInjectFrames.load(std::memory_order_acquire) && !bufferedInjectFrames.empty()) {
+if (MediaState().injectHandover.ScreenDelivers() && !bufferedInjectFrames.empty()) {
     ClearBufferedInjectFrames();
 }
 
@@ -23,7 +23,7 @@ if (!config.video.useVFR) {
     drainedInjectFrames.clear();
     QueuedFrame ingestFrame;
     while (MediaState().frameQueue.Pop(ingestFrame, 0)) {
-        if (MediaState().rejectInjectFrames.load(std::memory_order_acquire) && ingestFrame.isInjectMode) {
+        if (MediaState().injectHandover.ScreenDelivers() && ingestFrame.isInjectMode) {
             DiscardQueuedFrame(ingestFrame);
             continue;
         }
@@ -430,7 +430,7 @@ if (!config.video.useVFR) {
     // VFR: keep the existing newest-frame sampling for the lowest latency.
     QueuedFrame ingestFrame;
     while (MediaState().frameQueue.Pop(ingestFrame, 0)) {
-        if (MediaState().rejectInjectFrames.load(std::memory_order_acquire) && ingestFrame.isInjectMode) {
+        if (MediaState().injectHandover.ScreenDelivers() && ingestFrame.isInjectMode) {
             DiscardQueuedFrame(ingestFrame);
             continue;
         }
