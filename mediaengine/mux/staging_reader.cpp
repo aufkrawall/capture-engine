@@ -41,7 +41,7 @@ void StagingReader::Close() {
     if (format_)
         avformat_close_input(&format_);
     if (io_) {
-        av_freep(&io_->buffer);
+        av_freep(static_cast<void*>(&io_->buffer));
         avio_context_free(&io_);
     }
     if (file_ != INVALID_HANDLE_VALUE) {
