@@ -61,7 +61,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
         return;
     }
     const bool convertsFormat = ce::vulkan_transport::NeedsConversion(format);
-    if (VkFormatToDXGI(NormalizeVkFormat(format)) == DXGI_FORMAT_UNKNOWN ||
+    if (DxgiFormat(format) == DXGI_FORMAT_UNKNOWN ||
         (convertsFormat && (!disp->fp_vkCmdBlitImage ||
                             !ce::vulkan_transport::CanConvert(
                                 VulkanLayerState::Get().GetInstanceDispatch(
@@ -116,7 +116,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     // Check for existing state
     auto it = layer_capture_g_CaptureStates.find(device);
     if (it != layer_capture_g_CaptureStates.end()) {
-        const uint32_t normalizedFormat = NormalizeVkFormat(format);
+        const uint32_t normalizedFormat = TextureFormat(format);
         const size_t expectedSubmissionCount = std::max<size_t>(imageCount, SHARED_TEXTURE_SLOT_COUNT);
         if (it->second.initialized && it->second.luidKey == luidKey && it->second.swapchain == swapchain &&
             it->second.captureWidth == extent.width && it->second.captureHeight == extent.height &&
@@ -155,7 +155,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     // reference texture generations for obsolete dimensions/formats. Reclaim
     // them instead of accumulating VRAM across repeated resizes.
     {
-        const uint32_t normalizedFormat = NormalizeVkFormat(format);
+        const uint32_t normalizedFormat = TextureFormat(format);
         std::lock_guard<std::mutex> textureLock(layer_capture_g_InteropMutex);
         for (auto textureIt = layer_capture_g_TextureCache.begin(); textureIt != layer_capture_g_TextureCache.end();) {
             if (textureIt->vkDevice == device &&
@@ -197,7 +197,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
 
         // Old leases and GPU copies have drained. Publish the new request before
         // withdrawing the old export so media creates textures for this swapchain.
-        const uint32_t ourDxgiFormat = VkFormatToDXGI(NormalizeVkFormat(format));
+        const uint32_t ourDxgiFormat = DxgiFormat(format);
         mem->SetWidth(extent.width);
         mem->SetHeight(extent.height);
         mem->SetFormat(ourDxgiFormat);
@@ -213,14 +213,14 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
         LayerLog(
             "Vulkan Layer: DXVK InitCapture - VkFmt=%d NormVkFmt=%d DXGIFmt=%d - "
             "published %dx%d, checking encoder KMT textures",
-            format, NormalizeVkFormat((VkFormat)format), ourDxgiFormat, extent.width, extent.height);
+            format, TextureFormat(format), ourDxgiFormat, extent.width, extent.height);
 
         // Never block swapchain creation waiting for the media process. The
         // capture hot path already retries encoder KMT adoption once media has
         // published the textures, so an immediate interop fallback is lossless.
         if (offer == ce::EncoderKmtOffer::Matches) {
             if (ImportEncoderKmtTextures(device, disp, luidKey, extent.width, extent.height,
-                                         NormalizeVkFormat((VkFormat)format), mem, &encoderEntry, kmtHandles)) {
+                                         TextureFormat(format), mem, &encoderEntry, kmtHandles)) {
                 sharedTextures = &encoderEntry;
             } else {
                 // The capture hot path retries (bounded) once media republishes the withdrawn offer.
@@ -240,7 +240,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     // Fallback: D3D11 interop textures (non-DXVK or when encoder textures unavailable)
     if (!sharedTextures) {
         sharedTextures = GetOrCreateSharedTextures(device, disp, disp->physicalDevice, luid, extent.width,
-                                                   extent.height, NormalizeVkFormat((VkFormat)format));
+                                                   extent.height, TextureFormat(format));
     }
     if (!sharedTextures || !sharedTextures->valid) {
         LayerLog("Vulkan Layer: [Error] Failed to get shared textures");
@@ -261,7 +261,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     state.luidKey = luidKey;
     state.captureWidth = extent.width;
     state.captureHeight = extent.height;
-    state.captureFormat = NormalizeVkFormat((VkFormat)format);
+    state.captureFormat = TextureFormat(format);
     state.convertsFormat = convertsFormat;
     state.colorSpace = colorSpace;
     state.interopMode = interopMode;
@@ -471,12 +471,12 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
             }
             cleanupCandidate.dismiss();
             LayerIPC_SetTextures(kmtHandles, ENCODER_TEXTURE_SLOT_COUNT, extent.width, extent.height,
-                                 VkFormatToDXGI(format));
+                                 DxgiFormat(format));
             ce::AdoptEncoderTexturesWithFence(*mem, (uint64_t)fenceToPublish);
         } else {
             const auto& handles = sharedTextures->hasIpcRelay ? sharedTextures->ipcHandles : sharedTextures->textureHandles;
             LayerIPC_SetTextures(handles.data(), static_cast<uint32_t>(handles.size()), extent.width, extent.height,
-                                 VkFormatToDXGI(format));
+                                 DxgiFormat(format));
             mem->SetFenceShareHandle(reinterpret_cast<uint64_t>(fenceToPublish));
         }
         LayerLog(
@@ -556,7 +556,7 @@ ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(VkD
     }
 
     LayerIPC_SetTextures(handles->data(), static_cast<uint32_t>(handles->size()), state->captureWidth,
-                         state->captureHeight, VkFormatToDXGI(static_cast<VkFormat>(state->captureFormat)));
+                         state->captureHeight, DxgiFormat(static_cast<VkFormat>(state->captureFormat)));
     // A replacement media process does not own any texture allocation that an
     // earlier host may have supplied. It opens the still-live shared transport
     // just like a game-owned generation.

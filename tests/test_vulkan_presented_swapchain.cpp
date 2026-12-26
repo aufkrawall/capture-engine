@@ -4,6 +4,7 @@
 
 #include "hook/vulkan_layer/vulkan_presented_swapchain.h"
 #include "hook/vulkan_layer/vulkan_transport_copy.h"
+#include "hook/vulkan_layer/vulkan_transport_format.h"
 
 namespace {
 
@@ -53,6 +54,26 @@ TEST(VulkanTransportCopyTest, OnlyTheReversedTenBitFormatIsConverted) {
     EXPECT_FALSE(ce::vulkan_transport::CanConvert(&instance, VK_NULL_HANDLE, VK_FORMAT_A2R10G10B10_UNORM_PACK32));
     g_features = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT;
     EXPECT_TRUE(ce::vulkan_transport::CanConvert(&instance, VK_NULL_HANDLE, VK_FORMAT_A2R10G10B10_UNORM_PACK32));
+}
+
+// Media opens the texture with the format it is told. The converted images went out as "unknown".
+TEST(VulkanTransportFormatTest, EveryFormatThatIsCopiedHasADxgiName) {
+    using ce::vulkan_transport::DxgiFormat;
+    using ce::vulkan_transport::TextureFormat;
+    EXPECT_EQ(DxgiFormat(VK_FORMAT_A2R10G10B10_UNORM_PACK32), DXGI_FORMAT_R10G10B10A2_UNORM);
+    EXPECT_EQ(DxgiFormat(VK_FORMAT_A2B10G10R10_UNORM_PACK32), DXGI_FORMAT_R10G10B10A2_UNORM);
+    EXPECT_EQ(DxgiFormat(VK_FORMAT_R16G16B16A16_SFLOAT), DXGI_FORMAT_R16G16B16A16_FLOAT);
+    EXPECT_EQ(DxgiFormat(VK_FORMAT_B8G8R8A8_SRGB), DXGI_FORMAT_B8G8R8A8_UNORM);
+    EXPECT_EQ(DxgiFormat(VK_FORMAT_R8G8B8A8_SRGB), DXGI_FORMAT_R8G8B8A8_UNORM);
+    EXPECT_EQ(DxgiFormat(VK_FORMAT_R5G6B5_UNORM_PACK16), DXGI_FORMAT_UNKNOWN);
+    for (int format = 0; format <= VK_FORMAT_BC7_SRGB_BLOCK; ++format) {
+        const VkFormat presented = static_cast<VkFormat>(format);
+        EXPECT_EQ(DxgiFormat(TextureFormat(presented)), DxgiFormat(presented)) << format;
+        if (ce::vulkan_transport::NeedsConversion(presented)) {
+            EXPECT_NE(TextureFormat(presented), presented) << format;
+            EXPECT_NE(DxgiFormat(presented), DXGI_FORMAT_UNKNOWN) << format;
+        }
+    }
 }
 
 TEST(VulkanTransportCopyTest, ConvertingKeepsTheSize) {

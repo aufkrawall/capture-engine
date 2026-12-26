@@ -93,7 +93,7 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
     if (allowDxvkEncoderTextures && mem && !mem->useEncoderTextures.load(std::memory_order_acquire) &&
         mem->encoderTextures.kmtReady.load(std::memory_order_acquire) &&
         state.encoderImport.Due(state.captureFrameCounter)) {
-        const uint32_t format = VkFormatToDXGI(static_cast<VkFormat>(state.captureFormat));
+        const uint32_t format = DxgiFormat(static_cast<VkFormat>(state.captureFormat));
         const auto offer = ce::ValidateEncoderKmtOffer(*mem, state.captureWidth, state.captureHeight, format,
                                                        state.luidKey);
         encoderAdoptionRequested = offer == ce::EncoderKmtOffer::Matches;
@@ -135,7 +135,7 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
             }
 
             LayerIPC_SetTextures(kmtHandles, ENCODER_TEXTURE_SLOT_COUNT, state.captureWidth, state.captureHeight,
-                                 VkFormatToDXGI((VkFormat)state.captureFormat));
+                                 DxgiFormat((VkFormat)state.captureFormat));
             // The adopted entry has no IPC relay, so frames are now signaled on the
             // exported timeline fence (encoderFenceValue == vulkanSignalValue), never
             // on the relay's IPC fence. Publish that fence where media now reads it.

@@ -204,39 +204,3 @@ D3D11InteropDevice* GetOrCreateD3D11Device(const LUID& luid) {
     return nullptr;
 
 }
-uint32_t VkFormatToDXGI(VkFormat vkFormat) {
-
-
-    switch (vkFormat) {
-        case VK_FORMAT_B8G8R8A8_UNORM:
-        case VK_FORMAT_B8G8R8A8_SRGB:
-            // Map SRGB to UNORM: same byte layout, avoids SRGB shared-texture compatibility issues
-            return DXGI_FORMAT_B8G8R8A8_UNORM;
-        case VK_FORMAT_R8G8B8A8_UNORM:
-        case VK_FORMAT_R8G8B8A8_SRGB:
-            // Map SRGB to UNORM: same byte layout, avoids SRGB shared-texture compatibility issues
-            return DXGI_FORMAT_R8G8B8A8_UNORM;
-        case VK_FORMAT_R16G16B16A16_SFLOAT:
-            return DXGI_FORMAT_R16G16B16A16_FLOAT;
-        case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
-            return DXGI_FORMAT_R10G10B10A2_UNORM;
-        default:
-            return DXGI_FORMAT_UNKNOWN;
-    }
-
-}
-VkFormat NormalizeVkFormat(VkFormat fmt) {
-
-
-    switch (fmt) {
-        case VK_FORMAT_B8G8R8A8_SRGB:
-            return VK_FORMAT_B8G8R8A8_UNORM;
-        case VK_FORMAT_R8G8B8A8_SRGB:
-            return VK_FORMAT_R8G8B8A8_UNORM;
-        case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
-            return VK_FORMAT_A2B10G10R10_UNORM_PACK32;  // vulkan_transport_copy.h converts
-        default:
-            return fmt;
-    }
-
-}

@@ -65,8 +65,6 @@ void LayerIPC_SetFence(HANDLE fenceHandle);
 // `color`: what the swapchain the frame was copied from presents.
 void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_t timestampQpc,
                                PresentedColor color, const FrameCaptureMetadata* metadata = nullptr);
-uint32_t VkFormatToDXGI(uint32_t vkFormat);
-bool IsVkFormatCompatibleWithDXGI(VkFormat vkFormat);
 void LayerIPC_UpdateFrameTiming(uint64_t frameCount, float fps, float avgFps);
 bool LayerIPC_ShouldShowOverlay();
 bool LayerIPC_IsCaptureRequested();
