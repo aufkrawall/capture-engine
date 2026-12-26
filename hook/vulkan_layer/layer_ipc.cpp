@@ -592,7 +592,8 @@ void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, Presente
 
 bool LayerIPC_TransportReplacedByAnother() {
     const auto* mem = g_IPCClient.GetSharedMem();
-    return mem && mem->TransportReplacedByAnother(GetCurrentProcessId(), g_TransportGeneration.load(std::memory_order_acquire));
+    return mem && mem->TransportReplacedByAnother(GetCurrentProcessId(),
+                                                  g_TransportGeneration.load(std::memory_order_acquire));
 }
 
 uint32_t LayerIPC_GetWriteIndex() {

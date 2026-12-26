@@ -55,7 +55,7 @@ void VideoEncoder::ReleaseOutputContract() {
 void VideoEncoder::AdoptSourceColor(const char* route, bool sourceIsHdr, bool sourceIs10Bit) {
     if (sourceIsHdr == currentIsHDR && sourceIs10Bit == currentUse10BitInput)
         return;
-    const uint32_t count = ++sourceColorChanges;
+    const uint32_t count = ++diagnostics.sourceColorChanges;
     if (ce::log_meter::ShouldLogCadence(count, 16, 100)) {
         DLL_Log("[VideoEncoder] Source colour changed (%s): hdr=%d->%d 10bit=%d->%d; converted into the recording's %s "
                 "%d-bit output (committed=%d count=%u)",

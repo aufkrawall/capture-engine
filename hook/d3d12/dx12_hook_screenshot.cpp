@@ -204,7 +204,8 @@ bool PublishFrameToRing(SharedMemoryLayout* shm, const SharedFrameDescriptor& de
     slot.frameIndex = desc.frameNumber;
     slot.textureIndex = desc.textureIndex;
     slot.sourcePid = GetCurrentProcessId();
-    slot.captureFlags = (metadata ? metadata->captureFlags : 0u) | shm->PresentedColorCaptureFlag(GetCurrentProcessId());
+    slot.captureFlags =
+        (metadata ? metadata->captureFlags : 0u) | shm->PresentedColorCaptureFlag(GetCurrentProcessId());
     slot.displayTimingGeneration = metadata ? metadata->displayTimingGeneration : 0;
     slot.transportGeneration = transportGeneration;
     std::atomic_thread_fence(std::memory_order_release);

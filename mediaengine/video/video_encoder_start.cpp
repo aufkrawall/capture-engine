@@ -211,7 +211,7 @@ void VideoEncoder::BeginDeferredRecording() {
     colorHeaderKeptLog.Reset();
     cfrCoverageIncomplete.store(false, std::memory_order_relaxed);
     lastStopFinalizeTimedOut.store(false, std::memory_order_relaxed);
-    sourceColorChanges = 0;
+    diagnostics.sourceColorChanges = 0;
     outputSpoolDegraded.store(false, std::memory_order_relaxed);
     liveOutputFailed.store(false, std::memory_order_relaxed);
     outputIoAbort.store(false, std::memory_order_relaxed);

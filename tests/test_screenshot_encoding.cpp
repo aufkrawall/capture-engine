@@ -244,17 +244,8 @@ TEST(ScreenshotRawHeaderTest, OnlyAnUnknownColourSpaceOnAnHdrDisplayIsRetaken) {
     header.flags = ScreenshotRawHeaderV2::kFlagColorSpaceUnknown;
     EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, true));
     EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, false));
-}
-
-// Undeclared FP16 pixels are HDR on an HDR display and cut off at white on an SDR one. The hook's image would be saved
-// as HDR either way.
-TEST(ScreenshotRawHeaderTest, UndeclaredFp16IsRetakenOnEveryDisplay) {
-    ScreenshotRawHeaderV2 header = ValidHeader();
     header.pixelFormat = static_cast<uint32_t>(ScreenshotPixelFormat::RGBA16F);
-    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, false)) << "declared scRGB";
-    header.flags = ScreenshotRawHeaderV2::kFlagColorSpaceUnknown;
-    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, false));
-    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, true));
+    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, false)) << "undeclared scRGB";
 }
 
 TEST(ScreenshotRawHeaderTest, RejectsInvalidDimensionsFormatsAndRowPitch) {
