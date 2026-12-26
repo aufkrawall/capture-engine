@@ -233,6 +233,8 @@ VkFormat NormalizeVkFormat(VkFormat fmt) {
             return VK_FORMAT_B8G8R8A8_UNORM;
         case VK_FORMAT_R8G8B8A8_SRGB:
             return VK_FORMAT_R8G8B8A8_UNORM;
+        case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+            return VK_FORMAT_A2B10G10R10_UNORM_PACK32;  // vulkan_transport_copy.h converts
         default:
             return fmt;
     }

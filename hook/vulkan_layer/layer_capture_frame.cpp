@@ -58,8 +58,14 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
                  LayerLogHandle(swapchain), imageCount, extent.width, extent.height);
         return;
     }
-    if (VkFormatToDXGI(format) == DXGI_FORMAT_UNKNOWN) {
-        LayerLog("Vulkan Layer: [Error] Capture format %d has no byte-compatible DXGI shared format", format);
+    const bool convertsFormat = ce::vulkan_transport::NeedsConversion(format);
+    if (VkFormatToDXGI(NormalizeVkFormat(format)) == DXGI_FORMAT_UNKNOWN ||
+        (convertsFormat && (!disp->fp_vkCmdBlitImage ||
+                            !ce::vulkan_transport::CanConvert(
+                                VulkanLayerState::Get().GetInstanceDispatch(
+                                    VulkanLayerState::Get().GetInstanceFromPhysicalDevice(disp->physicalDevice)),
+                                disp->physicalDevice, format)))) {
+        LayerLog("Vulkan Layer: [Error] Capture format %d has no DXGI shared format it can be copied to", format);
         return;
     }
     auto* mem = g_IPCClient.GetSharedMem();
@@ -112,7 +118,8 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
         const size_t expectedSubmissionCount = std::max<size_t>(imageCount, SHARED_TEXTURE_SLOT_COUNT);
         if (it->second.initialized && it->second.luidKey == luidKey && it->second.swapchain == swapchain &&
             it->second.captureWidth == extent.width && it->second.captureHeight == extent.height &&
-            it->second.captureFormat == normalizedFormat && it->second.colorSpace == colorSpace &&
+            it->second.captureFormat == normalizedFormat && it->second.convertsFormat == convertsFormat &&
+            it->second.colorSpace == colorSpace &&
             it->second.copyFences.size() == expectedSubmissionCount &&
             it->second.signalSemaphores.size() == imageCount) {
             LayerIPC_SetLUID(static_cast<int32_t>(luid.LowPart), luid.HighPart);
@@ -188,7 +195,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
 
         // Old leases and GPU copies have drained. Publish the new request before
         // withdrawing the old export so media creates textures for this swapchain.
-        const uint32_t ourDxgiFormat = VkFormatToDXGI(format);
+        const uint32_t ourDxgiFormat = VkFormatToDXGI(NormalizeVkFormat(format));
         mem->SetWidth(extent.width);
         mem->SetHeight(extent.height);
         mem->SetFormat(ourDxgiFormat);
@@ -204,7 +211,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
         LayerLog(
             "Vulkan Layer: DXVK InitCapture - VkFmt=%d NormVkFmt=%d DXGIFmt=%d - "
             "published %dx%d, checking encoder KMT textures",
-            format, NormalizeVkFormat((VkFormat)format), VkFormatToDXGI(format), extent.width, extent.height);
+            format, NormalizeVkFormat((VkFormat)format), ourDxgiFormat, extent.width, extent.height);
 
         // Never block swapchain creation waiting for the media process. The
         // capture hot path already retries encoder KMT adoption once media has
@@ -253,6 +260,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     state.captureWidth = extent.width;
     state.captureHeight = extent.height;
     state.captureFormat = NormalizeVkFormat((VkFormat)format);
+    state.convertsFormat = convertsFormat;
     state.colorSpace = colorSpace;
     state.interopMode = interopMode;
     state.initialized = false;

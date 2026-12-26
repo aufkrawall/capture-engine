@@ -9,6 +9,7 @@
 #include "hook/metrics/perf_row_source_stats.h"
 #include "hook/present/present_stage_cost.h"
 #include "hook/present/presented_color_report.h"
+#include "vulkan_presented_swapchain.h"
 
 VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo) {
     DeviceDispatch* disp = VulkanLayerState::Get().GetDeviceFromQueue(queue);
@@ -60,8 +61,15 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     g_InPresentHook = true;
 
     SwapchainData* sd = nullptr;
+    uint32_t mainSwapchain = 0;  // index into pPresentInfo
     if (g_LayerState.whitelisted && pPresentInfo && pPresentInfo->swapchainCount > 0) {
-        sd = VulkanLayerState::Get().GetSwapchainData(pPresentInfo->pSwapchains[0]);
+        if (pPresentInfo->swapchainCount > 1) {
+            mainSwapchain = ce::vulkan_present::MainSwapchain(pPresentInfo->swapchainCount, [&](uint32_t i) {
+                const SwapchainData* one = VulkanLayerState::Get().GetSwapchainData(pPresentInfo->pSwapchains[i]);
+                return one ? static_cast<uint64_t>(one->extent.width) * one->extent.height : 0;
+            });
+        }
+        sd = VulkanLayerState::Get().GetSwapchainData(pPresentInfo->pSwapchains[mainSwapchain]);
     }
 
     VkDevice queueDevice = VulkanLayerState::Get().GetVkDeviceFromQueue(queue);
@@ -331,7 +339,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     if (g_LayerState.whitelisted && pPresentInfo && pPresentInfo->swapchainCount > 0) {
 
         if (sd) {
-            uint32_t idx = pPresentInfo->pImageIndices[0];
+            uint32_t idx = pPresentInfo->pImageIndices[mainSwapchain];
             perfMetrics.sourceFrameIndex = idx + 1;
             ce::vulkan_held_clean_frame::NotePresentQueue(*sd, queue);
             // Sparse and change-gated: a window that only reaches its final
@@ -358,7 +366,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(shm);
             const bool screenshotRequested = screenshotRequestId != 0;
             const ce::third_party_capture::PresentSitePlan presentSite = ce::vulkan_pre_third_party::BeginVulkanPresent(
-                shm, pPresentInfo, overlayCfg, captureRequested, screenshotRequested, screenshotRequestId);
+                shm, pPresentInfo, mainSwapchain, overlayCfg, captureRequested, screenshotRequested, screenshotRequestId);
             const bool captureAfterOverlay = captureRequested && overlayEnabled && overlayCfg.captureIncludeOverlay;
             const bool captureBeforeOverlay = captureRequested && !captureAfterOverlay;
             const bool screenshotAfterOverlay =
@@ -581,7 +589,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     NoteVulkanQueueDepthPresentResult(sd, queueDepthTag, res);
     NoteFlipMeteringPresentResult(sd, flipMetering, res);
     if (res != VK_SUCCESS && pPresentInfo && pPresentInfo->swapchainCount != 0 && pPresentInfo->pSwapchains)
-        LogSwapchainInvalidationResult("vkQueuePresentKHR", res, pPresentInfo->pSwapchains[0]);
+        LogSwapchainInvalidationResult("vkQueuePresentKHR", res, pPresentInfo->pSwapchains[mainSwapchain]);
     if (paceAtPresent) {
         CostScope limiterStage(CostStage::kLimiter);
         if (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR) {

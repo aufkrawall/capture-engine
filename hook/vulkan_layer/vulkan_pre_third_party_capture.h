@@ -251,14 +251,14 @@ ce::third_party_capture::PresentSitePlan TakePresentPlan(VkSwapchainKHR swapchai
 
 // The whole present-site consultation, one line at the call site: publishes
 // whether an exclusion is configured, resolves the presented swapchain images,
-// and lets `PlanPresentSite` decide against what the first one already
-// accumulated. Taking a state is the per-image reset - nothing it held survives
+// and lets `PlanPresentSite` decide against what `mainSwapchain`, the one the
+// capture reads (an index into `pPresentInfo`), already accumulated. Taking a state is the per-image reset - nothing it held survives
 // into that image's next frame. Every swapchain in `pPresentInfo` is reset, so a
 // second swapchain neither keeps an entry nor leaves its acquire FIFO saturated.
 // Defined in vulkan_pre_third_party_capture.cpp because it reads `OverlayConfig`.
 ce::third_party_capture::PresentSitePlan BeginVulkanPresent(SharedMemoryLayout* sharedMemory,
                                                             const VkPresentInfoKHR* pPresentInfo,
-                                                            const OverlayConfig& overlayConfig,
+                                                            uint32_t mainSwapchain, const OverlayConfig& overlayConfig,
                                                             bool videoCaptureRequested, bool screenshotRequested,
                                                             uint64_t pendingScreenshotRequestId);
 

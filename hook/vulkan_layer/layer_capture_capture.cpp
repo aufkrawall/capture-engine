@@ -70,10 +70,12 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
         return false;
     }
 
-    if (!VulkanLayerState::Get().QueueSupportsTransfer(queue)) {
+    if (!VulkanLayerState::Get().QueueSupportsTransfer(queue) ||
+        (state.convertsFormat && !VulkanLayerState::Get().QueueSupportsGraphics(queue))) {
         static std::atomic<int> s_nonTransferQueueLogCount{0};
         if (s_nonTransferQueueLogCount.fetch_add(1, std::memory_order_relaxed) < 5) {
-            LayerLog("Vulkan Layer: Capture skipped on queue family %u without transfer support", queueFamilyIndex);
+            LayerLog("Vulkan Layer: Capture skipped: queue family %u cannot copy this image (converts=%d)",
+                     queueFamilyIndex, state.convertsFormat ? 1 : 0);
         }
         return false;
     }
@@ -310,15 +312,9 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
     disp->fp_vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
                                   nullptr, 0, nullptr, 2, barriers);
 
-    VkImageCopy region = {};
-    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.srcOffset = {0, 0, 0};
-    region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.dstOffset = {0, 0, 0};
-    region.extent = {(uint32_t)sharedTextures->width, (uint32_t)sharedTextures->height, 1};
-
-    disp->fp_vkCmdCopyImage(cmd, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sharedTextures->vkImages[slotIndex],
-                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    ce::vulkan_transport::Record(disp, cmd, srcImage, sharedTextures->vkImages[slotIndex],
+                                 static_cast<uint32_t>(sharedTextures->width),
+                                 static_cast<uint32_t>(sharedTextures->height), state.convertsFormat);
 
     VkImageMemoryBarrier srcBarrier2{};
     srcBarrier2.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
