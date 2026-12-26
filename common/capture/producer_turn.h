@@ -44,7 +44,9 @@ public:
             return;
         }
         // Asked with the turn held: a new source finds nothing of the old one behind its own.
-        if (!(vacant == VacantPlace::kTake ? shm.TakeProduction(pid) : shm.MayProduceFrames(pid))) {
+        if (vacant == VacantPlace::kTake)
+            source_ = shm.TakeProduction(pid);
+        if (vacant == VacantPlace::kTake ? !source_ : !shm.MayProduceFrames(pid)) {
             shm.frameRing.EndWrite();
             refusal_ = Refusal::kNotTheSource;
         }
@@ -61,6 +63,9 @@ public:
     }
     Refusal WhyNot() const {
         return refusal_;
+    }
+    uint32_t Attachment() const {
+        return source_.attachment;
     }
 
     // Starts a new set of textures and returns its generation. Frames of the one before are not read any more from here
@@ -88,6 +93,7 @@ public:
 private:
     SharedMemoryLayout& shm_;
     const uint32_t pid_;
+    SourceClaim source_;
     Refusal refusal_ = Refusal::kNone;
 };
 

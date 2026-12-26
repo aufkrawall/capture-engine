@@ -393,8 +393,9 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                         MediaState().pSharedMem->runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
                     const uint32_t claimRendererPid = ce::vulkan_layer_claim::RendererPid(vulkanLayerClaim);
                     const uint32_t claimClientPid = ce::vulkan_layer_claim::ClientPid(vulkanLayerClaim);
-                    const ce::inject_frame_source::Admission sourceAdmission = ce::inject_frame_source::Classify(
-                        slot.sourcePid, sessionSourcePid, claimRendererPid, claimClientPid);
+                    const auto sourceAdmission = sessionSource && slot.sourceAttachment == sessionSource.attachment
+                        ? ce::inject_frame_source::Classify(slot.sourcePid, sessionSourcePid, claimRendererPid, claimClientPid)
+                        : ce::inject_frame_source::Admission::kForeign;
                     bool sourceAdmitted = sourceAdmission == ce::inject_frame_source::Admission::kSessionSource;
                     if (sourceAdmission == ce::inject_frame_source::Admission::kSplitRendererCandidate) {
                         const auto verdict = splitRendererVerification.Verify(slot.sourcePid, sessionSourcePid,
@@ -422,12 +423,12 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                             LogWarn(
                                 "[Inject Thread] Dropping frame whose slot source PID %lu does not match the "
                                 "session source PID %lu (admission=%s vulkanClaim renderer=%lu client=%lu "
-                                "occurrence %lu)",
+                                "attachment=%u current=%u occurrence %lu)",
                                 static_cast<unsigned long>(slot.sourcePid),
                                 static_cast<unsigned long>(sessionSourcePid),
                                 ce::inject_frame_source::AdmissionName(sourceAdmission),
                                 static_cast<unsigned long>(claimRendererPid),
-                                static_cast<unsigned long>(claimClientPid),
+                                static_cast<unsigned long>(claimClientPid), slot.sourceAttachment, sessionSource.attachment,
                                 static_cast<unsigned long>(seen));
                         }
                         // Use the existing drop path rather than `continue`: the only loop
@@ -441,11 +442,6 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     qf.format = slot.geometry.format;
                     qf.luidLow = slot.geometry.adapterLuidLow;
                     qf.luidHigh = slot.geometry.adapterLuidHigh;
-                    RecordedFrameColor::Verdict color;
-                    if (sourceAdmitted) {
-                        color = frameColor.Judge(sessionSource, slot.captureFlags, FrameDisplayIsHdr(slot));
-                        qf.isHDR = color.hdr;
-                    }
                     if (qf.isShmem) {
                         const auto geometry = MediaState().pShmem
                             ? MediaState().pShmem->ReadGeometry(
@@ -519,6 +515,9 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                         dropFrame = true;
                     }
                     if (!dropFrame && validHandles) {
+                        // A rejected texture must never change what later undeclared frames inherit.
+                        const auto color = frameColor.Judge(sessionSource, slot.captureFlags, FrameDisplayIsHdr(slot));
+                        qf.isHDR = color.hdr;
                         const bool firstFrame = !MediaState().injectHandover.GameDelivers();
                         if (OfferToRecording(color, sessionSource.pid, unknownColorsReported) !=
                             InjectHandover::Take::kRecord) {

@@ -55,6 +55,7 @@ TEST_F(FrameRingPublicationTest, OnlyTheSourcesFramesAreTaken) {
 
     layout_->BeginSource(kOther);
     EXPECT_TRUE(Publish(*layout_, kOther, Frame{}));
+    EXPECT_EQ(Slot(1).sourceAttachment, layout_->GetSource().attachment);
     EXPECT_FALSE(Publish(*layout_, kGame, Frame{}));
 }
 
@@ -64,6 +65,7 @@ TEST_F(FrameRingPublicationTest, ASplitRendererProducesForItsGame) {
     layout_->runtimeState.PublishVulkanLayerClaim(kOther, kGame);
     EXPECT_TRUE(layout_->InjectVideoWantedFrom(kOther));
     EXPECT_TRUE(Publish(*layout_, kOther, Frame{}));
+    EXPECT_EQ(Slot(0).sourceAttachment, layout_->GetSource().attachment);
 
     layout_->ReleaseSource(kGame);
     EXPECT_FALSE(Publish(*layout_, kOther, Frame{})) << "it is never the source itself";

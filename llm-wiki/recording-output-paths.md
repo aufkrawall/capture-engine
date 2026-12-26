@@ -337,6 +337,9 @@ from then on. Rules:
   transport generation (`Use`, `EndUse`). Media looks for a frame's fence there only if the frame has that generation. A
   device that goes takes back its own request and use by compare-exchange. With two plain flags and a question before it
   ("are the textures in place mine?") it could take those of the game that had published in between.
+- Each slot carries the session attachment from the producer's turn (ABI 92, former tail padding). A renderer stamps
+  its client's attachment. Ingest rejects old attachments even if the same PID and textures return. Only after transport,
+  geometry, handle and ownership checks may a frame change the colour inherited by later undeclared frames.
 - A recording holds its game: `HoldSource` with exactly the attachment a frame was admitted for, before that frame decides
   about the file (a bit in the source word). If the place has changed since, the frame is dropped. A hook that attaches
   meanwhile does not become the source (`AttachSource`), or the recording would stand still. It takes the place when the

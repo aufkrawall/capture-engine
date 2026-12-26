@@ -129,6 +129,7 @@ constexpr uint32_t ComputeSharedMemoryAbiSignature() {
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, transportGeneration));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, geometry));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, valid));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, sourceAttachment));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameRingBuffer, writeIndex));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameRingBuffer, writerPid));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameRingBuffer, readIndex));

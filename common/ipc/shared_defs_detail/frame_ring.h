@@ -91,6 +91,7 @@ struct alignas(8) FrameSlot {
     uint32_t transportGeneration;         // Low 32 bits of the shared transport generation
     FrameGeometry geometry;
     std::atomic<uint32_t> valid{0};       // 1 if slot has unread data, 0 if empty/consumed
+    uint32_t sourceAttachment = 0;        // Session attachment at publication, also for a split renderer
 };
 
 // Ring buffer for frame metadata (lock-free SPSC)

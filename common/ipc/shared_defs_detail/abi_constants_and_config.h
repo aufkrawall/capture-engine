@@ -179,7 +179,8 @@ static constexpr uint32_t SHARED_MEMORY_MAGIC = 0xCECAB001;
 //             window and size of each observer's swapchain. It grows `sizeof`.
 // Version 91: the colour, window and size a process reports are one value, each ring slot names the display its frame was
 //             presented on, and media's textures are asked for and used by one named producer and generation.
-static constexpr uint32_t SHARED_MEMORY_VERSION = 91;
+// Version 92: frame slots carry the session attachment in the former tail padding.
+static constexpr uint32_t SHARED_MEMORY_VERSION = 92;
 
 // IPC Constants - base names, actual names are generated with process ID for
 // uniqueness. The embedded number must be bumped together with

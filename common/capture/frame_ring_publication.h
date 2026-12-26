@@ -100,6 +100,7 @@ inline Publication Publish(SharedMemoryLayout& shm, uint32_t pid, const Frame& f
     slot.frameIndex = frame.frameNumber != 0 ? frame.frameNumber : result.index;
     slot.textureIndex = frame.textureIndex;
     slot.sourcePid = pid;
+    slot.sourceAttachment = turn.Attachment();
     slot.captureFlags = (frame.metadata ? frame.metadata->captureFlags : 0u) | frame.color.flag;
     slot.monitor = frame.color.monitor;
     slot.displayTimingGeneration = frame.metadata ? frame.metadata->displayTimingGeneration : 0;

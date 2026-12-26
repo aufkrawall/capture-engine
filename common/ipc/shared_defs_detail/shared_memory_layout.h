@@ -484,7 +484,9 @@ public:
     }
     // Whether `pid` is the session's source, or the renderer that presents for it (Portal RTX: NvRemixBridge.exe).
     bool SpeaksForSource(uint32_t pid) const {
-        const uint32_t source = GetSourcePid();
+        return SpeaksFor(pid, GetSourcePid());
+    }
+    bool SpeaksFor(uint32_t pid, uint32_t source) const {
         if (pid == 0 || source == 0)
             return false;
         if (pid == source)
@@ -507,8 +509,11 @@ public:
     }
     // MayProduceFrames for a process that has a frame to write now: without a source it becomes the source, so of two
     // games in the background only the first one is recorded.
-    bool TakeProduction(uint32_t pid) {
-        return SpeaksForSource(pid) || (!IsSplitRenderer(pid) && ClaimVacantSource(pid));
+    SourceClaim TakeProduction(uint32_t pid) {
+        SourceClaim source = GetSource();
+        if (!source && !IsSplitRenderer(pid) && ClaimVacantSource(pid))
+            source = GetSource();
+        return SpeaksFor(pid, source.pid) ? source : SourceClaim{};
     }
     // Whether a recording wants video of `pid`.
     bool InjectVideoWantedFrom(uint32_t pid) const {
