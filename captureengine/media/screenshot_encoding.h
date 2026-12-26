@@ -105,6 +105,20 @@ inline bool ShouldRetakeHookScreenshotFromComposedDesktop(const ScreenshotRawHea
            (sourceMonitorIsHdr || header.pixelFormat == static_cast<uint32_t>(ScreenshotPixelFormat::RGBA16F));
 }
 
+// Settles the encoding of such an image when it is saved after all, because the retake failed. FP16 pixels are known
+// then: Windows shows them as HDR on an HDR display and cuts them off at white on an SDR one. The hook marks them as HDR
+// either way. False for 10-bit pixels, whose encoding stays a guess.
+inline bool SettleUndeclaredScRgb(ScreenshotRawHeaderV2& header, bool sourceMonitorIsHdr) {
+    if ((header.flags & ScreenshotRawHeaderV2::kFlagColorSpaceUnknown) == 0 ||
+        header.pixelFormat != static_cast<uint32_t>(ScreenshotPixelFormat::RGBA16F)) {
+        return false;
+    }
+    header.colorEncoding = static_cast<uint32_t>(sourceMonitorIsHdr ? ScreenshotColorEncoding::LinearScRGB
+                                                                    : ScreenshotColorEncoding::LinearScRGBSdr);
+    header.flags &= ~ScreenshotRawHeaderV2::kFlagColorSpaceUnknown;
+    return true;
+}
+
 // True when the payload carries genuine HDR content, which is the only case in
 // which a second, HDR-preserving variant exists to publish.
 bool IsHdrScreenshotSource(const RawScreenshot& screenshot);

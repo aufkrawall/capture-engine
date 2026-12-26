@@ -1,5 +1,16 @@
 # llm-wiki Log
 
+### 2026-12-26 - Review of the HDR branch: five findings, all hold, all fixed
+
+- Reviewed at `05bcab362` (PR 24), checked against the source one by one. Rules are in `recording-output-paths.md` and `screenshots.md`; what went wrong:
+- A field with another job answered an ownership question: the adapter's PID, rewritten by every hooked game's metrics thread, for "whose textures are these".
+- A throttle was used up before it was known whether there was anything to look at, so the first FP16 frame opened its file as SDR.
+- Calls were counted where Presents were meant: capture and overlay report the same one.
+- State was read when a frame was published instead of when it was copied. Found on the way: D3D11's snapshot in front of a third-party overlay copied before
+  anybody had reported that frame's colour.
+- The fallback behind a failed screenshot retake kept the assumption the retake was there to avoid.
+- Tests cover each of them; **no hardware run yet**.
+
 ### 2026-12-26 - HDR state across several games, late attaches and Windows switches
 
 - An audit of what CE believes about HDR found nine weaknesses; a scratch program over the real headers reproduced six. All fixed on the branch `hdr-state-tracking`:
