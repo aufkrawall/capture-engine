@@ -104,6 +104,25 @@ TEST(FsrLayerOrderTest, AnOverlayDrawnByTheCompositionIsNotLostWithItsPresent) {
     EXPECT_FALSE(order.LostOutput());
 }
 
+// Frame generation resumed or paused: the runtime presents from another thread for a while.
+TEST(FsrLayerOrderTest, AfterAnAbandonedOutputTheNextOneHasToBeObservedAgain) {
+    FsrLayerOrder order;
+    order.BeginOutput();
+    order.NoteLayer();
+    order.EndOutput();
+    order.AbandonOutput();
+    EXPECT_FALSE(order.Open());
+    EXPECT_FALSE(order.LostOutput()) << "nothing waited";
+    EXPECT_FALSE(order.BeginOutput());
+    order.NoteLayer();
+    order.EndOutput();
+    EXPECT_TRUE(order.BeginOutput());
+    order.NoteWaiting();
+    order.AbandonOutput();
+    EXPECT_TRUE(order.LostOutput()) << "its overlay waited for a Present that never came";
+    EXPECT_FALSE(order.BeginOutput());
+}
+
 TEST(FsrLayerOrderTest, SubmissionsBetweenOutputsAreNotLayers) {
     FsrLayerOrder order;
     for (int i = 0; i < 20; ++i) {

@@ -6,23 +6,32 @@
 #include "dx12_overlay_policy/fsr_layer_order.h"
 #include "dx12_queue_identity.h"
 #include "hook/fg/fg_presenter.h"
+#include "hook/present/swapchain_lifetime_witness.h"
 
 namespace {
 
 namespace renderer = ce::dx12_ffx_suspend_overlay;
+using ce::dx12_overlay_policy::FsrRecordingCopy;
 
-enum class Route : uint8_t { kPresentCallback, kFinalBatch };
+enum class Route : uint8_t { kPresentCallback, kFinalBatch, kPassthrough };
 
 // The output this thread composed last and the presentation its last Present belonged to. Pointers are identities.
 struct ThreadOutput {
     ce::dx12_overlay_policy::FsrLayerOrder order;
     renderer::PreparedOutput prepared;
+    renderer::PreparedOutput probe;  // the list without pixels (ProvePresentSubmission)
+    bool probeSubmitted = false;
+    bool presentSubmissionProven = false;
     ID3D12Resource* target = nullptr;
     IDXGISwapChain* swapChain = nullptr;
     ID3D12CommandQueue* ownerQueue = nullptr;
     GraphOutputContext graphOutput;
     uint64_t registrationEpoch = 0;
+    const IDXGISwapChain* proxy = nullptr;  // passthrough: the game-facing swapchain that presents `swapChain`
     Route route = Route::kPresentCallback;
+    bool insideProxyPresent = false;  // passthrough: from the placement until the game's Present returned
+    // A presenter nested below AMD's (Streamline's) copies the composed buffer into the one that is presented.
+    bool indirect = false;
     bool compositionSubmitted = false;
     bool outerSubmissionNoted = false;
     bool frameAttributed = false;
@@ -34,7 +43,15 @@ thread_local ThreadOutput t_output;
 thread_local IDXGISwapChain* t_copySource = nullptr;
 
 const char* RouteName(Route route) {
-    return route == Route::kPresentCallback ? "present callback" : "final batch";
+    switch (route) {
+        case Route::kPresentCallback:
+            return "present callback";
+        case Route::kFinalBatch:
+            return "final batch";
+        case Route::kPassthrough:
+            break;
+    }
+    return "paused passthrough";
 }
 
 void STDMETHODCALLTYPE ExecuteThroughQueue(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists) {
@@ -56,12 +73,59 @@ bool SubmitWithRecordingCopy(ID3D12CommandQueue* queue, ID3D12CommandList* overl
     return DX12_SubmitFSRBatchWithCapture(t_copySource, queue, 0, nullptr, overlay, SubmitFunction(queue));
 }
 
-bool PresentsBuffer(IDXGISwapChain* swapChain, const ID3D12Resource* buffer) {
+// The back buffer `swapChain` presents next.
+Microsoft::WRL::ComPtr<ID3D12Resource> CurrentBuffer(IDXGISwapChain* swapChain) {
     Microsoft::WRL::ComPtr<IDXGISwapChain3> swapChain3;
     Microsoft::WRL::ComPtr<ID3D12Resource> current;
-    return buffer && SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&swapChain3))) &&
-           SUCCEEDED(swapChain3->GetBuffer(swapChain3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&current))) &&
-           current.Get() == buffer;
+    if (FAILED(swapChain->QueryInterface(IID_PPV_ARGS(&swapChain3))) ||
+        FAILED(swapChain3->GetBuffer(swapChain3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&current)))) {
+        return nullptr;
+    }
+    return current;
+}
+
+// The same for the swapchain this thread presented last, before the runtime presents it again. The runtime keeps it
+// alive then, but only DXGI's own witness may say so about a remembered address.
+Microsoft::WRL::ComPtr<ID3D12Resource> RememberedBuffer(const ThreadOutput& output) {
+    using namespace ce::swapchain_lifetime_witness;
+    return Describe(output.swapChain).state == ChainState::kAlive ? CurrentBuffer(output.swapChain) : nullptr;
+}
+
+bool IsRecordingVideo() {
+    const auto* const shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
+    return shm && g_IPC->IsRecording() && shm->runtimeState.IsInjectVideoCaptureRequested();
+}
+
+FsrRecordingCopy PlanRecordingCopy() {
+    const OverlayConfig config = GetActiveDX12OverlayConfig(g_IPC ? g_IPC->GetSharedMem() : nullptr);
+    return ce::dx12_overlay_policy::PlanFsrRecordingCopy(IsRecordingVideo(), !config.captureIncludeThirdPartyOverlays,
+                                                         config.showOverlay && config.captureIncludeOverlay);
+}
+
+void DiscardUnsentProbe(ThreadOutput& output) {
+    if (output.probe.renderer && !output.probeSubmitted) {
+        renderer::DiscardPreparedOutput(output.probe);
+        output.probe = {};
+    }
+}
+
+// Whether a list submitted at this presentation's Presents reaches the GPU. CE's work on a paused runtime's queue once
+// never completed (session 20260703_210021), and an overlay waiting for such a queue would be missing from every
+// output. False until a list that changes no pixel, prepared here and submitted at the Present, has completed.
+bool ProvePresentSubmission(ThreadOutput& output, renderer::OutputRequest request) {
+    if (output.presentSubmissionProven)
+        return true;
+    if (output.probe.renderer) {
+        const renderer::OutputProgress progress = renderer::ProgressOf(output.probe);
+        output.presentSubmissionProven = progress == renderer::OutputProgress::kCompleted;
+        if (progress != renderer::OutputProgress::kUnknown)
+            return output.presentSubmissionProven;
+        output.probe = {};
+    }
+    request.drawOverlay = false;
+    output.probeSubmitted = false;
+    renderer::PrepareOutput(request, &output.probe);
+    return false;
 }
 
 void DropPrepared(ThreadOutput& output, const char* reason) {
@@ -84,6 +148,7 @@ bool BeginOutput(ThreadOutput& output, Route route, ID3D12Resource* target) {
     const bool mayWait = output.order.BeginOutput();
     if (output.prepared.renderer)
         DropPrepared(output, "the next output was composed first");
+    DiscardUnsentProbe(output);
     output.route = route;
     output.target = target;
     output.compositionSubmitted = route == Route::kFinalBatch;  // this call is made from inside that submission
@@ -130,10 +195,15 @@ bool AdoptPresentation(ThreadOutput& output, IDXGISwapChain* swapChain) {
         // What another swapchain's outputs did says nothing about this one's.
         output.order = {};
         output.order.BeginOutput();
+        DiscardUnsentProbe(output);
+        output.probe = {};
+        output.presentSubmissionProven = false;
     }
     output.swapChain = swapChain;
     output.ownerQueue = queue.Get();
     output.registrationEpoch = epoch;
+    // For RememberedBuffer; a chain AMD created during its protected startup has none yet.
+    ce::swapchain_lifetime_witness::Watch(swapChain, nullptr);
     return sameOwner;
 }
 
@@ -177,6 +247,7 @@ void SubmitWaitingOverlay(ThreadOutput& output, IDXGISwapChain* swapChain) {
         NoteDX12FFXCallbackOverlayDrawnAtPresent(output.target);
         PaintHeldCopies(output, swapChain);
     } else {
+        // The outputs of both other routes are judged by the AMD frame they show.
         NoteDX12OverlayRendered(DX12OverlayRenderRoute::kBelowForeignChainRuntimeOwnedFSR, output.frameAttributed);
         DX12_NoteNoCallbackFSRTopmostDrawnAtPresent();
     }
@@ -188,6 +259,13 @@ DX12FsrOverlayPlacement DX12_PlaceFsrCallbackOverlay(ID3D12Resource* target, Gra
     ThreadOutput& output = t_output;
     if (!BeginOutput(output, Route::kPresentCallback, target))
         return {};
+    Microsoft::WRL::ComPtr<ID3D12Resource> presented;
+    if (output.indirect) {
+        presented = RememberedBuffer(output);
+        if (!presented)
+            return {};
+        target = output.target = presented.Get();
+    }
     output.graphOutput = graphOutput;
     renderer::OutputRequest request;
     request.queue = output.ownerQueue;
@@ -195,7 +273,7 @@ DX12FsrOverlayPlacement DX12_PlaceFsrCallbackOverlay(ID3D12Resource* target, Gra
     request.graphOutput = graphOutput;
     std::lock_guard<std::recursive_mutex> lock(dx12_hook_g_OverlayMutex);
     request.overlay = &DX12_PrepareFFXCallbackOverlayForDraw();
-    if (!renderer::PrepareOutput(request, &output.prepared))
+    if (!ProvePresentSubmission(output, request) || !renderer::PrepareOutput(request, &output.prepared))
         return {};
     output.order.NoteWaiting();
     return {true};
@@ -203,35 +281,68 @@ DX12FsrOverlayPlacement DX12_PlaceFsrCallbackOverlay(ID3D12Resource* target, Gra
 
 DX12FsrOverlayPlacement DX12_PlaceFsrFinalBatchOverlay(const DX12FsrFinalBatchOutput& batch) {
     ThreadOutput& output = t_output;
-    Microsoft::WRL::ComPtr<IDXGISwapChain3> swapChain3;
-    Microsoft::WRL::ComPtr<ID3D12Resource> target;
-    if (FAILED(batch.swapChain->QueryInterface(IID_PPV_ARGS(&swapChain3))) ||
-        FAILED(swapChain3->GetBuffer(swapChain3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&target)))) {
+    const Microsoft::WRL::ComPtr<ID3D12Resource> target = CurrentBuffer(batch.swapChain);
+    if (!target)
         return {};
-    }
     const bool mayWait = BeginOutput(output, Route::kFinalBatch, target.Get());
     if (!mayWait || batch.queue != output.ownerQueue || batch.swapChain != output.swapChain)
         return {};
 
-    auto* const shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-    const OverlayConfig config = GetActiveDX12OverlayConfig(shm);
-    using ce::dx12_overlay_policy::FsrRecordingCopy;
-    const FsrRecordingCopy copy = ce::dx12_overlay_policy::PlanFsrRecordingCopy(
-        shm && g_IPC->IsRecording() && shm->runtimeState.IsInjectVideoCaptureRequested(),
-        !config.captureIncludeThirdPartyOverlays, config.showOverlay && config.captureIncludeOverlay);
-
+    const FsrRecordingCopy copy = PlanRecordingCopy();
     renderer::OutputRequest request;
     request.swapChain = batch.swapChain;
     request.queue = batch.queue;
     request.target = target.Get();
     request.hdr = batch.hdr;
     request.graphOutput = batch.graphOutput;
-    if (!renderer::PrepareOutput(request, &output.prepared))
+    if (!ProvePresentSubmission(output, request) || !renderer::PrepareOutput(request, &output.prepared))
         return {};
     output.order.NoteWaiting();
     output.frameAttributed = batch.frameAttributed;
     output.copyAtPresent = copy == FsrRecordingCopy::kAtPresent;
     return {true, output.copyAtPresent, copy == FsrRecordingCopy::kWithCompositionPainted};
+}
+
+DX12FsrOverlayPlacement DX12_PlaceFsrPassthroughOverlay(IDXGISwapChain* proxy) {
+    ThreadOutput& output = t_output;
+    const bool sameProxy = output.proxy == proxy;
+    output.proxy = proxy;
+    output.insideProxyPresent = true;
+    if (!BeginOutput(output, Route::kPassthrough, nullptr) || !sameProxy)
+        return {};
+    const bool copyAtPresent = PlanRecordingCopy() == FsrRecordingCopy::kAtPresent;
+    if (IsRecordingVideo() && !copyAtPresent)
+        return {};
+    const Microsoft::WRL::ComPtr<ID3D12Resource> target = RememberedBuffer(output);
+    if (!target)
+        return {};
+    renderer::OutputRequest request;
+    request.swapChain = output.swapChain;
+    request.queue = output.ownerQueue;
+    request.target = target.Get();
+    request.hdr = ResolveSwapchainOutputHDRState(output.swapChain, target->GetDesc().Format, nullptr);
+    if (!ProvePresentSubmission(output, request) || !renderer::PrepareOutput(request, &output.prepared))
+        return {};
+    output.target = target.Get();
+    output.order.NoteWaiting();
+    output.frameAttributed = true;
+    output.copyAtPresent = copyAtPresent;
+    return {true, copyAtPresent};
+}
+
+void DX12_EndFsrProxyPresent() {
+    ThreadOutput& output = t_output;
+    if (output.route != Route::kPassthrough)
+        return;
+    // Without a placement AMD generated outputs for this frame and presents them from its own thread.
+    if (output.insideProxyPresent && !output.order.Open()) {
+        output.insideProxyPresent = false;
+        return;
+    }
+    output.insideProxyPresent = false;
+    if (output.prepared.renderer)
+        DropPrepared(output, "the game's Present returned without it");
+    output.order.AbandonOutput();
 }
 
 void DX12_NoteFsrOutputSubmission(ID3D12CommandQueue* queue, const void* caller, bool nested) {
@@ -262,11 +373,20 @@ void DX12_SettleFsrOverlayAtPresent(IDXGISwapChain* swapChain) {
     if (!output.order.Open() || !swapChain)
         return;
     const bool waiting = output.prepared.renderer != nullptr;
-    // Another swapchain presented from this thread says nothing about the open output.
-    if ((waiting || swapChain != output.swapChain) && !PresentsBuffer(swapChain, output.target)) {
-        if (swapChain != output.swapChain)
-            return;
-        DropPrepared(output, "the Present shows another buffer");
+    if (waiting || swapChain != output.swapChain) {
+        const bool shown = output.target && CurrentBuffer(swapChain).Get() == output.target;
+        if (!shown && swapChain != output.swapChain) {
+            // Another swapchain presented from this thread says nothing about the open output, unless it is the one
+            // that shows it: AMD's own, below a buffer the composition does not name.
+            if (waiting || output.route == Route::kFinalBatch ||
+                ce::fg_presenter::PresenterFor(swapChain) != ce::fg_presenter::Presenter::kFFXSwapchain) {
+                return;
+            }
+        } else if (!shown) {
+            DropPrepared(output, "the Present shows another buffer");
+        }
+        if (!waiting)
+            output.indirect = !shown && output.route == Route::kPresentCallback;
     }
     const bool sameOwner = AdoptPresentation(output, swapChain);
     if (output.prepared.renderer) {
@@ -275,12 +395,18 @@ void DX12_SettleFsrOverlayAtPresent(IDXGISwapChain* swapChain) {
         else
             DropPrepared(output, "its queue no longer owns the swapchain");
     }
+    if (output.probe.renderer && !output.probeSubmitted && sameOwner) {
+        output.probeSubmitted = renderer::SubmitPreparedOutput(output.probe, &SubmitOverlay);
+        if (!output.probeSubmitted)
+            output.probe = {};
+    }
     const bool layerDrew = output.order.LayerDrew();
     output.order.EndOutput();
     NotePlacementEdge(output, waiting);
     // The final-batch route's renderer is warm already; the callback's lists are created once another overlay draws.
     if (layerDrew && output.ownerQueue && output.route == Route::kPresentCallback && !output.order.LostOutput()) {
-        renderer::EnsureOutputLists(output.ownerQueue, output.target, &dx12_hook_g_FFXPresentOverlayAdapter);
+        renderer::EnsureOutputLists(output.ownerQueue, CurrentBuffer(swapChain).Get(),
+                                    &dx12_hook_g_FFXPresentOverlayAdapter);
     }
     output.target = nullptr;
 }

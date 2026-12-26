@@ -6,13 +6,15 @@ struct ID3D12CommandQueue;
 struct ID3D12Resource;
 struct IDXGISwapChain;
 
-// Keeps CE's overlay above overlays hooked into the Present chain under FSR frame generation, on both routes: AMD's
-// present callback and the final-batch route (dx12_hook_ffx_topmost_batch.cpp).
+// Keeps CE's overlay above overlays hooked into the Present chain under FSR frame generation, on every route: AMD's
+// present callback, the final-batch route (dx12_hook_ffx_topmost_batch.cpp), and the game's own back buffer while
+// frame generation is paused (dx12_hook_ffx_proxy_present.cpp).
 //
 // The overlay is recorded where it always was, while AMD composes the output. While such an overlay draws, that list
 // is submitted only when the output's Present reaches CE - below the Present chain, so after everything the chain
 // drew - instead of with the composition. Whatever can fail does so at the composition, where the overlay can still be
-// drawn as before. When and why it may wait: dx12_overlay_policy/fsr_layer_order.h.
+// drawn as before: a list without pixels goes first, and only once the GPU completed it does the overlay rely on that
+// way. When and why it may wait: dx12_overlay_policy/fsr_layer_order.h.
 //
 // All state belongs to the calling thread: AMD composes an output and presents it on the same one.
 
@@ -36,6 +38,13 @@ struct DX12FsrFinalBatchOutput {
     GraphOutputContext graphOutput;
 };
 DX12FsrOverlayPlacement DX12_PlaceFsrFinalBatchOverlay(const DX12FsrFinalBatchOutput& output);
+
+// Paused frame generation without a present callback: AMD copies the game's frame to the back buffer and presents it
+// inside the game's Present on `proxy`, which is about to be forwarded. A recording's copy follows at the Present too;
+// one that leaves other overlays out has no place there, and then the overlay does not wait either.
+DX12FsrOverlayPlacement DX12_PlaceFsrPassthroughOverlay(IDXGISwapChain* proxy);
+// The game's Present on AMD's swapchain returned, whether or not an overlay was placed for it.
+void DX12_EndFsrProxyPresent();
 
 // The final-batch route's account of the output this thread presents now: its overlay was drawn at the Present
 // (dx12_hook_ffx_topmost_batch.cpp).

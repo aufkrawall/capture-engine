@@ -382,28 +382,53 @@ the build-by-build record of the vtable[8] fixups, the E9-JMP and explicit-invok
 null-callback slot recovery, the external-chain trampoline and the DLSS-FG queue routing that
 `hook/present/dxgi_shared.cpp` and `dxgi_swapchain_wrap.cpp` still carry anchors for.
 
-## RESOLVED: native FSR FG put CE below Steam again — the deep body hook adds the topmost composite (2026-08-13, build 0.1.5999)
+## CURRENT: under FSR FG CE draws last, at the output's Present (2026-12-26, hardware pending)
 
-> **SUPERSEDED (2026-09-04, `cff7a507`): disabled.** `DecideBelowForeignChainFSRDeepDraw` returns `kUnavailable`
-> unconditionally, so the composite below never renders and the FFX present callback is the only native-FSR overlay route.
+Steam, RTSS, ReShade, Social Club and Epic's overlay draw inside the Present of the swapchain AMD presents, after AMD
+composed the output. Whatever CE adds to the composition is below them, on every FSR route.
 
-The 0.1.5960 rule fixed draw order for ordinary and DLSS-FG presents, but the native FSR FG app-callback route re-created the same symptom one layer deeper. Session `20260813_061015` (Talos + Steam overlay + official FFX FSR FG, build 0.1.5995) shows why: CE's FFX present callback composites the overlay into the runtime output buffer, the runtime presents that buffer through DXGI afterwards, and Steam's entry hook composites on top of it. CE's deep body hook below the foreign chain runs on that same present every frame — the `[OVERLAY LAYER] deep-body-below-foreign-chain` note fired — but `ShouldSkipSeparateOverlayGpuWorkForCurrentSwapchain` routed the actual draw away because the runtime-owned native-FSR path must normally keep CE's separate GPU work suppressed.
+- **Rule** (`hook/d3d12/dx12_hook_fsr_layer_order.{h,cpp}`, policy `dx12_overlay_policy/fsr_layer_order.h`): the overlay
+  is recorded where it always was, but while such an overlay draws, its list is submitted when that output's Present
+  reaches CE's detour below the chain. Everything that can fail does so at the composition, where CE can still draw as
+  before. No CPU wait, no fence and no `Signal` on AMD's queue; slots are freed by inline GPU markers.
+- **When it waits:** another component submitted to the swapchain's own queue between composition and Present within
+  the last 16 outputs, *and* the previous output of this thread was composed and then presented, in that order.
+  Without another overlay nothing changes: CE stays in AMD's composition and submits nothing of its own.
+- **Proof first:** a list with only a marker is submitted at a Present and has to complete before the overlay relies on
+  that way (session 20260703_210021: CE's work on a paused runtime's queue never completed; the cause was not found).
+- **One lost output ends it:** if an output is shown without the overlay that waited for it, that presentation keeps CE
+  in the composition for good (`an output was shown without the overlay...`). Never flickering outranks being on top.
+- **Routes:**
+  - present callback (Talos): `DX12_PlaceFsrCallbackOverlay`;
+  - no callback (GTA V Enhanced): `DX12_PlaceFsrFinalBatchOverlay`; the final batch then carries only the route's marker;
+  - paused, no callback: `DX12_PlaceFsrPassthroughOverlay`. FidelityFX SDK 1.1.4 stops its presenter thread when frame
+    generation is disabled, executes one list on its present queue and calls the real Present inside the game's own.
+    Such a frame is owned by `FFXFrameOverlayOwner::kAtPresent`;
+  - behind a nested presenter (Streamline's `sl.dlss_g.dll`): the target is the native back buffer, not the buffer AMD's
+    callback names.
+- **Not covered on purpose:** the protected FidelityFX startup, before the first `ffxConfigure`, keeps the proxy back
+  buffer route; a paused game without a callback does so while a recording leaves other overlays out.
+- **Recordings:** with other overlays included, the copy follows at the Present, after them. Excluded: the callback route
+  draws CE onto the held clean copies, the final batch draws CE onto the copy inside the copy's own list
+  (`PlanFsrRecordingCopy`, `PaintOutputCopy`). No-callback recordings contain other overlays since then.
+- **Lifetime:** a swapchain remembered between two Presents is only used while its destruction witness says it lives.
+- **Log:** `[OVERLAY LAYER] FSR <route>: CE's overlay is submitted at the Present now` / `is back in the runtime's
+  composition`.
+- **Tests:** `FlowFSRLayerOrder.*` reads the pixels of every output with stand-ins lying over CE's panel, on both routes,
+  paused, nested, HDR, in recordings and through FSR/DLSS/off switches; with the change disabled 15 of its first 17
+  scenarios failed. `FsrLayerOrderTest`, `FsrRecordingCopyTest`. WARP cannot show AMD's real pacing.
+- **To check on hardware:** GTA first (its no-callback route never had a CE submission of its own at the Present), then
+  Talos, menus, FSR/DLSS/off switches, pacing, recordings with and without other overlays.
 
-- **Fix**: `DecideBelowForeignChainFSRDeepDraw` + `DX12_CompositeOverlayBelowForeignChainForRuntimeOwnedFSR` (`hook/d3d12/dx12_overlay_policy/ffx_routing.h`, `hook/d3d12/dx12_hook_ffx_owner_queue.cpp`, invoked at the start of `DrawOverlayFrame` in `hook/d3d12/dx12_hook_process_session_stage5_fg_transition.cpp`). When CE is below a foreign chain, at least one tracked overlay is loaded, the FFX present callback is live and un-stalled, and none of the no-callback/teardown/protected-startup/deviceremoved states apply, the deep body hook draws a second overlay composite onto the presented swapchain's exact current backbuffer on the swapchain-owning queue. In the repro that is the queue Steam's own ECL went through (`scQueue=000001A1FA0B1440`), so queue order is Steam -> CE and CE's overlay is topmost. This independent route must run before the normal `overlayInit && syncInit` gate: app-callback routing intentionally invalidates that normal backend, and nesting the dedicated renderer behind it makes the topmost route unreachable.
-- **Why it is safe where 0.1.5970-0.1.5972 were not**: the draw uses `dx12_ffx_suspend_overlay` — the exact-current-buffer RTV per frame (the normal backend's preserved RTV heap can still reference the pre-FG buffers, the stale-target shape of the 0.1.5972 FG-off device removal), per-slot in-flight refusal without waiting/overwriting, and retained target resources until completion proof. It is the swapchain-owning queue (not the idle game queue of the 0.1.5970 save-load "never landed" case). The callback baseline remains until the first successful deep submit; each success arms exactly the next callback to yield, and that callback consumes the proof. If deep Presents stop or a submit is refused, no stale latch survives to suppress the following callback.
-- **Route value**: `DX12OverlayRenderRoute::kBelowForeignChainRuntimeOwnedFSR` (`below-foreign-chain-runtime-owned-fsr`); the layering diagnostic is `[OVERLAY LAYER] ... site=deep-body-below-foreign-chain-runtime-owned-fsr ...`. The FG-UI-composition `[OVERLAY LAYER]` note no longer claims the callback is the only runtime-safe channel unconditionally.
-- **Explicitly excluded**: no-callback internal composition (the documented ffxQuery wedge / 0x887A002B boundary), explicit FSR-off teardown, stalled callbacks (the existing stall fallback rules own that state), protected startup quiescence, DLSS/Streamline, and any frame where the routed queue is not the swapchain queue.
-- **Tests**: `tests/test_ffx_below_foreign_chain_policy.cpp`. Verify gate passed on 0.1.5999. User runs subsequently confirmed FSR topmost layering; ReShade and the full cross-runtime switch matrix remain open hardware coverage.
-- **Follow-up (2026-08-13, build 0.1.6000)**: the Talos FSR-FG + Steam validation run crashed on the FSR->DLSS
-  menu switch with the game's own `WindowsD3D12Viewport.cpp:267` `80070005` fatal ensure, because the deep draw's
-  renderer state is keyed by the PRESENTED FFX swapchain while the FFX teardown only retired the registered
-  game-facing proxy states — the deep-draw command lists/backbuffer refs survived the FFX swapchain teardown.
-  `RetireAllForNativeFSRTeardown` now retires every live suspend-overlay state at both the Streamline-enable prep
-  and FFX context-destroy boundaries (`hook/d3d12/dx12_ffx_suspend_overlay.cpp`,
-  `hook/d3d12/dx12_hook_fg_state.cpp`, `hook/d3d12/dx12_hook_ffx_owner_queue.cpp`); in-flight states stay retained
-  until their own fence completes. See the guardrails invariant and `log/recent.md` for the dump evidence.
+History: a separate deep-body composite did this for the callback route from 0.1.5999 (2026-08-13; the user confirmed
+CE on top in Talos) until `cff7a507` (2026-09-04) turned it off; it kept a renderer of its own, handed over between two
+routes and once outlived the swapchain. It was removed on 2026-12-26. Its teardown rule still holds: every renderer keyed
+by the presented swapchain is retired by `RetireAllForNativeFSRTeardown`.
 
-## VALIDATED: no-callback FSR learns the final GPU batch and joins it last (2026-08-14)
+## No-callback FSR learns the runtime's final GPU batch and joins it (2026-08-14, anchor rule 2026-10-24)
+
+The final-batch route itself is unchanged; since 2026-12-26 its overlay moves to the Present while other overlays draw
+(section above). Older statements below that CE is last by joining the final batch are about the time before 2026-10-24.
 
 Session `installed/captureengine/logs/20260814_015902` is the distinct no-app-callback topology
 (`internalNoCallback=1`). Proxy-Present prework correctly draws CE into the registered/substituted FFX UI texture

@@ -249,7 +249,7 @@ void DX12_UnregisterNativeFSRSwapchainPresentationQueue(void* context, const cha
         HookLogImportant("DX12: Released %zu native-FSR proxy queue binding(s) (%s)", releasedBindings.size(),
                          reason ? reason : "unregistered");
     }
-    // The below-foreign-chain deep draw keys its renderer state by the presented FFX swapchain, not by the
+    // The final-batch route keys its renderer state by the presented FFX swapchain, not by the
     // registered game-facing proxy above. Retire every remaining suspend-overlay state at this teardown
     // boundary so no CE command lists/backbuffer references outlive the FFX swapchain teardown (the
     // documented E_ACCESSDENIED boundary for the game's resize/present).
@@ -398,7 +398,10 @@ HRESULT SignalNativeFSROwnerQueueOverlayFence(ID3D12CommandQueue* queue, ID3D12F
     return queue && fence ? queue->Signal(fence, value) : E_INVALIDARG;
 }
 
-bool DX12_CompositeOverlayOntoSuspendBackbuffer(IDXGISwapChain* proxy, const char* routeName) {
+bool DX12_CompositeOverlayOntoSuspendBackbuffer(IDXGISwapChain* proxy, const char* routeName, bool overlayAtPresent) {
+    // With the overlay left to the Present only the game's frame may still need its post-processing here.
+    if (overlayAtPresent && !ce::sharpen::Requested(ce::sharpen::ResolveRequest(GetActiveGraphicsConfigCached())))
+        return true;
     IDXGISwapChain3* swapChain3 = nullptr;
     ID3D12Resource* backBuffer = nullptr;
     if (proxy && SUCCEEDED(proxy->QueryInterface(IID_PPV_ARGS(&swapChain3))) && swapChain3) {
@@ -461,6 +464,8 @@ bool DX12_CompositeOverlayOntoSuspendBackbuffer(IDXGISwapChain* proxy, const cha
     request.presentationQueue = ownerQueue.queue;
     request.targetResource = backBuffer;
     request.applyPostProcess = true;
+    request.renderOverlay = !overlayAtPresent;
+    request.overlayAtPresent = overlayAtPresent;
     request.routeName = routeName && routeName[0] ? routeName : "proxy-backbuffer";
     request.submitCommandList = &SubmitNativeFSROwnerQueueOverlayCommandList;
     request.signalFence = &SignalNativeFSROwnerQueueOverlayFence;
@@ -469,7 +474,7 @@ bool DX12_CompositeOverlayOntoSuspendBackbuffer(IDXGISwapChain* proxy, const cha
     backBuffer->Release();
     ownerQueue.queue->Release();
 
-    if (rendered) {
+    if (rendered && !overlayAtPresent) {
         // Drawn into this frame's proxy backbuffer: judged by the frame's outputs (dx12_hook_ffx_topmost_batch.cpp).
         NoteDX12OverlayRendered(DX12OverlayRenderRoute::kFFXPresentCallback, /*frameAttributed=*/true);
     }

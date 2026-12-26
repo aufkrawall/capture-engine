@@ -422,23 +422,32 @@ public:
         return RenderResult::kRendered;
     }
 
-    // The overlay for `targetResource`, recorded and closed but not submitted. The slot stays taken until
+    // The overlay for `targetResource` - or, without one, the marker alone - recorded and closed but not submitted. The slot stays taken until
     // SubmitPrepared's list ran on the GPU or DiscardPrepared gave it back. No reference to the target is kept: it is
     // the back buffer of a Present still to come, which keeps its swapchain alive.
-    bool Prepare(ID3D12Resource* targetResource, const D3D12_RESOURCE_DESC& targetDesc, GraphOutputContext graphOutput,
-                 PreparedOutput* prepared) {
+    bool Prepare(ID3D12Resource* targetResource, const D3D12_RESOURCE_DESC& targetDesc, bool drawOverlay,
+                 GraphOutputContext graphOutput, PreparedOutput* prepared) {
         size_t slotIndex = kFrameSlotCount;
         if (!inlineCompletionMarker || !DeviceHealthy() ||
             OpenSlot(0, /*reservedSlot=*/false, &slotIndex) != RenderResult::kRendered) {
             return false;
         }
         ID3D12GraphicsCommandList* const list = slots[slotIndex].commandList.Get();
-        const bool drew = DrawOutput(list, slotIndex, targetResource, targetDesc, graphOutput, prepared);
+        const bool recorded = drawOverlay
+                                  ? DrawOutput(list, slotIndex, targetResource, targetDesc, graphOutput, prepared)
+                                  : MarkOutput(list, slotIndex, targetResource, {}, prepared);
         if (SUCCEEDED(list->Close()))
-            return drew;
-        if (drew)
+            return recorded;
+        if (recorded)
             DiscardPrepared(*prepared);
         return false;
+    }
+
+    // A slot is taken again only after its list completed, so a newer marker there answers for this one too.
+    bool HasCompleted(const PreparedOutput& submitted) const {
+        return submitted.slot < kFrameSlotCount && completionMarkers &&
+               (slots[submitted.slot].markerValue != submitted.marker ||
+                completionMarkers[submitted.slot] == submitted.marker);
     }
 
     // The same draw into a list of the caller's, which goes to this renderer's queue.
@@ -478,22 +487,28 @@ private:
                     const D3D12_RESOURCE_DESC& targetDesc, GraphOutputContext graphOutput, PreparedOutput* drawn) {
         RecordTargetWrites(list, slotIndex, targetResource, targetDesc, D3D12_RESOURCE_STATE_PRESENT,
                            /*clearTransparent=*/false, /*renderOverlay=*/true, 0, graphOutput);
-        FrameSlot& slot = slots[slotIndex];
-        slot.markerValue = 0;
+        slots[slotIndex].markerValue = 0;
         OverlayAdapter& adapter = sharedOverlay ? *sharedOverlay : overlay;
         const CustomOverlay::DX12DrawRecord draw = adapter.LastDX12Draw();
         if (draw.commandList != list)
             return false;
+        if (MarkOutput(list, slotIndex, targetResource, draw, drawn))
+            return true;
+        adapter.AbandonDX12Draw(draw);
+        return false;
+    }
+
+    bool MarkOutput(ID3D12GraphicsCommandList* list, size_t slotIndex, ID3D12Resource* targetResource,
+                    const CustomOverlay::DX12DrawRecord& draw, PreparedOutput* marked) {
+        FrameSlot& slot = slots[slotIndex];
         const uint32_t markerValue = RecordCompletionMarker(list, slotIndex);
-        if (markerValue == 0) {
-            adapter.AbandonDX12Draw(draw);
-            return false;
-        }
         slot.markerValue = markerValue;
+        if (markerValue == 0)
+            return false;
         // Never proof that the final-batch route's own submission completed.
         slot.submissionSequence = 0;
         ++frameCount;
-        *drawn = {this, slotIndex, markerValue, targetResource, draw};
+        *marked = {this, slotIndex, markerValue, targetResource, draw};
         return true;
     }
 

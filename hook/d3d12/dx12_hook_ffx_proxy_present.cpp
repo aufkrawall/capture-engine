@@ -1,6 +1,7 @@
 #include "dx12_hook_internal.h"
 #include "hook/runtime/hook_clock.h"
 #include "dx12_hook_ffx_shared.h"
+#include "dx12_hook_fsr_layer_order.h"
 
 #include <psapi.h>
 #include "hook/d3d12/dx12_overlay_policy/ffx_substitute_retirement.h"
@@ -169,7 +170,8 @@ static bool DX12_IsFFXUiResourceKeptPerFrame() {
     return perFrame;
 }
 
-static void DX12_RunFFXProxyPrePresentWork(IDXGISwapChain* proxy, const char* entryPoint, uint64_t frame) {
+// `shown`: the Present shows the frame (no DXGI_PRESENT_TEST).
+static void DX12_RunFFXProxyPrePresentWork(IDXGISwapChain* proxy, const char* entryPoint, uint64_t frame, bool shown) {
     const bool nativeNoCallbackCompositionActive = DX12_IsNativeFSRInternalNoCallbackCompositionActive();
     const bool protectedStartupBackbufferRoute =
         ce::dx12_overlay_policy::ShouldUseProtectedOfficialFFXStartupProxyBackbufferRoute(
@@ -222,6 +224,7 @@ static void DX12_RunFFXProxyPrePresentWork(IDXGISwapChain* proxy, const char* en
     using ce::dx12_overlay_policy::FFXProxyPreworkRoute;
     bool composited;
     bool topmostBatchOwnsOverlay = false;
+    bool overlayAtPresent = false;
     const bool suspendBackbufferRoute = !protectedStartupBackbufferRoute && DX12_IsNativeFSRFGSuspendedDisablePending();
     const bool uiResourceRegistered = DX12_IsFFXUiResourceCachedForBundle();
     // Only a frame without a UI resource asks for the proof here; the UI-resource handover below makes its own.
@@ -269,7 +272,11 @@ static void DX12_RunFFXProxyPrePresentWork(IDXGISwapChain* proxy, const char* en
                     failures);
             }
         }
-        composited = DX12_CompositeOverlayOntoSuspendBackbuffer(proxy, preworkRouteName);
+        // Overlays drawing in the Present chain: CE's follows them, to the back buffer AMD presents this frame in.
+        overlayAtPresent = shown && preworkRoute == FFXProxyPreworkRoute::kSuspendBackbuffer &&
+                           DX12_PlaceFsrPassthroughOverlay(proxy).atPresent;
+        composited =
+            DX12_CompositeOverlayOntoSuspendBackbuffer(proxy, preworkRouteName, overlayAtPresent) || overlayAtPresent;
     } else {
         s_substituteRetiredForBackbufferRoute = nullptr;
         // A marker-only append first proves the learned final ECL route without blending CE a second time.
@@ -353,7 +360,9 @@ static void DX12_RunFFXProxyPrePresentWork(IDXGISwapChain* proxy, const char* en
     using ce::dx12_overlay_policy::FFXFrameOverlayOwner;
     ce::dx12_overlay_policy::FFXFrameOwnerRecord owner;
     owner.owner = topmostBatchOwnsOverlay ? FFXFrameOverlayOwner::kTopmost
-                                          : (composited ? FFXFrameOverlayOwner::kBaseline : FFXFrameOverlayOwner::kNone);
+                  : overlayAtPresent      ? FFXFrameOverlayOwner::kAtPresent
+                  : composited            ? FFXFrameOverlayOwner::kBaseline
+                                          : FFXFrameOverlayOwner::kNone;
     if (composited && !proxyBackbufferRoute && !topmostBatchOwnsOverlay) {
         g_FFXUiResourceCompositionActive.store(true, std::memory_order_release);
         g_FFXUiCompositeLastTickMs.store(ce::hook_clock::TickCount64(), std::memory_order_release);
@@ -464,7 +473,7 @@ static HRESULT STDMETHODCALLTYPE DX12_FFXProxyDetourPresent(IDXGISwapChain* self
     const int64_t costStartUs = PerfLogger::GetQpcUs();
     if (outermost && !HookIsShuttingDown() && !g_FFXProxyPresentQuiescing.load(std::memory_order_acquire)) {
         DX12_ApplyFFXProxyVSyncOverride(SyncInterval, Flags);
-        DX12_RunFFXProxyPrePresentWork(self, "Present", frame);
+        DX12_RunFFXProxyPrePresentWork(self, "Present", frame, (Flags & DXGI_PRESENT_TEST) == 0);
     }
     const int64_t forwardUs = PerfLogger::GetQpcUs();
     if (frame) {
@@ -509,7 +518,7 @@ static HRESULT STDMETHODCALLTYPE DX12_FFXProxyDetourPresent1(IDXGISwapChain* sel
     const int64_t costStartUs = PerfLogger::GetQpcUs();
     if (outermost && !HookIsShuttingDown() && !g_FFXProxyPresentQuiescing.load(std::memory_order_acquire)) {
         DX12_ApplyFFXProxyVSyncOverride(SyncInterval, Flags);
-        DX12_RunFFXProxyPrePresentWork(self, "Present1", frame);
+        DX12_RunFFXProxyPrePresentWork(self, "Present1", frame, (Flags & DXGI_PRESENT_TEST) == 0);
     }
     const int64_t forwardUs = PerfLogger::GetQpcUs();
     if (frame) {

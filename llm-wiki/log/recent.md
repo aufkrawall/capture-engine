@@ -1,5 +1,17 @@
 # llm-wiki Log
 
+### 2026-12-26 - FSR FG: CE's overlay above Steam, RTSS, ReShade and others
+
+- Those overlays draw inside the Present of the swapchain AMD presents, so everything CE added to AMD's composition ended up below them. CE's list
+  is still recorded at the composition, but submitted at that output's Present while such an overlay draws. Rules, routes and what to check on
+  hardware: `dx12-overlay-third-party-coexistence.md`. **No hardware run yet.**
+- Rejected: drawing always at the Present (an extra submission on AMD's queue without any need), recording at the Present (a failure there shows an
+  output without the overlay), and the deep-body composite disabled since September (removed; it handed over between two renderers).
+- Read in FidelityFX SDK 1.1.4's `FrameInterpolationSwapChainDX12`: with frame generation disabled the presenter thread is joined, one list runs on
+  the present queue and the real Present follows on the game's thread. That is what makes the paused state safe to wait in.
+- Found by the new pixel scenarios: with recordings that leave other overlays out, CE stayed below them on the callback route all the time; chains
+  AMD creates during the protected startup had no destruction witness; a graph check fails after quick pauses with or without other overlays.
+
 ### 2026-12-26 - Tester report: Gothic II with a path-tracing mod (32-bit game, wrapper DLLs, RTSS running)
 
 - Session on 0.1.7169, RX 9070 XT, 240 Hz VRR. Five things, all changed in code, **no hardware run yet**:

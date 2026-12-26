@@ -296,7 +296,7 @@ bool DX12_TryRecoverNativeFSRSwapchainPresentationQueue(void* context, void* swa
 
 void DX12_UnregisterNativeFSRSwapchainPresentationQueue(void* context, const char* reason);
 
-bool DX12_CompositeOverlayOntoSuspendBackbuffer(IDXGISwapChain* proxy, const char* routeName);
+bool DX12_CompositeOverlayOntoSuspendBackbuffer(IDXGISwapChain* proxy, const char* routeName, bool overlayAtPresent);
 void DX12_UpdateFFXPresentCallbackFrameTiming(PerformanceMetrics* metrics,
                                               bool runtimeOwnsNativeFSRPresentation,
                                               bool callbackYieldsToTopmostRoute);

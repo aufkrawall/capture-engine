@@ -15,7 +15,7 @@ namespace ce::dx12_overlay_policy {
 // this thread was composed and then presented, one after the other. A wrong guess would show an output without the
 // overlay, which is worse than showing it below another overlay, so one such output ends the waiting for good.
 //
-//     BeginOutput() -> [NoteWaiting()] -> NoteLayer()* -> EndOutput()
+//     BeginOutput() -> [NoteWaiting()] -> NoteLayer()* -> EndOutput() or AbandonOutput()
 class FsrLayerOrder {
 public:
     // Outputs CE keeps drawing last after the newest layer draw. A layer that skips outputs must not pull the overlay
@@ -57,6 +57,17 @@ public:
         } else if (outputsSinceLayer_ < kQuietOutputs) {
             ++outputsSinceLayer_;
         }
+    }
+
+    // This thread shows no output now: none is open any more, and the next one has to be observed again before its
+    // overlay may wait.
+    void AbandonOutput() {
+        if (waiting_)
+            Lose();
+        open_ = false;
+        waiting_ = false;
+        layerDrew_ = false;
+        previousPresented_ = false;
     }
 
     // The open output reached its Present without the overlay that waited for it.

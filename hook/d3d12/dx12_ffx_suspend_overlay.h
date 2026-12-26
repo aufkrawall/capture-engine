@@ -82,6 +82,7 @@ struct OutputRequest {
     ID3D12Resource* target = nullptr;     // the back buffer the output is composed into, presented next
     bool hdr = false;                     // final-batch route only: the adapter's owner sets its own
     GraphOutputContext graphOutput;
+    bool drawOverlay = true;  // false: only the completion marker, which changes no pixel
 };
 struct PreparedOutput {
     const void* renderer = nullptr;  // null: nothing is prepared
@@ -98,6 +99,9 @@ bool PrepareOutput(const OutputRequest& request, PreparedOutput* prepared);
 // complete, and the Present they belong to is running. False: not submitted, and discarded.
 bool SubmitPreparedOutput(const PreparedOutput& prepared, SubmitCommandListCallback submit);
 void DiscardPreparedOutput(const PreparedOutput& prepared);
+// How far the GPU got with a submitted output. Unknown once its renderer is gone.
+enum class OutputProgress { kPending, kCompleted, kUnknown };
+OutputProgress ProgressOf(const PreparedOutput& submitted);
 // The same overlay drawn into `list`, onto `copy` (R8/R10/FP16 like the output, in COMMON): the recording's copy of an
 // output whose own overlay follows at the Present. The final-batch renderer only, whose queue `list` has to go to.
 // Discard `painted` when it does not; nothing else has to be done once it was submitted.

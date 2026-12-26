@@ -89,11 +89,13 @@ GameOptions PixelGame(std::vector<PresentChainOverlay> overlays) {
     return options;
 }
 
-// An overlay that starts to draw is above CE until CE saw it once more: the output it first drew on and the one after
-// it, where CE learns whose queue it is. Without a present callback the UI baseline draws until the final-batch route
+// An overlay that starts to draw is above CE on the output it first drew on, on the one where CE learns whose queue it
+// is, and until a list of CE's without pixels, submitted at a Present, proved that this way reaches the GPU. Without a present callback the UI baseline draws until the final-batch route
 // proved itself (make before break), below the Present chain as the game's own UI is.
-constexpr size_t kOutputsUntilLastWithCallback = 2;
-constexpr size_t kOutputsUntilLastWithoutCallback = 14;
+constexpr size_t kOutputsUntilLastWithCallback = 4;
+constexpr size_t kOutputsUntilLastWithoutCallback = 16;
+// Paused frame generation presents from the game's thread, where CE first has to see that happen.
+constexpr size_t kOutputsUntilLastSuspended = 4;
 
 // Without the last output: the game waits for it instead of rendering on, so no newer display sample exists for its
 // graph to scroll into and it may stand still, with or without other overlays.
@@ -148,7 +150,7 @@ void ExpectPanelOnTopWhileActive(bool presentCallback, const GameOptions& option
         ASSERT_TRUE(game.SetFSRFrameGeneration(false, presentCallback)) << game.Error();
         ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
         ExpectPublished(game, 0, 1, "FSR FG off");
-        (void)watch.Take();
+        ExpectPanelOnTop("suspended", watch.Take(), kOutputsUntilLastSuspended);
     }
     ExpectSound(game);
 }
@@ -184,8 +186,64 @@ GameOptions NestedPixelGame() {
     return options;
 }
 
+TEST(FlowFSRLayerOrder, WithAPresentCallbackCEStaysOnTopUnderANestedPresenter) {
+    ExpectPanelOnTopWhileActive(true, NestedPixelGame());
+}
+
 TEST(FlowFSRLayerOrder, WithoutAPresentCallbackCEStaysOnTopUnderANestedPresenter) {
     ExpectPanelOnTopWhileActive(false, NestedPixelGame());
+}
+
+// A HUD texture registered with the runtime, which CE's baseline draws into: GTA V Enhanced and most FSR 3 titles.
+TEST(FlowFSRLayerOrder, WithoutAPresentCallbackCEStaysAboveSteamWithARegisteredHud) {
+    GameOptions options = PixelGame({{OverlayStandIn::kSteam, 0, true}});
+    options.fsrUi = FSRUiResource::kFullSizeWithSuspendedPlaceholder;
+    ExpectPanelOnTopWhileActive(false, options);
+}
+
+// FSR 4 on RDNA 4: the runtime hands its swapchain to AMD's driver, whose image then composes and presents.
+TEST(FlowFSRLayerOrder, WithAPresentCallbackCEStaysAboveSteamInTheDriversRuntime) {
+    GameOptions options = PixelGame({{OverlayStandIn::kSteam, 0, true}});
+    options.fsrDriverDelegatedBackend = true;
+    ExpectPanelOnTopWhileActive(true, options);
+}
+
+TEST(FlowFSRLayerOrder, WithoutAPresentCallbackCEStaysAboveSteamInTheDriversRuntime) {
+    GameOptions options = PixelGame({{OverlayStandIn::kSteam, 0, true}});
+    options.fsrDriverDelegatedBackend = true;
+    ExpectPanelOnTopWhileActive(false, options);
+}
+
+// Frame generation paused and resumed faster than any of the routes settles: every output still has CE's overlay once.
+void ExpectSoundThroughQuickPauses(bool presentCallback) {
+    FlowGame game(PixelScenarioName());
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(
+        PixelGame({{OverlayStandIn::kSteam, 0, true}, {OverlayStandIn::kReShade, 0, true}})))
+        << game.Error();
+    ASSERT_TRUE(game.RenderFrames(12)) << game.Error();
+    ASSERT_TRUE(game.SetFSRFrameGeneration(true, presentCallback)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(40)) << game.Error();
+    for (const int frames : {1, 2, 3, 4, 5, 7, 11, 1, 1, 2, 18, 2}) {
+        ASSERT_TRUE(game.SetFSRFrameGeneration(false, presentCallback)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(frames)) << game.Error();
+        ASSERT_TRUE(game.SetFSRFrameGeneration(true, presentCallback)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(frames)) << game.Error();
+    }
+    PanelWatch watch(game);
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    // Not the graph's motion: the pauses' uneven frame times rescale it while they leave the view, with or without
+    // other overlays.
+    ExpectPanelOnTop("active", watch.Take(),
+                     presentCallback ? kOutputsUntilLastWithCallback : kOutputsUntilLastWithoutCallback, false);
+    ExpectSound(game);
+}
+
+TEST(FlowFSRLayerOrder, WithAPresentCallbackQuickPausesLoseNoOverlay) {
+    ExpectSoundThroughQuickPauses(true);
+}
+
+TEST(FlowFSRLayerOrder, WithoutAPresentCallbackQuickPausesLoseNoOverlay) {
+    ExpectSoundThroughQuickPauses(false);
 }
 
 // A toast that ends: CE goes back into the runtime's composition. Neither edge may cost an output its panel or blend
@@ -371,9 +429,20 @@ struct RecordedImages {
         if (!panel)
             lastOther = inside;
     }
+
+    std::string Describe(const FlowGame& game) const {
+        std::ostringstream text;
+        text << "panel over the other overlay " << panelOverLayer << ", panel over the game " << panelOverGame
+             << ", other overlay only " << layerOnly << " of " << total << " (last without a panel 0x" << std::hex
+             << lastOther << "); logs: " << game.LogDirectory();
+        return text.str();
+    }
 };
 
 enum class Recorded { kEverything, kWithoutOtherOverlays };
+
+// Until CE draws at the Present again, a copy is taken with the composition, before the other overlay drew.
+constexpr uint64_t kImagesBelowTheLayerPerSwitch = 4;
 
 void RecordUnderALayer(bool presentCallback, Recorded recorded) {
     FlowGame game(PixelScenarioName());
@@ -408,10 +477,7 @@ void RecordUnderALayer(bool presentCallback, Recorded recorded) {
     EXPECT_GE(images.total, static_cast<uint64_t>(2 * kFrames - 6)) << "logs: " << game.LogDirectory();
     const uint64_t expected = recorded == Recorded::kEverything ? images.panelOverLayer : images.panelOverGame;
     // The recording's first outputs were composed before CE saw it start.
-    EXPECT_GE(expected + 2, images.total)
-        << "panel over the other overlay " << images.panelOverLayer << ", panel over the game " << images.panelOverGame
-        << ", other overlay only " << images.layerOnly << " of " << images.total << " (last without a panel 0x"
-        << std::hex << images.lastOther << "); logs: " << game.LogDirectory();
+    EXPECT_GE(expected + 2, images.total) << images.Describe(game);
     LARGE_INTEGER frequency{};
     QueryPerformanceFrequency(&frequency);
     const double outputUs = 1000000.0 / 144.0 / 2;
@@ -440,6 +506,71 @@ TEST(FlowFSRLayerOrder, ARecordingWithAPresentCallbackLeavesTheOtherOverlayOut) 
 
 TEST(FlowFSRLayerOrder, ARecordingWithoutAPresentCallbackLeavesTheOtherOverlayOut) {
     RecordUnderALayer(false, Recorded::kWithoutOtherOverlays);
+}
+
+// A recording that runs across pauses of frame generation has CE's overlay in every image, the other one in all or none
+// of them, and after it CE is on top of a paused game again.
+void RecordAcrossPauses(bool presentCallback, Recorded recorded) {
+    FlowGame game(PixelScenarioName());
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(PixelGame({{OverlayStandIn::kSteam, 0, true}}))) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(12)) << game.Error();
+    SharedMemoryLayout* const memory = game.CaptureMemory();
+    ASSERT_NE(memory, nullptr);
+    memory->BeginWriteOverlayConfig();
+    memory->overlayConfig.captureIncludeOverlay = true;
+    memory->overlayConfig.captureIncludeThirdPartyOverlays = recorded == Recorded::kEverything;
+    memory->EndWriteOverlayConfig();
+    const auto capture = reinterpret_cast<void (*)(bool)>(
+        GetProcAddress(GetModuleHandleW(L"capture_hook_x64.dll"), "CEFlow_SetInjectCapture"));
+    ASSERT_NE(capture, nullptr);
+    ASSERT_TRUE(game.SetFSRFrameGeneration(true, presentCallback)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(40)) << game.Error();
+    ASSERT_TRUE(game.SetFSRFrameGeneration(false, presentCallback)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(10)) << game.Error();
+    memory->fpsLimiter.SetCaptureFps(0);
+    RecordedImages images;
+    {
+        // Starts and ends in a pause, while CE's overlay waits for each Present.
+        capture(true);
+        const auto stopCapture = ce::make_scope_guard([&] { capture(false); });
+        CaptureReader reader(game);
+        reader.onImage = [&images](const uint32_t* pixels, size_t stride, UINT width, UINT height) {
+            images.Judge(pixels, stride, width, height);
+        };
+        for (int phase = 0; phase < 5; ++phase) {
+            if (phase > 0) {
+                ASSERT_TRUE(game.SetFSRFrameGeneration(phase % 2 == 1, presentCallback)) << game.Error();
+            }
+            for (int i = 0; i < 20; ++i) {
+                ASSERT_TRUE(game.RenderFrame()) << game.Error();
+                ASSERT_TRUE(reader.Consume()) << "logs: " << game.LogDirectory();
+            }
+        }
+    }
+    EXPECT_GE(images.total, 100u) << "logs: " << game.LogDirectory();
+    EXPECT_EQ(images.panelOverLayer + images.panelOverGame, images.total) << images.Describe(game);
+    const uint64_t other = recorded == Recorded::kEverything ? images.panelOverGame : images.panelOverLayer;
+    EXPECT_LE(other, recorded == Recorded::kEverything ? kImagesBelowTheLayerPerSwitch * 5 : 0) << images.Describe(game);
+    PanelWatch watch(game);
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    ExpectPanelOnTop("paused after the recording", watch.Take(), kOutputsUntilLastSuspended);
+    ExpectSound(game);
+}
+
+TEST(FlowFSRLayerOrder, ARecordingAcrossPausesWithAPresentCallbackKeepsThePanel) {
+    RecordAcrossPauses(true, Recorded::kEverything);
+}
+
+TEST(FlowFSRLayerOrder, ARecordingAcrossPausesWithoutAPresentCallbackKeepsThePanel) {
+    RecordAcrossPauses(false, Recorded::kEverything);
+}
+
+TEST(FlowFSRLayerOrder, ARecordingAcrossPausesWithAPresentCallbackLeavesTheOtherOverlayOut) {
+    RecordAcrossPauses(true, Recorded::kWithoutOtherOverlays);
+}
+
+TEST(FlowFSRLayerOrder, ARecordingAcrossPausesWithoutAPresentCallbackLeavesTheOtherOverlayOut) {
+    RecordAcrossPauses(false, Recorded::kWithoutOtherOverlays);
 }
 
 }  // namespace

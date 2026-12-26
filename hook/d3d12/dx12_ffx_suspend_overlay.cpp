@@ -248,7 +248,7 @@ bool PrepareOutput(const OutputRequest& request, PreparedOutput* prepared) {
     if (request.swapChain) {
         state->UpdateHdr(request.hdr);
     }
-    return state->Prepare(request.target, desc, request.graphOutput, prepared);
+    return state->Prepare(request.target, desc, request.drawOverlay, request.graphOutput, prepared);
 }
 
 bool SubmitPreparedOutput(const PreparedOutput& prepared, SubmitCommandListCallback submit) {
@@ -292,6 +292,18 @@ void DiscardPreparedOutput(const PreparedOutput& prepared) {
         state->DiscardPrepared(prepared);
         PruneRetiredStates();
     }
+}
+
+OutputProgress ProgressOf(const PreparedOutput& submitted) {
+    if (g_ShuttingDown.load(std::memory_order_acquire)) {
+        return OutputProgress::kUnknown;
+    }
+    std::lock_guard<std::recursive_mutex> lock(g_StateMutex);
+    const RendererState* const state = FindRenderer(submitted.renderer);
+    if (!state) {
+        return OutputProgress::kUnknown;
+    }
+    return state->HasCompleted(submitted) ? OutputProgress::kCompleted : OutputProgress::kPending;
 }
 
 bool HasCompletedInlineRender(void* proxySwapChain) {
