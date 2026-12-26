@@ -8,6 +8,7 @@
 // by then, and the waiting copy used to be labelled with that: after an HDR switch an HDR picture as SDR, or the reverse.
 
 using ce::dx12_frame_publication::CopiedFrame;
+using ce::dx12_frame_publication::RingEntry;
 using ce::dx12_frame_publication::WriteRingEntry;
 
 namespace {
@@ -50,13 +51,13 @@ TEST_F(Dx12FramePublicationTest, TheEntryCarriesTheCopyAndItsTiming) {
     metadata.captureFlags = SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT;
     metadata.displayTimingSequence = 77;
     metadata.displayTimingGeneration = 3;
-    const auto entry = WriteRingEntry(*layout_, Copy(9, PresentedColor::Hdr), 1234, &metadata);
-    ASSERT_TRUE(entry);
-    EXPECT_TRUE(entry->wasEmpty);
-    EXPECT_EQ(entry->index, 0u);
-    EXPECT_EQ(entry->depth, 0u);
+    const RingEntry entry =
+        WriteRingEntry(*layout_, Copy(9, PresentedColor::Hdr), 1234, &metadata).value_or(RingEntry{});
     const FrameSlot& slot = layout_->frameRing.slots[0];
-    EXPECT_EQ(entry->slot, &slot);
+    ASSERT_EQ(entry.slot, &slot);
+    EXPECT_TRUE(entry.wasEmpty);
+    EXPECT_EQ(entry.index, 0u);
+    EXPECT_EQ(entry.depth, 0u);
     EXPECT_EQ(slot.captureFlags,
               static_cast<uint32_t>(SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT | SHARED_FRAME_CAPTURE_PRESENTED_HDR));
     EXPECT_EQ(slot.timestamp, 1234);
