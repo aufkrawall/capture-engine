@@ -750,10 +750,7 @@ void StopRecording() {
         // Recording has stopped, so zero-copy encoder textures must not stay
         // live. Clear the handshake before stopping the encoder so the DLL
         // tears down all preserved D3D11/KMT resources immediately.
-        MediaState().pSharedMem->useEncoderTextures.store(false, std::memory_order_release);
-        MediaState().pSharedMem->encoderTextures.ready.store(false, std::memory_order_release);
-        MediaState().pSharedMem->encoderTextures.kmtReady.store(false, std::memory_order_release);
-
+        MediaState().pSharedMem->encoderTextures.Withdraw();
     }
 
     const bool outputSaved = ce::mediaengine_api::MediaEngine_StopRecording(MediaState().engine, cancelBeforeLive);

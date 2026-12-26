@@ -13,6 +13,12 @@ namespace ce {
 // between, which is what a game does that has lowered its resolution or closed its window.
 class SpeakingSwapchain {
 public:
+    // One of the same size: DXGI shows one swapchain under several addresses, which all have to speak. Where a swapchain
+    // has one name it is another window, and has to wait like a smaller one.
+    enum class SameSize : uint8_t { kSpeaks, kWaits };
+
+    explicit SpeakingSwapchain(SameSize sameSize = SameSize::kSpeaks) : sameSize_(sameSize) {}
+
     // `swapchain` is a handle or address and never 0. Several sites report one Present (capture and overlay), so a call
     // is no Present: `presentOf()` says which one of the swapchain this is, with a number that only that Present has.
     // It is asked only where that decides, and never while this holds its lock.
@@ -26,14 +32,32 @@ public:
         }
         const uint64_t present = presentOf();
         std::lock_guard<std::mutex> lock(mutex_);
-        if (current_.load(std::memory_order_relaxed) != swapchain &&
-            pixels < pixels_.load(std::memory_order_relaxed) && !PresentedTwice(swapchain, present)) {
+        const uint64_t current = current_.load(std::memory_order_relaxed);
+        const uint64_t currentPixels = pixels_.load(std::memory_order_relaxed);
+        if (current != 0 && current != swapchain &&
+            (pixels < currentPixels || (pixels == currentPixels && sameSize_ == SameSize::kWaits)) &&
+            !PresentedTwice(swapchain, present)) {
             return false;
         }
         pixels_.store(pixels, std::memory_order_relaxed);
         challenged_.store(false, std::memory_order_relaxed);
         current_.store(swapchain, std::memory_order_release);
         return true;
+    }
+
+    // Asked without a present: whether no other one speaks.
+    bool MaySpeak(uint64_t swapchain) const {
+        const uint64_t current = current_.load(std::memory_order_acquire);
+        return current == 0 || current == swapchain;
+    }
+
+    // It has been destroyed or replaced. The next one that presents need not wait for it.
+    void Ended(uint64_t swapchain) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (swapchain != 0 && current_.load(std::memory_order_relaxed) == swapchain) {
+            current_.store(0, std::memory_order_release);
+            pixels_.store(0, std::memory_order_relaxed);
+        }
     }
 
 private:
@@ -54,6 +78,7 @@ private:
         return false;
     }
 
+    const SameSize sameSize_;
     std::atomic<uint64_t> current_{0};
     std::atomic<uint64_t> pixels_{0};        // of the current one
     std::atomic<bool> challenged_{false};    // a smaller one has presented since the current one did

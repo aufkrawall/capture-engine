@@ -43,20 +43,7 @@ inline void CopyForDetachedSession(const SharedMemoryLayout& live, SharedMemoryL
     detached.SetShmemMappingCreated(live.GetShmemMappingCreated());
     detached.SetShmemMappingSize(live.GetShmemMappingSize());
 
-    const auto& from = live.encoderTextures;
-    auto& to = detached.encoderTextures;
-    for (int slot = 0; slot < ENCODER_TEXTURE_SLOT_COUNT; ++slot) {
-        to.SetTextureHandle(slot, from.GetTextureHandle(slot));
-        to.SetKmtTextureHandle(slot, from.GetKmtTextureHandle(slot));
-    }
-    to.SetFenceHandle(from.GetFenceHandle());
-    to.SetKmtAdapterKey(from.GetKmtAdapterKey());
-    to.SetWidth(from.GetWidth());
-    to.SetHeight(from.GetHeight());
-    to.SetFormat(from.GetFormat());
-    Copy(from.ready, to.ready);
-    Copy(from.kmtReady, to.kmtReady);
-    Copy(live.useEncoderTextures, detached.useEncoderTextures);
+    detached.encoderTextures.CopyFrom(live.encoderTextures);
     Copy(live.throttleCapture, detached.throttleCapture);
     Copy(live.encoderQueueDepth, detached.encoderQueueDepth);
 

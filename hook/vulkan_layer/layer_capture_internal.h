@@ -56,8 +56,8 @@ enum class VulkanCaptureInteropMode {
     kDxvkD3D9,
 };
 
-void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat format, VkColorSpaceKHR colorSpace, VkExtent2D extent, uint32_t imageCount);
-ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(VkDevice device, VkSwapchainKHR swapchain);
+void InitializeCapture(SwapchainData& sd);
+ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(SwapchainData& sd);
 
 void RetireCaptureSwapchain(VkDevice device, VkSwapchainKHR swapchain);
 
@@ -103,7 +103,7 @@ struct SharedTextureEntry {
     bool hasIpcRelay = false;
 
     // Imported from media's encoder KMT textures (DXVK zero-copy adoption);
-    // only a transport while media's useEncoderTextures says so. See
+    // only a transport while its generation uses them. See
     // vulkan_capture_transport_policy.h.
     bool encoderTextureImport = false;
 
@@ -185,6 +185,8 @@ struct VulkanCaptureState {
     ID3D11Fence* d3d11IpcFence = nullptr;
     HANDLE ipcFenceHandle = nullptr;
 
+    // The generation its textures were handed over to media as; 0: they are not.
+    uint32_t transportGeneration = 0;
     ce::EncoderKmtImportRetry encoderImport;
     VulkanCaptureInteropMode interopMode = VulkanCaptureInteropMode::kNative;
 };
@@ -194,6 +196,21 @@ inline std::mutex layer_capture_g_CaptureMutex;
 inline std::unordered_map<VkDevice, VulkanCaptureState> layer_capture_g_CaptureStates;
 
 inline std::vector<VulkanCaptureState> layer_capture_g_RetiredCaptureStates;
+
+// layer_capture_transport.cpp; all of it under layer_capture_g_CaptureMutex.
+// `device` among those that ask media for textures (EncoderTextures::Want).
+uint64_t EncoderTexturesProducer(VkDevice device);
+// Hands the textures `state` copies into over to media, with the fence that says when: all of it, or nothing and false when
+// another game has the place or somebody is still writing. SwapchainTransport tells when to try again. `mediasOwn`: media
+// made the textures and this process imported them.
+bool PublishCaptureTransport(SwapchainData& sd, VulkanCaptureState& state, const HANDLE* textures, uint32_t count,
+                             HANDLE fence, bool mediasOwn);
+// One frame that was copied into those textures.
+void PublishCaptureFrame(const VulkanCaptureState& state, int32_t textureIndex, uint64_t fenceValue,
+                         int64_t timestampQpc, const FrameCaptureMetadata* metadata);
+// The device goes, and with it what it asked of media and the transports it published as `generations`. What another
+// device or game has published since stays.
+void WithdrawCaptureTransports(VkDevice device, const std::vector<uint32_t>& generations);
 bool CaptureStateCopiesComplete(const VulkanCaptureState& state, DeviceDispatch* disp);
 void DestroyCaptureStateResources(VulkanCaptureState& state, DeviceDispatch* disp);
 bool SelectImportedWin32MemoryType(DeviceDispatch* disp, VkDevice device, VkExternalMemoryHandleTypeFlagBits handleType,

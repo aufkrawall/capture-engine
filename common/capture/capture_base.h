@@ -347,11 +347,11 @@ public:
         }
     }
 
-    // Signal frame ready to IPC ring buffer. `presentedColor`: what the frame was presented as
-    // (PresentedColorCaptureFlagOf); an API without HDR leaves it out.
+    // Signal frame ready to IPC ring buffer. `color`: what the frame was presented as; an API without
+    // HDR leaves it out.
     bool SignalFrameReady(SharedMemoryLayout* sharedMem, int textureIndex, int64_t timestamp, uint64_t gpuFenceValue,
                           bool* transitionedFromEmpty = nullptr,
-                          uint32_t presentedColor = SHARED_FRAME_CAPTURE_NONE) {
+                          const FrameColorStamp& color = {}) {
         if (transitionedFromEmpty)
             *transitionedFromEmpty = false;
         if (!sharedMem)
@@ -370,7 +370,7 @@ public:
         frame.textureIndex = textureIndex;
         frame.transportGeneration = publishedTransportGeneration.load(std::memory_order_acquire);
         frame.geometry = {width, height, format, luidLow, luidHigh};
-        frame.presentedColor = presentedColor;
+        frame.color = color;
         const ce::frame_ring::Publication published = ce::frame_ring::Publish(*sharedMem, pid, frame);
         if (transitionedFromEmpty)
             *transitionedFromEmpty = published && published.wasEmpty;

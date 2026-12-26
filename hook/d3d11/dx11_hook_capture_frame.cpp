@@ -97,8 +97,8 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
             initialized = false;
             generationResetPending = true;
         }
-        const uint32_t presentedColor =
-            DXGIShared::PresentedColorFlagOf(*hostMemory, swapChain, sourceDesc.BufferDesc.Format);
+        const FrameColorStamp frameColor =
+            DXGIShared::FrameColorOf(*hostMemory, swapChain, sourceDesc.BufferDesc.Format);
         const bool multisampled = sourceDesc.SampleDesc.Count > 1;
 
         // Initialize capture if needed (GetDevice only called during init to avoid per-frame COM overhead)
@@ -208,10 +208,10 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
             backbuffer10->Release();
 
             if (handoff == Handoff::kHeld) {
-                heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, presentedColor};
+                heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, frameColor};
                 return true;
             }
-            return PublishCopiedSlot(writeIdx, timestamp, frameNum, presentedColor);
+            return PublishCopiedSlot(writeIdx, timestamp, frameNum, frameColor);
         }
 
         // Get immediate context for copy
@@ -310,14 +310,14 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
         backbuffer->Release();
 
         if (handoff == Handoff::kHeld) {
-            heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, presentedColor};
+            heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, frameColor};
             return true;
         }
-        return PublishCopiedSlot(writeIdx, timestamp, frameNum, presentedColor);
+        return PublishCopiedSlot(writeIdx, timestamp, frameNum, frameColor);
 
 }
 
-bool DX11Capture::PublishCopiedSlot(int writeIdx, int64_t timestamp, int frameNum, uint32_t presentedColor) {
+bool DX11Capture::PublishCopiedSlot(int writeIdx, int64_t timestamp, int frameNum, const FrameColorStamp& color) {
         if (isDX10Mode) {
             if (copyQueries10[writeIdx]) {
                 copyQueries10[writeIdx]->End();
@@ -329,7 +329,7 @@ bool DX11Capture::PublishCopiedSlot(int writeIdx, int64_t timestamp, int frameNu
             cachedDevice10->Flush();
 
             if (g_IPC) {
-                SignalFrameReady(g_IPC, writeIdx, timestamp, 0, presentedColor);
+                SignalFrameReady(g_IPC, writeIdx, timestamp, 0, color);
                 if (frameNum <= 10) {
                     HookLog("DX10Capture: [%d] Signaled frame ready via IPC (texture=%d)", frameNum, writeIdx);
                 }
@@ -382,7 +382,7 @@ bool DX11Capture::PublishCopiedSlot(int writeIdx, int64_t timestamp, int frameNu
         // Note: EnqueueFrame to internal pendingRing is skipped for inject mode
         // since SignalFrameReady writes directly to the shared memory ring buffer
         if (g_IPC) {
-            SignalFrameReady(g_IPC, writeIdx, timestamp, currentFenceValue, presentedColor);
+            SignalFrameReady(g_IPC, writeIdx, timestamp, currentFenceValue, color);
             if (frameNum <= 10) {
                 HookLog("DX11Capture: [%d] Signaled frame ready via IPC (texture=%d)", frameNum, writeIdx);
             }
@@ -444,7 +444,7 @@ bool DX11Capture::ReleaseHeldFrame() {
         droppedFrames.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
-    return PublishCopiedSlot(held.slot, held.timestamp, held.frameNum, held.presentedColor);
+    return PublishCopiedSlot(held.slot, held.timestamp, held.frameNum, held.color);
 }
 
 void DX11Capture::ReleaseSlotRenderTargets() {

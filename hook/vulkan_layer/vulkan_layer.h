@@ -219,7 +219,7 @@ struct SwapchainData {
     uint32_t currentImageIndex = 0;
     std::atomic<bool> runtimeInitialized{false};
     std::atomic<uint64_t> captureHostGeneration{0};
-    ce::vulkan_capture_transport::ReplacedTransport replacedTransport;
+    ce::vulkan_capture_transport::SwapchainTransport transport;
     std::atomic<uint32_t> lastAcquireThreadId{0};
     std::atomic<uint64_t> lastAcquireTick{0};
     std::atomic<bool> asyncPresentDetected{false};
@@ -665,10 +665,8 @@ bool RenderOverlay(VkDevice device, VkQueue queue, uint32_t imageIndex, const Vk
                    uint32_t imageAcquireGenerationCount = 0, const VulkanOverlayMirror* mirror = nullptr,
                    bool* mirrorDrawn = nullptr);
 PerformanceMetrics* GetOverlayPerformanceMetrics(VkDevice device);
-void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat format, VkColorSpaceKHR colorSpace,
-                       VkExtent2D extent,
-                       uint32_t imageCount);
-ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(VkDevice device, VkSwapchainKHR swapchain);
+void InitializeCapture(SwapchainData& sd);
+ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(SwapchainData& sd);
 void RetireCaptureSwapchain(VkDevice device, VkSwapchainKHR swapchain);
 void CleanupCapture(VkDevice device);
 bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkImage srcImage,

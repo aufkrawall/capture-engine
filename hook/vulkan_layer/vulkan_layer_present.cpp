@@ -91,19 +91,23 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
         }
     }
 
-    if (runtimeEligible) {
+    const uint64_t swapchainPixels = sd ? static_cast<uint64_t>(sd->extent.width) * sd->extent.height : 0;
+    const bool showsGame =
+        runtimeEligible && LayerIPC_PresentShowsGame(LayerLogHandle(sd->swapchain), swapchainPixels);
+    if (runtimeEligible)
         LayerIPC_ClaimPresentation();
-        if (sd->replacedTransport.HandoverDue(LayerIPC_ReplacingTransport()))
+    if (showsGame) {
+        if (shm && sd->transport.HandoverDue(*shm, GetCurrentProcessId()))
             sd->captureHostGeneration.store(0, std::memory_order_release);  // hands it over below, as to a new host
         const uint64_t hostGeneration = g_LayerHostGeneration.load(std::memory_order_acquire);
         const uint64_t captureGeneration = sd->captureHostGeneration.load(std::memory_order_acquire);
         if (hostGeneration != 0 && captureGeneration != hostGeneration) {
             using ce::vulkan_capture_transport::HostRepublish;
-            const HostRepublish republish = RepublishCaptureTransportForHost(sd->device, sd->swapchain);
+            const HostRepublish republish = RepublishCaptureTransportForHost(*sd);
             if (republish == HostRepublish::Rebuild) {
                 // A deferred rebuild is retried by the capture path, which
                 // re-initializes whenever it finds no initialized state.
-                InitializeCapture(sd->device, sd->swapchain, sd->format, sd->colorSpace, sd->extent, sd->imageCount);
+                InitializeCapture(*sd);
             }
             // A contended republish is retried on the next present; recording the
             // generation now would leave the new host without a transport.
@@ -240,7 +244,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     bool modified = false;
 
     const bool injectCaptureRequested =
-        shm && shm->InjectVideoWantedFrom(GetCurrentProcessId());
+        shm && showsGame && shm->InjectVideoWantedFrom(GetCurrentProcessId());
     if (sd && !injectCaptureRequested) {
         ce::capture_policy::UpdateFinalOutputCaptureEpoch(
             sd->finalOutputCapture.timeline, false);
@@ -361,7 +365,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             }
             const bool overlayEnabled = shm && overlayCfg.showOverlay;
             const bool captureRequested = injectCaptureRequested;
-            const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(shm);
+            const uint64_t screenshotRequestId = showsGame ? GetPendingScreenshotRequestId(shm) : 0;
             const bool screenshotRequested = screenshotRequestId != 0;
             const ce::third_party_capture::PresentSitePlan presentSite = ce::vulkan_pre_third_party::BeginVulkanPresent(
                 shm, pPresentInfo, mainSwapchain, overlayCfg, captureRequested, screenshotRequested, screenshotRequestId);
@@ -455,8 +459,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
                     // Initialization may have been deferred while the previous
                     // swapchain generation's media leases drained. Initialization
                     // and the retry both use try-locks on the Present path.
-                    InitializeCapture(sd->device, sd->swapchain, sd->format, sd->colorSpace, sd->extent,
-                                      sd->imageCount);
+                    InitializeCapture(*sd);
                     captureStateMissing = false;
                     captureSubmitted =
                         CaptureFrame(sd->device, sd->swapchain, queue, sd->images[idx], idx,
@@ -586,10 +589,10 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     perfMetrics.presentCallUs = static_cast<int32_t>(presentCallEndUs - presentCallStartUs);
     NoteVulkanQueueDepthPresentResult(sd, queueDepthTag, res);
     NoteFlipMeteringPresentResult(sd, flipMetering, res);
-    if (runtimeEligible &&
+    if (showsGame &&
         ce::vulkan_present::Presented(res, pPresentInfo->pResults ? &pPresentInfo->pResults[mainSwapchain] : nullptr)) {
         LayerIPC_ReportPresentedColor(
-            LayerLogHandle(sd->swapchain), static_cast<uint64_t>(sd->extent.width) * sd->extent.height, sd->window,
+            LayerLogHandle(sd->swapchain), swapchainPixels, sd->window,
             ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(sd->format, sd->colorSpace)));
     }
     if (res != VK_SUCCESS && pPresentInfo && pPresentInfo->swapchainCount != 0 && pPresentInfo->pSwapchains)

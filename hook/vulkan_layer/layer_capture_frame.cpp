@@ -16,9 +16,13 @@ void InstallEncoderCaptureTextures(SharedTextureEntry&& entry, DeviceDispatch* d
     layer_capture_g_TextureCache.push_back(std::move(entry));
 }
 
-void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat format, VkColorSpaceKHR colorSpace,
-                       VkExtent2D extent,
-                       uint32_t imageCount) {
+void InitializeCapture(SwapchainData& sd) {
+    const VkDevice device = sd.device;
+    const VkSwapchainKHR swapchain = sd.swapchain;
+    const VkFormat format = sd.format;
+    const VkColorSpaceKHR colorSpace = sd.colorSpace;
+    const VkExtent2D extent = sd.extent;
+    const uint32_t imageCount = sd.imageCount;
     LayerLog(
         "Vulkan Layer: InitializeCapture(device=%p, images=%d, size=%dx%d, "
         "vkFormat=%d)",
@@ -53,8 +57,13 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
         }
         return;
     }
-    if (g_IPCClient.GetSharedMem() && !LayerIPC_MayPublishTransport())
-        return;  // made up for by the present that finds this process followed (RepublishCaptureTransportForHost)
+    if (const auto* followed = g_IPCClient.GetSharedMem();
+        followed && !followed->MayProduceFrames(GetCurrentProcessId())) {
+        sd.transport.Refused();  // made up for by the present that finds this process followed
+        LayerLog("Vulkan Layer: Capture initialization waits, the session follows another game (session source PID %u)",
+                 followed->GetSourcePid());
+        return;
+    }
     if (swapchain == VK_NULL_HANDLE || imageCount == 0 || extent.width == 0 || extent.height == 0) {
         LayerLog("Vulkan Layer: [Error] Invalid capture initialization inputs (swapchain=0x%llx images=%u size=%ux%u)",
                  LayerLogHandle(swapchain), imageCount, extent.width, extent.height);
@@ -192,7 +201,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
         const ce::producer::Turn turn(*mem, GetCurrentProcessId(), ce::producer::VacantPlace::kLeave);
         if (!turn)
             return;  // the capture path comes back here
-        mem->useEncoderTextures.store(false, std::memory_order_release);
+        mem->encoderTextures.Use(0);
         if (allowDxvkEncoderTextures) {
             // Old leases and GPU copies have drained. Publish the new request before
             // withdrawing the old export so media creates textures for this swapchain.
@@ -200,7 +209,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
             mem->SetHeight(extent.height);
             mem->SetFormat(DxgiFormat(format));
         }
-        mem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested, allowDxvkEncoderTextures);
+        mem->encoderTextures.Want(allowDxvkEncoderTextures ? EncoderTexturesProducer(device) : 0);
     }
     if (allowDxvkEncoderTextures && mem) {
         // DXVK D3D11 zero-copy path: import encoder's KMT handles into Vulkan.
@@ -229,7 +238,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
                 // The capture hot path retries (bounded) once media republishes the withdrawn offer.
                 const bool giveUp = encoderImport.NoteFailure(0) == ce::EncoderKmtImportFailure::GiveUp;
                 if (giveUp)
-                    mem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested, false);
+                    mem->encoderTextures.GiveUp(EncoderTexturesProducer(device));
                 mem->encoderTextures.kmtReady.store(false, std::memory_order_release);
                 LayerLog("Vulkan Layer: [Warn] Failed to import encoder KMT textures; withdrew offer and falling back "
                          "to interop (failure %u/%u, %s)",
@@ -462,7 +471,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     }
     mem = g_IPCClient.GetSharedMem();
     if (mem) {
-        // Media reads the fence from the slot useEncoderTextures selects. Keying
+        // Media reads the fence from the slot EncoderTextures::IsUsedBy selects. Keying
         // this on encoderTextures.ready instead published a resize's new fence
         // where media never looked (it creates its textures at recording start),
         // so it kept waiting on the retired fence and deferred every frame once
@@ -473,12 +482,11 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
                 InstallEncoderCaptureTextures(std::move(encoderEntry), disp);
             }
             cleanupCandidate.dismiss();
-            LayerIPC_PublishTransport(kmtHandles, ENCODER_TEXTURE_SLOT_COUNT, extent.width, extent.height,
-                                      DxgiFormat(format), fenceToPublish, true);
+            PublishCaptureTransport(sd, state, kmtHandles, ENCODER_TEXTURE_SLOT_COUNT, fenceToPublish, true);
         } else {
             const auto& handles = sharedTextures->hasIpcRelay ? sharedTextures->ipcHandles : sharedTextures->textureHandles;
-            LayerIPC_PublishTransport(handles.data(), static_cast<uint32_t>(handles.size()), extent.width,
-                                      extent.height, DxgiFormat(format), fenceToPublish, false);
+            PublishCaptureTransport(sd, state, handles.data(), static_cast<uint32_t>(handles.size()), fenceToPublish,
+                                    false);
         }
         LayerLog(
             "Vulkan Layer: Capture fence handle %p (slot=%s usingEncoderTextures=%d "
@@ -492,8 +500,9 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     layer_capture_g_CaptureStates[device] = std::move(state);
 }
 
-ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(VkDevice device,
-                                                                             VkSwapchainKHR swapchain) {
+ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(SwapchainData& sd) {
+    const VkDevice device = sd.device;
+    const VkSwapchainKHR swapchain = sd.swapchain;
     using ce::vulkan_capture_transport::HostRepublish;
     if (!g_IPCClient.GetSharedMem())
         return HostRepublish::Rebuild;
@@ -562,13 +571,9 @@ ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(VkD
     const bool relayFence =
         ce::vulkan_capture_transport::PublishesRelayFence(entry->hasIpcRelay, state->ipcFenceHandle != nullptr);
     HANDLE fenceHandle = relayFence ? state->ipcFenceHandle : state->sharedFenceHandle;
-    if (!LayerIPC_PublishTransport(handles->data(), static_cast<uint32_t>(handles->size()), state->captureWidth,
-                                   state->captureHeight, DxgiFormat(static_cast<VkFormat>(state->captureFormat)),
-                                   fenceHandle, false))
-        return decision;  // LayerIPC_ReplacingTransport() brings the swapchain back here
     state->encoderImport = {};  // a new host recording gets a fresh import budget
-    g_IPCClient.GetSharedMem()->runtimeState.SetRuntimeFlag(
-        kCaptureRuntimeFlagEncoderKmtRequested, state->interopMode == VulkanCaptureInteropMode::kDxvkD3D11);
+    if (!PublishCaptureTransport(sd, *state, handles->data(), static_cast<uint32_t>(handles->size()), fenceHandle, false))
+        return decision;  // SwapchainTransport brings the swapchain back here
     LayerLog(
         "[InjectLifecycle] Republished Vulkan capture transport for host generation (swapchain=0x%llx fence=%p "
         "relayFence=%d)",
@@ -593,10 +598,12 @@ void CleanupCapture(VkDevice device) {
     std::lock_guard<std::mutex> lock(layer_capture_g_CaptureMutex);
     DeviceDispatch* disp = VulkanLayerState::Get().GetDeviceDispatch(device);
     uint64_t luidKey = 0;
+    std::vector<uint32_t> published;
 
     auto it = layer_capture_g_CaptureStates.find(device);
     if (it != layer_capture_g_CaptureStates.end()) {
         luidKey = it->second.luidKey;
+        published.push_back(it->second.transportGeneration);
         DestroyCaptureStateResources(it->second, disp);
         layer_capture_g_CaptureStates.erase(it);
     }
@@ -604,6 +611,7 @@ void CleanupCapture(VkDevice device) {
         if (retired->device == device) {
             if (luidKey == 0)
                 luidKey = retired->luidKey;
+            published.push_back(retired->transportGeneration);
             DestroyCaptureStateResources(*retired, disp);
             retired = layer_capture_g_RetiredCaptureStates.erase(retired);
         } else {
@@ -624,18 +632,7 @@ void CleanupCapture(VkDevice device) {
                 ++entry;
             }
         }
-
-        // Signal media process to release its preserved encoder textures.
-        // The VkImages we exported are gone; the D3D11 textures in the media process
-        // are now unused and should be freed to reclaim VRAM.
-        auto* sharedMem = g_IPCClient.GetSharedMem();
-        if (sharedMem && LayerIPC_OwnsTransport()) {  // else another game uses it now
-            sharedMem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested, false);
-            if (sharedMem->useEncoderTextures.load(std::memory_order_acquire)) {
-                sharedMem->useEncoderTextures.store(false, std::memory_order_release);
-                sharedMem->encoderTextures.kmtReady.store(false, std::memory_order_release);
-                LayerLog("Vulkan Layer: Cleared useEncoderTextures on vkDestroyDevice");
-            }
-        }
     }
+    // The VkImages imported from media's textures are gone, so it can free them.
+    WithdrawCaptureTransports(device, published);
 }

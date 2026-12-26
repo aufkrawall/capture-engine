@@ -106,13 +106,12 @@ ce::presentation_color::PresentationContract ResolveSwapChainPresentationContrac
     return {encoding, unknown};
 }
 
-uint32_t PresentedColorFlagOf(const SharedMemoryLayout& sharedMemory, IDXGISwapChain* swapChain, DXGI_FORMAT format) {
+FrameColorStamp FrameColorOf(const SharedMemoryLayout& sharedMemory, IDXGISwapChain* swapChain, DXGI_FORMAT format) {
     DXGI_SWAP_CHAIN_DESC desc{};
     const HWND window = swapChain && SUCCEEDED(swapChain->GetDesc(&desc)) ? desc.OutputWindow : nullptr;
-    return sharedMemory.FrameColorCaptureFlag(
-        GetCurrentProcessId(),
-        ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format)),
-        PresentedColorObserver::kDxgi, HandleToULong(window));
+    return ce::presentation_color::StampFrameColor(
+        sharedMemory, ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format)),
+        PresentedColorObserver::kDxgi, window);
 }
 
 bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,

@@ -57,19 +57,6 @@ enum class InheritedRendererBootstrap {
 };
 InheritedRendererBootstrap LayerBootstrapInheritedRendererHook();
 void LayerIPC_StartHostLifecycleWatcher();
-// Whether this process's textures may go into shared memory, and what is asked of the encoder with them: not while the
-// session follows another game. LayerIPC_ReplacingTransport() tells when that has changed.
-bool LayerIPC_MayPublishTransport();
-// Hands the textures frames are copied into over to media, with the fence that says when: all of it, or nothing and
-// false when another process has the place or is still writing (LayerIPC_ReplacingTransport). `mediasOwn`: media made
-// the textures and this process imported them.
-bool LayerIPC_PublishTransport(const HANDLE* textures, uint32_t count, uint32_t width, uint32_t height, uint32_t format,
-                               HANDLE fence, bool mediasOwn);
-// Whether the textures in shared memory are this process's.
-bool LayerIPC_OwnsTransport();
-// `color` and `window`: what the swapchain the frame was copied from presents, and where.
-void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_t timestampQpc,
-                               PresentedColor color, void* window, const FrameCaptureMetadata* metadata = nullptr);
 void LayerIPC_UpdateFrameTiming(uint64_t frameCount, float fps, float avgFps);
 bool LayerIPC_ShouldShowOverlay();
 bool LayerIPC_IsCaptureRequested();
@@ -80,12 +67,14 @@ void LayerIPC_SetLUID(int32_t low, int32_t high);
 // Every present, before anything of it is captured or handed to a new host: takes the layer's place back when another
 // game had it.
 void LayerIPC_ClaimPresentation();
-// Every present that reached the screen: tells the host what this process presents and in which window
-// (speaking_swapchain.h). One that failed, as with a swapchain that is out of date, showed nothing.
+// Once with each present: whether this swapchain is the one that shows the game (speaking_swapchain.h). Only that one is
+// recorded, photographed and reported; a tool window beside it is not.
+bool LayerIPC_PresentShowsGame(uint64_t swapchain, uint64_t pixels);
+// The same between two presents: false while another swapchain shows the game.
+bool LayerIPC_ShowsGame(uint64_t swapchain);
+// Every present of that swapchain that reached the screen: tells the host what this process presents and in which window.
+// One that failed, as with a swapchain that is out of date, showed nothing.
 void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, void* window, PresentedColor presents);
-// What is in the place of this process's transport although it is the session's source (again): the generation of
-// another game's, or a number for the last time this one's was refused. 0: its own is there.
-uint32_t LayerIPC_ReplacingTransport();
 
 // Logging
 void LayerLog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));

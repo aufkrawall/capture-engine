@@ -106,7 +106,7 @@ TEST_F(EncoderTextureExportTest, ARepeatedRequestCannotOverwriteAnAdoptedProduce
     adopted.encoderTextures = true;
     ASSERT_NE(ce::producer::PublishTransport(*layout_, GetCurrentProcessId(), adopted), 0u);
     EXPECT_EQ(layout_->encoderTextures.GetFenceHandle(), 0x12345678ull);
-    EXPECT_TRUE(layout_->useEncoderTextures.load());
+    EXPECT_TRUE(layout_->encoderTextures.InUse());
 
     layout_->encoderTextures.kmtReady.store(false);
     layout_->encoderTextures.ready.store(false);

@@ -137,7 +137,7 @@ TEST_F(FrameRingPublicationTest, AFrameCarriesWhatItIsMadeOf) {
     frame.textureIndex = 2;
     frame.transportGeneration = ce::producer::PublishTransport(*layout_, kGame, {});
     frame.geometry = {2560, 1440, 24, 3, 4};
-    frame.presentedColor = SHARED_FRAME_CAPTURE_PRESENTED_HDR;
+    frame.color.flag = SHARED_FRAME_CAPTURE_PRESENTED_HDR;
     ASSERT_TRUE(Publish(*layout_, kGame, frame));
     const FrameSlot& slot = Slot(0);
     EXPECT_EQ(slot.timestamp, 1234);
@@ -249,21 +249,94 @@ TEST_F(FrameRingPublicationTest, GamesThatTakeTurnsNeverMixTheirHandles) {
     EXPECT_EQ(layout_->frameRing.writerPid.load(), 0u);
 }
 
-// Media looks for the fence in the place this flag names. It stayed set when the next game brought textures of its own.
+// Media looks for the fence of a frame where the frame's own textures have it. What was used last stayed set when the next
+// game brought textures of its own.
 TEST_F(FrameRingPublicationTest, TheNextGamesFenceIsFoundAfterOneThatUsedMediasTextures) {
     ce::producer::Transport imported;
     imported.fence = 0x300;
     imported.encoderTextures = true;
     layout_->BeginSource(kGame);
     ce::producer::PublishTransport(*layout_, kGame, imported);
-    EXPECT_TRUE(layout_->useEncoderTextures.load());
+    EXPECT_TRUE(layout_->encoderTextures.InUse());
 
     layout_->BeginSource(kOther);
     ce::producer::Transport own;
     own.fence = 0x400;
     ce::producer::PublishTransport(*layout_, kOther, own);
-    EXPECT_FALSE(layout_->useEncoderTextures.load());
+    EXPECT_FALSE(layout_->encoderTextures.InUse());
     EXPECT_EQ(layout_->GetFenceShareHandle(), 0x400u);
+}
+
+// A Vulkan game that ended asked whether the textures in place were its own and took back its request and use then. In
+// between another game, or another device of its own process, could have published, whose request and use it took.
+TEST_F(FrameRingPublicationTest, AProducerThatGoesTakesBackOnlyWhatIsItsOwn) {
+    EncoderTextures& textures = layout_->encoderTextures;
+    const auto publish = [this](uint32_t pid, uint32_t device) {
+        ce::producer::Transport transport;
+        transport.fence = pid + device;
+        transport.encoderTextures = true;
+        transport.wantsEncoderTextures = EncoderTextures::Producer(pid, device);
+        return ce::producer::PublishTransport(*layout_, pid, transport);
+    };
+    layout_->BeginSource(kGame);
+    const uint32_t first = publish(kGame, 1);
+    const uint32_t second = publish(kGame, 2);  // the same process
+    textures.GiveUp(EncoderTextures::Producer(kGame, 1));
+    EXPECT_FALSE(textures.EndUse(first));
+    EXPECT_TRUE(textures.Wanted());
+    EXPECT_TRUE(textures.IsUsedBy(second));
+
+    layout_->BeginSource(kOther);
+    const uint32_t others = publish(kOther, 2);
+    textures.GiveUp(EncoderTextures::Producer(kGame, 2));
+    EXPECT_FALSE(textures.EndUse(second));
+    EXPECT_TRUE(textures.Wanted());
+    EXPECT_TRUE(textures.IsUsedBy(others));
+
+    textures.GiveUp(EncoderTextures::Producer(kOther, 2));
+    EXPECT_TRUE(textures.EndUse(others));
+    EXPECT_FALSE(textures.Wanted());
+    EXPECT_FALSE(textures.InUse());
+    EXPECT_FALSE(textures.EndUse(0));
+}
+
+TEST(EncoderTexturesTest, AGameThatEndsNeverSilencesTheOneThatPublishes) {
+    constexpr size_t kGames = 20000;
+    constexpr uint32_t kEnding = 1;
+    constexpr uint32_t kPublished = 2;
+    const auto places = std::make_unique<EncoderTextures[]>(kGames);
+    for (size_t i = 0; i < kGames; ++i) {
+        places[i].Use(kEnding);
+        places[i].Want(EncoderTextures::Producer(kGame, 1));
+    }
+    std::thread ending([&] {
+        for (size_t i = 0; i < kGames; ++i) {
+            places[i].GiveUp(EncoderTextures::Producer(kGame, 1));
+            places[i].EndUse(kEnding);
+        }
+    });
+    for (size_t i = 0; i < kGames; ++i) {
+        places[i].Use(kPublished);
+        places[i].Want(EncoderTextures::Producer(kOther, 1));
+    }
+    ending.join();
+    for (size_t i = 0; i < kGames; ++i) {
+        ASSERT_TRUE(places[i].IsUsedBy(kPublished)) << i;
+        ASSERT_TRUE(places[i].Wanted()) << i;
+    }
+}
+
+// The window can have moved to another display before media looks at the frame.
+TEST_F(FrameRingPublicationTest, AFrameNamesTheDisplayItWasPresentedOn) {
+    layout_->BeginSource(kGame);
+    Frame frame;
+    frame.color = {SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB, 0x10001};
+    ASSERT_TRUE(Publish(*layout_, kGame, frame));
+    frame.color = {SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB, 0x20002};
+    ASSERT_TRUE(Publish(*layout_, kGame, frame));
+    EXPECT_EQ(Slot(0).monitor, 0x10001u);
+    EXPECT_EQ(Slot(1).monitor, 0x20002u);
+    EXPECT_EQ(Slot(1).captureFlags, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB);
 }
 
 namespace {

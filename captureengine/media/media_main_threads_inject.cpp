@@ -317,11 +317,9 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     } else {
                         qf.isShmem = false;
                         qf.shmemSlot = 0;
-                        const bool useEncoderTextureFence =
-                            MediaState().pSharedMem->useEncoderTextures.load(std::memory_order_acquire);
                         const ce::InjectTransportSnapshot transport = ce::ReadInjectTransportSnapshot(
                             *MediaState().pSharedMem, IsValidTextureIndex(texIdx) ? texIdx : 0,
-                            useEncoderTextureFence, slot.transportGeneration);
+                            slot.transportGeneration);
                         if (!transport.consistent) {
                             // The producer re-created its shared transport after publishing
                             // this frame; the handles now in shared memory belong to the new

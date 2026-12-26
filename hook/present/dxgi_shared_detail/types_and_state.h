@@ -23,6 +23,7 @@ using PostSLStartupActivationServiceFn = bool (*)(const char* source, bool clear
 // API/present types and the shared DXGI swapchain state declarations.
 
 struct SharedMemoryLayout;
+struct FrameColorStamp;
 
 namespace DXGIShared {
 
@@ -240,8 +241,8 @@ ce::presentation_color::PresentationContract ResolveSwapChainPresentationContrac
 // process (speaking_swapchain.h); what a tool window beside the game shows is neither reported nor captured.
 bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
                           const DXGI_SWAP_CHAIN_DESC& desc);
-// SharedFrameCaptureFlags of a frame copied from `swapChain` now.
-uint32_t PresentedColorFlagOf(const SharedMemoryLayout& sharedMemory, IDXGISwapChain* swapChain, DXGI_FORMAT format);
+// What a frame copied from `swapChain` now is presented as.
+FrameColorStamp FrameColorOf(const SharedMemoryLayout& sharedMemory, IDXGISwapChain* swapChain, DXGI_FORMAT format);
 PerformanceMetrics* GetPerformanceMetrics();
 uint32_t GetLatestSourceFrameIndex();
 void SetLatestSourceFrameIndex(uint32_t frameIndex);

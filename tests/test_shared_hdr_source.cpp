@@ -452,6 +452,42 @@ TEST(SpeakingSwapchainTest, SmallerOnesThatTakeTurnsDoNotSilenceEachOther) {
     EXPECT_TRUE(windows.Present(2, 1920ull * 1080));
 }
 
+// Vulkan names a swapchain once, so a second one of the same size is another window: the two were recorded in turn.
+TEST(SpeakingSwapchainTest, AWindowOfTheSameSizeWaitsWhereASwapchainHasOneName) {
+    ce::SpeakingSwapchain speaker(ce::SpeakingSwapchain::SameSize::kWaits);
+    uint64_t present = 0;
+    const auto presents = [&](uint64_t swapchain, uint64_t pixels) {
+        return speaker.Speaks(swapchain, pixels, [&present] { return ++present; });
+    };
+    EXPECT_TRUE(speaker.MaySpeak(1)) << "nobody has presented";
+    EXPECT_TRUE(speaker.MaySpeak(2));
+    ASSERT_TRUE(presents(1, 1000));
+    for (int frame = 0; frame < 3; ++frame) {
+        EXPECT_FALSE(presents(2, 1000));
+        EXPECT_FALSE(speaker.MaySpeak(2));
+        EXPECT_TRUE(presents(1, 1000));
+    }
+    EXPECT_FALSE(presents(2, 1000));
+    EXPECT_TRUE(presents(2, 1000)) << "the first one does not present any more";
+    EXPECT_FALSE(speaker.MaySpeak(1));
+}
+
+// A game that makes a new swapchain, even a smaller one, goes on without a gap.
+TEST(SpeakingSwapchainTest, NobodyWaitsForOneThatHasEnded) {
+    ce::SpeakingSwapchain speaker(ce::SpeakingSwapchain::SameSize::kWaits);
+    uint64_t present = 0;
+    const auto presents = [&](uint64_t swapchain, uint64_t pixels) {
+        return speaker.Speaks(swapchain, pixels, [&present] { return ++present; });
+    };
+    ASSERT_TRUE(presents(1, 1000));
+    speaker.Ended(2);
+    speaker.Ended(0);
+    EXPECT_FALSE(speaker.MaySpeak(2)) << "another one ended";
+    speaker.Ended(1);
+    EXPECT_TRUE(speaker.MaySpeak(2));
+    EXPECT_TRUE(presents(2, 500));
+}
+
 TEST(SpeakingSwapchainTest, AGameThatLowersItsResolutionSpeaksOn) {
     PresentingSwapchains windows;
     EXPECT_TRUE(windows.Present(1, 3840ull * 2160));

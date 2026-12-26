@@ -12,13 +12,16 @@
 //    textureHandles stay null because media already owns the textures, and
 //    it has no relay, so frames are signaled on the exported timeline fence.
 //
-// An import is the transport only while media's useEncoderTextures says so.
+// An import is the transport only while media's textures are in use by its
+// generation (EncoderTextures::IsUsedBy).
 // Handing it to anything else - a replacement media host, or a rebuilt
 // capture that is not adopting right now - published null texture handles
 // and a relay fence nobody signals any more.
 
 #include <atomic>
 #include <cstdint>
+
+#include "common/ipc/shared_defs.h"
 
 namespace ce::vulkan_capture_transport {
 
@@ -65,18 +68,42 @@ inline bool PublishesRelayFence(bool entryHasIpcRelay, bool relayFenceAvailable)
     return entryHasIpcRelay && relayFenceAvailable;
 }
 
-// When a swapchain hands its transport over again because another game replaced it or was in its way: once for each time.
-// A handover that has to rebuild waits for old leases, which can take until the next recording, and the capture path
-// retries that; asking again with every present would start a capture every time.
-class ReplacedTransport {
+// Whether the textures of a swapchain are the ones media reads, and when they are to be handed over again: another game or
+// another device of this process has put its own in their place, or they were refused. Once for each time: a handover that
+// has to rebuild waits for old leases, which can take until the next recording, and the capture path retries that. Asking
+// again with every present would start a capture every time.
+class SwapchainTransport {
 public:
-    // `replacedBy`: what has the place of this process's own (LayerIPC_ReplacingTransport); 0: nothing.
-    bool HandoverDue(uint32_t replacedBy) {
-        return replacedBy != 0 && handled_.exchange(replacedBy, std::memory_order_acq_rel) != replacedBy;
+    void Published(uint32_t generation) {
+        generation_.store(generation, std::memory_order_release);
+    }
+    // The session follows another game, or somebody else was writing.
+    void Refused() {
+        refusals_.fetch_add(1, std::memory_order_acq_rel);
+        generation_.store(kRefused, std::memory_order_release);
+    }
+
+    // Asked with each present of the swapchain that shows the game.
+    bool HandoverDue(const SharedMemoryLayout& shm, uint32_t pid) {
+        const uint32_t own = generation_.load(std::memory_order_acquire);
+        uint64_t because = 0;
+        if (own == kRefused) {
+            // What is in place need not have changed since then, so each refusal has a number of its own.
+            if (shm.MayProduceFrames(pid))
+                because = (1ull << 32) | refusals_.load(std::memory_order_acquire);
+        } else if (own != 0 && !shm.TransportInPlace(pid, own)) {
+            // Two games that nobody records would take the place from each other with every present.
+            if (shm.SpeaksForSource(pid) || shm.InjectVideoWantedFrom(pid))
+                because = static_cast<uint32_t>(shm.GetTransportGeneration());
+        }
+        return because != 0 && handled_.exchange(because, std::memory_order_acq_rel) != because;
     }
 
 private:
-    std::atomic<uint32_t> handled_{0};
+    static constexpr uint32_t kRefused = UINT32_MAX;
+    std::atomic<uint32_t> generation_{0};  // 0: none has been handed over yet
+    std::atomic<uint32_t> refusals_{0};
+    std::atomic<uint64_t> handled_{0};
 };
 
 }  // namespace ce::vulkan_capture_transport

@@ -19,6 +19,8 @@ struct Transport {
     FrameGeometry geometry;
     // The textures are media's own (EncoderTextures), which the producer imported. Media looks for the fence there then.
     bool encoderTextures = false;
+    // Which producer wants to render into such textures, now or from now on (EncoderTextures::Producer); 0: it does not.
+    uint64_t wantsEncoderTextures = 0;
 };
 
 enum class Refusal : uint8_t {
@@ -67,6 +69,7 @@ public:
         return shm_.BeginTransportGeneration(pid_);
     }
 
+    // Of the generation in place.
     void WriteTransport(const Transport& transport) {
         for (int slot = 0; slot < SHARED_TEXTURE_SLOT_COUNT; ++slot)
             shm_.SetSharedHandle(slot, transport.textures[static_cast<size_t>(slot)]);
@@ -74,11 +77,12 @@ public:
             shm_.encoderTextures.SetFenceHandle(transport.fence);
         else
             shm_.SetFenceShareHandle(transport.fence);
-        shm_.useEncoderTextures.store(transport.encoderTextures, std::memory_order_release);
+        shm_.encoderTextures.Use(transport.encoderTextures ? static_cast<uint32_t>(shm_.GetTransportGeneration()) : 0);
         shm_.SetWidth(transport.geometry.width);
         shm_.SetHeight(transport.geometry.height);
         shm_.SetFormat(transport.geometry.format);
         shm_.PublishAdapter(pid_, transport.geometry.adapterLuidLow, transport.geometry.adapterLuidHigh);
+        shm_.encoderTextures.Want(transport.wantsEncoderTextures);  // of this size and format, so last
     }
 
 private:

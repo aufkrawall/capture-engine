@@ -232,9 +232,7 @@ void VideoEncoder::ReleaseInjectDeviceStateForScreenGrab() {
     luidHigh = 0;
 
     if (auto publication = pSharedMem.Publish(); publication) {
-        publication->useEncoderTextures.store(false, std::memory_order_release);
-        publication->encoderTextures.ready.store(false, std::memory_order_release);
-        publication->encoderTextures.kmtReady.store(false, std::memory_order_release);
+        publication->encoderTextures.Withdraw();
     }
 
     // The producer stops importing on the cleared handshake; then the pipeline's export

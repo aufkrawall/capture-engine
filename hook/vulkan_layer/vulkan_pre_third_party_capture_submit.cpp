@@ -206,7 +206,7 @@ VkSemaphore RunPreOverlayWork(VkQueue queue, const void* callerAddress, const Wa
 
     SwapchainData* sd = state.GetSwapchainData(target.swapchain);
     if (!sd || target.imageIndex >= sd->imageCount || target.imageIndex >= sd->images.size() ||
-        sd->images[target.imageIndex] == VK_NULL_HANDLE) {
+        sd->images[target.imageIndex] == VK_NULL_HANDLE || !LayerIPC_ShowsGame(LayerLogHandle(target.swapchain))) {
         return VK_NULL_HANDLE;
     }
 

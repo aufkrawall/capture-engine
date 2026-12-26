@@ -19,7 +19,7 @@ struct Frame {
     FrameGeometry geometry;
     // What it was presented as (PresentedColorCaptureFlagOf). It is part of the frame because a copy can wait before it
     // is published while the game goes on and switches HDR.
-    uint32_t presentedColor = SHARED_FRAME_CAPTURE_NONE;
+    FrameColorStamp color;
     const FrameCaptureMetadata* metadata = nullptr;  // borrowed; its time stamp is not read
     // The producer's own number for the frame. 0: its place in the ring.
     uint32_t frameNumber = 0;
@@ -100,7 +100,8 @@ inline Publication Publish(SharedMemoryLayout& shm, uint32_t pid, const Frame& f
     slot.frameIndex = frame.frameNumber != 0 ? frame.frameNumber : result.index;
     slot.textureIndex = frame.textureIndex;
     slot.sourcePid = pid;
-    slot.captureFlags = (frame.metadata ? frame.metadata->captureFlags : 0u) | frame.presentedColor;
+    slot.captureFlags = (frame.metadata ? frame.metadata->captureFlags : 0u) | frame.color.flag;
+    slot.monitor = frame.color.monitor;
     slot.displayTimingGeneration = frame.metadata ? frame.metadata->displayTimingGeneration : 0;
     slot.transportGeneration = frame.transportGeneration;
     slot.geometry = frame.geometry;

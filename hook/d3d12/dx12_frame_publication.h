@@ -11,9 +11,9 @@ namespace ce::dx12_frame_publication {
 struct CopiedFrame {
     SharedFrameDescriptor desc{};
     uint32_t transportGeneration = 0;
-    uint32_t presentedColor = SHARED_FRAME_CAPTURE_NONE;  // PresentedColorCaptureFlagOf() when it was copied
-    UINT bbIdx = 0;                                       // for the log only
-    LUID adapter{};                                       // of the device that made the textures
+    FrameColorStamp color;  // when it was copied
+    UINT bbIdx = 0;         // for the log only
+    LUID adapter{};         // of the device that made the textures
 };
 
 // Writes `frame` as the ring's next entry, along with the handles of the textures it is one of: a replacement host starts
@@ -28,7 +28,7 @@ inline ce::frame_ring::Publication WriteRingEntry(SharedMemoryLayout& shm, const
     entry.transportGeneration = frame.transportGeneration;
     entry.geometry = {frame.desc.width, frame.desc.height, static_cast<uint32_t>(frame.desc.format),
                       static_cast<int32_t>(frame.adapter.LowPart), static_cast<int32_t>(frame.adapter.HighPart)};
-    entry.presentedColor = frame.presentedColor;
+    entry.color = frame.color;
     entry.metadata = metadata;
     entry.frameNumber = frame.desc.frameNumber;
     transport.geometry = entry.geometry;

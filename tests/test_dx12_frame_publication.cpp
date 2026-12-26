@@ -26,7 +26,7 @@ protected:
         frame.desc.format = DXGI_FORMAT_R10G10B10A2_UNORM;
         frame.adapter = LUID{3, 4};
         frame.transportGeneration = generation_;
-        frame.presentedColor = PresentedColorCaptureFlagOf(color);
+        frame.color.flag = PresentedColorCaptureFlagOf(color);
         return frame;
     }
 

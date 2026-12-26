@@ -15,6 +15,7 @@
 #endif
 
 #include "dlss_fg_publication.h"
+#include "encoder_textures.h"
 #include "frame_ring.h"
 #include "presented_color_reports.h"
 #include "session_source.h"
@@ -657,89 +658,7 @@ public:
     std::atomic<bool> throttleCapture{false};    // True = encoder falling behind, skip frames
     std::atomic<uint32_t> encoderQueueDepth{0};  // Current pending frames in encoder queue
 
-    // Encoder-created shared textures for Vulkan interop
-    // When capturing Vulkan games, the encoder creates D3D11 textures and exports
-    // handles. VulkanCapture imports these using
-    // VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT.
-    struct EncoderTextures {
-    private:
-        std::atomic<uint64_t>
-            textureHandles_[ENCODER_TEXTURE_SLOT_COUNT]{};  // NT handles from D3D11 CreateSharedHandle
-        std::atomic<uint64_t>
-            kmtTextureHandles_[ENCODER_TEXTURE_SLOT_COUNT]{};  // KMT handles from IDXGIResource::GetSharedHandle
-        std::atomic<uint64_t> fenceHandle_{0};  // producer timeline, written only by the capture layer
-        std::atomic<uint64_t> kmtAdapterKey_{0};
-        std::atomic<uint32_t> width_{0};
-        std::atomic<uint32_t> height_{0};
-        std::atomic<uint32_t> format_{0};
-
-    public:
-        // Atomic accessors for texture handles
-        uint64_t GetTextureHandle(int index) const {
-            if (index < 0 || index >= ENCODER_TEXTURE_SLOT_COUNT)
-                return 0;
-            return textureHandles_[index].load(std::memory_order_acquire);
-        }
-        void SetTextureHandle(int index, uint64_t val) {
-            if (index < 0 || index >= ENCODER_TEXTURE_SLOT_COUNT)
-                return;
-            textureHandles_[index].store(val, std::memory_order_release);
-        }
-
-        // KMT handle accessors (global WDDM handles for cross-process Vulkan import)
-        uint64_t GetKmtTextureHandle(int index) const {
-            if (index < 0 || index >= ENCODER_TEXTURE_SLOT_COUNT)
-                return 0;
-            return kmtTextureHandles_[index].load(std::memory_order_acquire);
-        }
-        void SetKmtTextureHandle(int index, uint64_t val) {
-            if (index < 0 || index >= ENCODER_TEXTURE_SLOT_COUNT)
-                return;
-            kmtTextureHandles_[index].store(val, std::memory_order_release);
-        }
-
-        uint64_t GetFenceHandle() const {
-            return fenceHandle_.load(std::memory_order_acquire);
-        }
-        void SetFenceHandle(uint64_t val) {
-            fenceHandle_.store(val, std::memory_order_release);
-        }
-
-        uint64_t GetKmtAdapterKey() const {
-            return kmtAdapterKey_.load(std::memory_order_acquire);
-        }
-        void SetKmtAdapterKey(uint64_t key) {
-            kmtAdapterKey_.store(key, std::memory_order_release);
-        }
-
-        uint32_t GetWidth() const {
-            return width_.load(std::memory_order_acquire);
-        }
-        void SetWidth(uint32_t val) {
-            width_.store(val, std::memory_order_release);
-        }
-
-        uint32_t GetHeight() const {
-            return height_.load(std::memory_order_acquire);
-        }
-        void SetHeight(uint32_t val) {
-            height_.store(val, std::memory_order_release);
-        }
-
-        uint32_t GetFormat() const {
-            return format_.load(std::memory_order_acquire);
-        }
-        void SetFormat(uint32_t val) {
-            format_.store(val, std::memory_order_release);
-        }
-
-        std::atomic<bool> ready{false};     // True when NT handles are valid
-        std::atomic<bool> kmtReady{false};  // True when KMT handles are valid
-    } encoderTextures;
-
-    // Layer -> Encoder: when true, encoder uses its own textures directly
-    // instead of opening shared handles from ring buffer (DXVK zero-copy path)
-    std::atomic<bool> useEncoderTextures{false};
+    EncoderTextures encoderTextures;
 
     // Frame ring buffer for lossless capture
     FrameRingBuffer frameRing;

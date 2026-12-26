@@ -29,7 +29,7 @@ void MediaProcessSession::Loop() {
         // The Vulkan layer sets resolution and requests encoder KMT textures when DXVK is detected.
         // Skip when using screengrab (WGC) - the encoder should use the shared device.
         if (MediaState().recording && MediaState().pSharedMem && !IsPreferredScreenGrab() &&
-            MediaState().pSharedMem->runtimeState.HasRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested) &&
+            MediaState().pSharedMem->encoderTextures.Wanted() &&
             !MediaState().pSharedMem->encoderTextures.kmtReady.load(std::memory_order_acquire)) {
             uint32_t w = MediaState().pSharedMem->GetWidth();
             uint32_t h = MediaState().pSharedMem->GetHeight();
@@ -456,10 +456,10 @@ void MediaProcessSession::Loop() {
         }
 
         // Release preserved encoder textures once the hook signals it no longer uses them.
-        // The Vulkan layer clears useEncoderTextures in CleanupCapture (vkDestroyDevice).
+        // The Vulkan layer ends its use of them in CleanupCapture (vkDestroyDevice).
         if (!MediaState().recording && MediaState().pSharedMem &&
             ce::mediaengine_api::MediaEngine_ReleaseEncoderTextures) {
-            bool curUseEncoderTextures = MediaState().pSharedMem->useEncoderTextures.load(std::memory_order_acquire);
+            const bool curUseEncoderTextures = MediaState().pSharedMem->encoderTextures.InUse();
             if (MediaState().lastUseEncoderTextures && !curUseEncoderTextures) {
                 LogInfo("[Media] Game released encoder textures - freeing preserved D3D11/VRAM resources");
                 ce::mediaengine_api::MediaEngine_ReleaseEncoderTextures(MediaState().engine);

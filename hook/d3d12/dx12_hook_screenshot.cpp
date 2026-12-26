@@ -215,7 +215,7 @@ bool PublishFrameToRing(SharedMemoryLayout* shm, const CopiedFrame& frame, int64
                 "displaySequence=%llu/%u", desc.frameNumber, entry.index,
                 desc.textureIndex, static_cast<unsigned long long>(desc.fenceValue),
                 static_cast<unsigned long long>(desc.presentTime), frame.bbIdx, entry.depth,
-                (metadata ? metadata->captureFlags : 0u) | frame.presentedColor,
+                (metadata ? metadata->captureFlags : 0u) | frame.color.flag,
                 static_cast<unsigned long long>(metadata ? metadata->displayTimingSequence : 0),
                 metadata ? metadata->displayTimingGeneration : 0u);
         s_lastPublishLineageLogTick = nowTick;
@@ -301,8 +301,8 @@ if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc)) &&
     return false;  // a tool window beside the game's picture
 }
 // Of the picture copied below, whenever it is published.
-const uint32_t presentedColor =
-    DXGIShared::PresentedColorFlagOf(*shm, pSwapChain, swapChainDesc.BufferDesc.Format);
+const FrameColorStamp frameColor =
+    DXGIShared::FrameColorOf(*shm, pSwapChain, swapChainDesc.BufferDesc.Format);
 
 std::unique_lock<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex, std::try_to_lock);
 if (!capLock.owns_lock()) {
@@ -397,7 +397,7 @@ if (!held && !dx12_hook_g_SharedCaptureD3D12.GetCurrentFrame(&desc))
 const int64_t sourceTimestampQpc = timestampQpc > 0 ? static_cast<int64_t>(desc.presentTime)
                                                     : g_SharedFpsLimiter.StampPreLimiterCapture(
                                                           static_cast<int64_t>(desc.presentTime));
-const CopiedFrame frame{desc, g_TransportGeneration, presentedColor, bbIdx,
+const CopiedFrame frame{desc, g_TransportGeneration, frameColor, bbIdx,
                         captureDevice ? captureDevice->GetAdapterLuid() : LUID{}};
 if (embeddedCopy && !metadata && !held) {
     // Copied in the runtime's composition batch, ahead of its pacing wait: published by the Present that shows it.

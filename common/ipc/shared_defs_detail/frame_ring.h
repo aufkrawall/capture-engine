@@ -53,6 +53,14 @@ inline bool FramePresentsHdrOn(uint32_t captureFlags, bool displayIsHdr) {
            (displayIsHdr && (captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB) != 0);
 }
 
+// What a frame was presented as. It is told when the frame is copied: until media looks at it the game can have moved its
+// window to another display, or made another swapchain.
+struct FrameColorStamp {
+    uint32_t flag = SHARED_FRAME_CAPTURE_NONE;  // PresentedColorCaptureFlagOf()
+    // The display its window was on (HMONITOR, 32 significant bits), for a frame whose colours depend on that; 0: not known.
+    uint32_t monitor = 0;
+};
+
 struct FrameCaptureMetadata {
     int64_t timestampQpc = 0;
     uint64_t displayTimingSequence = 0;
@@ -78,6 +86,7 @@ struct alignas(8) FrameSlot {
     int32_t textureIndex;                 // Index of shared texture (0..SHARED_TEXTURE_SLOT_COUNT-1)
     uint32_t sourcePid;                   // Source process ID (required for OpenProcess/DuplicateHandle)
     uint32_t captureFlags;                // SharedFrameCaptureFlags
+    uint32_t monitor;                     // FrameColorStamp::monitor
     uint32_t displayTimingGeneration;     // Low 32 bits of the publication generation
     uint32_t transportGeneration;         // Low 32 bits of the shared transport generation
     FrameGeometry geometry;

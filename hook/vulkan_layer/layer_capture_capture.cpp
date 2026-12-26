@@ -1,7 +1,6 @@
 #include "layer_capture_internal.h"
 
 #include "common/ipc/inject_transport_snapshot.h"
-#include "hook/present/presented_color_report.h"
 
 bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkImage srcImage,
                   uint32_t swapchainImageIndex, const VkSemaphore* waitSemaphores,
@@ -90,7 +89,7 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
     auto* mem = g_IPCClient.GetSharedMem();
     const bool allowDxvkEncoderTextures = (state.interopMode == VulkanCaptureInteropMode::kDxvkD3D11);
     bool encoderAdoptionRequested = false;
-    if (allowDxvkEncoderTextures && mem && !mem->useEncoderTextures.load(std::memory_order_acquire) &&
+    if (allowDxvkEncoderTextures && mem && !mem->encoderTextures.IsUsedBy(state.transportGeneration) &&
         mem->encoderTextures.kmtReady.load(std::memory_order_acquire) &&
         state.encoderImport.Due(state.captureFrameCounter)) {
         const uint32_t format = DxgiFormat(static_cast<VkFormat>(state.captureFormat));
@@ -137,9 +136,9 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
             // The adopted entry has no IPC relay, so frames are now signaled on the
             // exported timeline fence (encoderFenceValue == vulkanSignalValue), never
             // on the relay's IPC fence. Publish that fence where media now reads it.
-            if (!LayerIPC_PublishTransport(kmtHandles, ENCODER_TEXTURE_SLOT_COUNT, state.captureWidth,
-                                           state.captureHeight, DxgiFormat(static_cast<VkFormat>(state.captureFormat)),
-                                           state.sharedFenceHandle, true))
+            SwapchainData* sd = VulkanLayerState::Get().GetSwapchainData(swapchain);
+            if (!sd || !PublishCaptureTransport(*sd, state, kmtHandles, ENCODER_TEXTURE_SLOT_COUNT,
+                                                state.sharedFenceHandle, true))
                 return false;
             state.sharedImageInitialized.fill(false);
             state.relayCompletionValues.fill(0);
@@ -158,7 +157,7 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
             const bool giveUp = state.encoderImport.NoteFailure(state.captureFrameCounter) ==
                                 ce::EncoderKmtImportFailure::GiveUp;
             if (giveUp)
-                mem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested, false);
+                mem->encoderTextures.GiveUp(EncoderTexturesProducer(device));
             mem->encoderTextures.kmtReady.store(false, std::memory_order_release);
             LayerLog("Vulkan Layer: [Warn] Failed to import encoder KMT textures; withdrew offer (failure %u/%u, %s)",
                      state.encoderImport.failures, ce::kEncoderKmtImportAttempts,
@@ -178,7 +177,7 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
     if (!sharedTextures || !sharedTextures->valid)
         return false;
     if (sharedTextures->encoderTextureImport &&
-        (!mem || !mem->useEncoderTextures.load(std::memory_order_acquire))) {
+        (!mem || !mem->encoderTextures.IsUsedBy(state.transportGeneration))) {
         // A stopped recording withdrew its direct route. Its cache entry must
         // never serve the next recording as though it were a layer-owned pool.
         state.initialized = false;
@@ -492,12 +491,7 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
         state.d3d11Context4->Flush();
     }
 
-    const PresentedColor color = ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(
-        static_cast<VkFormat>(state.captureFormat), state.colorSpace));
-    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-    const SwapchainData* shown = VulkanLayerState::Get().GetSwapchainData(state.swapchain);
-    LayerIPC_SignalFrameReady(slotIndex, encoderFenceValue, sourceQpc.QuadPart, color, shown ? shown->window : nullptr,
-                              metadata);
+    PublishCaptureFrame(state, static_cast<int32_t>(slotIndex), encoderFenceValue, sourceQpc.QuadPart, metadata);
     return true;
 }
 

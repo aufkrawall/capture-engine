@@ -27,7 +27,7 @@ constexpr uint32_t Phase(CapturePipelinePhase phase) {
 void FinishingSessionResets(SharedMemoryLayout& view) {
     view.runtimeState.capturePhase.store(Phase(CapturePipelinePhase::kIdle));
     view.runtimeState.liveFramesEncoded.store(0);
-    view.useEncoderTextures.store(false);
+    view.encoderTextures.Use(0);
     view.encoderTextures.ready.store(false);
 }
 
@@ -100,7 +100,8 @@ TEST(DetachedLiveStateTest, TheCopyCarriesWhatTheFinishingSessionStillReads) {
     live->encoderTextures.SetFenceHandle(0x77);
     live->encoderTextures.SetWidth(3840);
     live->encoderTextures.kmtReady.store(true);
-    live->useEncoderTextures.store(true);
+    live->encoderTextures.Use(5);
+    live->encoderTextures.Want(EncoderTextures::Producer(12345, 1));
 
     auto detached = std::make_unique<SharedMemoryLayout>();
     ce::detached_live_state::CopyForDetachedSession(*live, *detached);
@@ -129,7 +130,8 @@ TEST(DetachedLiveStateTest, TheCopyCarriesWhatTheFinishingSessionStillReads) {
     EXPECT_EQ(detached->encoderTextures.GetFenceHandle(), 0x77u);
     EXPECT_EQ(detached->encoderTextures.GetWidth(), 3840u);
     EXPECT_TRUE(detached->encoderTextures.kmtReady.load());
-    EXPECT_TRUE(detached->useEncoderTextures.load());
+    EXPECT_TRUE(detached->encoderTextures.IsUsedBy(5));
+    EXPECT_TRUE(detached->encoderTextures.Wanted());
 
     // The copy is the session's own from here: writing it leaves the live layout alone.
     detached->runtimeState.liveFramesEncoded.store(0);

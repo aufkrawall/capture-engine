@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <memory>
+
 #include "hook/vulkan_layer/vulkan_capture_transport_policy.h"
 
 namespace {
@@ -96,14 +98,77 @@ TEST(VulkanCaptureTransportPolicyTest, OnlyTheRelaySignalsTheRelayFence) {
     EXPECT_FALSE(PublishesRelayFence(false, false));
 }
 
+constexpr uint32_t kGame = 100;
+constexpr uint32_t kOther = 200;
+
+class SwapchainTransportTest : public ::testing::Test {
+protected:
+    SwapchainTransportTest() {
+        shm_->BeginSource(kGame);
+    }
+    // `pid` puts textures of its own in place, as `transport` if that is given.
+    void Publish(uint32_t pid, ce::vulkan_capture_transport::SwapchainTransport* transport = nullptr) {
+        const auto generation = static_cast<uint32_t>(shm_->BeginTransportGeneration(pid));
+        if (transport)
+            transport->Published(generation);
+    }
+    bool Due(ce::vulkan_capture_transport::SwapchainTransport& transport) {
+        return transport.HandoverDue(*shm_, kGame);
+    }
+
+    const std::unique_ptr<SharedMemoryLayout> shm_ = std::make_unique<SharedMemoryLayout>();
+};
+
 // A rebuild that waits for old leases leaves the other game's generation in place, present after present.
-TEST(VulkanCaptureTransportPolicyTest, AReplacedTransportIsHandedOverOncePerGenerationThatReplacedIt) {
-    ce::vulkan_capture_transport::ReplacedTransport transport;
-    EXPECT_FALSE(transport.HandoverDue(0));
-    EXPECT_TRUE(transport.HandoverDue(7));
-    EXPECT_FALSE(transport.HandoverDue(7));
-    EXPECT_FALSE(transport.HandoverDue(0)) << "its own again";
-    EXPECT_TRUE(transport.HandoverDue(9)) << "another game replaced it later";
+TEST_F(SwapchainTransportTest, AReplacedOneIsHandedOverOncePerGenerationThatReplacedIt) {
+    ce::vulkan_capture_transport::SwapchainTransport transport;
+    EXPECT_FALSE(Due(transport)) << "it has none";
+    Publish(kGame, &transport);
+    EXPECT_FALSE(Due(transport));
+    Publish(kOther);
+    EXPECT_TRUE(Due(transport));
+    EXPECT_FALSE(Due(transport));
+    Publish(kGame, &transport);
+    EXPECT_FALSE(Due(transport)) << "its own again";
+    Publish(kOther);
+    EXPECT_TRUE(Due(transport)) << "another game replaced it later";
+}
+
+// What the process had in place counted as every one of its swapchains': frames of one device went out with the textures,
+// the fence and the size of the other.
+TEST_F(SwapchainTransportTest, AnotherDeviceOfTheSameProcessReplacesItAsWell) {
+    ce::vulkan_capture_transport::SwapchainTransport game;
+    ce::vulkan_capture_transport::SwapchainTransport tool;
+    Publish(kGame, &game);
+    Publish(kGame, &tool);
+    EXPECT_FALSE(Due(tool));
+    EXPECT_TRUE(Due(game));
+    Publish(kGame, &game);
+    EXPECT_FALSE(Due(game));
+}
+
+TEST_F(SwapchainTransportTest, ARefusalIsMadeUpForOnceTheGameIsFollowed) {
+    ce::vulkan_capture_transport::SwapchainTransport transport;
+    shm_->BeginSource(kOther);
+    transport.Refused();
+    EXPECT_FALSE(Due(transport)) << "the session follows the other game";
+    shm_->BeginSource(kGame);
+    EXPECT_TRUE(Due(transport));
+    EXPECT_FALSE(Due(transport));
+    transport.Refused();
+    EXPECT_TRUE(Due(transport)) << "refused again";
+}
+
+// Two Vulkan games that nobody follows any more, each presenting in turn.
+TEST_F(SwapchainTransportTest, GamesThatNobodyRecordsDoNotTakeThePlaceFromEachOther) {
+    ce::vulkan_capture_transport::SwapchainTransport transport;
+    Publish(kGame, &transport);
+    shm_->BeginSource(0);
+    Publish(kOther);
+    EXPECT_FALSE(Due(transport));
+    shm_->runtimeState.captureRequested.store(true);
+    shm_->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectVideoCaptureRequested, true);
+    EXPECT_TRUE(Due(transport));
 }
 
 }  // namespace
