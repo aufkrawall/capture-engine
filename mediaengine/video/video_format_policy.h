@@ -14,6 +14,9 @@ enum class RgbColorTransform : uint32_t {
     kScRgbToHdr10 = 2,
     kScRgbToSdr = 3,
     kHdr10ToSdr = 4,
+    // SDR shown in a recording that is HDR: its white is the "SDR content brightness" of Windows, as on the screen.
+    kSrgbToHdr10 = 5,
+    kLinearSdrToHdr10 = 6,
 };
 
 inline bool EqualsAsciiCaseInsensitive(std::string_view lhs, std::string_view rhs) {
@@ -127,6 +130,10 @@ inline bool IsOutputBitDepthCompatibleWithHdr(bool isHdr, bool use10Bit) {
 
 inline RgbColorTransform GetRgbColorTransform(DXGI_FORMAT textureFormat, bool sourceIsHdr, bool outputIsHdr) {
     if (!sourceIsHdr) {
+        if (outputIsHdr) {
+            return IsFp16RgbInputFormat(textureFormat) ? RgbColorTransform::kLinearSdrToHdr10
+                                                       : RgbColorTransform::kSrgbToHdr10;
+        }
         return IsFp16RgbInputFormat(textureFormat) ? RgbColorTransform::kLinearToSrgb : RgbColorTransform::kNone;
     }
     if (outputIsHdr) {
@@ -139,6 +146,10 @@ inline RgbColorTransform GetRgbColorTransform(DXGI_FORMAT textureFormat, bool so
         return RgbColorTransform::kHdr10ToSdr;
     }
     return RgbColorTransform::kNone;
+}
+
+inline bool IsSdrToHdr10(RgbColorTransform transform) {
+    return transform == RgbColorTransform::kSrgbToHdr10 || transform == RgbColorTransform::kLinearSdrToHdr10;
 }
 
 inline RgbColorTransform GetRgbColorTransform(DXGI_FORMAT textureFormat, bool isHdr) {
@@ -158,6 +169,10 @@ inline const char* DescribeRgbColorTransform(RgbColorTransform transform) {
             return "scRGB-linear-P709-tone-map-to-SDR-P709";
         case RgbColorTransform::kHdr10ToSdr:
             return "PQ-P2020-tone-map-to-SDR-P709";
+        case RgbColorTransform::kSrgbToHdr10:
+            return "sRGB-at-Windows-SDR-white-to-PQ-P2020";
+        case RgbColorTransform::kLinearSdrToHdr10:
+            return "linear-SDR-at-Windows-SDR-white-to-PQ-P2020";
         case RgbColorTransform::kNone:
         default:
             return "passthrough";

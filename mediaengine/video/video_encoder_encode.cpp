@@ -6,7 +6,6 @@
 
 #include <utility>
 
-#include "encode_geometry_policy.h"
 
 bool VideoEncoder::EncodeFrame(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t fenceValue, int64_t timestamp,
                                uint32_t sourcePid, int frameWidth, int frameHeight, int format, bool isHDR, bool isShmem,
@@ -25,15 +24,6 @@ bool VideoEncoder::EncodeFrame(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t
 
     const bool wants10BitInput =
         isHDR || ce::video_format::IsHighPrecisionRgbInputFormat(static_cast<DXGI_FORMAT>(format));
-    const bool contractChanged =
-        initDone && (isHDR != currentIsHDR || wants10BitInput != currentUse10BitInput);
-    if (ce::encode_geometry::ClassifySourceChange(fileOpened, contractChanged, static_cast<uint32_t>(frameWidth),
-                                                  static_cast<uint32_t>(frameHeight), lockedGeometryWidth,
-                                                  lockedGeometryHeight) ==
-        ce::encode_geometry::SourceChangeAction::kFinalizeAndStop) {
-        RequestStopForSourceContractChange("inject source", isHDR, wants10BitInput);
-        return false;
-    }
     if (!ReinitForFormatModeChange(isHDR, wants10BitInput, frameWidth, frameHeight))
         return false;
 
@@ -195,6 +185,10 @@ bool VideoEncoder::EncodeFrame(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t
 }
 
 bool VideoEncoder::ReinitForFormatModeChange(bool isHDR, bool wants10BitInput, int newWidth, int newHeight) {
+    if (initDone && fileOpened) {
+        AdoptSourceColor("inject source", isHDR, wants10BitInput);
+        return true;
+    }
     if (!initDone || isHDR != currentIsHDR || wants10BitInput != currentUse10BitInput) {
         const bool wasRecordingRequested = recordingRequested.load(std::memory_order_acquire);
         const bool reinitializingActiveRecording = initDone;
@@ -288,9 +282,7 @@ bool VideoEncoder::OpenOutputAndWriteHeader() {
                                             static_cast<uint32_t>(audioContexts.size()))) {
             return false;
         }
-        fileOpened = true;
-        lockedGeometryWidth = static_cast<uint32_t>(width);
-        lockedGeometryHeight = static_cast<uint32_t>(height);
+        CommitOutputContract();
         DLL_Log("[VideoEncoder] Replay ring accepted geometry=%ux%u videoStream=%d", lockedGeometryWidth,
                 lockedGeometryHeight, stream->index);
         return true;
@@ -425,9 +417,7 @@ bool VideoEncoder::OpenOutputAndWriteHeader() {
     if (fmtCtx->pb)
         firstFragmentWatch.Arm(!liveOutput && ce::media::WritesMp4Fragments(fmtCtx, savedConfig.mp4Mode),
                                avio_tell(fmtCtx->pb), GetTickCount64());
-    fileOpened = true;
-    lockedGeometryWidth = static_cast<uint32_t>(width);
-    lockedGeometryHeight = static_cast<uint32_t>(height);
+    CommitOutputContract();
     DLL_Log("[VideoEncoder] Output header accepted target=%s mode=%s geometry=%ux%u", OutputTargetForLog().c_str(),
             liveOutput ? "live" : "recording", lockedGeometryWidth, lockedGeometryHeight);
     return true;

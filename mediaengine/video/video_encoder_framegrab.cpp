@@ -2,7 +2,6 @@
 #include "encoder_pool_frame.h"
 #include "common/logging/log_meter.h"
 
-#include "encode_geometry_policy.h"
 
 // EncodeFrameD3D11: Direct D3D11 texture encoding for framegrab
 // mode Zero-copy path - texture is converted RGB/BGRA -> NV12/P010 directly on GPU
@@ -37,16 +36,11 @@ bool VideoEncoder::PrepareFrameD3D11(ID3D11Texture2D* bgraTexture, uint32_t fram
                                  ce::video_format::RetainedYuvEncoderFormat(texDesc.Format) == DXGI_FORMAT_P010;
     // A resize can switch retained P010/NV12 back to RGB without changing the
     // configured output depth. Compare the output contract, not its storage.
+    // Once the output is open it keeps its contract (AdoptSourceColor below).
     const bool contractChanged =
-        initDone && (isHDR != currentIsHDR ||
-                     ShouldUse10BitOutput(wants10BitInput, ShouldEncodeHdrOutput()) != ShouldUse10BitOutput());
-    if (ce::encode_geometry::ClassifySourceChange(fileOpened, contractChanged, frameWidth, frameHeight,
-                                                  lockedGeometryWidth, lockedGeometryHeight) ==
-        ce::encode_geometry::SourceChangeAction::kFinalizeAndStop) {
-        // Re-initializing here re-opened the same output and truncated it.
-        RequestStopForSourceContractChange("screen-grab source", isHDR, wants10BitInput);
-        return false;
-    }
+        initDone && !fileOpened &&
+        (isHDR != currentIsHDR ||
+         ShouldUse10BitOutput(wants10BitInput, ShouldEncodeHdrOutput()) != ShouldUse10BitOutput());
     if (!initDone || contractChanged) {
         const bool wasRecordingRequested = recordingRequested.load(std::memory_order_acquire);
         const bool reinitializingActiveRecording = initDone;
@@ -82,11 +76,8 @@ bool VideoEncoder::PrepareFrameD3D11(ID3D11Texture2D* bgraTexture, uint32_t fram
         if (reinitializingActiveRecording || wasRecordingRequested) {
             BeginDeferredRecording();
         }
-    } else if (wants10BitInput != currentUse10BitInput) {
-        DLL_Log("[VideoEncoder] Screen-grab storage precision changed: fmt=%d input10=%d->%d; keeping the "
-                "committed %d-bit output (%ux%u source)", texDesc.Format, currentUse10BitInput ? 1 : 0,
-                wants10BitInput ? 1 : 0, ShouldUse10BitOutput() ? 10 : 8, frameWidth, frameHeight);
-        currentUse10BitInput = wants10BitInput;
+    } else {
+        AdoptSourceColor("screen-grab source", isHDR, wants10BitInput);
     }
 
     // Ensure encoder is initialized with hardware context

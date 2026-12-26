@@ -215,6 +215,11 @@ TEST(ShaderConversionRouteTest, EverySupportedSourceHasAShaderRoute) {
     auto toneMap = RouteInputs(DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_NV12);
     toneMap.sourceIsHdr = true;
     EXPECT_EQ(DecideShaderConversionRoute(toneMap).normalize, RgbColorTransform::kHdr10ToSdr);
+    // The game left HDR while an HDR recording runs.
+    auto sdrIntoHdr = RouteInputs(DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_P010);
+    sdrIntoHdr.outputIsHdr = true;
+    ASSERT_TRUE(DecideShaderConversionRoute(sdrIntoHdr).convertible);
+    EXPECT_EQ(DecideShaderConversionRoute(sdrIntoHdr).normalize, RgbColorTransform::kSrgbToHdr10);
 
     auto unsampleable = RouteInputs(DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_NV12);
     unsampleable.sourceHasShaderResourceBind = false;
@@ -238,7 +243,7 @@ TEST(ShaderConversionRouteTest, RefusalsNameTheirReason) {
     EXPECT_STREQ(outputFormat.refusal, "output format");
     auto hdrNv12 = RouteInputs(DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_NV12);
     hdrNv12.sourceIsHdr = hdrNv12.outputIsHdr = true;
-    EXPECT_FALSE(DecideShaderConversionRoute(hdrNv12).convertible);
+    EXPECT_STREQ(DecideShaderConversionRoute(hdrNv12).refusal, "HDR output needs P010");
     EXPECT_STREQ(DecideShaderConversionRoute(RouteInputs(DXGI_FORMAT_B8G8R8X8_UNORM, DXGI_FORMAT_NV12)).refusal,
                  "source format");
     auto hdr8 = RouteInputs(DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_P010);

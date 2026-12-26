@@ -261,7 +261,7 @@ TEST_F(RecordingSessionTest, MediaEndedNoticeBeforeControllerObservesLiveStillRe
     // Media went live at 150 and ended itself before the controller's first health poll at 500.
     observation.live = false;
     observation.mediaAvailable = false;
-    observation.mediaEnded = ce::media_end::Encode(ce::media_end::Reason::SourceContractChanged, 150);
+    observation.mediaEnded = ce::media_end::Encode(ce::media_end::Reason::VideoOutputFailed, 150);
     session.Observe(observation);
 
     EXPECT_FALSE(session.Snapshot().requested);
@@ -269,7 +269,7 @@ TEST_F(RecordingSessionTest, MediaEndedNoticeBeforeControllerObservesLiveStillRe
     EXPECT_EQ(effects.automaticDisabled, 0);
     EXPECT_EQ(effects.mediaReleases, 1);
     EXPECT_EQ(effects.endedByMedia, 1);
-    EXPECT_EQ(effects.endedReason, "source_contract_changed");
+    EXPECT_EQ(effects.endedReason, "video_output_failed");
 }
 
 TEST_F(RecordingSessionTest, StaleMediaEndedNoticeFromEarlierRecordingDoesNotEndNewRequest) {

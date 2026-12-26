@@ -2,11 +2,11 @@
 
 #include "encode_geometry_policy.h"
 
-#include "common/capture/media_ended_recording.h"
+#include "common/logging/log_meter.h"
 
 // A capture source that changes after the output opened (see
 // encode_geometry_policy.h): size changes are fitted into the locked frame
-// geometry, colour-contract changes end the recording with its file intact.
+// geometry, colour changes are converted into the colour the output has.
 
 void VideoEncoder::SetCursorCaptureState(const ce::cursor::CaptureState& state) {
     rawCursorCaptureState = state;
@@ -40,21 +40,30 @@ void VideoEncoder::ReleaseGeometryFitResources() {
     cursorCaptureState = rawCursorCaptureState;
 }
 
-void VideoEncoder::RequestStopForSourceContractChange(const char* reason, bool sourceIsHdr, bool sourceIs10Bit) {
-    if (sourceContractChanged.exchange(true, std::memory_order_acq_rel)) {
-        return;  // already requested; frames of the new contract are refused until the stop lands
+void VideoEncoder::CommitOutputContract() {
+    outputColor.Commit(ShouldEncodeHdrOutput(), ShouldUse10BitOutput());
+    lockedGeometryWidth = static_cast<uint32_t>(width);
+    lockedGeometryHeight = static_cast<uint32_t>(height);
+    fileOpened = true;
+}
+
+void VideoEncoder::ReleaseOutputContract() {
+    fileOpened = false;
+    outputColor.Clear();
+}
+
+void VideoEncoder::AdoptSourceColor(const char* route, bool sourceIsHdr, bool sourceIs10Bit) {
+    if (sourceIsHdr == currentIsHDR && sourceIs10Bit == currentUse10BitInput)
+        return;
+    const uint32_t count = ++sourceColorChanges;
+    if (ce::log_meter::ShouldLogCadence(count, 16, 100)) {
+        DLL_Log("[VideoEncoder] Source colour changed (%s): hdr=%d->%d 10bit=%d->%d; converted into the recording's %s "
+                "%d-bit output (committed=%d count=%u)",
+                route, currentIsHDR ? 1 : 0, sourceIsHdr ? 1 : 0, currentUse10BitInput ? 1 : 0, sourceIs10Bit ? 1 : 0,
+                ShouldEncodeHdrOutput() ? "HDR" : "SDR", ShouldUse10BitOutput() ? 10 : 8, fileOpened ? 1 : 0, count);
     }
-    DLL_Log(
-        "[VideoEncoder] ERROR: capture colour contract changed after the output opened (%s: hdr=%d->%d "
-        "10bit=%d->%d); the encoder cannot convert into the committed contract, and re-opening the output would "
-        "overwrite it. Ending the recording here; everything recorded so far is kept and the completion is "
-        "reported as degraded%s",
-        reason ? reason : "unknown", currentIsHDR ? 1 : 0, sourceIsHdr ? 1 : 0, currentUse10BitInput ? 1 : 0,
-        sourceIs10Bit ? 1 : 0, isStopping.load(std::memory_order_acquire) ? "" : " - stopping the recording now");
-    if (auto publication = pSharedMem.Publish(); !isStopping.load(std::memory_order_acquire) && publication) {
-        ce::media_end::RequestStop(publication->runtimeState, ce::media_end::Reason::SourceContractChanged,
-                                   GetTickCount64());
-    }
+    currentIsHDR = sourceIsHdr;
+    currentUse10BitInput = sourceIs10Bit;
 }
 
 bool VideoEncoder::FitSourceToLockedGeometry(ID3D11Texture2D* source, ID3D11Texture2D** fitted) {
@@ -67,9 +76,8 @@ bool VideoEncoder::FitSourceToLockedGeometry(ID3D11Texture2D* source, ID3D11Text
     }
     D3D11_TEXTURE2D_DESC sourceDesc = {};
     source->GetDesc(&sourceDesc);
-    if (ce::encode_geometry::ClassifySourceChange(fileOpened, false, sourceDesc.Width, sourceDesc.Height,
-                                                  lockedGeometryWidth, lockedGeometryHeight) !=
-        ce::encode_geometry::SourceChangeAction::kFitIntoLockedFrame) {
+    if (!ce::encode_geometry::ShouldFitIntoLockedFrame(fileOpened, sourceDesc.Width, sourceDesc.Height,
+                                                       lockedGeometryWidth, lockedGeometryHeight)) {
         if (geometryFitActive) {
             geometryFitActive = false;
             ApplyGeometryFitToCursorState();

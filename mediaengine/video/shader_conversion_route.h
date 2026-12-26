@@ -14,7 +14,8 @@
 //      (resolved);
 //   2. the RGB10 normalization (PS_Main): FP16 linear SDR to sRGB (clipping
 //      like the VideoProcessor's linear input), scRGB to PQ for HDR output,
-//      HDR to SDR tone mapping; the retained-YUV route normalizes the same way;
+//      HDR to SDR tone mapping, SDR to PQ when the source left HDR during an HDR recording; the retained-YUV route
+//      normalizes the same way;
 //   3. the shader scaler (frame_scaler.h) when the output size differs;
 //   4. the YUV plane draws (rgb_yuv_draw.h).
 
@@ -49,8 +50,8 @@ inline ShaderConversionRoute DecideShaderConversionRoute(const ShaderConversionR
     const bool p010 = in.outputFormat == DXGI_FORMAT_P010;
     if (!p010 && in.outputFormat != DXGI_FORMAT_NV12) {
         route.refusal = "output format";
-    } else if (in.outputIsHdr && (!p010 || !in.sourceIsHdr)) {
-        route.refusal = "HDR output needs an HDR source and P010";
+    } else if (in.outputIsHdr && !p010) {
+        route.refusal = "HDR output needs P010";
     } else if (GetRgbShaderResourceViewFormat(in.sourceFormat) == DXGI_FORMAT_UNKNOWN) {
         route.refusal = "source format";
     } else if (in.sourceIsHdr && !IsFp16RgbInputFormat(in.sourceFormat) && !IsHdr10RgbInputFormat(in.sourceFormat)) {

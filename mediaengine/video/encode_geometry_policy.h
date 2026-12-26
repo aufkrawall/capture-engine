@@ -4,21 +4,18 @@
 //
 // Once the output file is open, the encoder's frame geometry and colour
 // contract are fixed: the codec, its frame pool and the file's stream header
-// were created for them. Two kinds of change reach the encoder anyway:
+// were created for them. Re-opening the output would overwrite what was
+// recorded, so every later source is converted into the committed contract:
 //
 //  * A size change (window resized, game switched resolution, fullscreen
-//    toggled). The encoder used to only log it and keep feeding frames of the
-//    new size through a converter built for the old one (cropped, stretched or
-//    rejected frames). The new source is now fitted into the locked geometry,
-//    aspect-preserving and centred on black, so the recording continues.
-//  * A colour-contract change (HDR switched on or off, 10-bit input appearing
-//    or disappearing). The encoder used to re-initialize and re-open the SAME
-//    output file for writing, which truncated everything recorded before the
-//    switch. There is no conversion into the other contract, so the recording
-//    is finalized as saved (degraded) with everything recorded so far.
+//    toggled) is fitted into the locked geometry, aspect-preserving and
+//    centred on black.
+//  * A colour change (HDR switched on or off, 10-bit input appearing or
+//    disappearing) goes through the transform from the new source to the
+//    committed output (output_color_contract.h, GetRgbColorTransform).
 //
-// Before the file is open nothing is committed, and the old re-initialization
-// (which picks the new contract and size) stays correct.
+// Before the file is open nothing is committed, and a re-initialization picks
+// the new size and contract.
 
 #include <algorithm>
 #include <cstdint>
@@ -34,26 +31,11 @@ struct Rect {
     int32_t height = 0;
 };
 
-enum class SourceChangeAction : uint8_t {
-    kNone,                 // matches the running output
-    kReinitialize,         // nothing committed yet: adopt the new source
-    kFitIntoLockedFrame,   // letterbox the new size into the locked geometry
-    kFinalizeAndStop,      // colour contract changed after commit: keep the file, end the recording
-};
-
-inline SourceChangeAction ClassifySourceChange(bool outputCommitted, bool contractChanged, uint32_t sourceWidth,
-                                               uint32_t sourceHeight, uint32_t lockedWidth, uint32_t lockedHeight) {
-    if (!outputCommitted) {
-        return contractChanged ? SourceChangeAction::kReinitialize : SourceChangeAction::kNone;
-    }
-    if (contractChanged) {
-        return SourceChangeAction::kFinalizeAndStop;
-    }
-    if (lockedWidth == 0 || lockedHeight == 0 || sourceWidth == 0 || sourceHeight == 0) {
-        return SourceChangeAction::kNone;
-    }
-    return (sourceWidth != lockedWidth || sourceHeight != lockedHeight) ? SourceChangeAction::kFitIntoLockedFrame
-                                                                        : SourceChangeAction::kNone;
+inline bool ShouldFitIntoLockedFrame(bool outputCommitted, uint32_t sourceWidth, uint32_t sourceHeight,
+                                     uint32_t lockedWidth, uint32_t lockedHeight) {
+    if (!outputCommitted || lockedWidth == 0 || lockedHeight == 0 || sourceWidth == 0 || sourceHeight == 0)
+        return false;
+    return sourceWidth != lockedWidth || sourceHeight != lockedHeight;
 }
 
 // Largest aspect-preserving rectangle for the source inside the frame,

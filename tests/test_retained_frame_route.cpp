@@ -99,6 +99,9 @@ TEST(RetainedFrameRouteTest, LiveOrDifferentPipelinesKeepTheRgbReservoir) {
     expectRgb(in, "HDR-to-SDR tone map");
     // An HDR10 RGB source blends overlays in PQ, not linear scRGB.
     expectRgb(Eligible(DXGI_FORMAT_R10G10B10A2_UNORM, true, true), "HDR source is not FP16 scRGB");
+    in = Eligible(DXGI_FORMAT_R16G16B16A16_FLOAT, true, true);
+    in.sourceIsHdr = false;
+    expectRgb(in, "SDR source in an HDR recording");
 }
 
 TEST(RetainedFrameRouteTest, RetainedYuvFormatsAreNv12P010AndPackedP010) {

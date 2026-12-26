@@ -155,7 +155,8 @@ ID3D11Texture2D* VideoEncoder::RenderFullscreenCopy(ID3D11Texture2D* input, uint
 }
 
 ce::hdr_tonemap::ToneMapParams VideoEncoder::ToneMapFor(ce::video_format::RgbColorTransform transform) const {
-    const bool absolute = sourceIsAbsoluteHdr || transform == ce::video_format::RgbColorTransform::kHdr10ToSdr;
+    const bool absolute = !ce::video_format::IsSdrToHdr10(transform) &&
+                          (sourceIsAbsoluteHdr || transform == ce::video_format::RgbColorTransform::kHdr10ToSdr);
     return ce::hdr_tonemap::SelectVideoToneMapParams(absolute, static_cast<double>(sdrWhiteNits),
                                                      static_cast<double>(savedConfig.hdrNominalPeakNits));
 }

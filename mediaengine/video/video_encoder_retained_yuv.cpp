@@ -101,12 +101,13 @@ void VideoEncoder::ResolveRetainedFrameRoute(const MediaEngineRetainedFrameQuery
     in.width = query.width;
     in.height = query.height;
     in.sourceIsHdr = query.sourceIsHdr;
-    in.hdrOutput = ce::video_format::ShouldEncodeHdrOutput(query.sourceIsHdr, savedConfig.colorSpace);
+    in.hdrOutput =
+        outputColor.Hdr(ce::video_format::ShouldEncodeHdrOutput(query.sourceIsHdr, savedConfig.colorSpace));
     ResolveAutoEncoder("retained-route");  // the route depends on the encoder's formats
     const bool input10Bit = ce::video_format::IsHighPrecisionRgbInputFormat(sourceFormat);
     ResolveEncoderTenBit("retained-route", input10Bit, in.hdrOutput);
     // ShouldUse10BitOutput() as it will be once this source's RGB is the input.
-    const bool prefer10Bit = ShouldUse10BitOutput(input10Bit, in.hdrOutput);
+    const bool prefer10Bit = outputColor.TenBit(ShouldUse10BitOutput(input10Bit, in.hdrOutput));
     const AVCodec* codec = avcodec_find_encoder_by_name(savedConfig.encoder.c_str());
     ResolvedVideoFormat resolved;
     std::string error;

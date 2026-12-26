@@ -1,8 +1,7 @@
 #pragma once
 
 // A recording the media helper ends on its own. The media process stops a live recording itself when its output
-// cannot continue (a failed output write, a capture colour contract that changed after the file opened, an encoder
-// that stopped emitting frames). It finalizes what it committed and exits, like after a requested stop. The
+// cannot continue (a failed output write, an encoder that stopped emitting frames). It finalizes what it committed and exits, like after a requested stop. The
 // controller, which still held the recording as requested, used to read that exit as a crash: "Recording failed"
 // replaced the saved/degraded completion the media had just published, automatic recording was disabled and the
 // helper was respawned (session 20261103_004120, a network share that dropped the open file).
@@ -22,7 +21,6 @@ namespace ce::media_end {
 enum class Reason : uint8_t {
     None = 0,
     OutputFailed = 1,           // the recording output refused a write or its trailer
-    SourceContractChanged = 2,  // the capture colour contract changed after the output opened
     VideoOutputFailed = 3,      // the encoder or its device stopped emitting frames
     OutputSpoolExhausted = 4,   // the output target stayed unreachable until the local spool was full
 };
@@ -33,8 +31,6 @@ inline const char* ReasonName(Reason reason) {
             return "none";
         case Reason::OutputFailed:
             return "output_failed";
-        case Reason::SourceContractChanged:
-            return "source_contract_changed";
         case Reason::VideoOutputFailed:
             return "video_output_failed";
         case Reason::OutputSpoolExhausted:

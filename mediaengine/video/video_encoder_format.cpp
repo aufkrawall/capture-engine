@@ -306,7 +306,7 @@ bool QuerySdrWhiteLevelNits(HMONITOR monitor, float* nits, ULONG* rawLevel) {
 }
 
 bool VideoEncoder::ShouldEncodeHdrOutput() const {
-    return ce::video_format::ShouldEncodeHdrOutput(currentIsHDR, savedConfig.colorSpace);
+    return outputColor.Hdr(ce::video_format::ShouldEncodeHdrOutput(currentIsHDR, savedConfig.colorSpace));
 }
 
 void VideoEncoder::UpdateSdrWhiteLevelForCaptureArea(int captureOriginX, int captureOriginY, UINT captureWidth,

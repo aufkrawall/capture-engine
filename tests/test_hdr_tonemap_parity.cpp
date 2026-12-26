@@ -3,6 +3,7 @@
 #include "common/graphics/hdr_tonemap_policy.h"
 #include "common/platform/raii_helpers.h"
 #include "mediaengine/video/video_color_conversion_shader.h"
+#include "mediaengine/video/video_format_policy.h"
 
 #include <gtest/gtest.h>
 
@@ -619,5 +620,47 @@ TEST(HdrTonemapParityTest, ForcedSdrVideoOfAnHdrGameDoesNotDependOnTheRouteOrThe
                 << "nits=" << nits[i] << " slider=" << slider;
         EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(grabbed[3], 0), 191, 1);
         EXPECT_EQ(UnpackRgb10ChannelToSrgb8(grabbed[5], 0), 255);
+    }
+}
+
+// A game that leaves HDR during an HDR recording looks as Windows shows SDR content on an HDR desktop: white at the
+// brightness set there, colours unchanged.
+TEST(HdrTonemapParityTest, SdrInAnHdrRecordingSitsAtTheWindowsSdrWhite) {
+    ce::ComGuard<ID3D11Device> device;
+    ce::ComGuard<ID3D11DeviceContext> context;
+    ASSERT_TRUE(CreateTestD3D11Device(device, context));
+
+    const std::array<uint32_t, 5> codes = {0u, 64u, 128u, 200u, 255u};
+    std::vector<uint32_t> srgb;
+    std::vector<uint16_t> linear;
+    for (const uint32_t code : codes) {
+        srgb.push_back(code | (code << 8) | (code << 16) | 0xFF000000u);
+        const uint16_t half = FloatToHalf(static_cast<float>(ce::hdr_tonemap::SrgbToLinear(code / 255.0)));
+        linear.insert(linear.end(), {half, half, half, 0});
+    }
+    const uint16_t aboveWhite = FloatToHalf(4.0f);
+    linear.insert(linear.end(), {aboveWhite, aboveWhite, aboveWhite, 0});
+
+    using ce::video_format::RgbColorTransform;
+    for (const float white : {80.0f, 200.0f, 480.0f}) {
+        SCOPED_TRACE(white);
+        std::vector<uint32_t> fromSrgb;
+        std::vector<uint32_t> fromLinear;
+        ASSERT_TRUE(RunHlslNormalizeRow(device.get(), context.get(), DXGI_FORMAT_R8G8B8A8_UNORM, srgb.data(), 4u,
+                                        static_cast<UINT>(codes.size()),
+                                        static_cast<uint32_t>(RgbColorTransform::kSrgbToHdr10), white, fromSrgb));
+        ASSERT_TRUE(RunHlslNormalizeRow(device.get(), context.get(), DXGI_FORMAT_R16G16B16A16_FLOAT, linear.data(), 8u,
+                                        static_cast<UINT>(codes.size() + 1),
+                                        static_cast<uint32_t>(RgbColorTransform::kLinearSdrToHdr10), white,
+                                        fromLinear));
+        for (size_t i = 0; i < codes.size(); ++i) {
+            const double nits = ce::hdr_tonemap::SrgbToLinear(codes[i] / 255.0) * white;
+            const uint32_t expected = PackPqRec2020Nits(nits, nits, nits);
+            for (const unsigned shift : {0u, 10u, 20u}) {
+                EXPECT_NEAR((fromSrgb[i] >> shift) & 1023u, (expected >> shift) & 1023u, 2) << "code=" << codes[i];
+                EXPECT_NEAR((fromLinear[i] >> shift) & 1023u, (expected >> shift) & 1023u, 2) << "code=" << codes[i];
+            }
+        }
+        EXPECT_EQ(fromLinear[codes.size()] & 1023u, fromLinear[codes.size() - 1] & 1023u) << "cut off at white";
     }
 }
