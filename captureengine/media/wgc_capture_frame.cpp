@@ -35,6 +35,11 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
             return false;
         }
 
+        if (hdrSwitch_.Stale()) {
+            RequestHDRRecheck();  // the display may switch back
+            return false;
+        }
+
         if (!formatDetected_) {
             formatDetected_ = true;
             LogInfo("[WGC] Source format: fmt=%d %ux%u", desc.Format, desc.Width, desc.Height);

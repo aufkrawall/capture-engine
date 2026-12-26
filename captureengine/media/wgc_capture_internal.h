@@ -3,6 +3,7 @@
 class WGCCapture;
 
 #include "display_color.h"
+#include "hdr_switch_watch.h"
 #include "wgc_capture.h"
 
 #include <avrt.h>
@@ -584,7 +585,7 @@ public:
     // Set when a delivered source texture contradicts the capture HDR contract:
     // Windows is then asked again although it reported no display change.
     std::atomic<bool> hdrRecheckUrgent_{false};
-    std::atomic<ULONGLONG> hdrResetRequestedTick_{0};
+    HdrSwitchWatch hdrSwitch_;
     ce::display_color::Displays displays_;
     void FlagResetNeeded(const char* reason);
     bool NeedsReset() const;

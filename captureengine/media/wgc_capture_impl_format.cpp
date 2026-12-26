@@ -43,6 +43,7 @@ int64_t WGCCapture::Impl::NormalizeSourceFrameQpc(int64_t sourceFrameQpc,  bool*
 void WGCCapture::Impl::UpdateCaptureFormatSelection() {
 
 
+        hdrSwitch_.Reset();
         useHighPrecisionCapture_ = false;
         captureIsHDR_ = false;
         outputBitsPerColor_ = 8;

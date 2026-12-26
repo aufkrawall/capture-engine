@@ -32,6 +32,7 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **Turning HDR on or off in Windows reaches a running screen recording at once:** it took up to two seconds, in which the picture had the wrong colours. If Windows could not say for a moment whether the display shows HDR, it counted as SDR.
 - **Games whose HDR Capture Engine could not see are recorded with the right colours:** if it was started after an HDR game, automatic capture now records what the screen shows instead of taking the game's HDR picture for SDR. Games that leave it to the display whether they are HDR are recorded as what the display shows, from their first frame on.
 - **Automatic screenshots photograph the display the game is on:** when a game did not deliver its picture, the primary display was photographed, and it also decided whether the screenshot was HDR. Games that leave their HDR to the display never end up as an HDR screenshot on an SDR display.
+- **HDR switched twice in quick succession in Windows:** the second switch reaches a running screen recording at once as well, and pictures from before a switch no longer appear with the wrong colours, in screenshots too.
 - **Mouse pointer and face camera follow Windows' SDR brightness:** moving the slider during an HDR recording had no effect, and games on a second display used the value of the primary one.
 - **Sharpening no longer cuts off HDR highlights:** in games that leave their HDR to the display, everything brighter than white was lost, on the screen as well.
 
