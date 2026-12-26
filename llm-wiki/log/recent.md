@@ -1,5 +1,21 @@
 # llm-wiki Log
 
+### 2026-12-26 - Second review of PR 25: checked first, used later
+
+- Reviewed at `d13950493`. All P0 points hold, most of the others too. Rules are in `recording-output-paths.md`, `screenshots.md` and
+  `wgc-capture.md`. What went wrong, nearly always the same way:
+- The source was read, the frame admitted, and whoever was the source by then was held for the recording.
+- The screen capture that stood by was prepared for a game and never compared with it again.
+- The Vulkan layer asked "are the textures in place mine?" and cleared two flags that could be another game's by then.
+- State of a Vulkan process (generation, size, adapter) stood for one of its devices. Found on the way: a second window of the
+  same game was recorded in turn with it, and two Vulkan games nobody followed would have taken the place from each other with
+  every Present.
+- Colour, window and size of a report were three stores. The display was asked about when a frame arrived, not when it was presented.
+- Left out: tying DXGI's report to the result of its Present (at most one Present early, and wrappers have other identities; the
+  reason given before, "a failure means a lost device", was wrong), switching to the screen once the file is open, D3D12 keeping the
+  state of a replaced chain in the same window (deliberate for frame generation).
+- **No hardware run yet.**
+
 ### 2026-12-26 - Review of PR 25: who writes was settled, what is written was not one step
 
 - Reviewed at `1fe0e3677`. All four main points hold, most smaller ones too. Rules are in `recording-output-paths.md`, `screenshots.md` and `wgc-capture.md`.
@@ -12,7 +28,7 @@
 - Found on the way: a second hooked game that attached during a recording took the source away and the recording stood still; two of three writers of D3D12's
   HDR state stored an unknown 10-bit chain as SDR; `useEncoderTextures` of one game stayed set for the next, whose fence media then looked for in the wrong place.
 - Left out: switching to the screen capture once the file is open (the encoder is bound to the game's device), a monitor stamped on every frame (it is read
-  within milliseconds of the frame), moving DXGI's report behind the Present (it repeats with every Present, and a failure means a lost device).
+  within milliseconds of the frame), moving DXGI's report behind the Present (it repeats with every Present). The monitor came with the next review.
 - **No hardware run yet.**
 
 ### 2026-12-26 - Second audit of HDR and source tracking: the colours were right per game, their transport was not
