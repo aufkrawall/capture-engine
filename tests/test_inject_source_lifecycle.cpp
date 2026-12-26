@@ -115,6 +115,64 @@ TEST_F(SourceRetirementTest, AGameOnlyGivesUpItsOwnPlace) {
     EXPECT_FALSE(layout_->GetSource());
 }
 
+// A second hooked program that was started during a recording took the place of the recorded game, whose frames were
+// refused from then on: the recording went on with a still picture.
+TEST_F(SourceRetirementTest, ARecordingKeepsItsGame) {
+    auto& state = layout_->runtimeState;
+    state.captureRequested.store(true);
+    state.SetRuntimeFlag(kCaptureRuntimeFlagInjectVideoCaptureRequested, true);
+    PublishAsSource(kGame);
+    EXPECT_TRUE(layout_->AttachSource(kNextGame)) << "nothing is recorded yet";
+    ASSERT_TRUE(layout_->AttachSource(kGame));
+    layout_->HoldSource(kNextGame);
+    const SourceClaim recorded = layout_->GetSource();
+    layout_->HoldSource(kGame);
+    EXPECT_EQ(layout_->GetSource(), recorded) << "being held changes nothing about who it is";
+
+    EXPECT_FALSE(layout_->AttachSource(kNextGame));
+    EXPECT_FALSE(layout_->TakeSourcePlace(kNextGame));
+    EXPECT_EQ(layout_->GetSource(), recorded);
+    EXPECT_TRUE(layout_->MayProduceFrames(kGame));
+
+    // The recording ends, and the other one is asked again.
+    state.SetRuntimeFlag(kCaptureRuntimeFlagInjectVideoCaptureRequested, false);
+    EXPECT_TRUE(layout_->TakeSourcePlace(kNextGame));
+    EXPECT_EQ(layout_->GetSourcePid(), kNextGame);
+}
+
+TEST_F(SourceRetirementTest, ARecordedGameThatEndsLeavesItsPlace) {
+    auto& state = layout_->runtimeState;
+    state.captureRequested.store(true);
+    state.SetRuntimeFlag(kCaptureRuntimeFlagInjectVideoCaptureRequested, true);
+    PublishAsSource(kGame);
+    layout_->HoldSource(kGame);
+    ASSERT_TRUE(layout_->RetireSource(layout_->GetSource()));
+    EXPECT_TRUE(layout_->ClaimVacantSource(kNextGame));
+    PublishAsSource(kGame);
+    layout_->HoldSource(kGame);
+    layout_->ReleaseSource(kGame);
+    EXPECT_TRUE(layout_->AttachSource(kNextGame));
+
+    // The next recording starts with nothing recorded.
+    PublishAsSource(kGame);
+    layout_->HoldSource(kGame);
+    layout_->LetSourceGo();
+    EXPECT_TRUE(layout_->AttachSource(kNextGame));
+}
+
+// The game a screenshot was asked of ended, and Windows gave its id to the next one.
+TEST_F(SourceRetirementTest, AScreenshotOfAnEndedGameIsNotAnsweredByTheNextWithItsProcessId) {
+    PublishAsSource(kGame);
+    RequestScreenshotOf(kGame);
+    ASSERT_TRUE(layout_->AttachSource(kGame));
+    EXPECT_EQ(layout_->runtimeState.ScreenshotRequestFor(kGame), 0u);
+    EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Idle);
+
+    RequestScreenshotOf(kGame);
+    EXPECT_TRUE(layout_->AttachSource(kNextGame));
+    EXPECT_NE(layout_->runtimeState.ScreenshotRequestFor(kGame), 0u) << "another game's request stays";
+}
+
 TEST_F(SourceRetirementTest, WhatEndedProcessesLeftBehindGoesAlsoWhenTheyWereNotTheSource) {
     PublishAsSource(kNextGame);
     layout_->PresentedColors().Report(kGame, PresentedColor::Hdr);

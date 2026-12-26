@@ -281,8 +281,11 @@ TEST(HostMetricsSourceInvariantTest, SensorReapsAnInheritedRendererClaimWhosePro
 }
 
 TEST(HostMetricsSourceInvariantTest, GraphicsLuidPublishersStampCurrentProcessProvenance) {
-    for (const char* path : {"common/capture/capture_base.h", "hook/runtime/hook_common.cpp",
-                             "hook/metrics/system_metrics.cpp", "hook/vulkan_layer/layer_ipc.cpp"}) {
+    // It goes out along with the textures there.
+    EXPECT_NE(ReadProjectSource("common/capture/capture_base.h").find("PublishTransport(*sharedMem, GetCurrentProcessId(),"),
+              std::string::npos);
+    for (const char* path : {"hook/runtime/hook_common.cpp", "hook/metrics/system_metrics.cpp",
+                             "hook/vulkan_layer/layer_ipc.cpp"}) {
         const std::string source = ReadProjectSource(path);
         SCOPED_TRACE(path);
         ASSERT_FALSE(source.empty());

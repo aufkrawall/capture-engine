@@ -32,6 +32,12 @@ void Publish(FrameRingBuffer& ring, uint32_t index) {
     ring.writeIndex.store(index + 1, std::memory_order_release);
 }
 
+std::unique_ptr<SourceDisplay> HdrDisplay() {
+    return std::make_unique<SourceDisplay>(
+        SourceDisplay::Desktop{[](const SourcePresentation&) { return HMONITOR{}; },
+                               [](HMONITOR, uint64_t) { return ce::display_color::Mode::kHdr; }});
+}
+
 bool PassesRecordingStartRingCheck(const FrameRingBuffer& ring) {
     const uint32_t write = ring.writeIndex.load(std::memory_order_acquire);
     const uint32_t ingest = ring.ingestIndex.load(std::memory_order_acquire);
@@ -128,8 +134,7 @@ TEST_F(DetachFrameRingHandoffTest, AStoppingSessionHandsTheLiveRingOverBeforeIts
 // The loop looks at the game's display ten times a second, and not at all before the game reports what it presents. Here
 // it never did, as when a recording starts just before the game's first frame, whose colours decide about the file.
 TEST_F(DetachFrameRingHandoffTest, TheFirstUndeclaredFp16FrameIsJudgedByTheGamesDisplay) {
-    session_.sourceDisplay = std::make_unique<SourceDisplay>(
-        [](const SourcePresentation&, uint64_t) { return ce::display_color::Mode::kHdr; });
+    session_.sourceDisplay = HdrDisplay();
     const uint32_t pid = GetCurrentProcessId();
     live_->SetSourcePid(pid);
     const uint32_t generation = live_->BeginTransportGeneration(pid);
@@ -153,8 +158,7 @@ TEST_F(DetachFrameRingHandoffTest, TheFirstUndeclaredFp16FrameIsJudgedByTheGames
 // A game that had presented nothing when the recording began turns out to have set its colours before the hook saw it. Its
 // first frame would open the file as SDR, so it waits for the screen capture; without one it is recorded after all.
 TEST_F(DetachFrameRingHandoffTest, FramesOfUnknownColoursAreHeldBackForTheScreenCapture) {
-    session_.sourceDisplay = std::make_unique<SourceDisplay>(
-        [](const SourcePresentation&, uint64_t) { return ce::display_color::Mode::kHdr; });
+    session_.sourceDisplay = HdrDisplay();
     session_.injectHandover.Begin(true);
     const uint32_t pid = GetCurrentProcessId();
     live_->SetSourcePid(pid);
@@ -193,8 +197,7 @@ TEST_F(DetachFrameRingHandoffTest, FramesOfUnknownColoursAreHeldBackForTheScreen
 // The game says what it presents after all, as with a new swapchain. Its frames went on being thrown away then, until the
 // screen capture had taken over or failed to.
 TEST_F(DetachFrameRingHandoffTest, AFrameOfKnownColoursEndsTheWaitAndIsRecorded) {
-    session_.sourceDisplay = std::make_unique<SourceDisplay>(
-        [](const SourcePresentation&, uint64_t) { return ce::display_color::Mode::kHdr; });
+    session_.sourceDisplay = HdrDisplay();
     session_.injectHandover.Begin(true);
     const uint32_t pid = GetCurrentProcessId();
     live_->SetSourcePid(pid);

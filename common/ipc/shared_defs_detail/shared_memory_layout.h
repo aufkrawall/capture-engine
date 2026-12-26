@@ -14,43 +14,13 @@
 #define MAX_PATH 260
 #endif
 
+#include "dlss_fg_publication.h"
 #include "frame_ring.h"
 #include "presented_color_reports.h"
 #include "session_source.h"
 #include "shared_system_metrics.h"
 
 // SharedMemoryLayout: the top-level mapped region every process agrees on.
-
-namespace ce::dlss_fg_publication {
-
-struct Snapshot {
-    uint32_t publisherPid = 0;
-    bool belongsToProcessTree = false;
-    bool active = false;
-    int32_t multiplier = 0;
-};
-
-inline constexpr uint32_t MakePayload(bool active, int32_t multiplier) {
-    return active ? 1u | ((static_cast<uint32_t>(multiplier) & 0xFFu) << 8) : 0u;
-}
-
-inline constexpr bool Active(uint32_t payload) {
-    return (payload & 1u) != 0;
-}
-
-inline constexpr int32_t Multiplier(uint32_t payload) {
-    return Active(payload) ? static_cast<int32_t>((payload >> 8) & 0xFFu) : 0;
-}
-
-}  // namespace ce::dlss_fg_publication
-
-// What the session's source presents, read at one point in time: no part of it belongs to another game.
-struct SourcePresentation {
-    SourceClaim source;
-    uint32_t rendererPid = 0;  // the process that presents for it: itself, or its split renderer
-    PresentedColor color = PresentedColor::NotReported;
-    uint32_t window = 0;  // the window it presents in; 0: not reported (Direct3D 9, OpenGL, DirectDraw)
-};
 
 #pragma pack(push, 8)
 
@@ -458,11 +428,30 @@ public:
     uint32_t GetSourcePid() const {
         return source_.Get().pid;
     }
-    // A hook attached and makes its process the source. Its process id may have been another game's, whose report would
-    // speak for it until it presents.
+    // A hook attached and makes its process the source, whoever was before.
     SourceClaim BeginSource(uint32_t pid) {
-        presentedColors_.Withdraw(pid);
+        ForgetProcessBefore(pid);
         return source_.Begin(pid);
+    }
+    // The same, unless a recording is made of another game: that one keeps the place, as its recording would stand still
+    // without it. False then; TakeSourcePlace() tries again later.
+    bool AttachSource(uint32_t pid) {
+        ForgetProcessBefore(pid);
+        return TakeSourcePlace(pid);
+    }
+    bool TakeSourcePlace(uint32_t pid) {
+        if (runtimeState.IsInjectVideoCaptureRequested())
+            return source_.BeginUnlessHeld(pid);
+        source_.Begin(pid);
+        return true;
+    }
+    // A frame of `pid` went into a recording, which keeps to its game from then on.
+    void HoldSource(uint32_t pid) {
+        source_.Hold(pid);
+    }
+    // The next recording has recorded nothing yet.
+    void LetSourceGo() {
+        source_.LetGo();
     }
     void SetSourcePid(uint32_t pid) {
         if (pid == 0)
@@ -553,6 +542,15 @@ public:
                static_cast<uint32_t>(transport >> 32) != pid && MayProduceFrames(pid);
     }
 
+private:
+    // A process id may have been another game's: its report would speak for the new one until that presents, and a
+    // screenshot asked of it would show the new one.
+    void ForgetProcessBefore(uint32_t pid) {
+        presentedColors_.Withdraw(pid);
+        runtimeState.WithdrawScreenshotRequestOf(pid);
+    }
+
+public:
     // Whether the textures in shared memory are those `pid` published as `generation`. 0 is that of a layout into which
     // nobody has published any.
     bool TransportInPlace(uint32_t pid, uint32_t generation) const {

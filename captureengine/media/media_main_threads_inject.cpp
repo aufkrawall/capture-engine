@@ -512,6 +512,9 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                         } else {
                             // Push cannot fail and always takes ownership; qf is moved-from
                             // below, so no post-push recovery path may touch it.
+                            // A replay buffer has no end to wait for: the next game is followed there.
+                            if (!MediaState().replayBuffer.load(std::memory_order_acquire))
+                                MediaState().pSharedMem->HoldSource(sessionSourcePid);
                             const InjectFrameLineage lineage = MakeInjectFrameLineage(qf);
                             MediaState().frameQueue.Push(std::move(qf));
                             static uint64_t s_lastQueuedLineageLogTick = 0;

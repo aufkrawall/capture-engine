@@ -538,6 +538,8 @@ bool StartRecording(const AppConfig& config) {
     MediaState().frameQueue.Clear();
     ResetLastQueuedFrameCache();
     ResetInjectFrameRingToLatest("recording start");
+    if (MediaState().pSharedMem)
+        MediaState().pSharedMem->LetSourceGo();
     MediaState().isEncoderBottlenecked.store(false, std::memory_order_relaxed);
     MediaState().injectBufferedTrimmedFrames.store(0, std::memory_order_relaxed);
     MediaState().injectCadenceDroppedFrames.store(0, std::memory_order_relaxed);
