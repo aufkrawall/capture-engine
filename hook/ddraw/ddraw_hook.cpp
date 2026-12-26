@@ -1,6 +1,7 @@
 #include "ddraw_hook_internal.h"
 
 #include "ddraw_hook_present_overrides.h"
+#include "ddraw_late_attach.h"
 
 static HHOOK g_DDrawBootstrapHook = nullptr;
 
@@ -8,7 +9,16 @@ static std::atomic<bool> g_DDrawBootstrapQueued{false};
 
 static std::atomic<bool> g_DDrawBootstrapRunning{false};
 
+static std::atomic<ce::ddraw_late_attach::Bootstrap> g_DDrawBootstrapChoice{ce::ddraw_late_attach::Bootstrap::Wait};
+
 static bool QueueDirectDrawBootstrapOnWindowThread();
+
+static void RunDirectDrawBootstrap(const char* reason) {
+    if (g_DDrawBootstrapChoice.load(std::memory_order_acquire) == ce::ddraw_late_attach::Bootstrap::Probe)
+        ce::ddraw_late_attach::ProbeOnCurrentThread(reason);
+    else
+        BootstrapDirectDrawHooksOnCurrentThread(reason);
+}
 
 static bool FindDirectDrawBootstrapWindow(HWND* outWindow, DWORD* outThreadId) {
     if (!outWindow || !outThreadId)
@@ -50,7 +60,7 @@ static LRESULT CALLBACK DirectDrawBootstrapHookProc(int code, WPARAM wParam, LPA
             UnhookWindowsHookEx(hook);
         }
 
-        BootstrapDirectDrawHooksOnCurrentThread("window-thread bootstrap");
+        RunDirectDrawBootstrap("window-thread bootstrap");
         g_DDrawBootstrapRunning.store(false, std::memory_order_release);
     }
 
@@ -134,23 +144,33 @@ void DDrawHook::Init() {
     // unexpected point. This is the BioShock Infinite crash family from
     // 2026-04-30. Conversely, Gothic II session 20260914_195422 proves that a
     // loaded d3d9.dll alone cannot suppress the export hooks.
-    const bool higherLevelDeviceCreated = WasGameD3D9DeviceCreated();
-    const bool higherLevelModuleLoaded =
-        GetModuleHandleA("d3d9.dll") != nullptr || GetModuleHandleA("d3d8.dll") != nullptr;
-    const bool directDrawEvidence = WasDirectDrawInterfaceObserved();
-    if (ce::ddraw_present_policy::ShouldSkipDirectDrawBootstrap(higherLevelDeviceCreated, higherLevelModuleLoaded,
-                                                                directDrawEvidence)) {
-        HookLog("DDraw: Export hooks active; deferring synthetic bootstrap "
-                "(higherLevelDevice=%d d3d9=%d d3d8=%d directDrawEvidence=%d)",
-                higherLevelDeviceCreated ? 1 : 0, GetModuleHandleA("d3d9.dll") ? 1 : 0,
-                GetModuleHandleA("d3d8.dll") ? 1 : 0, directDrawEvidence ? 1 : 0);
+    //
+    // A game that was running before CE came has made that call already; what
+    // is known about the process decides then (ddraw_late_attach_policy.h).
+    using ce::ddraw_late_attach::Bootstrap;
+    HWND existingWindow = NULL;
+    DWORD existingWindowThread = 0;
+    const auto facts = ce::ddraw_late_attach::GatherFacts(
+        ddrawModule, WasGameD3D9DeviceCreated(), WasDirectDrawInterfaceObserved(),
+        FindDirectDrawBootstrapWindow(&existingWindow, &existingWindowThread));
+    const Bootstrap choice = ce::ddraw_late_attach::Choose(facts);
+    ce::ddraw_late_attach::Remember(facts, choice);
+    g_DDrawBootstrapChoice.store(choice, std::memory_order_release);
+    HookLogImportant("DDraw: Export hooks active; bootstrap=%s (higherLevelDevice=%d d3d8or9=%d directDrawEvidence=%d "
+                     "window=%d importsDirectDraw=%d importsD3d8or9=%d systemDdraw=%d d3dim=%d)",
+                     choice == Bootstrap::Wait    ? "wait for the game's DirectDraw object"
+                     : choice == Bootstrap::Probe ? "late attach"
+                                                  : "full",
+                     facts.higherLevelDevice ? 1 : 0, facts.higherLevelModule ? 1 : 0, facts.directDrawObserved ? 1 : 0,
+                     facts.hadWindow ? 1 : 0, facts.programImportsDirectDraw ? 1 : 0,
+                     facts.programImportsHigherLevel ? 1 : 0, facts.systemRuntime ? 1 : 0, facts.legacyD3DLoaded ? 1 : 0);
+    if (choice == Bootstrap::Wait)
         return;
-    }
 
     if (!QueueDirectDrawBootstrapOnWindowThread()) {
         HookLog("DDraw: Falling back to hook-thread bootstrap");
         if (!ddraw_hook_g_HooksInitialized) {
-            BootstrapDirectDrawHooksOnCurrentThread("hook-thread bootstrap");
+            RunDirectDrawBootstrap("hook-thread bootstrap");
         }
     } else if (!ddraw_hook_g_HooksInitialized) {
         HookLog("DDraw: Awaiting queued window-thread bootstrap callback");

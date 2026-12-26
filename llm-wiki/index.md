@@ -107,6 +107,7 @@ DX12 overlay/injection/FG work needs, in order: `dx12-injection-bootstrap.md`,
 | `display-change-timing-tokens.md` | 1 | compositor presents/flips per composed episode, Win32k composition-token endings (retired/flipped/discarded; version 1 read since 0c4e828d) and per-swapchain `Surface onset` lines in the sensor log (2026-11-11, verified on hardware 0.1.7505) |
 | `display-timing-runtime-admission.md` | 3 | DXGI status probes are not frames; runtime queue/cadence admission, latency replay and ignored-probe diagnostics (2026-10-28) |
 | `display-timing-split-renderer.md` | 3 | a silent game's renderer process is found by its presents and followed; frame generation in it (ABI 89); Present graph when the display never reports; how to read the log (2026-12-26, pending hardware) |
+| `directdraw-late-attach.md` | 3 | attaching to a running DirectDraw game: what counts as proof, the probe for wrappers, the opaque overlay panel when a lock waits for the GPU (2026-12-26, pending hardware) |
 | `cross-api-forced-af.md` | 14 | D3D9/D3D6-8/D3D10/OpenGL forced AF and state blocks |
 | `dx11-forced-af.md` | 29 | D3D11 forced AF; replacement registry, policy rebasing, cost model (thread memos, x86 counters, wrapper deferral; round 2 measured 2026-10-18), static-table deferral rejected, raw draw-hook loss fixed (2026-10-17) |
 | `d3d11-context-dispatch.md` | 8 | d3d11.dll rewrites its contexts' embedded function tables (amortized variants, evidence); CE-owned dispatch tables, forwarders, CFG (2026-10-17) |

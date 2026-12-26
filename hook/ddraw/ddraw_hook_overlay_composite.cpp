@@ -1,5 +1,7 @@
 #include "ddraw_hook_composite_state.h"
 
+#include "ddraw_late_attach.h"
+
 // Overlay composite for the DirectDraw/DX6/DX7 compatibility route.
 //
 // There is no GPU path from a D3D9Ex device into a DirectDraw surface, so the
@@ -40,23 +42,6 @@ void AccumulateMicroseconds(std::atomic<uint64_t>& total, std::atomic<uint32_t>&
 // the composite can write are the policy table (ddraw_present_policy.h); an
 // unusual channel layout is rejected instead of silently writing swapped
 // colours.
-//
-// This toolchain's <ddraw.h> spells only DDPF_PALETTEINDEXED4/TO8; the plain
-// palettized flag (documented as DDPF_PALETTEINDEXED) is unnamed there.
-constexpr DWORD kDdpfPaletteIndexed = 0x00000020;
-
-policy::SurfacePixelFormat DescribePixelFormat(const DDPIXELFORMAT& format) {
-    policy::SurfacePixelFormat described;
-    described.rgb = (format.dwFlags & DDPF_RGB) != 0;
-    described.alphaPixels = (format.dwFlags & DDPF_ALPHAPIXELS) != 0;
-    described.paletteIndexed = (format.dwFlags & kDdpfPaletteIndexed) != 0;
-    described.bitCount = format.dwRGBBitCount;
-    described.redMask = format.dwRBitMask;
-    described.greenMask = format.dwGBitMask;
-    described.blueMask = format.dwBBitMask;
-    described.alphaMask = format.dwRGBAlphaBitMask;
-    return described;
-}
 
 // The palette snapshot the current composite pass expands indices through.
 // Taken fresh per pass: caching it would need invalidation on both SetPalette
@@ -204,7 +189,7 @@ bool WriteCompositeRegion(DDrawCapture::DDrawCompositeState::SurfaceState& entry
     uint8_t* base = static_cast<uint8_t*>(desc.lpSurface);
     const uint32_t bits = desc.ddpfPixelFormat.dwRGBBitCount;
     const policy::SurfaceEncoding encoding =
-        policy::ClassifySurfacePixelFormat(DescribePixelFormat(desc.ddpfPixelFormat));
+        policy::ClassifySurfacePixelFormat(DescribeDirectDrawPixelFormat(desc.ddpfPixelFormat));
     bool wrote = false;
 
     // A locked DirectDraw surface is video memory. Reading it one pixel at a
@@ -362,7 +347,36 @@ bool WriteCompositeRegion(DDrawCapture::DDrawCompositeState::SurfaceState& entry
     return true;
 }
 
+using Way = ce::ddraw_late_attach::CompositeRoute::Way;
+
+// After Current() has changed.
+void ReportCompositeRoute(DDrawCapture::DDrawCompositeState& state, const char* cause, int64_t costUs,
+                          int64_t intervalUs) {
+    const Way way = state.route.Current();
+    // What CE knows about the pixels of these surfaces comes from the blending way only.
+    for (auto& entry : state.surfaces)
+        entry.valid = false;
+    if (way != Way::Panel) {
+        const LegacyD3DInternalScope internalScope;
+        state.panel.Release();
+    }
+    HookLogImportant("DDraw: Overlay way -> %s (%s: %lld us of the %lld us between two pictures)",
+                     way == Way::Panel   ? "opaque panel, the game's picture is not read"
+                     : way == Way::Blend ? "blending, no cheaper way here"
+                                         : "off: every way costs this game too much. Restart the game for the overlay "
+                                           "drawn by its own Direct3D 7 device",
+                     cause, static_cast<long long>(costUs), static_cast<long long>(intervalUs));
+}
+
+void ObserveCompositeCost(DDrawCapture::DDrawCompositeState& state, int64_t costUs, int64_t nowUs) {
+    const int64_t intervalUs = state.lastPictureUs > 0 ? nowUs - state.lastPictureUs : 0;
+    state.lastPictureUs = nowUs;
+    if (state.route.Observe(costUs, intervalUs))
+        ReportCompositeRoute(state, "it waits for the GPU", costUs, intervalUs);
+}
+
 }  // namespace
+
 
 bool DDrawCapture::CompositeOverlaySprite(IDirectDrawSurface7* surface, const Rect& overlayBounds, PresentKind kind,
                                           bool haveChangedRect, const Rect& changedRect,
@@ -373,6 +387,9 @@ bool DDrawCapture::CompositeOverlaySprite(IDirectDrawSurface7* surface, const Re
     if (!compositeState)
         compositeState = new DDrawCompositeState();
     auto& state = *compositeState;
+    state.route.Configure(ce::ddraw_late_attach::UsesWrapper(), ce::ddraw_late_attach::AttachedLate());
+    if (state.route.Current() == Way::Off && !repairExistingNative)
+        return false;
 
     RegisterDirectDrawCompositeSurface(surface);
     const uintptr_t identity = DirectDrawObjectIdentity(surface);
@@ -447,6 +464,36 @@ bool DDrawCapture::CompositeOverlaySprite(IDirectDrawSurface7* surface, const Re
     if (rasterStats.dirtyRasters)
         diagnostics.spriteIncrementalUpdates.fetch_add(1, std::memory_order_relaxed);
     diagnostics.spriteReuses.fetch_add(rasterStats.spriteReuses, std::memory_order_relaxed);
+
+    // A partial update of what is already on the screen stays with blending: its panel could not be taken away again
+    // where the game never draws.
+    const bool wholePicture = kind != PresentKind::DirectScanout && !repairExistingNative;
+    if (wholePicture && state.route.Current() == Way::Panel) {
+        const int64_t panelStartUs = PerfLogger::GetQpcUs();
+        bool drawn = false;
+        {
+            const LegacyD3DInternalScope internalScope;
+            drawn = state.panel.Draw(
+                surface, writeRegion, state.spriteCache.composed, !changedSprite.IsEmpty(),
+                {ddraw_hook_oDDSurface7Lock, ddraw_hook_oDDSurface7Unlock, ddraw_hook_oDDSurface7Blt});
+        }
+        const int64_t nowUs = PerfLogger::GetQpcUs();
+        entry->valid = false;
+        ClearDirectDrawSurfaceWrites(surface);
+        if (drawn) {
+            AccumulateMicroseconds(diagnostics.writeMicrosecondsTotal, diagnostics.writeMicrosecondsMax,
+                                   nowUs - panelStartUs);
+            diagnostics.surfaceWritePasses.fetch_add(1, std::memory_order_relaxed);
+            diagnostics.compositeSucceeded.fetch_add(1, std::memory_order_relaxed);
+            ClearNativeLegacyD3DOverlayState(surface);
+            ObserveCompositeCost(state, nowUs - panelStartUs, nowUs);
+            return true;
+        }
+        diagnostics.compositeWriteFailed.fetch_add(1, std::memory_order_relaxed);
+        if (state.route.PanelFailed())
+            ReportCompositeRoute(state, "the panel was refused", nowUs - panelStartUs, 0);
+        return false;
+    }
 
     Rect spriteDirty = {};
     if (!changedSprite.IsEmpty()) {
@@ -524,6 +571,8 @@ bool DDrawCapture::CompositeOverlaySprite(IDirectDrawSurface7* surface, const Re
     diagnostics.surfaceWritePasses.fetch_add(1, std::memory_order_relaxed);
     if (!repairExistingNative)
         entry->valid = true;
+    if (wholePicture)
+        ObserveCompositeCost(state, writeUs, writeStartUs + writeUs);
     diagnostics.compositeSucceeded.fetch_add(1, std::memory_order_relaxed);
     if (compositeCount <= 4 || (compositeCount % 600) == 0) {
         HookLogImportant("DDraw: Overlay composited into the presented surface (surface=%p region=%ux%u at %d,%d "
@@ -615,4 +664,7 @@ void DDrawCapture::ReleaseCompositeRegionResources() {
     compositeState->paletteQuantizeCache.clear();
     compositeState->surfaces.clear();
     compositeState->surfaces.shrink_to_fit();
+    compositeState->lastPictureUs = 0;
+    const LegacyD3DInternalScope internalScope;
+    compositeState->panel.Release();
 }

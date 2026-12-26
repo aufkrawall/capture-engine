@@ -120,8 +120,8 @@ void RecordLegacyD3D7TextureBinding(void* ddraw_hook_device,  DWORD ddraw_hook_s
     std::lock_guard<std::mutex> lock(g_TextureBindingMutex);
     DeviceTextureBindings* entry = FindLocked(ddraw_hook_device);
     if (!entry) {
-        // The device existed before CE could observe its bindings. Track it so
-        // the stage state stays consistent, but never claim the restore proof.
+        // The device existed before CE could observe its bindings: only the
+        // stages the application binds from here on are known.
         entry = AcquireLocked(ddraw_hook_device);
         if (!entry)
             return;
@@ -148,7 +148,11 @@ bool LegacyD3D7TextureBindingsAreRestoreSafe(void* ddraw_hook_device) {
 
     std::lock_guard<std::mutex> lock(g_TextureBindingMutex);
     const DeviceTextureBindings* entry = FindLocked(ddraw_hook_device);
-    return entry && entry->ownedSinceCreation && entry->bindings.RestoreIsReferenceSafe();
+    // Stage 0 is the only binding the sidecar replaces. Seen since the device's
+    // creation or bound by the application since a late attach, CE knows what
+    // is there and owns a reference to it.
+    return entry && (entry->ownedSinceCreation || entry->bindings.Knows(0)) &&
+           entry->bindings.RestoreIsReferenceSafe();
 
 }
 
