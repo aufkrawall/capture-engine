@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 
@@ -11,31 +13,53 @@ namespace ce {
 // between, which is what a game does that has lowered its resolution or closed its window.
 class SpeakingSwapchain {
 public:
-    // Called with every present; `swapchain` is a handle or address and never 0.
-    bool Speaks(uint64_t swapchain, uint64_t pixels) {
+    // `swapchain` is a handle or address and never 0. Several sites report one Present (capture and overlay), so a call
+    // is no Present: `presentOf()` says which one of the swapchain this is, with a number that only that Present has.
+    // It is asked only where that decides, and never while this holds its lock.
+    template <typename PresentOf>
+    bool Speaks(uint64_t swapchain, uint64_t pixels, PresentOf&& presentOf) {
         if (current_.load(std::memory_order_acquire) == swapchain &&
             pixels_.load(std::memory_order_relaxed) == pixels) {
-            if (challenger_.load(std::memory_order_relaxed) != 0)
-                challenger_.store(0, std::memory_order_relaxed);
+            if (challenged_.load(std::memory_order_relaxed))
+                challenged_.store(false, std::memory_order_relaxed);
             return true;
         }
+        const uint64_t present = presentOf();
         std::lock_guard<std::mutex> lock(mutex_);
         if (current_.load(std::memory_order_relaxed) != swapchain &&
-            pixels < pixels_.load(std::memory_order_relaxed) &&
-            challenger_.exchange(swapchain, std::memory_order_relaxed) != swapchain) {
+            pixels < pixels_.load(std::memory_order_relaxed) && !PresentedTwice(swapchain, present)) {
             return false;
         }
         pixels_.store(pixels, std::memory_order_relaxed);
-        challenger_.store(0, std::memory_order_relaxed);
+        challenged_.store(false, std::memory_order_relaxed);
         current_.store(swapchain, std::memory_order_release);
         return true;
     }
 
 private:
+    // Several smaller ones can take turns, one of them under two addresses (a runtime's proxy and what it wraps).
+    struct Challenger {
+        uint64_t swapchain = 0;
+        uint64_t present = 0;
+    };
+
+    bool PresentedTwice(uint64_t swapchain, uint64_t present) {
+        if (!challenged_.exchange(true, std::memory_order_relaxed))
+            challengers_ = {};  // the current one has presented since
+        for (const Challenger& known : challengers_) {
+            if (known.swapchain == swapchain)
+                return known.present != present;
+        }
+        challengers_[nextChallenger_++ % challengers_.size()] = {swapchain, present};
+        return false;
+    }
+
     std::atomic<uint64_t> current_{0};
-    std::atomic<uint64_t> pixels_{0};  // of the current one
-    std::atomic<uint64_t> challenger_{0};
+    std::atomic<uint64_t> pixels_{0};        // of the current one
+    std::atomic<bool> challenged_{false};    // a smaller one has presented since the current one did
     std::mutex mutex_;
+    std::array<Challenger, 4> challengers_{};
+    size_t nextChallenger_ = 0;
 };
 
 }  // namespace ce
