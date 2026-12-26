@@ -47,7 +47,7 @@ TEST(InjectSourceLifecycleTest, StaleIdentityClearRetiresHookOwnedState) {
     const std::string body = source.substr(helper, helperEnd - helper);
 
     EXPECT_NE(body.find("SetSourcePid(0)"), std::string::npos);
-    EXPECT_LT(body.find("SetPresentsHDR(sharedMemory->GetSourcePid(), false)"), body.find("SetSourcePid(0)"));
+    EXPECT_LT(body.find("PresentedColors().Withdraw(sharedMemory->GetSourcePid())"), body.find("SetSourcePid(0)"));
     EXPECT_NE(body.find("SetLuidSourcePid(0)"), std::string::npos);
     // A request left behind by a dying hook must not make the next injected
     // game's screenshot skip the hook path.

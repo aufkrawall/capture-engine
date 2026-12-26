@@ -15,5 +15,6 @@
 #include "common/ipc/shared_defs_detail/ngx_policy_and_override_status.h"
 #include "common/ipc/shared_defs_detail/capture_state.h"
 #include "common/ipc/shared_defs_detail/frame_ring.h"
+#include "common/ipc/shared_defs_detail/presented_color_reports.h"
 #include "common/ipc/shared_defs_detail/shared_memory_layout.h"
 #include "common/ipc/shared_defs_detail/abi_signature_and_helpers.h"

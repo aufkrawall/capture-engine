@@ -619,6 +619,7 @@ DWORD WINAPI HookThread(LPVOID lpParam) {
       lastPeriodicHookCheck = ce::hook_clock::TickCount();
       continue;
     }
+    ServiceVacantSessionSource();
   }
 
   UE5::ShutdownOverrides();

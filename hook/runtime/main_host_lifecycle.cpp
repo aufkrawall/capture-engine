@@ -145,6 +145,22 @@ void MarkHookLifecycleBootstrapComplete() {
   g_HookLifecycleBootstrapComplete.store(true, std::memory_order_release);
 }
 
+void ServiceVacantSessionSource() {
+  SharedMemoryLayout* sharedMemory = g_IPC ? g_IPC->GetSharedMem() : nullptr;
+  if (!sharedMemory || sharedMemory->GetSourcePid() != 0)
+    return;
+  DWORD foregroundPid = 0;
+  if (const HWND foreground = HookForegroundWindow())
+    GetWindowThreadProcessId(foreground, &foregroundPid);
+  if (ce::vulkan_renderer_policy::ShouldClaimVacantSource(
+          g_InheritedRendererProcess.load(std::memory_order_acquire), foregroundPid, GetCurrentProcessId()) &&
+      sharedMemory->ClaimVacantSource(GetCurrentProcessId())) {
+    HookLogImportant("[InjectLifecycle] The session had no source and this game is in front: it is the source again "
+                     "(presents %s)",
+                     PresentedColorName(sharedMemory->PresentedColors().Of(GetCurrentProcessId())));
+  }
+}
+
 bool DeactivateHookRuntimeAndWaitForHost(const char* reason, bool previousHostDied, bool launcherOnly) {
   NoteLogHostGone();
   RequestHookShutdown();
@@ -166,6 +182,7 @@ bool DeactivateHookRuntimeAndWaitForHost(const char* reason, bool previousHostDi
   if (oldSharedMemory && !launcherOnly) {
     oldSharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectOverlayActive, false);
     oldSharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectOverlayPending, false);
+    oldSharedMemory->PresentedColors().Withdraw(GetCurrentProcessId());
     oldSharedMemory->SetSourcePid(0);
   }
   if (g_InjectDormantEvent) {

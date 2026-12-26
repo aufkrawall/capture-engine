@@ -191,12 +191,8 @@ void ProcessDX11FrameWithOverlayOrdering(IDXGISwapChain* pSwapChain) {
     SharedMemoryLayout* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
     DXGI_SWAP_CHAIN_DESC swapChainDesc{};
     if (shm) {
-        auto presentationEncoding = ce::presentation_color::Encoding::Unsupported;
-        if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc))) {
-            presentationEncoding =
-                DXGIShared::ResolveSwapChainPresentationEncoding(pSwapChain, swapChainDesc.BufferDesc.Format);
-        }
-        shm->SetPresentsHDR(GetCurrentProcessId(), ce::presentation_color::IsHDR(presentationEncoding));
+        if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc)))
+            DXGIShared::ReportPresentedColor(shm, pSwapChain, swapChainDesc);
     }
     OverlayConfig overlayCfg = GetActiveDX11OverlayConfig(shm);
     const bool shouldDrawOverlay = shm && overlayCfg.showOverlay;

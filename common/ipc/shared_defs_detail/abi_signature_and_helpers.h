@@ -43,6 +43,7 @@ constexpr uint32_t ComputeSharedMemoryAbiSignature() {
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedMemoryLayout, graphicsConfig));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedMemoryLayout, logFilePath));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedMemoryLayout, runtimeState));
+    hash = MixSharedMemoryAbiValue(hash, sizeof(PresentedColorReports));
     hash = MixSharedMemoryAbiValue(hash, sizeof(CaptureState));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, recordingHealthFlags));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, mediaEndedRecording));

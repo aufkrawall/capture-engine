@@ -3,10 +3,12 @@
 #include "vulkan_held_clean_frame.h"
 #include "vulkan_prerender_policy.h"
 #include "vulkan_present_boundary.h"
+#include "vulkan_presentation_color.h"
 #include "vulkan_queue_depth_pacing.h"
 #include "vulkan_reflex_limiter.h"
 #include "hook/metrics/perf_row_source_stats.h"
 #include "hook/present/present_stage_cost.h"
+#include "hook/present/presented_color_report.h"
 
 VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo) {
     DeviceDispatch* disp = VulkanLayerState::Get().GetDeviceFromQueue(queue);
@@ -82,6 +84,11 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     }
 
     if (runtimeEligible) {
+        LayerIPC_ReportPresentedColor(
+            LayerLogHandle(sd->swapchain), static_cast<uint64_t>(sd->extent.width) * sd->extent.height,
+            ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(sd->format, sd->colorSpace)));
+        if (LayerIPC_TransportReplacedByAnother())
+            sd->captureHostGeneration.store(0, std::memory_order_release);  // hands it over below, as to a new host
         const uint64_t hostGeneration = g_LayerHostGeneration.load(std::memory_order_acquire);
         const uint64_t captureGeneration = sd->captureHostGeneration.load(std::memory_order_acquire);
         if (hostGeneration != 0 && captureGeneration != hostGeneration) {
@@ -97,7 +104,6 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             if (republish != HostRepublish::Retry)
                 sd->captureHostGeneration.store(hostGeneration, std::memory_order_release);
         }
-        LayerIPC_KeepPresentsHDR();
     }
 
     bool asyncPresentDetected = ce::vulkan_present_boundary::ResolvePresentLimiterBoundary(sd, queueDevice);

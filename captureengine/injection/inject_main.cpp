@@ -68,7 +68,7 @@ static void ClearStaleHookSourceState(SharedMemoryLayout* sharedMemory) {
         return;
     ClearPublicationTarget();
     // Windows hands PIDs out again, so the next game could be taken for this one.
-    sharedMemory->SetPresentsHDR(sharedMemory->GetSourcePid(), false);
+    sharedMemory->PresentedColors().Withdraw(sharedMemory->GetSourcePid());
     sharedMemory->SetSourcePid(0);
     sharedMemory->SetLuidSourcePid(0);
     sharedMemory->runtimeState.screenshotRequestId.store(0, std::memory_order_release);
@@ -592,6 +592,7 @@ int RunInjectRole(RoleContext& context, const AppConfig& config) {
             LogInfo("[Inject] Profile target process exited (PID: %lu); cleared discovery identity",
                     static_cast<unsigned long>(profileTargetPid));
         }
+        pSharedMem->PresentedColors().RetireEnded(IsProcessAlive);
         uint32_t currentSourcePid = pSharedMem->GetSourcePid();
         // The hook lives inside the source process and dies with it, so the
         // hook-owned identity can only be cleared from here. A stale PID must

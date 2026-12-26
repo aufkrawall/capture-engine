@@ -11,13 +11,16 @@
 #include <cstdio>
 #include <mutex>
 #include "common/platform/ansi_path.h"
+#include "common/logging/log_meter.h"
 #include "common/logging/log_ring.h"
 #include "common/logging/log_record.h"
 #include "hook/runtime/ipc_client.h"
 #include "hook/metrics/perf_logger.h"
 #include "hook/metrics/system_metrics.h"
 #include "hook/present/present_stage_cost.h"
+#include "hook/present/speaking_swapchain.h"
 #include "hook/present/vulkan_renderer_policy.h"
+#include "hook/vulkan_layer/vulkan_presented_color.h"
 #include "layer_participation.h"
 #include "layer_main.h"
 #include "vulkan_layer.h"
@@ -568,35 +571,28 @@ void LayerIPC_SetLUID(int32_t low, int32_t high) {
     }
 }
 
-static std::atomic<bool> g_PresentsHDR{false};
-
-void LayerIPC_SetPresentsHDR(bool hdr) {
-    g_PresentsHDR.store(hdr, std::memory_order_release);
-    LayerIPC_RepeatPresentsHDR();
-}
-
-void LayerIPC_RepeatPresentsHDR() {
-    if (auto* mem = g_IPCClient.GetSharedMem())
-        mem->SetPresentsHDR(GetCurrentProcessId(), g_PresentsHDR.load(std::memory_order_acquire));
-}
-
-void LayerIPC_KeepPresentsHDR() {
-    if (!g_PresentsHDR.load(std::memory_order_acquire))
-        return;
+void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, PresentedColor presents) {
+    static ce::SpeakingSwapchain s_speaker;
+    static ce::vulkan_presented_color::Reporter s_reporter;
     auto* mem = g_IPCClient.GetSharedMem();
-    const uint32_t holder = mem ? mem->GetHdrSourcePid() : 0;
-    // Nobody's: a DXGI hook in this process, which translates to Vulkan, has reported SDR and knows better.
-    if (holder == 0 || holder == GetCurrentProcessId())
+    if (!mem || !s_speaker.Speaks(swapchain, pixels))
         return;
-    LayerIPC_RepeatPresentsHDR();
-    if (!mem->PresentsHDR(GetCurrentProcessId()))
-        return;  // it presents for the session's source and keeps its place
-    static std::atomic<uint32_t> s_repeats{0};
-    const uint32_t repeats = s_repeats.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (repeats <= 8 || repeats % 10'000 == 0) {
-        LayerLog("Layer IPC: HDR reported again in place of process %u (profileSourcePid=%u repeats=%u)", holder,
-                 mem->GetSourcePid(), repeats);
+    const uint32_t pid = GetCurrentProcessId();
+    const PresentedColor entry = mem->PresentedColors().Of(pid);
+    if (!s_reporter.ShouldReport(presents, entry))
+        return;
+    const bool taken = mem->PresentedColors().Report(pid, presents);
+    static ce::log_meter::ChangeGate s_gate;
+    if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapchain, presents, entry, taken))) {
+        LayerLog("Layer IPC: Presented color %s reported (was %s, swapchain=0x%llx taken=%d profileSourcePid=%u)%s",
+                 PresentedColorName(presents), PresentedColorName(entry), static_cast<unsigned long long>(swapchain),
+                 taken ? 1 : 0, mem->GetSourcePid(), ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }
+}
+
+bool LayerIPC_TransportReplacedByAnother() {
+    const auto* mem = g_IPCClient.GetSharedMem();
+    return mem && mem->TransportReplacedByAnother(GetCurrentProcessId(), g_TransportGeneration.load(std::memory_order_acquire));
 }
 
 uint32_t LayerIPC_GetWriteIndex() {
@@ -633,7 +629,7 @@ void LayerIPC_IncrementWriteIndex(uint64_t timestamp) {
         ring.slots[slot].textureIndex = wIdx % g_PublishedTextureCount;  // Use tracked count
         ring.slots[slot].sourcePid = GetCurrentProcessId();
         ring.slots[slot].fenceValue = 0;
-        ring.slots[slot].captureFlags = SHARED_FRAME_CAPTURE_NONE;
+        ring.slots[slot].captureFlags = mem->PresentedColorCaptureFlag(GetCurrentProcessId());
         ring.slots[slot].displayTimingGeneration = 0;
         ring.slots[slot].transportGeneration = g_TransportGeneration.load(std::memory_order_acquire);
         ring.slots[slot].valid.store(1, std::memory_order_release);
@@ -708,7 +704,8 @@ void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_
     ring.slots[slot].textureIndex = textureIndex;  // >= 100 indicates SHMEM mode
     ring.slots[slot].sourcePid = GetCurrentProcessId();
     ring.slots[slot].fenceValue = fenceValue;
-    ring.slots[slot].captureFlags = metadata ? metadata->captureFlags : SHARED_FRAME_CAPTURE_NONE;
+    ring.slots[slot].captureFlags =
+        (metadata ? metadata->captureFlags : 0u) | mem->PresentedColorCaptureFlag(GetCurrentProcessId());
     ring.slots[slot].displayTimingGeneration = metadata ? metadata->displayTimingGeneration : 0;
     ring.slots[slot].transportGeneration = g_TransportGeneration.load(std::memory_order_acquire);
     ring.slots[slot].valid.store(1, std::memory_order_release);

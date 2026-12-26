@@ -4,6 +4,8 @@
 // Vulkan title on NVIDIA's DXGI transport: HDR10 content saved as a washed-out SDR PNG).
 
 #include "dxgi_shared_internal.h"
+#include "presented_color_report.h"
+#include "speaking_swapchain.h"
 
 #include <atomic>
 
@@ -76,6 +78,31 @@ ce::presentation_color::PresentationContract ResolveSwapChainPresentationContrac
     const bool unknown =
         ce::presentation_color::IsColorSpaceAmbiguous(format, QuerySwapChainColorSpaceKnowledge(swapChain));
     return {encoding, unknown};
+}
+
+void ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
+                          const DXGI_SWAP_CHAIN_DESC& desc) {
+    static ce::SpeakingSwapchain s_speaker;
+    if (!sharedMemory || !swapChain ||
+        !s_speaker.Speaks(reinterpret_cast<uintptr_t>(swapChain),
+                          static_cast<uint64_t>(desc.BufferDesc.Width) * desc.BufferDesc.Height)) {
+        return;
+    }
+    const DXGI_FORMAT format = desc.BufferDesc.Format;
+    const uint32_t pid = GetCurrentProcessId();
+    const PresentedColor color =
+        ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format));
+    const PresentedColor before = sharedMemory->PresentedColors().Of(pid);
+    if (color == before)
+        return;
+    const bool taken = sharedMemory->PresentedColors().Report(pid, color);
+    static ce::log_meter::ChangeGate s_gate;
+    if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapChain, format, color, before, taken))) {
+        HookLogImportant("DXGI: Presented color %s reported (was %s, sc=%p format=%d taken=%d)%s",
+                         PresentedColorName(color), PresentedColorName(before), static_cast<void*>(swapChain),
+                         static_cast<int>(format), taken ? 1 : 0,
+                         ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    }
 }
 
 }  // namespace DXGIShared

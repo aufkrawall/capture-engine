@@ -169,6 +169,13 @@ inline bool ShouldPublishHookAsSource(bool inheritedRenderer) {
     return !inheritedRenderer;
 }
 
+// A hook publishes its process once. When the game after it ends, nobody would name the one that still runs: it takes
+// the vacant place when its window is in front. A launcher or game in the background leaves it vacant, as the desktop is
+// what the user then records.
+inline bool ShouldClaimVacantSource(bool inheritedRenderer, uint32_t foregroundPid, uint32_t currentPid) {
+    return ShouldPublishHookAsSource(inheritedRenderer) && currentPid != 0 && foregroundPid == currentPid;
+}
+
 // Once a child renderer is known, process-local NGX/Streamline work belongs
 // there alone. Before that evidence exists, retain the ordinary single-process
 // behavior.

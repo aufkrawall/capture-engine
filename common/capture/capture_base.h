@@ -356,6 +356,10 @@ public:
         if (!sharedMem)
             return false;
 
+        if (sharedMem->TransportReplacedByAnother(GetCurrentProcessId(),
+                                                  publishedTransportGeneration.load(std::memory_order_acquire))) {
+            PublishToSharedMemory(sharedMem);
+        }
         auto& ring = sharedMem->frameRing;
         // CRITICAL FIX: Use acquire ordering to see consumer's readIndex updates
         uint32_t wIdx = ring.writeIndex.load(std::memory_order_acquire);
@@ -379,7 +383,7 @@ public:
         slot.fenceValue = gpuFenceValue;
         slot.frameIndex = wIdx;
         slot.sourcePid = GetCurrentProcessId();
-        slot.captureFlags = SHARED_FRAME_CAPTURE_NONE;
+        slot.captureFlags = sharedMem->PresentedColorCaptureFlag(GetCurrentProcessId());
         slot.displayTimingGeneration = 0;
         slot.transportGeneration = publishedTransportGeneration.load(std::memory_order_acquire);
 
