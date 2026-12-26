@@ -307,11 +307,13 @@ from then on. Rules:
   ended writer holds is taken from it by the inject role (`RetireEndedWriter`).
 - Textures, fence, size, format, adapter and `useEncoderTextures` go out together (`ce::producer::PublishTransport`,
   `common/capture/producer_turn.h`, 2026-12-26). A `Turn` holds the ring and the place, so a game that loses it in between
-  finishes first. Before, the handles were written without the ring, and a late one ended up under the next game's
-  generation, where nothing tells it from that game's own. A frame whose (PID, generation) is not in place is refused
-  (`kTransportReplaced`). A refused producer publishes with its next chance: D3D9/11 and OpenGL through
-  `transportUnpublished`, D3D12 by not initializing, Vulkan through `LayerIPC_ReplacingTransport`, which gives each refusal
-  a number of its own because `HandoverDue` ignores a value it has seen.
+  finishes first. The Vulkan layer makes its textures with the swapchain, long before a recording, so it leaves a vacant
+  place alone (`VacantPlace::kLeave`); only a frame to record takes it. Before, the handles were written without the
+  ring, and a late one ended up under the next game's generation, where nothing tells it from that game's own. A frame
+  whose (PID, generation) is not in place is refused (`kTransportReplaced`). A refused producer publishes with its
+  next chance: D3D9/11 and OpenGL through `transportUnpublished`, D3D12 by not initializing, Vulkan through
+  `LayerIPC_ReplacingTransport`, which gives each refusal a number of its own because `HandoverDue` ignores a value it
+  has seen.
 - A recording holds its game (`HoldSource` with each recorded frame, a bit in the source word, ABI 90): a hook that attaches
   meanwhile does not become the source (`AttachSource`), or the recording would stand still. It takes the place when the
   recording has ended and its window is in front (`ServiceSessionSource`). A replay buffer does not hold, since it runs for
