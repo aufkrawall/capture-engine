@@ -61,14 +61,16 @@ inline int64_t ComputeOutputRateChunkSamples(int64_t chunkSamples, int chunkRate
 //   the live capture edge (`[STOP AUDIO INGEST] starve=`). Healthy recordings hold 0.
 // - audioWorkerFailed: the audio worker died (or never started) with sources configured;
 //   everything after that point is silence the file cannot distinguish from quiet.
-// A source that was merely idle (no packets, expected silence) sets neither.
+// - capturesNotStarted: sources whose capture could not be started; their part is silence throughout.
+// A source that was merely idle (no packets, expected silence) or whose device is not connected sets none of them.
 struct RecordingAudioLossEvidence {
     uint64_t overrunLostSamples = 0;
     bool audioWorkerFailed = false;
+    uint32_t capturesNotStarted = 0;
 };
 
 inline bool IsRecordingAudioContentLost(const RecordingAudioLossEvidence& evidence) {
-    return evidence.overrunLostSamples > 0 || evidence.audioWorkerFailed;
+    return evidence.overrunLostSamples > 0 || evidence.audioWorkerFailed || evidence.capturesNotStarted > 0;
 }
 
 }  // namespace ce::audio

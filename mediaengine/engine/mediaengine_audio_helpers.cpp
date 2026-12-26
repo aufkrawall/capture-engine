@@ -361,14 +361,17 @@ bool MediaEngine::AudioContentWasLost() const {
     ce::audio::RecordingAudioLossEvidence evidence;
     evidence.overrunLostSamples = audioOverrunLostSamplesThisRecording;
     evidence.audioWorkerFailed = audioWorkerFailedThisRecording.load(std::memory_order_acquire);
+    evidence.capturesNotStarted = audioCapturesFailedThisRecording;
     if (!ce::audio::IsRecordingAudioContentLost(evidence)) {
         return false;
     }
     DLL_Log(
-        "[AudioFinalization] audio content was lost: overrunLostSamples=%llu (%.1f ms at 48 kHz) workerFailed=%d; "
+        "[AudioFinalization] audio content was lost: overrunLostSamples=%llu (%.1f ms at 48 kHz) workerFailed=%d "
+        "capturesNotStarted=%u; "
         "track lengths stay exact but that content never reached the file, so the recording is reported as degraded",
         static_cast<unsigned long long>(evidence.overrunLostSamples),
-        static_cast<double>(evidence.overrunLostSamples) / 48.0, evidence.audioWorkerFailed ? 1 : 0);
+        static_cast<double>(evidence.overrunLostSamples) / 48.0, evidence.audioWorkerFailed ? 1 : 0,
+        evidence.capturesNotStarted);
     return true;
 }
 

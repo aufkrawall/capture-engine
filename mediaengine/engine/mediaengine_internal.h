@@ -268,7 +268,6 @@ public:
     uint32_t CopyLastOutputPath(char* buffer, uint32_t capacity) const {
         return ce::media_result::CopyOutputPath(lastOutputPath, buffer, capacity);
     }
-    std::vector<AudioEncoder*> trackEncoders;  // All unique encoders for audio-only padding
 
     AppConfig config;
     std::unique_ptr<AppConfig> deferredConfig;  // guarded by muxMutex
@@ -328,9 +327,10 @@ public:
     // RecordingAudioLossEvidence). Reset at StartRecording; the overrun total is latched
     // from the per-source counters before the stop path clears them.
     std::atomic<bool> audioWorkerFailedThisRecording{false};
+    uint32_t audioCapturesFailedThisRecording = 0;  // configured sources whose capture did not start
     uint64_t audioOverrunLostSamplesThisRecording = 0;
     void LatchAudioOverrunLossForStop();
-    // Logs and reports latched overrun loss or a dead audio worker.
+    // Logs and reports latched overrun loss, a dead audio worker or a capture that never started.
     bool AudioContentWasLost() const;
 
     // AudioLoop -> PullAndEncodeAudio hand-off for the adaptive ingestion reservoir.
@@ -435,6 +435,9 @@ public:
                              uint32_t pathCapacity) const;
     void InitAudioOnlyMuxer(const AppConfig* config);
     bool CleanupAudioOnlyMuxer();
+    void FinishAudioOnlyTracks();
+    // Ends an audio-only recording that could not begin; nothing of it stays on the disk. Returns false.
+    bool AbandonAudioOnlyStart(const char* reason);
 
     // Trusted System QPC Frequency
     int64_t qpcFreq = 0;

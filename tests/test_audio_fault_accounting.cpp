@@ -300,6 +300,9 @@ TEST(RecordingAudioLossTest, OverrunLossOrWorkerDeathMarksTheRecordingDegraded) 
     evidence.overrunLostSamples = 0;
     evidence.audioWorkerFailed = true;
     EXPECT_TRUE(ce::audio::IsRecordingAudioContentLost(evidence));
+    evidence.audioWorkerFailed = false;
+    evidence.capturesNotStarted = 1;
+    EXPECT_TRUE(ce::audio::IsRecordingAudioContentLost(evidence));
 }
 
 TEST(RecordingAudioLossTest, IdleSourceSilenceIsNotLoss) {

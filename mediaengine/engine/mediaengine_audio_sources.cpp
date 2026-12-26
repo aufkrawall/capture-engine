@@ -154,8 +154,13 @@ int MediaEngine::StartAudioCaptures() {
         measured = measured || src.config.captureLatencyMeasured;
     }
     outputWatch.Start(recorded, played, audioSources.size(), measured);
-    for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx)
-        started += StartAudioCapture(srcIdx) ? 1 : 0;
+    audioCapturesFailedThisRecording = 0;
+    for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
+        if (StartAudioCapture(srcIdx))
+            ++started;
+        else if (audioSources[srcIdx].captureFanoutOwnerIndex == srcIdx)
+            ++audioCapturesFailedThisRecording;
+    }
     return started;
 }
 

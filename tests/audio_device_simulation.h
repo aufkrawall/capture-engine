@@ -10,13 +10,16 @@
 // visible at the sample it happens. A device can be given one channel of the stereo pair, which keeps two devices apart
 // after they were mixed into one track.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -73,7 +76,8 @@ public:
     Capture(const Capture&) = delete;
     Capture& operator=(const Capture&) = delete;
 
-    bool Start(const std::string& deviceId, bool isLoopback) override {
+    bool Start(const std::string& deviceId, bool isLoopback) override;
+    bool Begin(const std::string& deviceId, bool isLoopback) {
         requested_ = deviceId;
         loopback_ = isLoopback;
         running_ = true;
@@ -135,7 +139,7 @@ public:
         return false;
     }
     bool StartByName(const std::string& processName, const std::vector<WhitelistEntry>&) override {
-        return capture_.Start(processName, true);
+        return capture_.Begin(processName, true);
     }
     void Stop(bool discardPendingPackets) override {
         capture_.Stop(discardPendingPackets);
@@ -217,6 +221,7 @@ public:
     std::function<std::vector<std::string>(const std::string&)> outputsOf;  // where a program plays now
     int outputsAskedFor = 0;
     std::vector<std::string> measured;  // the outputs whose delay was asked for
+    std::vector<std::string> refused;   // devices whose capture cannot even be started
 
     Device& Add(Device device) {
         devices_.push_back(std::make_unique<Device>(std::move(device)));
@@ -267,6 +272,10 @@ inline Capture::Capture(Machine& machine, bool program) : machine_(machine), pro
 }
 inline Capture::~Capture() {
     machine_.Detach(this);
+}
+
+inline bool Capture::Start(const std::string& deviceId, bool isLoopback) {
+    return std::ranges::find(machine_.refused, deviceId) == machine_.refused.end() && Begin(deviceId, isLoopback);
 }
 
 inline double FrameTime(const Device& device, int64_t frame) {
@@ -473,6 +482,15 @@ struct MediaEngineAudioTestAccess {
     }
     size_t EngineSourceCount() const {
         return engine->audioSources.size();
+    }
+
+    // How much of its shortest track an engine that runs by itself has recorded, in samples.
+    static int64_t Recorded(MediaEngine& engine) {
+        std::lock_guard<std::mutex> lock(engine.audioCursorSyncMutex);
+        int64_t shortest = engine.trackTimelineSamples.empty() ? 0 : std::numeric_limits<int64_t>::max();
+        for (const auto& [track, samples] : engine.trackTimelineSamples)
+            shortest = std::min(shortest, samples);
+        return shortest;
     }
 
     // The position on the recorded timeline, in samples, of something captured at `moment`.

@@ -11,6 +11,8 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **Rare hangs when a recording starts or stops:** the audio thread or the thread that writes the file could miss the one signal it was waiting for, and then the recording hung for good. The same gap is closed for games with FSR frame generation when Capture Engine lets go of the game's output.
 - **DirectX 12 games could freeze with a prerender limit:** if the graphics driver refused one of the limit's markers, a later frame waited for it without end. Such a marker is no longer counted.
 - **A mono microphone on its own track comes back after a disconnect:** it stayed silent for the rest of the recording once it had been unplugged or its device had been reset. With a microphone that does not run at 48 kHz, a tiny tick from before the disconnect is no longer heard seconds later.
+- **Audio-only recordings: all tracks have the same length again:** with tracks of different sample rates or codecs, for example 48 and 96 kHz or PCM and AAC, some ended up to half as long as others or a little too long.
+- **An audio-only recording that cannot capture anything says so:** when not a single source could be started, it ran on without recording. It now fails with the usual message and leaves no empty file. When only one of several sources cannot be started, the recording is reported as having degraded audio, with video as well.
 
 ## v0.1.7169
 

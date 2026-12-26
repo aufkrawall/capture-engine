@@ -2,6 +2,21 @@
 #include "mediaengine/mux/crash_safe_muxing.h"
 
 
+bool MediaEngine::AbandonAudioOnlyStart(const char* reason) {
+    recording = false;
+    StopAudioCaptureSources(true);
+    for (auto& src : audioSources) {
+        if (src.encoder)
+            src.encoder->Cancel();
+    }
+    // Without a trailer and without a packet the muxer's cleanup deletes the reserved file.
+    CleanupAudioOnlyMuxer();
+    DLL_Log("MediaEngine: ERROR: Audio-only recording could not start: %s (%zu configured, %u failed)", reason,
+            audioSources.size(), audioCapturesFailedThisRecording);
+    return false;
+}
+
+
 bool MediaEngine::StartRecording() {
 
 
@@ -16,6 +31,7 @@ bool MediaEngine::StartRecording() {
         processLoopbackIntegrityFailureSignaled = false;
         audioWorkerFailedThisRecording.store(false, std::memory_order_release);
         audioOverrunLostSamplesThisRecording = 0;
+        audioCapturesFailedThisRecording = 0;
         if (auto publication = sharedMemLayout.Publish(); publication) {
             publication->runtimeState.recordingFailureCode.store(static_cast<uint32_t>(RecordingFailureCode::None),
                                                                      std::memory_order_release);
@@ -99,43 +115,10 @@ bool MediaEngine::StartRecording() {
             recording = true;
 
             const int startedCount = StartAudioCaptures();
-            // Collect unique encoder pointers for track padding
-            trackEncoders.clear();
-            int encCount = 0, shmCount = 0;
-            for (auto& src : audioSources) {
-                if (src.encoder) {
-                    encCount++;
-                    bool dup = false;
-                    for (auto* e : trackEncoders) {
-                        if (e == src.encoder.get()) {
-                            dup = true;
-                            break;
-                        }
-                    }
-                    if (!dup)
-                        trackEncoders.push_back(src.encoder.get());
-                }
-                if (src.sharedEncoderPtr)
-                    shmCount++;
-            }
-            DLL_Log("[StartAudio] trackEncoders: %zu unique from %d owners (%d shared), %zu sources",
-                    trackEncoders.size(), encCount, shmCount, audioSources.size());
-            if (startedCount > 0) {
-                if (!StartAudioThread()) {
-                    recording = false;
-                    for (auto* encoder : trackEncoders) {
-                        if (encoder) {
-                            encoder->Stop();
-                        }
-                    }
-                    if (audioOnlyFmtCtx) {
-                        audioOnlyTrailerSucceeded = av_write_trailer(audioOnlyFmtCtx) >= 0;
-                        CleanupAudioOnlyMuxer();
-                    }
-                    DLL_Log("MediaEngine: Audio-only recording start failed because the audio worker could not start");
-                    return false;
-                }
-            }
+            if (startedCount == 0)
+                return AbandonAudioOnlyStart("no audio source could be started");
+            if (!StartAudioThread())
+                return AbandonAudioOnlyStart("the audio worker could not start");
 
             DLL_Log("MediaEngine: Audio-only recording started (%d audio source(s))", startedCount);
             return true;

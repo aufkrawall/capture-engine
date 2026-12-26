@@ -1,6 +1,28 @@
 #include "mediaengine_internal.h"
 
 
+// Every track of an audio-only recording ends where the longest one does. The encoders are given that moment as the end
+// of the recording, as a video recording's are, because only an encoder knows how much of its track is still in its
+// queue and its resampler, and at which rate it counts: a 96 kHz track has twice the samples of a 48 kHz one, and AAC,
+// Opus and FLAC hold back what does not fill a frame yet.
+void MediaEngine::FinishAudioOnlyTracks() {
+    constexpr int64_t kMixerSampleRate = 48000;
+    int64_t endSamples = 0;
+    for (const auto& [track, samples] : trackTimelineSamples)
+        endSamples = std::max(endSamples, samples);
+    const int64_t endUs = (endSamples * 1000000ll + kMixerSampleRate - 1) / kMixerSampleRate;
+    DLL_Log("[StopAudio] Audio-only tracks end together: %lld samples at 48 kHz (%lld us), tracks=%zu",
+            static_cast<long long>(endSamples), static_cast<long long>(endUs), trackTimelineSamples.size());
+    for (auto& src : audioSources) {
+        if (!src.encoder)
+            continue;
+        src.encoder->SetExpectedSourceSilenceSamples(static_cast<int64_t>(trackFullSilenceSamples[src.track]));
+        src.encoder->SetRecordingEndUs(endUs);
+        src.encoder->Stop();
+    }
+}
+
+
 bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
         lastOutputPath.clear();
 
@@ -30,90 +52,7 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
             DLL_Log("[StopAudio] Audio-only source tail preserved before loop shutdown: packets=%zu",
                     preservedStopPackets);
 
-            // Pad unique stream encoders to equal length
-            std::map<int, AudioEncoder*> streamEnc2;
-            for (auto& src2 : audioSources) {
-                if (src2.encoder) {
-                    int si = src2.encoder->GetStreamIndex();
-                    if (si >= 0)
-                        streamEnc2[si] = src2.encoder.get();
-                }
-            }
-            if (streamEnc2.size() > 1) {
-                constexpr int kChunkSamples = 4096;
-                int64_t target = 0;
-                for (auto& [si, enc] : streamEnc2) {
-                    int64_t s = enc->GetSamplesCount();
-                    if (s > target)
-                        target = s;
-                }
-                target = ((target + kChunkSamples - 1) / kChunkSamples) * kChunkSamples;
-                for (auto& [si, enc] : streamEnc2) {
-                    AVCodecContext* ctx = enc->GetCodecContext();
-                    const int channels =
-                        std::clamp(ctx && ctx->ch_layout.nb_channels > 0 ? ctx->ch_layout.nb_channels : 2, 1, 8);
-                    std::vector<float> silence(kChunkSamples * channels, 0.0f);
-                    int64_t cur = enc->GetSamplesCount();
-                    int64_t pad = target - cur;
-                    if (pad > 0) {
-                        int64_t remaining = pad;
-                        while (remaining > 0) {
-                            int chunk = (int)(std::min)(remaining, (int64_t)kChunkSamples);
-                            enc->EncodeSamples((const uint8_t*)silence.data(), chunk * channels * (int)sizeof(float),
-                                               // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-                                               channels, 48000, 32, 32, channels * 4, true, GetTickCount64());
-                            remaining -= chunk;
-                        }
-                    }
-                }
-                // Converge until all match
-                for (int iter = 0; iter < 10; iter++) {
-                    target = 0;
-                    for (auto& [si, enc] : streamEnc2) {
-                        int64_t s = enc->GetSamplesCount();
-                        if (s > target)
-                            target = s;
-                    }
-                    bool allMatch = true;
-                    for (auto& [si, enc] : streamEnc2) {
-                        int64_t cur = enc->GetSamplesCount();
-                        int64_t pad = target - cur;
-                        if (pad > 0) {
-                            allMatch = false;
-                            AVCodecContext* ctx = enc->GetCodecContext();
-                            const int channels = std::clamp(
-                                ctx && ctx->ch_layout.nb_channels > 0 ? ctx->ch_layout.nb_channels : 2, 1, 8);
-                            std::vector<float> silence(kChunkSamples * channels, 0.0f);
-                            int64_t remaining = pad;
-                            while (remaining > 0) {
-                                int chunk = (int)(std::min)(remaining, (int64_t)kChunkSamples);
-                                enc->EncodeSamples((const uint8_t*)silence.data(),
-                                                   chunk * channels * (int)sizeof(float), channels, 48000, 32, 32,
-                                                   // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-                                                   channels * 4, true, GetTickCount64());
-                                remaining -= chunk;
-                            }
-                            DLL_Log("[StopAudio] Convergence iter %d: stream %d +%lld to %lld", iter, si,
-                                    (long long)pad, (long long)target);
-                        }
-                    }
-                    if (allMatch)
-                        break;
-                }
-                for (auto& [si, enc] : streamEnc2) {
-                    DLL_Log("[StopAudio] Final stream %d: %lld samples", si, (long long)enc->GetSamplesCount());
-                }
-            }
-            // Stop each unique encoder exactly once
-            for (auto& [si, enc] : streamEnc2) {
-                for (const auto& src : audioSources) {
-                    if (src.encoder.get() == enc) {
-                        enc->SetExpectedSourceSilenceSamples(static_cast<int64_t>(trackFullSilenceSamples[src.track]));
-                        break;
-                    }
-                }
-                enc->Stop();
-            }
+            FinishAudioOnlyTracks();
             for (auto& src : audioSources) {
                 if (src.ringBuffer)
                     src.ringBuffer->Clear();
