@@ -199,6 +199,32 @@ TEST(AudioDeviceSimulationTest, TheFirstFramesSoundIsKept) {
     EXPECT_IN_PLACE(Read(session, 2, 0, {0.06, 3.9}), 0.3);
 }
 
+// The recording starts anywhere inside a packet. What that packet holds from the start on is in the file: it used to be
+// dropped whole when it began more than 5 ms before the start, and up to 15 ms of a 20 ms packet were silence.
+TEST(AudioDeviceSimulationTest, ThePacketAcrossTheStartIsKeptFromTheStartOn) {
+    for (const int64_t period : {10, 20}) {
+        for (int64_t lead = 1; lead < period; ++lead) {
+            SCOPED_TRACE(::testing::Message() << lead << " ms of a " << period << " ms packet before the start");
+            const int64_t phase = (period - lead) * kMs;
+            const int frames = static_cast<int>(period * kRate / 1000);
+            Session session(Devices({{.id = "speakers", .periodFrames = frames, .phase = phase},
+                                     {.id = "game.exe", .periodFrames = frames, .phase = phase},
+                                     {.id = "mic", .input = true, .channels = 1, .periodFrames = frames, .phase = phase}}),
+                            {Output("speakers", {1}), Game("game.exe", {2}), Input("mic", {3, 4})});
+            session.Preroll(400 * kMs);
+            session.Start(100 * kMs);
+            session.Record(kSecond / 2);
+            session.Finish();
+            for (const int track : {1, 2, 3, 4}) {
+                SCOPED_TRACE(::testing::Message() << "track " << track);
+                // Every track fades in, but from its first millisecond on.
+                EXPECT_GT(Loudest(session, track, 0, {0.0, 0.001}), 0.0);
+                EXPECT_IN_PLACE(Read(session, track, 0, {0.06, 0.4}), 0.3);
+            }
+        }
+    }
+}
+
 // A video shown late (a slow output, a first frame that took a while) leaves sound waiting in the buffer. Waiting is not
 // being late: the sound keeps its place and its speed for as long as that lasts. The buffer used to be "drained" by
 // playing faster, which moved the sound ahead of the picture a little more every second.

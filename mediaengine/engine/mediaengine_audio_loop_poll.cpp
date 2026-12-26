@@ -2,6 +2,19 @@
 
 #include "mediaengine/audio/audio_fault_accounting.h"
 
+namespace {
+
+// Whether a source's first packet can be dropped because all of it was played before the recording began.
+bool EndsBeforeStart(const AudioPacket& packet, int64_t startQpc100ns) {
+    if (packet.data.empty() || packet.blockAlign <= 0)
+        return false;
+    return ce::audio::EndsBeforeRecordingStart(packet.qpcPosition,
+                                               packet.data.size() / static_cast<size_t>(packet.blockAlign),
+                                               packet.sampleRate, startQpc100ns);
+}
+
+}  // namespace
+
 bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
     auto& sourceTimestamps = s.sourceTimestamps;
     auto& sourceLoggedPreStartDrop = s.sourceLoggedPreStartDrop;
@@ -74,14 +87,13 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
             // startup-rebase policy.
             constexpr size_t kMaxPreStartDiscardBatchPackets = 512;
             size_t batchedDiscards = 0;
-            int64_t startQPC = recordingStartSystemQPCMs.load(std::memory_order_acquire);
-            while (packetCameFromPhysicalCapture && gotPacket && !packet.data.empty() &&
-                   sourceTimestamps[srcIdx] == 0 && startQPC != 0 && packet.timestamp < (startQPC - 5) &&
-                   batchedDiscards < kMaxPreStartDiscardBatchPackets) {
-                const bool rememberPreStartPacket = ce::audio::ShouldRememberPreStartPacketForAppBootstrap(
-                    src.sourceType == AudioConfig::AppAudio, true, packet.timestamp, startQPC);
+            const int64_t startQpc100ns = recordingStartSystemQpc100ns.load(std::memory_order_acquire);
+            while (packetCameFromPhysicalCapture && gotPacket && sourceTimestamps[srcIdx] == 0 &&
+                   EndsBeforeStart(packet, startQpc100ns) && batchedDiscards < kMaxPreStartDiscardBatchPackets) {
+                // A program that already plays is waited for at the start.
                 for (size_t routeIdx = 0; routeIdx < audioSources.size(); ++routeIdx) {
-                    if (audioSources[routeIdx].captureFanoutOwnerIndex == srcIdx && rememberPreStartPacket) {
+                    if (audioSources[routeIdx].captureFanoutOwnerIndex == srcIdx &&
+                        src.sourceType == AudioConfig::AppAudio) {
                         audioSources[routeIdx].sawSyncPendingPackets = true;
                     }
                 }
@@ -97,8 +109,9 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                         "[AudioLoop] Batched pre-start discard owner=%zu packets=%zu total=%llu "
                         "start=%lld nextPacket=%lld fanoutRoutes=%zu%s",
                         srcIdx, batchedDiscards,
-                        static_cast<unsigned long long>(batchedPreStartDiscardCounts[srcIdx]), startQPC,
-                        gotPacket ? packet.timestamp : 0,
+                        static_cast<unsigned long long>(batchedPreStartDiscardCounts[srcIdx]),
+                        static_cast<long long>(startQpc100ns / 10000),
+                        static_cast<long long>(gotPacket ? packet.timestamp : 0),
                         static_cast<size_t>(std::count_if(audioSources.begin(), audioSources.end(),
                                                           [srcIdx](const AudioSource& route) {
                                                               return route.captureFanoutOwnerIndex == srcIdx;
@@ -108,9 +121,8 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                 }
             }
 
-            const bool packetStillPreStart = gotPacket && !packet.data.empty() &&
-                                             sourceTimestamps[srcIdx] == 0 && startQPC != 0 &&
-                                             packet.timestamp < (startQPC - 5);
+            const bool packetStillPreStart =
+                gotPacket && sourceTimestamps[srcIdx] == 0 && EndsBeforeStart(packet, startQpc100ns);
             if (packetCameFromPhysicalCapture && gotPacket && !packetStillPreStart &&
                 src.captureFanoutOwnerIndex == srcIdx) {
                 size_t followerCount = 0;
@@ -306,19 +318,18 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                         (int)srcIdx, src.fullRingBufferCapacityFloats);
                 }
             }
-            int64_t startQPC = recordingStartSystemQPCMs.load(std::memory_order_acquire);
-            if (startQPC != 0 && sourceTimestamps[srcIdx] == 0 && packet.timestamp < (startQPC - 5)) {
-                const bool rememberPreStartPacket = ce::audio::ShouldRememberPreStartPacketForAppBootstrap(
-                    src.sourceType == AudioConfig::AppAudio, sourceTimestamps[srcIdx] == 0, packet.timestamp,
-                    startQPC);
-                if (rememberPreStartPacket) {
+            const int64_t startQpc100ns = recordingStartSystemQpc100ns.load(std::memory_order_acquire);
+            if (sourceTimestamps[srcIdx] == 0 && EndsBeforeStart(packet, startQpc100ns)) {
+                const bool playsAlready = src.sourceType == AudioConfig::AppAudio;
+                if (playsAlready) {
                     src.sawSyncPendingPackets = true;
                 }
                 if (!sourceLoggedPreStartDrop[srcIdx]) {
                     DLL_Log(
                         "[AudioLoop] Discarding pre-start packet src=%d packet=%lld start=%lld "
                         "appStartupEvidence=%d",
-                        (int)srcIdx, packet.timestamp, startQPC, rememberPreStartPacket ? 1 : 0);
+                        (int)srcIdx, packet.timestamp, static_cast<long long>(startQpc100ns / 10000),
+                        playsAlready ? 1 : 0);
                     sourceLoggedPreStartDrop[srcIdx] = true;
                 }
                 return false;

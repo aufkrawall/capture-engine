@@ -114,16 +114,6 @@ inline bool ShouldRestoreSettledSourceBootstrap(bool trackBootstrapComplete, boo
     return trackBootstrapComplete && sourceTimelineValid && sourceIsPrimed && !sourceBootstrapComplete;
 }
 
-inline bool ShouldRememberPreStartPacketForAppBootstrap(bool isAppAudioSource, bool firstSourcePacket,
-                                                        int64_t packetTimestampMs, int64_t recordingStartQpcMs,
-                                                        int64_t preStartToleranceMs = 5) {
-    if (!isAppAudioSource || !firstSourcePacket || recordingStartQpcMs == 0) {
-        return false;
-    }
-
-    return packetTimestampMs < (recordingStartQpcMs - std::max<int64_t>(0, preStartToleranceMs));
-}
-
 inline bool IsAudioSourceEpochResetPending(uint64_t requestedEpoch, uint64_t acknowledgedEpoch) {
     return requestedEpoch != 0 && requestedEpoch != acknowledgedEpoch;
 }

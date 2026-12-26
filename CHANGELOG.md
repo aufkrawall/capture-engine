@@ -13,6 +13,7 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **A mono microphone on its own track comes back after a disconnect:** it stayed silent for the rest of the recording once it had been unplugged or its device had been reset. With a microphone that does not run at 48 kHz, a tiny tick from before the disconnect is no longer heard seconds later.
 - **Audio-only recordings: all tracks have the same length again:** with tracks of different sample rates or codecs, for example 48 and 96 kHz or PCM and AAC, some ended up to half as long as others or a little too long.
 - **An audio-only recording that cannot capture anything says so:** when not a single source could be started, it ran on without recording. It now fails with the usual message and leaves no empty file. When only one of several sources cannot be started, the recording is reported as having degraded audio, with video as well.
+- **The first milliseconds of a recording's sound are complete:** the packet in which a recording begins was often dropped as a whole, which left up to 15 ms of silence at the start of a track, depending on the device.
 
 ## v0.1.7169
 

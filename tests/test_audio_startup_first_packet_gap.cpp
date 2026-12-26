@@ -185,6 +185,19 @@ TEST(PreStartHeadTrimTest, LeadReachingTheWholePacketDropsItAndKeepsTheTimelineU
     EXPECT_TRUE(ce::audio::ShouldLatchSourceTimelineOnFirstPacket(postStart));
 }
 
+TEST(PreStartFirstPacketTest, OnlyAPacketThatEndsBeforeTheStartIsDropped) {
+    constexpr int64_t kStart = 5'000'000'000;
+    constexpr uint64_t kTenMs = 100'000;
+    EXPECT_TRUE(ce::audio::EndsBeforeRecordingStart(kStart - 2 * kTenMs, 480, 48000, kStart));
+    EXPECT_TRUE(ce::audio::EndsBeforeRecordingStart(kStart - kTenMs, 480, 48000, kStart)) << "ends exactly there";
+    EXPECT_FALSE(ce::audio::EndsBeforeRecordingStart(kStart - kTenMs + 1, 480, 48000, kStart));
+    EXPECT_FALSE(ce::audio::EndsBeforeRecordingStart(kStart - 70'000, 480, 48000, kStart)) << "3 ms belong to it";
+    EXPECT_FALSE(ce::audio::EndsBeforeRecordingStart(kStart - 150'000, 882, 44100, kStart)) << "5 of 20 ms do";
+    EXPECT_FALSE(ce::audio::EndsBeforeRecordingStart(kStart + 1, 480, 48000, kStart));
+    EXPECT_FALSE(ce::audio::EndsBeforeRecordingStart(1, 480, 48000, 0)) << "no start yet";
+    EXPECT_FALSE(ce::audio::EndsBeforeRecordingStart(1, 480, 0, kStart));
+}
+
 TEST(PreStartFirstPacketReplayTest, LegacyRawWriteDeletedTheLeadAsOneSpliceAtExactlyOneHundredFiftyMilliseconds) {
     // Session 20261009_201855: Fortnite's first packet placed at +242 with the write cursor at 480 (overlap 238
     // samples, below the 5 ms startup trim threshold); overlapTotal 238 appeared once and the decoded Track 1 / 2

@@ -363,19 +363,6 @@ TEST(AudioSyncUtilsTest, RestartedAppAudioEpochReusesLateJoinInsteadOfMaterializ
 }
 
 TEST(AudioSyncUtilsTest, PreStartAppAudioEvidenceBlocksOptionalStartupUntilPrimed) {
-    EXPECT_TRUE(ce::audio::ShouldRememberPreStartPacketForAppBootstrap(
-        /*isAppAudioSource*/ true, /*firstSourcePacket*/ true, /*packetTimestampMs*/ 990,
-        /*recordingStartQpcMs*/ 1000));
-    EXPECT_FALSE(ce::audio::ShouldRememberPreStartPacketForAppBootstrap(
-        /*isAppAudioSource*/ false, /*firstSourcePacket*/ true, /*packetTimestampMs*/ 990,
-        /*recordingStartQpcMs*/ 1000));
-    EXPECT_FALSE(ce::audio::ShouldRememberPreStartPacketForAppBootstrap(
-        /*isAppAudioSource*/ true, /*firstSourcePacket*/ false, /*packetTimestampMs*/ 990,
-        /*recordingStartQpcMs*/ 1000));
-    EXPECT_FALSE(ce::audio::ShouldRememberPreStartPacketForAppBootstrap(
-        /*isAppAudioSource*/ true, /*firstSourcePacket*/ true, /*packetTimestampMs*/ 996,
-        /*recordingStartQpcMs*/ 1000));
-
     EXPECT_FALSE(ce::audio::IsOptionalUnstartedAppAudioSource(
         /*isAppAudioSource*/ true, /*sourceTimelineValid*/ false, /*sawPreStartPackets*/ true));
     EXPECT_FALSE(ce::audio::IsSourceStartupPrimed(

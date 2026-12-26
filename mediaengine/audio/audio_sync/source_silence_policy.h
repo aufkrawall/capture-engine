@@ -278,13 +278,24 @@ inline PacketTimelineAdjustment ComputeStartupAwarePacketTimelineAdjustment(
     return adjustment;
 }
 
+// Whether nothing of a packet lies at or after the recording start, so that it can be dropped unread. A packet that
+// crosses the start is kept whatever its lead, and ComputePreStartHeadTrim cuts it there: judged by where it begins, a
+// 10 ms packet was lost with up to 5 ms of sound that belongs to the recording, and a 20 ms one with up to 15 ms.
+inline bool EndsBeforeRecordingStart(uint64_t packetQpc100ns, uint64_t packetFrames, int sampleRate,
+                                     int64_t startQpc100ns) {
+    if (startQpc100ns <= 0 || sampleRate <= 0)
+        return false;
+    const uint64_t duration100ns = packetFrames * 10'000'000ull / static_cast<uint64_t>(sampleRate);
+    return packetQpc100ns + duration100ns <= static_cast<uint64_t>(startQpc100ns);
+}
+
 struct PreStartHeadTrim {
     int64_t trimSamples = 0;  // leading samples of the packet that precede the recording start
     bool wholePacket = false;  // nothing of the packet lies at or after the recording start
 };
 
-// A source's first packet may start up to ~5 ms BEFORE the recording start (the pre-start discard keeps any
-// packet whose millisecond timestamp is within 5 ms of it, and process loopback's QPC phase is arbitrary).
+// A source's first packet may start before the recording start (the pre-start discard only drops packets that
+// end before it, and process loopback's QPC phase is arbitrary).
 // Stitching only handles packets at or after the start, so such a packet used to be written raw, leaving the
 // source's write cursor `lead` samples ahead of its QPC position. The startup slop hid the resulting overlap
 // (below the 5 ms trim threshold) until the window ended; the steady slop then deleted it in one piece, a
