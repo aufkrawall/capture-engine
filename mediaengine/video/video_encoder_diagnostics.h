@@ -31,6 +31,7 @@ struct VideoEncoderDiagnostics {
     uint64_t fenceDeferLogTick = 0;
     bool cursorInitLogged = false;
     int overloadLogCount = 0;
+    uint32_t sourceColorChanges = 0;
     ce::log_meter::ChangeGate sourceReadQueryFailureLog{1000};
     ce::log_meter::ChangeGate deviceRemovalLog{1000};
     ce::log_meter::ChangeGate fenceUnavailableLog{1000};

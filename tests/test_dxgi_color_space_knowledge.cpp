@@ -204,8 +204,8 @@ TEST(DxgiColorSpaceKnowledgeTest, TheReportFollowsTheSwapchainAlsoIntoTheUnknown
     DXGIShared::ReportPresentedColor(nullptr, &late, desc);  // no host
 }
 
-// CaptureEngine was closed while the game switched to HDR10 and started again afterwards: the hook in the game must have
-// kept watching, or the game counts as what it showed before.
+// CaptureEngine was closed while the game switched to HDR10 and started again afterwards: the hook in the game must
+// have kept watching, or the game counts as what it showed before.
 TEST(DxgiColorSpaceKnowledgeTest, AColorSpaceSetWhileCaptureEngineIsClosedIsRecorded) {
     static int forwarded = 0;
     const PFN_SetColorSpace1 previous = DXGIShared::dxgi_shared_oSetColorSpace1Trampoline.load();

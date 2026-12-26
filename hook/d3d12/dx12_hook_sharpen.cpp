@@ -70,8 +70,9 @@ ce::post_process_route::PassResult SharpenDX12PresentedFrame(IDXGISwapChain* pSw
     DXGI_SWAP_CHAIN_DESC desc = {};
     const bool haveDesc = SUCCEEDED(pSwapChain->GetDesc(&desc));
     // An undeclared FP16 chain is filtered as linear SDR, which keeps the display gamma correction.
-    const bool isHDR = haveDesc && ce::presentation_color::ReportedColor(DXGIShared::ResolveSwapChainPresentationContract(
-                                       pSwapChain, desc.BufferDesc.Format)) == PresentedColor::Hdr;
+    const bool isHDR =
+        haveDesc && ce::presentation_color::ReportedColor(DXGIShared::ResolveSwapChainPresentationContract(
+                        pSwapChain, desc.BufferDesc.Format)) == PresentedColor::Hdr;
 
     // A present interposer's private output chain carries every displayed frame,
     // generated ones included, so it is a frame route like any other.

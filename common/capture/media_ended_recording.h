@@ -1,10 +1,11 @@
 #pragma once
 
 // A recording the media helper ends on its own. The media process stops a live recording itself when its output
-// cannot continue (a failed output write, an encoder that stopped emitting frames). It finalizes what it committed and exits, like after a requested stop. The
-// controller, which still held the recording as requested, used to read that exit as a crash: "Recording failed"
-// replaced the saved/degraded completion the media had just published, automatic recording was disabled and the
-// helper was respawned (session 20261103_004120, a network share that dropped the open file).
+// cannot continue (a failed output write, an encoder that stopped emitting frames). It finalizes what it committed and
+// exits, like after a requested stop. The controller, which still held the recording as requested, used to read that
+// exit as a crash: "Recording failed" replaced the saved/degraded completion the media had just published, automatic
+// recording was disabled and the helper was respawned (session 20261103_004120, a network share that dropped the open
+// file).
 //
 // The media now publishes a notice before it finalizes. The controller ends its request on it and retires the media
 // child, so the child's exit reports the recording's finalization. Reason and live stamp share one 64-bit value: a

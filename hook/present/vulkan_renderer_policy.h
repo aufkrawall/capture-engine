@@ -170,8 +170,8 @@ inline bool ShouldPublishHookAsSource(bool inheritedRenderer) {
 }
 
 // A hook publishes its process once. When the game after it ends, nobody would name the one that still runs: it takes
-// the vacant place when its window is in front. A launcher or game in the background leaves it vacant, as the desktop is
-// what the user then records.
+// the vacant place when its window is in front. A launcher or game in the background leaves it vacant, as the desktop
+// is what the user then records.
 inline bool ShouldClaimVacantSource(bool inheritedRenderer, uint32_t foregroundPid, uint32_t currentPid) {
     return ShouldPublishHookAsSource(inheritedRenderer) && currentPid != 0 && foregroundPid == currentPid;
 }

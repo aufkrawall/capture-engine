@@ -33,7 +33,8 @@ public:
     Displays();
     explicit Displays(std::unique_ptr<Outputs> outputs) : outputs_(std::move(outputs)) {}
 
-    // What Windows drives `monitor` with, or what was last known of it while Windows gives no answer. False: never known.
+    // What Windows drives `monitor` with, or what was last known of it while Windows gives no answer. False if nothing
+    // ever was.
     bool Describe(HMONITOR monitor, DXGI_OUTPUT_DESC1& description, uint64_t nowMs = GetTickCount64());
     bool IsHdr(HMONITOR monitor, uint64_t nowMs = GetTickCount64());
     // Makes the next question go to Windows, whether or not it reported a change.

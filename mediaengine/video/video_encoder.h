@@ -382,7 +382,6 @@ private:
     std::atomic<bool> cfrCoverageIncomplete{false};
     std::atomic<bool> lastStopFinalizeTimedOut{false};
     ce::video::OutputColorContract outputColor;  // committed while fileOpened
-    uint32_t sourceColorChanges = 0;
     std::atomic<bool> outputSpoolDegraded{false};
     bool liveOutput = false;
     std::atomic<bool> liveOutputFailed{false};
@@ -740,15 +739,12 @@ private:
     bool EnsureSwapRBShader();
     // The encoder's conversion shaders as the shared rgb_yuv_draw kernels.
     ce::video_color::RgbYuvDrawKernels ConversionDrawKernels() const;
-    // ce::encode_geometry handling of a source that changes after the output opened.
-    // FitSourceToLockedGeometry returns true with *fitted == nullptr when the
-    // source already matches; *fitted is an owned reference otherwise.
+    // A source that changes after the output opened (encode_geometry_policy.h). FitSourceToLockedGeometry returns true
+    // with *fitted == nullptr when the source already matches; *fitted is an owned reference otherwise.
     bool FitSourceToLockedGeometry(ID3D11Texture2D* source, ID3D11Texture2D** fitted);
     void ReleaseGeometryFitResources();
-    // Marks the output as open: its geometry and colour are what every later source is converted into.
-    void CommitOutputContract();
+    void CommitOutputContract();  // the output is open
     void ReleaseOutputContract();
-    // The source's colour from this frame on, with the output open.
     void AdoptSourceColor(const char* route, bool sourceIsHdr, bool sourceIs10Bit);
     CachedHdrP010OutputViews* GetYuvPlaneOutputViews(ID3D11Texture2D* output, UINT outputArraySlice,
                                                      const char* logPrefix);
