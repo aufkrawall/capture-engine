@@ -304,6 +304,9 @@ private:
     void UpdateSeries(MetricSeries& series, int64_t currentQpcUs);
     void ApplyRecordingTransition(MetricSeries& series);
     void RefreshEffectiveSource(const SharedDisplayTiming& timing, int64_t currentQpcUs);
+    // Whether display times are still worth waiting for. False once the game has presented for the length of the stale
+    // threshold without any, until the first interval arrives.
+    bool KeepWaitingForDisplay(int64_t currentQpcUs);
     // Any generator's output rate is what the screen shows. Smooth Motion's interposer stream counts what it submits,
     // which vsync can cut down to the panel's rate before it is ever shown.
     bool UsesMeasuredFGRates() const {
@@ -321,6 +324,10 @@ private:
     std::atomic<FrameTimeSource> m_preferredSource{FrameTimeSource::Presentation};
     std::atomic<FrameTimeSource> m_effectiveSource{FrameTimeSource::Presentation};
     std::atomic<FrameTimingState> m_displayTimingState{FrameTimingState::DisplayStarting};
+    // Presenting time spent without display data, guarded by m_displayConsumeMutex.
+    int64_t m_displayWaitUs = 0;
+    int64_t m_displayWaitLastUs = 0;
+    bool m_displayGivenUp = false;
     std::atomic<uint64_t> m_displayHistoryEpoch{0};
     std::mutex m_displayConsumeMutex;
     std::mutex m_presentationUpdateMutex;

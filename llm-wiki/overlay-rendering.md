@@ -217,8 +217,8 @@ The inject overlay deliberately keeps the existing compact appearance and shared
 - The session requests an 8 ms flush cadence. A 24 ms chronological reorder window merges generated and application-frame events whose delivery order differs from their screen timestamps. Duplicate or regressing timestamps are dropped, association tables are age-pruned, and each shared-memory target receives a monotonic stream. Event-buffer loss is counted in the shared diagnostics and logged at most once per ten seconds.
 - ABI 48 carries a 512-slot single-producer/multi-consumer ring. Each DXGI or Vulkan overlay owns an independent cursor; the sensor never waits for readers. Generation changes reset stale history safely, slot sequence validation detects overwrite, and graph data is consumed on every overlay draw rather than at the text refresh interval.
 - The graph labels its effective source (`Display`, `Present`, or a present fallback reason). `FrameTimingState`
-  distinguishes startup, composition, stale samples and unavailable collection. Startup leaves the graph line empty
-  with `Display starting` / `-- ms` until the first real interval; it never plots warm presentation history as display.
+  distinguishes startup, composition, stale samples and unavailable collection. Startup leaves the graph empty (`Display starting`, `-- ms`) until the first real interval. After 2 s of
+  presenting without one (a draw gap counts 250 ms at most) it is `Present (no display data)` with the Present graph until the display reports (2026-12-26: a session had no graph at all).
   Source and display-generation identities re-arm scrolling and refresh text/scale immediately, even within the text
   throttle. The panel measures both graph labels to keep them apart in minimal layouts. Native regressions cover the
   first interval, fallback reasons, same-source generation resets and continued graph-only rendering (2026-10-31).
