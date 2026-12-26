@@ -188,6 +188,9 @@ std::atomic<bool> g_HeldWantsOwnOverlay{false};
 bool PublishFrameToRing(SharedMemoryLayout* shm, const CopiedFrame& frame, int64_t sourceTimestampQpc,
                         const FrameCaptureMetadata* metadata) {
     const SharedFrameDescriptor& desc = frame.desc;
+    // Asked before the handles go out: those of a game the session does not follow would replace its own.
+    if (!shm->TakeProduction(GetCurrentProcessId()))
+        return false;
     for (UINT i = 0; i < SharedCaptureD3D12::kSharedTextureCount; ++i) {
         shm->SetSharedHandle(static_cast<int>(i), (uint64_t)dx12_hook_g_SharedCaptureD3D12.GetSharedHandle((int)i));
     }
@@ -199,7 +202,7 @@ bool PublishFrameToRing(SharedMemoryLayout* shm, const CopiedFrame& frame, int64
     const auto entry = ce::dx12_frame_publication::WriteRingEntry(*shm, frame, sourceTimestampQpc, metadata);
     if (!entry)
         return false;
-    if (entry->wasEmpty && g_IPC) {
+    if (entry.wasEmpty && g_IPC) {
         g_IPC->SignalInjectFrameReady();
     }
     DXGIShared::SetLatestSourceFrameIndex(desc.frameNumber);
@@ -207,11 +210,12 @@ bool PublishFrameToRing(SharedMemoryLayout* shm, const CopiedFrame& frame, int64
     uint64_t nowTick = ce::hook_clock::TickCount64();
     if (nowTick - s_lastPublishLineageLogTick >= 1000) {
         HookLog("DX12: Publish frame=%u ring=%u tex=%d fence=%llu ts=%llu bb=%u depth=%u flags=0x%X "
-                "displaySequence=%llu/%u", desc.frameNumber, entry->index,
+                "displaySequence=%llu/%u", desc.frameNumber, entry.index,
                 desc.textureIndex, static_cast<unsigned long long>(desc.fenceValue),
-                static_cast<unsigned long long>(desc.presentTime), frame.bbIdx, entry->depth,
-                entry->slot->captureFlags, static_cast<unsigned long long>(entry->slot->displayTimingSequence),
-                entry->slot->displayTimingGeneration);
+                static_cast<unsigned long long>(desc.presentTime), frame.bbIdx, entry.depth,
+                (metadata ? metadata->captureFlags : 0u) | frame.presentedColor,
+                static_cast<unsigned long long>(metadata ? metadata->displayTimingSequence : 0),
+                metadata ? metadata->displayTimingGeneration : 0u);
         s_lastPublishLineageLogTick = nowTick;
     }
     return true;
@@ -293,7 +297,8 @@ DXGI_SWAP_CHAIN_DESC swapChainDesc{};
 if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc)))
     DXGIShared::ReportPresentedColor(shm, pSwapChain, swapChainDesc);
 // Of the picture copied below, whenever it is published.
-const uint32_t presentedColor = shm->PresentedColorCaptureFlag(GetCurrentProcessId());
+const uint32_t presentedColor =
+    DXGIShared::PresentedColorFlagOf(*shm, pSwapChain, swapChainDesc.BufferDesc.Format);
 
 std::unique_lock<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex, std::try_to_lock);
 if (!capLock.owns_lock()) {
@@ -385,7 +390,8 @@ if (!held && !dx12_hook_g_SharedCaptureD3D12.GetCurrentFrame(&desc))
 const int64_t sourceTimestampQpc = timestampQpc > 0 ? static_cast<int64_t>(desc.presentTime)
                                                     : g_SharedFpsLimiter.StampPreLimiterCapture(
                                                           static_cast<int64_t>(desc.presentTime));
-const CopiedFrame frame{desc, g_TransportGeneration, presentedColor, bbIdx};
+const CopiedFrame frame{desc, g_TransportGeneration, presentedColor, bbIdx,
+                        captureDevice ? captureDevice->GetAdapterLuid() : LUID{}};
 if (embeddedCopy && !metadata && !held) {
     // Copied in the runtime's composition batch, ahead of its pacing wait: published by the Present that shows it.
     // One still waiting here met no Present on its thread; it keeps the time it was copied.

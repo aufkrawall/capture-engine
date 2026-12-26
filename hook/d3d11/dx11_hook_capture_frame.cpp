@@ -37,11 +37,6 @@ void ResetCaptureSlotStarvation() {
     g_captureSlotStarvationStreak.store(0, std::memory_order_relaxed);
 }
 
-uint32_t PresentedColorNow() {
-    const SharedMemoryLayout* shm = GetHookSharedMemory();
-    return shm ? shm->PresentedColorCaptureFlag(GetCurrentProcessId()) : SHARED_FRAME_CAPTURE_NONE;
-}
-
 }  // namespace
 
 bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
@@ -86,6 +81,25 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
                 return false;
             }
         }
+
+        DXGI_SWAP_CHAIN_DESC sourceDesc = {};
+        SharedMemoryLayout* const hostMemory = GetHookSharedMemory();
+        if (!hostMemory || FAILED(swapChain->GetDesc(&sourceDesc)) ||
+            !DXGIShared::ReportPresentedColor(hostMemory, swapChain, sourceDesc)) {
+            return false;  // a tool window beside the game's picture
+        }
+        if (initialized && !source.Follow(swapChain, sourceDesc)) {
+            HookLogImportant("DX11Capture: [%d] the game presents another swapchain (sc=%p %ux%u format=%d, captured "
+                             "%ux%u format=%u); rebuilding the shared textures",
+                             frameNum, static_cast<void*>(swapChain), sourceDesc.BufferDesc.Width,
+                             sourceDesc.BufferDesc.Height, static_cast<int>(sourceDesc.BufferDesc.Format), width, height,
+                             format);
+            initialized = false;
+            generationResetPending = true;
+        }
+        const uint32_t presentedColor =
+            DXGIShared::PresentedColorFlagOf(*hostMemory, swapChain, sourceDesc.BufferDesc.Format);
+        const bool multisampled = sourceDesc.SampleDesc.Count > 1;
 
         // Initialize capture if needed (GetDevice only called during init to avoid per-frame COM overhead)
         if (!initialized) {
@@ -186,14 +200,18 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
             // The Present this frame reaches after the limiter's wait, not the copy's moment.
             const int64_t timestamp = g_SharedFpsLimiter.StampPreLimiterCapture(qpc.QuadPart);
 
-            cachedDevice10->CopyResource(sharedTextures10[writeIdx], backbuffer10);
+            if (multisampled)
+                cachedDevice10->ResolveSubresource(sharedTextures10[writeIdx], 0, backbuffer10, 0,
+                                                   sourceDesc.BufferDesc.Format);
+            else
+                cachedDevice10->CopyResource(sharedTextures10[writeIdx], backbuffer10);
             backbuffer10->Release();
 
             if (handoff == Handoff::kHeld) {
-                heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, PresentedColorNow()};
+                heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, presentedColor};
                 return true;
             }
-            return PublishCopiedSlot(writeIdx, timestamp, frameNum, PresentedColorNow());
+            return PublishCopiedSlot(writeIdx, timestamp, frameNum, presentedColor);
         }
 
         // Get immediate context for copy
@@ -285,14 +303,17 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
         // imported into DXVK's device). The encoder opens the system D3D11 NT handle.
         ID3D11Texture2D* copyTarget =
             (isDXVKMode && dxvkImportedTextures[writeIdx]) ? dxvkImportedTextures[writeIdx] : sharedTextures[writeIdx];
-        context->CopyResource(copyTarget, backbuffer);
+        if (multisampled)
+            context->ResolveSubresource(copyTarget, 0, backbuffer, 0, sourceDesc.BufferDesc.Format);
+        else
+            context->CopyResource(copyTarget, backbuffer);
         backbuffer->Release();
 
         if (handoff == Handoff::kHeld) {
-            heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, PresentedColorNow()};
+            heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, presentedColor};
             return true;
         }
-        return PublishCopiedSlot(writeIdx, timestamp, frameNum, PresentedColorNow());
+        return PublishCopiedSlot(writeIdx, timestamp, frameNum, presentedColor);
 
 }
 

@@ -180,12 +180,10 @@ TEST(CaptureBaseShmTest, ACopyPublishedLaterKeepsTheColourItWasPresentedWith) {
     MockCapture capture;
     SharedMemoryLayout shm{};
     InitShm(shm);
-    const uint32_t pid = GetCurrentProcessId();
-    ASSERT_TRUE(shm.PresentedColors().Report(pid, PresentedColor::Hdr));
-    const uint32_t copiedAs = shm.PresentedColorCaptureFlag(pid);
-    ASSERT_TRUE(shm.PresentedColors().Report(pid, PresentedColor::Sdr));
+    ASSERT_TRUE(shm.PresentedColors().Report(GetCurrentProcessId(), PresentedColor::Sdr));
 
-    ASSERT_TRUE(capture.SignalFrameReady(&shm, 0, 1000, 1, nullptr, copiedAs));
+    ASSERT_TRUE(capture.SignalFrameReady(&shm, 0, 1000, 1, nullptr,
+                                         PresentedColorCaptureFlagOf(PresentedColor::Hdr)));
     ASSERT_TRUE(capture.SignalFrameReady(&shm, 1, 2000, 2));
     EXPECT_EQ(shm.frameRing.slots[0].captureFlags, static_cast<uint32_t>(SHARED_FRAME_CAPTURE_PRESENTED_HDR));
     EXPECT_EQ(shm.frameRing.slots[1].captureFlags, static_cast<uint32_t>(SHARED_FRAME_CAPTURE_NONE));

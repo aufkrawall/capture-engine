@@ -10,6 +10,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <mutex>
+#include "common/capture/frame_ring_publication.h"
 #include "common/platform/ansi_path.h"
 #include "common/logging/log_meter.h"
 #include "common/logging/log_ring.h"
@@ -20,7 +21,6 @@
 #include "hook/present/present_stage_cost.h"
 #include "hook/present/speaking_swapchain.h"
 #include "hook/present/vulkan_renderer_policy.h"
-#include "hook/vulkan_layer/vulkan_presented_color.h"
 #include "layer_participation.h"
 #include "layer_main.h"
 #include "vulkan_layer.h"
@@ -100,7 +100,7 @@ static void ReleaseVulkanLayerClaim(SharedMemoryLayout* sharedMemory) {
 namespace {
 std::mutex g_presentationMutex;
 ce::vulkan_presentation::Ownership<VkSwapchainKHR> g_presentationOwnership;
-uint32_t g_presentationClientPid = 0;
+std::atomic<uint32_t> g_presentationClientPid{0};
 
 // Called under g_presentationMutex, also held while the IPC mapping changes host.
 void PublishPresentationOwnership(bool active) {
@@ -109,15 +109,17 @@ void PublishPresentationOwnership(bool active) {
         return;
     const uint32_t rendererPid = GetCurrentProcessId();
     if (active) {
-        const uint64_t previous =
-            sharedMemory->runtimeState.PublishVulkanLayerClaim(rendererPid, g_presentationClientPid);
+        const uint32_t clientPid = g_presentationClientPid.load(std::memory_order_acquire);
+        const uint64_t previous = sharedMemory->runtimeState.PublishVulkanLayerClaim(rendererPid, clientPid);
         LayerLog("Vulkan ownership: rendererPid=%lu clientPid=%lu established by swapchain creation/lifetime "
                  "(previous rendererPid=%lu clientPid=%lu)",
-                 static_cast<unsigned long>(rendererPid), static_cast<unsigned long>(g_presentationClientPid),
+                 static_cast<unsigned long>(rendererPid), static_cast<unsigned long>(clientPid),
                  static_cast<unsigned long>(ce::vulkan_layer_claim::RendererPid(previous)),
                  static_cast<unsigned long>(ce::vulkan_layer_claim::ClientPid(previous)));
     } else {
         ReleaseVulkanLayerClaim(sharedMemory);
+        // What DXGI presents in this process counts again.
+        sharedMemory->PresentedColors().Withdraw(rendererPid, PresentedColorObserver::kVulkan);
         LayerLog("Vulkan ownership: rendererPid=%lu released (no live swapchain or host disconnected)",
                  static_cast<unsigned long>(rendererPid));
     }
@@ -190,7 +192,7 @@ bool LayerIPC_Init() {
         OfferLogsToHost(*sharedMemory);
         const uint32_t rendererPid = GetCurrentProcessId();
         const uint32_t clientPid = inheritedParentPid != 0 ? inheritedParentPid : rendererPid;
-        g_presentationClientPid = clientPid;
+        g_presentationClientPid.store(clientPid, std::memory_order_release);
         g_presentationOwnership.SetConnected(true, PublishPresentationOwnership);
         g_LayerState.whitelisted.store(true, std::memory_order_release);
         g_ShuttingDown.store(false, std::memory_order_release);
@@ -449,36 +451,54 @@ void LayerIPC_StartHostLifecycleWatcher() {
         LayerLog("[InjectLifecycle] Failed to start Vulkan host watcher (error=%lu)", GetLastError());
 }
 
-// Global texture count
-static uint32_t g_PublishedTextureCount = 2;
+// The adapter and size of the textures published last, stamped on every frame.
+static FrameGeometry g_PublishedGeometry;
+static std::mutex g_PublishedGeometryMutex;
 // Stamped on every published frame; see SharedMemoryLayout::BeginTransportGeneration.
 static std::atomic<uint32_t> g_TransportGeneration{0};
+// This process has textures and shared memory does not name them: the session follows another game.
+static std::atomic<bool> g_TransportWithheld{false};
 
-static void LogFrameRingFull(uint32_t writeIndex, uint32_t readIndex) {
-    static std::atomic<uint32_t> fullCount{0};
-    const uint32_t count = fullCount.fetch_add(1, std::memory_order_relaxed) + 1;
+static void LogUnpublishedFrame(const ce::frame_ring::Publication& result, uint32_t sourcePid) {
+    static std::atomic<uint32_t> s_count{0};
+    const uint32_t count = s_count.fetch_add(1, std::memory_order_relaxed) + 1;
     if (count <= 4 || count % 1000u == 0u) {
-        LayerLog("Layer IPC: Frame ring full (w=%u r=%u distance=%u count=%u)", writeIndex, readIndex,
-                 static_cast<uint32_t>(writeIndex - readIndex), count);
+        LayerLog("Layer IPC: Capture frame not published: %s (w=%u depth=%u profileSourcePid=%u count=%u)",
+                 ce::frame_ring::OutcomeName(result.outcome), result.index, result.depth, sourcePid, count);
     }
 }
 
-static void LogPublishedFrame(uint32_t writeIndex, uint32_t readIndex, int32_t textureIndex, uint64_t fenceValue) {
-    if (writeIndex <= 3 || writeIndex % 10000u == 0u) {
-        LayerLog("Layer IPC: Published capture frame (w=%u r=%u texture=%d fence=%llu)", writeIndex, readIndex,
-                 textureIndex, static_cast<unsigned long long>(fenceValue));
+static void LogPublishedFrame(const ce::frame_ring::Publication& published, int32_t textureIndex,
+                              uint64_t fenceValue) {
+    if (published.index < 3 || published.index % 10000u == 0u) {
+        LayerLog("Layer IPC: Published capture frame (w=%u depth=%u texture=%d fence=%llu)", published.index,
+                 published.depth, textureIndex, static_cast<unsigned long long>(fenceValue));
     }
 }
 
-void LayerIPC_BeginTransportGeneration() {
+bool LayerIPC_MayPublishTransport() {
     auto* mem = g_IPCClient.GetSharedMem();
     if (!mem)
-        return;
+        return false;
+    const bool withheld = !mem->MayProduceFrames(GetCurrentProcessId());
+    if (g_TransportWithheld.exchange(withheld, std::memory_order_acq_rel) != withheld) {
+        LayerLog("Layer IPC: Shared transport %s (session source PID %u)",
+                 withheld ? "withheld, the session follows another game" : "published after it was withheld",
+                 mem->GetSourcePid());
+    }
+    return !withheld;
+}
+
+static bool LayerIPC_BeginTransportGeneration() {
+    auto* mem = g_IPCClient.GetSharedMem();
+    if (!mem || !LayerIPC_MayPublishTransport())
+        return false;
     // Must be visible before the handles it covers: a re-created texture or
     // fence can reuse the numeric value of one that was just closed.
     const uint32_t generation = mem->BeginTransportGeneration(GetCurrentProcessId());
     g_TransportGeneration.store(generation, std::memory_order_release);
     LayerLog("Layer IPC: Began shared transport generation %u", generation);
+    return true;
 }
 
 // Update shared texture handles (called when swapchain created)
@@ -486,9 +506,14 @@ void LayerIPC_SetTextures(const HANDLE* handles, uint32_t count, uint32_t width,
     auto* mem = g_IPCClient.GetSharedMem();
     if (!mem)
         return;
-    LayerIPC_BeginTransportGeneration();
-
-    g_PublishedTextureCount = (count > 0 && count <= SHARED_TEXTURE_SLOT_COUNT) ? count : 2;
+    {
+        std::lock_guard<std::mutex> lock(g_PublishedGeometryMutex);
+        g_PublishedGeometry.width = width;
+        g_PublishedGeometry.height = height;
+        g_PublishedGeometry.format = format;
+    }
+    if (!LayerIPC_BeginTransportGeneration())
+        return;
 
     // Write metadata
     mem->SetWidth(width);
@@ -535,7 +560,7 @@ bool LayerIPC_IsCaptureRequested() {
     auto* mem = g_IPCClient.GetSharedMem();
     if (!mem)
         return false;
-    return mem->runtimeState.IsInjectVideoCaptureRequested();
+    return mem->InjectVideoWantedFrom(GetCurrentProcessId());
 }
 
 // Set capture active status
@@ -555,94 +580,70 @@ void LayerIPC_SetOverlayActive(bool active) {
 }
 
 void LayerIPC_SetLUID(int32_t low, int32_t high) {
+    {
+        std::lock_guard<std::mutex> lock(g_PublishedGeometryMutex);
+        g_PublishedGeometry.adapterLuidLow = low;
+        g_PublishedGeometry.adapterLuidHigh = high;
+    }
     auto* mem = g_IPCClient.GetSharedMem();
     if (!mem)
         return;
-
-    const uint32_t publisherPid = GetCurrentProcessId();
-    const bool changed = mem->GetLuidLowPart() != low || mem->GetLuidHighPart() != high ||
-                         mem->GetLuidSourcePid() != publisherPid;
-    mem->SetLuidLowPart(low);
-    mem->SetLuidHighPart(high);
-    mem->SetLuidSourcePid(publisherPid);
-    if (changed) {
-        LayerLog("Layer IPC: Published renderer LUID %08x:%08x (publisherPid=%u profileSourcePid=%u)",
-                 static_cast<uint32_t>(high), static_cast<uint32_t>(low), publisherPid, mem->GetSourcePid());
+    if (mem->PublishAdapter(GetCurrentProcessId(), low, high)) {
+        LayerLog("Layer IPC: Published renderer LUID %08x:%08x (publisherPid=%lu profileSourcePid=%u)",
+                 static_cast<uint32_t>(high), static_cast<uint32_t>(low), GetCurrentProcessId(), mem->GetSourcePid());
     }
 }
 
-void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, PresentedColor presents) {
+// A renderer claims the layer's place with its first swapchain only. A second game that took it meanwhile and has ended,
+// or runs on beside the session's source, is found out here.
+static void ReclaimPresentationOwnership(SharedMemoryLayout& mem, uint32_t pid) {
+    const uint32_t clientPid = g_presentationClientPid.load(std::memory_order_acquire);
+    if (mem.runtimeState.ReclaimVulkanLayer(pid, clientPid, mem.GetSourcePid())) {
+        LayerLog("Vulkan ownership: rendererPid=%lu clientPid=%lu took its place back after another game",
+                 static_cast<unsigned long>(pid), static_cast<unsigned long>(clientPid));
+    }
+}
+
+void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, void* window, PresentedColor presents) {
     static ce::SpeakingSwapchain s_speaker;
-    static ce::vulkan_presented_color::Reporter s_reporter;
     static std::atomic<uint64_t> s_present{0};  // the layer reports once per present
     auto* mem = g_IPCClient.GetSharedMem();
-    if (!mem || !s_speaker.Speaks(swapchain, pixels, [] { return ++s_present; }))
+    if (!mem)
         return;
     const uint32_t pid = GetCurrentProcessId();
-    const PresentedColor entry = mem->PresentedColors().Of(pid);
-    if (!s_reporter.ShouldReport(presents, entry))
+    ReclaimPresentationOwnership(*mem, pid);
+    if (!s_speaker.Speaks(swapchain, pixels, [] { return ++s_present; }))
         return;
-    const bool taken = mem->PresentedColors().Report(pid, presents);
+    PresentedColorReports& reports = mem->PresentedColors();
+    const uint32_t windowId = HandleToULong(window);
+    if (windowId != 0 && windowId != reports.WindowOf(pid))
+        reports.ReportWindow(pid, windowId);
+    const PresentedColor before = reports.Of(pid, PresentedColorObserver::kVulkan);
+    if (presents == before)
+        return;
+    const bool taken = reports.Report(pid, presents, PresentedColorObserver::kVulkan);
     static ce::log_meter::ChangeGate s_gate;
-    if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapchain, presents, entry, taken))) {
-        LayerLog("Layer IPC: Presented color %s reported (was %s, swapchain=0x%llx taken=%d profileSourcePid=%u)%s",
-                 PresentedColorName(presents), PresentedColorName(entry), static_cast<unsigned long long>(swapchain),
-                 taken ? 1 : 0, mem->GetSourcePid(), ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapchain, presents, before, taken))) {
+        LayerLog("Layer IPC: Presented color %s reported (was %s, dxgi=%s swapchain=0x%llx window=%p taken=%d "
+                 "profileSourcePid=%u)%s",
+                 PresentedColorName(presents), PresentedColorName(before),
+                 PresentedColorName(reports.Of(pid, PresentedColorObserver::kDxgi)),
+                 static_cast<unsigned long long>(swapchain), window, taken ? 1 : 0, mem->GetSourcePid(),
+                 ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }
 }
 
 uint32_t LayerIPC_ReplacingTransportGeneration() {
     const auto* mem = g_IPCClient.GetSharedMem();
-    const uint32_t own = g_TransportGeneration.load(std::memory_order_acquire);
-    return mem && mem->TransportReplacedByAnother(GetCurrentProcessId(), own) ? mem->GetTransportGeneration() : 0;
-}
-
-uint32_t LayerIPC_GetWriteIndex() {
-    auto* mem = g_IPCClient.GetSharedMem();
     if (!mem)
         return 0;
-    return mem->frameRing.writeIndex.load(std::memory_order_acquire);  // Use frameRing
-}
-
-void LayerIPC_IncrementWriteIndex(uint64_t timestamp) {
-    auto* mem = g_IPCClient.GetSharedMem();
-    if (!mem)
-        return;
-
-    // Update timestamp for the current slot
-    auto& ring = mem->frameRing;
-    // CRITICAL FIX: Use acquire ordering to see consumer's readIndex updates
-    uint32_t wIdx = ring.writeIndex.load(std::memory_order_acquire);
-    uint32_t rIdx = ring.readIndex.load(std::memory_order_acquire);
-    if ((uint32_t)(wIdx - rIdx) >= (uint32_t)FRAME_RING_SIZE) {
-        ring.droppedFrames.fetch_add(1, std::memory_order_relaxed);
-        mem->runtimeState.injectProducerMetadataFullDrops.fetch_add(1, std::memory_order_relaxed);
-        LogFrameRingFull(wIdx, rIdx);
-        return;
+    const uint32_t pid = GetCurrentProcessId();
+    const uint32_t own = g_TransportGeneration.load(std::memory_order_acquire);
+    if (g_TransportWithheld.load(std::memory_order_acquire) && mem->MayProduceFrames(pid)) {
+        const uint32_t current = mem->GetTransportGeneration();
+        return current != 0 ? current : UINT32_MAX;  // nobody has published any
     }
-    const bool ringWasEmpty = wIdx == mem->frameRing.ingestIndex.load(std::memory_order_acquire);
-
-    uint32_t slot = wIdx % FRAME_RING_SIZE;
-    if (slot < FRAME_RING_SIZE) {
-        ring.slots[slot].timestamp = (int64_t)timestamp;
-        ring.slots[slot].displayTimingSequence = 0;
-        ring.slots[slot].frameIndex = wIdx;
-        // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-        ring.slots[slot].textureIndex = wIdx % g_PublishedTextureCount;  // Use tracked count
-        ring.slots[slot].sourcePid = GetCurrentProcessId();
-        ring.slots[slot].fenceValue = 0;
-        ring.slots[slot].captureFlags = mem->PresentedColorCaptureFlag(GetCurrentProcessId());
-        ring.slots[slot].displayTimingGeneration = 0;
-        ring.slots[slot].transportGeneration = g_TransportGeneration.load(std::memory_order_acquire);
-        ring.slots[slot].valid.store(1, std::memory_order_release);
-    }
-
-    // Increment write index to signal new frame
-    ring.writeIndex.store(wIdx + 1, std::memory_order_release);
-    LogPublishedFrame(wIdx + 1, rIdx, static_cast<int32_t>(ring.slots[slot].textureIndex), 0);
-    if (ringWasEmpty) {
-        g_IPCClient.SignalInjectFrameReady();
-    }
+    return mem->TransportReplacedByAnother(pid, own) ? mem->GetTransportGeneration() : 0;
 }
 
 // Get pointer to the ShmemBuffer for CPU staging
@@ -666,57 +667,42 @@ void LayerIPC_SetFence(HANDLE fenceHandle) {
     auto* mem = g_IPCClient.GetSharedMem();
     if (!mem)
         return;
-    LayerIPC_BeginTransportGeneration();
+    if (!LayerIPC_BeginTransportGeneration())
+        return;
     mem->SetFenceShareHandle((uint64_t)fenceHandle);
     LayerLog("Layer IPC: Set Fence Handle %p", fenceHandle);
 }
 
-// Signal frame ready for SHMEM mode (textureIndex >= 100)
 void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_t timestampQpc,
-                               const FrameCaptureMetadata* metadata) {
+                               PresentedColor color, const FrameCaptureMetadata* metadata) {
     auto* mem = g_IPCClient.GetSharedMem();
-    if (!mem)
+    if (!mem || g_TransportWithheld.load(std::memory_order_acquire))
         return;
-
-    auto& ring = mem->frameRing;
-    // CRITICAL FIX: Use acquire ordering to see consumer's readIndex updates
-    uint32_t wIdx = ring.writeIndex.load(std::memory_order_acquire);
-    uint32_t rIdx = ring.readIndex.load(std::memory_order_acquire);
-
-    // Check if ring buffer has space
-    if ((uint32_t)(wIdx - rIdx) >= (uint32_t)FRAME_RING_SIZE) {
-        ring.droppedFrames.fetch_add(1, std::memory_order_relaxed);
-        mem->runtimeState.injectProducerMetadataFullDrops.fetch_add(1, std::memory_order_relaxed);
-        LogFrameRingFull(wIdx, rIdx);
-        return;
-    }
-    const bool ringWasEmpty = wIdx == mem->frameRing.ingestIndex.load(std::memory_order_acquire);
-
-    uint32_t slot = wIdx % FRAME_RING_SIZE;
-
     if (timestampQpc <= 0) {
         LARGE_INTEGER qpc;
         QueryPerformanceCounter(&qpc);
         timestampQpc = qpc.QuadPart;
     }
-
-    ring.slots[slot].timestamp = timestampQpc;
-    ring.slots[slot].displayTimingSequence = metadata ? metadata->displayTimingSequence : 0;
-    ring.slots[slot].frameIndex = wIdx;
-    ring.slots[slot].textureIndex = textureIndex;  // >= 100 indicates SHMEM mode
-    ring.slots[slot].sourcePid = GetCurrentProcessId();
-    ring.slots[slot].fenceValue = fenceValue;
-    ring.slots[slot].captureFlags =
-        (metadata ? metadata->captureFlags : 0u) | mem->PresentedColorCaptureFlag(GetCurrentProcessId());
-    ring.slots[slot].displayTimingGeneration = metadata ? metadata->displayTimingGeneration : 0;
-    ring.slots[slot].transportGeneration = g_TransportGeneration.load(std::memory_order_acquire);
-    ring.slots[slot].valid.store(1, std::memory_order_release);
-
-    ring.writeIndex.store(wIdx + 1, std::memory_order_release);
-    LogPublishedFrame(wIdx + 1, rIdx, textureIndex, fenceValue);
-    if (ringWasEmpty) {
-        g_IPCClient.SignalInjectFrameReady();
+    ce::frame_ring::Frame frame;
+    frame.timestampQpc = timestampQpc;
+    frame.fenceValue = fenceValue;
+    frame.textureIndex = textureIndex;
+    frame.transportGeneration = g_TransportGeneration.load(std::memory_order_acquire);
+    {
+        std::lock_guard<std::mutex> lock(g_PublishedGeometryMutex);
+        frame.geometry = g_PublishedGeometry;
     }
+    frame.presentedColor =
+        mem->FrameColorCaptureFlag(GetCurrentProcessId(), color, PresentedColorObserver::kVulkan);
+    frame.metadata = metadata;
+    const ce::frame_ring::Publication published = ce::frame_ring::Publish(*mem, GetCurrentProcessId(), frame);
+    if (!published) {
+        LogUnpublishedFrame(published, mem->GetSourcePid());
+        return;
+    }
+    LogPublishedFrame(published, textureIndex, fenceValue);
+    if (published.wasEmpty)
+        g_IPCClient.SignalInjectFrameReady();
 }
 
 // IPC Logging implementation

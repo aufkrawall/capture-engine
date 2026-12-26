@@ -34,14 +34,13 @@ TEST(FinalOutputCaptureSourceTest, VulkanCaptureNeverWaitsAndCarriesFinalOutputT
     EXPECT_NE(captureBody.find("std::try_to_lock"), std::string::npos);
     EXPECT_NE(captureBody.find("injectProducerCaptureLockDrops"), std::string::npos);
     EXPECT_NE(captureBody.find("metadata->timestampQpc"), std::string::npos);
-    EXPECT_NE(captureBody.find("sourceQpc.QuadPart, metadata"), std::string::npos);
+    EXPECT_NE(captureBody.find("sourceQpc.QuadPart, color, metadata"), std::string::npos);
 
     const std::string publishBody =
         FunctionBody(ipcSource, "void LayerIPC_SignalFrameReady(", "void LayerIPC_Log(");
     ASSERT_FALSE(publishBody.empty());
-    EXPECT_NE(publishBody.find("metadata->displayTimingSequence"), std::string::npos);
-    EXPECT_NE(publishBody.find("metadata->captureFlags"), std::string::npos);
-    EXPECT_NE(publishBody.find("metadata->displayTimingGeneration"), std::string::npos);
+    EXPECT_NE(publishBody.find("frame.metadata = metadata;"), std::string::npos);
+    EXPECT_NE(publishBody.find("ce::frame_ring::Publish("), std::string::npos);
 }
 
 TEST(FinalOutputCaptureSourceTest, VulkanGeneratedPresentsUseVirtualAndScheduledDisplayTiming) {

@@ -72,7 +72,7 @@ bool TryReactivateHookRuntime(bool launcherOnly) {
     SyncInheritedRendererRuntimeConfig(sharedMemory);
     if (ce::vulkan_renderer_policy::ShouldPublishHookAsSource(
             g_InheritedRendererProcess.load(std::memory_order_acquire))) {
-      sharedMemory->SetSourcePid(GetCurrentProcessId());
+      sharedMemory->BeginSource(GetCurrentProcessId());
     }
     sharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectOverlayPending, true);
     g_SharedFpsLimiter.SetIPCClient(g_IPC);
@@ -182,8 +182,7 @@ bool DeactivateHookRuntimeAndWaitForHost(const char* reason, bool previousHostDi
   if (oldSharedMemory && !launcherOnly) {
     oldSharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectOverlayActive, false);
     oldSharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectOverlayPending, false);
-    oldSharedMemory->PresentedColors().Withdraw(GetCurrentProcessId());
-    oldSharedMemory->SetSourcePid(0);
+    oldSharedMemory->ReleaseSource(GetCurrentProcessId());
   }
   if (g_InjectDormantEvent) {
     SetEvent(g_InjectDormantEvent);

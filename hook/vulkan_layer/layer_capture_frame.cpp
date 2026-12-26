@@ -53,6 +53,8 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
         }
         return;
     }
+    if (g_IPCClient.GetSharedMem() && !LayerIPC_MayPublishTransport())
+        return;  // made up for by the present that finds this process followed (RepublishCaptureTransportForHost)
     if (swapchain == VK_NULL_HANDLE || imageCount == 0 || extent.width == 0 || extent.height == 0) {
         LayerLog("Vulkan Layer: [Error] Invalid capture initialization inputs (swapchain=0x%llx images=%u size=%ux%u)",
                  LayerLogHandle(swapchain), imageCount, extent.width, extent.height);

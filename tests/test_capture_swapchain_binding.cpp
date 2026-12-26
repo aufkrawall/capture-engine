@@ -279,7 +279,7 @@ TEST(CaptureSwapChainBindingTest, D3D12SharedCaptureRebindChecksInFlightWorkWith
     const std::string stage2 = ReadSource("hook/d3d12/dx12_hook_process_session_stage2_swapchain_queue.cpp");
     ASSERT_FALSE(stage2.empty());
     const size_t resetPos = stage2.find("dx12_hook_g_SharedCaptureD3D12.Reset()");
-    const size_t injectReqPos = stage2.find("IsInjectVideoCaptureRequested()");
+    const size_t injectReqPos = stage2.find("InjectVideoWantedFrom(");
     ASSERT_NE(resetPos, std::string::npos);
     ASSERT_NE(injectReqPos, std::string::npos);
     EXPECT_LT(injectReqPos, resetPos);

@@ -138,17 +138,6 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
         if (initialized)
             return;
 
-        if (!cachedSwapChainIdentity) {
-            const HRESULT identityHr =
-                swapChain ? swapChain->QueryInterface(IID_PPV_ARGS(&cachedSwapChainIdentity)) : E_POINTER;
-            if (FAILED(identityHr) || !cachedSwapChainIdentity) {
-                EarlyLog("%s Capture Init: failed to retain swapchain identity hr=0x%08lX", isDX10Mode ? "DX10" : "DX11",
-                         identityHr);
-                Cleanup();
-                return;
-            }
-        }
-
         DXGI_SWAP_CHAIN_DESC desc = {};
         const HRESULT descHr = swapChain ? swapChain->GetDesc(&desc) : E_POINTER;
         if (SUCCEEDED(descHr) && (desc.BufferDesc.Width == 0 || desc.BufferDesc.Height == 0 ||
@@ -186,6 +175,11 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
             return;
         }
 
+        if (!source.Bind(swapChain, desc)) {
+            EarlyLog("%s Capture Init: the swapchain has no identity", isDX10Mode ? "DX10" : "DX11");
+            Cleanup();
+            return;
+        }
         width = desc.BufferDesc.Width;
         height = desc.BufferDesc.Height;
         format = desc.BufferDesc.Format;

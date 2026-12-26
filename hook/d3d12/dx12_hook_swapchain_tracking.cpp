@@ -737,6 +737,7 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
     }
 }
 
+DXGIShared::NoteSwapChainCreated(hr, ppSC ? *ppSC : nullptr);
 // Post-track: record the new swapchain for future reactive recovery
 if (SUCCEEDED(hr) && ppSC && *ppSC && hWnd) {
     if (callerFromThirdPartyOverlay) {

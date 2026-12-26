@@ -8,7 +8,6 @@
 // by then, and the waiting copy used to be labelled with that: after an HDR switch an HDR picture as SDR, or the reverse.
 
 using ce::dx12_frame_publication::CopiedFrame;
-using ce::dx12_frame_publication::RingEntry;
 using ce::dx12_frame_publication::WriteRingEntry;
 
 namespace {
@@ -17,14 +16,17 @@ class Dx12FramePublicationTest : public ::testing::Test {
 protected:
     // What PublishDX12CapturedFrame keeps of a copy made while the game presents `color`.
     CopiedFrame Copy(uint32_t frameNumber, PresentedColor color) {
-        const uint32_t pid = GetCurrentProcessId();
-        EXPECT_TRUE(layout_->PresentedColors().Report(pid, color));
+        EXPECT_TRUE(layout_->PresentedColors().Report(GetCurrentProcessId(), color));
         CopiedFrame frame;
         frame.desc.frameNumber = frameNumber;
         frame.desc.textureIndex = 1;
         frame.desc.fenceValue = 40 + frameNumber;
+        frame.desc.width = 2560;
+        frame.desc.height = 1440;
+        frame.desc.format = DXGI_FORMAT_R10G10B10A2_UNORM;
+        frame.adapter = LUID{3, 4};
         frame.transportGeneration = 5;
-        frame.presentedColor = layout_->PresentedColorCaptureFlag(pid);
+        frame.presentedColor = PresentedColorCaptureFlagOf(color);
         return frame;
     }
 
@@ -51,10 +53,9 @@ TEST_F(Dx12FramePublicationTest, TheEntryCarriesTheCopyAndItsTiming) {
     metadata.captureFlags = SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT;
     metadata.displayTimingSequence = 77;
     metadata.displayTimingGeneration = 3;
-    const RingEntry entry =
-        WriteRingEntry(*layout_, Copy(9, PresentedColor::Hdr), 1234, &metadata).value_or(RingEntry{});
+    const auto entry = WriteRingEntry(*layout_, Copy(9, PresentedColor::Hdr), 1234, &metadata);
     const FrameSlot& slot = layout_->frameRing.slots[0];
-    ASSERT_EQ(entry.slot, &slot);
+    ASSERT_TRUE(entry);
     EXPECT_TRUE(entry.wasEmpty);
     EXPECT_EQ(entry.index, 0u);
     EXPECT_EQ(entry.depth, 0u);
@@ -68,6 +69,11 @@ TEST_F(Dx12FramePublicationTest, TheEntryCarriesTheCopyAndItsTiming) {
     EXPECT_EQ(slot.displayTimingSequence, 77u);
     EXPECT_EQ(slot.displayTimingGeneration, 3u);
     EXPECT_EQ(slot.sourcePid, GetCurrentProcessId());
+    EXPECT_EQ(slot.geometry.width, 2560u);
+    EXPECT_EQ(slot.geometry.height, 1440u);
+    EXPECT_EQ(slot.geometry.format, static_cast<uint32_t>(DXGI_FORMAT_R10G10B10A2_UNORM));
+    EXPECT_EQ(slot.geometry.adapterLuidLow, 3);
+    EXPECT_EQ(slot.geometry.adapterLuidHigh, 4);
     EXPECT_EQ(slot.valid.load(), 1u);
     EXPECT_EQ(layout_->frameRing.writeIndex.load(), 1u);
 }

@@ -1,6 +1,7 @@
 #include "layer_capture_internal.h"
 
 #include "common/ipc/inject_transport_snapshot.h"
+#include "hook/present/presented_color_report.h"
 
 bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkImage srcImage,
                   uint32_t swapchainImageIndex, const VkSemaphore* waitSemaphores,
@@ -490,8 +491,10 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
         state.d3d11Context4->Flush();
     }
 
+    const PresentedColor color = ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(
+        static_cast<VkFormat>(state.captureFormat), state.colorSpace));
     // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-    LayerIPC_SignalFrameReady(slotIndex, encoderFenceValue, sourceQpc.QuadPart, metadata);
+    LayerIPC_SignalFrameReady(slotIndex, encoderFenceValue, sourceQpc.QuadPart, color, metadata);
     return true;
 }
 

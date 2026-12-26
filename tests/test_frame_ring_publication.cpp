@@ -1,0 +1,175 @@
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <memory>
+#include <thread>
+
+#include "common/capture/capture_base.h"
+#include "common/capture/frame_ring_publication.h"
+
+// Every hooked process maps the same frame ring and sees the same recording. Only frames of the session's source belong
+// in it, and only one process at a time may write.
+
+using ce::frame_ring::Frame;
+using ce::frame_ring::Outcome;
+using ce::frame_ring::Publish;
+
+namespace {
+
+constexpr uint32_t kGame = 100;
+constexpr uint32_t kOther = 200;
+
+class FrameRingPublicationTest : public ::testing::Test {
+protected:
+    void WantInjectVideo() {
+        layout_->runtimeState.captureRequested.store(true);
+        layout_->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectVideoCaptureRequested, true);
+    }
+    const FrameSlot& Slot(uint32_t index) const {
+        return layout_->frameRing.slots[index % FRAME_RING_SIZE];
+    }
+
+    const std::unique_ptr<SharedMemoryLayout> layout_ = std::make_unique<SharedMemoryLayout>();
+};
+
+}  // namespace
+
+// A second game in the background saw the recording and wrote its frames, and its textures' handles, between those of
+// the recorded one.
+TEST_F(FrameRingPublicationTest, OnlyTheSourcesFramesAreTaken) {
+    WantInjectVideo();
+    layout_->BeginSource(kGame);
+    EXPECT_TRUE(layout_->InjectVideoWantedFrom(kGame));
+    EXPECT_FALSE(layout_->InjectVideoWantedFrom(kOther));
+    EXPECT_TRUE(Publish(*layout_, kGame, Frame{}));
+    const auto refused = Publish(*layout_, kOther, Frame{});
+    EXPECT_FALSE(refused);
+    EXPECT_EQ(refused.outcome, Outcome::kNotTheSource);
+    EXPECT_EQ(layout_->frameRing.writeIndex.load(), 1u);
+    EXPECT_EQ(Slot(0).sourcePid, kGame);
+
+    EXPECT_FALSE(layout_->PublishAdapter(kOther, 7, 0));
+    EXPECT_TRUE(layout_->PublishAdapter(kGame, 3, 0));
+    EXPECT_FALSE(layout_->PublishAdapter(kGame, 3, 0)) << "no news";
+    EXPECT_EQ(layout_->GetLuidLowPart(), 3);
+
+    layout_->BeginSource(kOther);
+    EXPECT_TRUE(Publish(*layout_, kOther, Frame{}));
+    EXPECT_FALSE(Publish(*layout_, kGame, Frame{}));
+}
+
+TEST_F(FrameRingPublicationTest, ASplitRendererProducesForItsGame) {
+    WantInjectVideo();
+    layout_->BeginSource(kGame);
+    layout_->runtimeState.PublishVulkanLayerClaim(kOther, kGame);
+    EXPECT_TRUE(layout_->InjectVideoWantedFrom(kOther));
+    EXPECT_TRUE(Publish(*layout_, kOther, Frame{}));
+
+    layout_->ReleaseSource(kGame);
+    EXPECT_FALSE(Publish(*layout_, kOther, Frame{})) << "it is never the source itself";
+    EXPECT_EQ(layout_->GetSourcePid(), 0u);
+}
+
+TEST_F(FrameRingPublicationTest, WithoutASourceTheFirstProducerBecomesIt) {
+    EXPECT_TRUE(Publish(*layout_, kGame, Frame{}));
+    EXPECT_EQ(layout_->GetSourcePid(), kGame);
+    EXPECT_FALSE(Publish(*layout_, kOther, Frame{}));
+}
+
+// Two writers used to take the same place in the ring. The outgoing source can still be at it when the next one begins.
+TEST_F(FrameRingPublicationTest, OneProcessWritesAtATime) {
+    layout_->BeginSource(kOther);
+    ASSERT_TRUE(layout_->frameRing.TryBeginWrite(kGame));
+    EXPECT_EQ(Publish(*layout_, kOther, Frame{}).outcome, Outcome::kOtherWriter);
+    EXPECT_EQ(layout_->frameRing.writeIndex.load(), 0u);
+
+    layout_->frameRing.RetireEndedWriter([](uint32_t) { return true; });
+    EXPECT_FALSE(Publish(*layout_, kOther, Frame{})) << "it is alive and may still write";
+    layout_->frameRing.RetireEndedWriter([](uint32_t pid) { return pid != kGame; });
+    EXPECT_TRUE(Publish(*layout_, kOther, Frame{}));
+    EXPECT_EQ(layout_->frameRing.writerPid.load(), 0u);
+}
+
+TEST_F(FrameRingPublicationTest, SourcesThatTakeTurnsLoseNoPlaceInTheRing) {
+    constexpr int kTurns = 20000;
+    std::atomic<uint32_t> published{0};
+    const auto produce = [&](uint32_t pid) {
+        for (int turn = 0; turn < kTurns; ++turn) {
+            layout_->BeginSource(pid);
+            Frame frame;
+            frame.textureIndex = static_cast<int32_t>(pid);
+            if (const auto entry = Publish(*layout_, pid, frame)) {
+                published.fetch_add(1);
+                FrameRingBuffer& ring = layout_->frameRing;
+                EXPECT_EQ(ring.slots[entry.index % FRAME_RING_SIZE].textureIndex,
+                          static_cast<int32_t>(ring.slots[entry.index % FRAME_RING_SIZE].sourcePid));
+                ring.readIndex.fetch_add(1);
+            }
+        }
+    };
+    std::thread first([&] { produce(kGame); });
+    std::thread second([&] { produce(kOther); });
+    first.join();
+    second.join();
+    EXPECT_EQ(layout_->frameRing.writeIndex.load(), published.load());
+    EXPECT_EQ(layout_->frameRing.writerPid.load(), 0u);
+}
+
+// Size, format and adapter used to be read from fields that are those of the textures published last.
+TEST_F(FrameRingPublicationTest, AFrameCarriesWhatItIsMadeOf) {
+    Frame frame;
+    frame.timestampQpc = 1234;
+    frame.fenceValue = 9;
+    frame.textureIndex = 2;
+    frame.transportGeneration = 5;
+    frame.geometry = {2560, 1440, 24, 3, 4};
+    frame.presentedColor = SHARED_FRAME_CAPTURE_PRESENTED_HDR;
+    ASSERT_TRUE(Publish(*layout_, kGame, frame));
+    const FrameSlot& slot = Slot(0);
+    EXPECT_EQ(slot.timestamp, 1234);
+    EXPECT_EQ(slot.fenceValue, 9u);
+    EXPECT_EQ(slot.textureIndex, 2);
+    EXPECT_EQ(slot.transportGeneration, 5u);
+    EXPECT_EQ(slot.geometry.width, 2560u);
+    EXPECT_EQ(slot.geometry.height, 1440u);
+    EXPECT_EQ(slot.geometry.format, 24u);
+    EXPECT_EQ(slot.geometry.adapterLuidLow, 3);
+    EXPECT_EQ(slot.geometry.adapterLuidHigh, 4);
+    EXPECT_EQ(slot.captureFlags, SHARED_FRAME_CAPTURE_PRESENTED_HDR);
+    EXPECT_EQ(slot.valid.load(), 1u);
+}
+
+namespace {
+
+class PlainCapture final : public CaptureBase {
+public:
+    void Cleanup() override {}
+    void CreateSharedResources(uint32_t, uint32_t, uint32_t) override {}
+};
+
+}  // namespace
+
+// A game whose capture starts while another one is followed keeps its handles to itself, and hands them over with its
+// first frame that counts.
+TEST_F(FrameRingPublicationTest, TexturesOfAGameThatIsNotFollowedAreWithheld) {
+    PlainCapture capture;
+    capture.width = 1920;
+    capture.height = 1080;
+    capture.sharedTextureHandles[0].store(reinterpret_cast<HANDLE>(uintptr_t{0x1A4}));
+    layout_->BeginSource(kOther);
+    layout_->SetSharedHandle(0, 0x999);
+    layout_->BeginTransportGeneration(kOther);
+    const uint64_t generation = layout_->GetTransportGeneration();
+
+    capture.PublishToSharedMemory(layout_.get());
+    EXPECT_FALSE(capture.SignalFrameReady(layout_.get(), 0, 1000, 1));
+    EXPECT_EQ(layout_->GetSharedHandle(0), 0x999u);
+    EXPECT_EQ(layout_->GetTransportGeneration(), generation);
+    EXPECT_EQ(layout_->GetSourcePid(), kOther);
+
+    layout_->ReleaseSource(kOther);
+    EXPECT_TRUE(capture.SignalFrameReady(layout_.get(), 0, 2000, 2));
+    EXPECT_EQ(layout_->GetSharedHandle(0), 0x1A4u);
+    EXPECT_EQ(Slot(0).geometry.width, 1920u);
+    EXPECT_EQ(Slot(0).transportGeneration, static_cast<uint32_t>(layout_->GetTransportGeneration()));
+}

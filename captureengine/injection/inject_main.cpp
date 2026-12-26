@@ -63,21 +63,16 @@ static bool IsProcessAlive(uint32_t processId) {
     return alive;
 }
 
-static void ClearStaleHookSourceState(SharedMemoryLayout* sharedMemory) {
-    if (!sharedMemory)
-        return;
-    ClearPublicationTarget();
-    // Windows hands PIDs out again, so the next game could be taken for this one.
-    sharedMemory->PresentedColors().Withdraw(sharedMemory->GetSourcePid());
-    sharedMemory->SetSourcePid(0);
-    sharedMemory->SetLuidSourcePid(0);
-    sharedMemory->runtimeState.screenshotRequestId.store(0, std::memory_order_release);
-    sharedMemory->runtimeState.screenshotCompletedRequestId.store(0, std::memory_order_release);
-    sharedMemory->runtimeState.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Idle),
-                                                      std::memory_order_release);
-    sharedMemory->runtimeState.screenshotError.store(ERROR_SUCCESS, std::memory_order_relaxed);
-    sharedMemory->runtimeState.screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None),
-                                                           std::memory_order_relaxed);
+// Retires the source whose process was found to have ended. A game that has attached since keeps its place and all it
+// published (SharedMemoryLayout::RetireSource). Returns whether there is no source any more.
+static bool RetireEndedHookSource(SharedMemoryLayout* sharedMemory, const SourceClaim& ended) {
+    const bool retired = sharedMemory->RetireSource(ended);
+    if (retired)
+        ClearPublicationTarget();
+    LogInfo("[Inject] Hook source process exited (PID: %lu attachment=%lu); %s",
+            static_cast<unsigned long>(ended.pid), static_cast<unsigned long>(ended.attachment),
+            retired ? "clearing stale hook source identity" : "the next game has already taken its place");
+    return retired;
 }
 
 // A stop request from the role's host (DR-38): a thread host sets the event, and in a helper process the process
@@ -592,18 +587,18 @@ int RunInjectRole(RoleContext& context, const AppConfig& config) {
             LogInfo("[Inject] Profile target process exited (PID: %lu); cleared discovery identity",
                     static_cast<unsigned long>(profileTargetPid));
         }
-        pSharedMem->PresentedColors().RetireEnded(IsProcessAlive);
-        uint32_t currentSourcePid = pSharedMem->GetSourcePid();
+        pSharedMem->RetireEndedProcesses(IsProcessAlive);
+        const SourceClaim currentSource = pSharedMem->GetSource();
+        uint32_t currentSourcePid = currentSource.pid;
         // The hook lives inside the source process and dies with it, so the
         // hook-owned identity can only be cleared from here. A stale PID must
         // not keep host consumers (desktop screenshots, media, sensors)
         // treating a dead hook as an active source.
-        if (currentSourcePid != 0 && !IsProcessAlive(currentSourcePid)) {
-            LogInfo("[Inject] Hook source process exited (PID: %lu); clearing stale hook source identity",
-                    static_cast<unsigned long>(currentSourcePid));
-            ClearStaleHookSourceState(pSharedMem);
+        if (currentSource && !IsProcessAlive(currentSource.pid)) {
+            // The next game, if it was faster, is met below: its id differs from the last one, or it is asked about anew.
+            RetireEndedHookSource(pSharedMem, currentSource);
             lastSourcePid = 0;
-            currentSourcePid = 0;
+            currentSourcePid = pSharedMem->GetSourcePid();
         }
         if (currentSourcePid != 0 && currentSourcePid != lastSourcePid) {
             const ce::process::ProcessIdentityResult identity = GetProcessIdentityFromPID(currentSourcePid);

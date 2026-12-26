@@ -222,21 +222,26 @@ ce::presentation_color::Encoding ResolveSwapChainPresentationEncoding(IDXGISwapC
                                                                       DXGI_FORMAT format,
                                                                       DXGI_COLOR_SPACE_TYPE* trackedColorSpace = nullptr,
                                                                       bool* hasTrackedColorSpace = nullptr);
-// Records once per swapchain how many Presents it had made when CE first intercepted one, and whether CE sees its
-// SetColorSpace1 calls (DXGI private data): zero and yes mean an untracked colour space is DXGI's default for certain.
-// Every Present CE intercepts passes here (NotePresentOrigin).
-void NoteSwapChainPresentedThroughCe(IDXGISwapChain* swapChain);
-// The same record for a swapchain CE wraps, whose wrapper sees every later call.
+// Whether an untracked colour space is DXGI's default for certain: only if CE saw every SetColorSpace1 call from the
+// swapchain's creation on. That is noted where it is created (`created` after a call that returned `hr`; every creation
+// hook reports here) or wrapped, in DXGI private data. A swapchain first met at a Present, its first one included, may
+// have been given HDR10 before.
+void NoteSwapChainCreated(HRESULT hr, IUnknown* created);
 void NoteSwapChainWrapped(IDXGISwapChain* swapChain);
+// Logs a swapchain CE first meets at a Present. Every Present CE intercepts passes here (NotePresentOrigin).
+void NoteSwapChainPresentedThroughCe(IDXGISwapChain* swapChain);
 ce::presentation_color::ColorSpaceKnowledge QuerySwapChainColorSpaceKnowledge(IDXGISwapChain* swapChain);
 // The encoding and whether that leaves open if the picture is HDR (IsColorSpaceAmbiguous): screenshots retake such an
 // image from the composed desktop, and media records it by what the display shows.
 ce::presentation_color::PresentationContract ResolveSwapChainPresentationContract(IDXGISwapChain* swapChain,
                                                                                   DXGI_FORMAT format);
 // Tells the host what this process presents (SharedMemoryLayout::PresentedColors). Every site that presents, captures
-// or draws on a swapchain reports through here, so they cannot disagree.
-void ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
+// or draws on a swapchain reports through here, so they cannot disagree. Returns whether the swapchain speaks for the
+// process (speaking_swapchain.h); what a tool window beside the game shows is neither reported nor captured.
+bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
                           const DXGI_SWAP_CHAIN_DESC& desc);
+// SharedFrameCaptureFlags of a frame copied from `swapChain` now.
+uint32_t PresentedColorFlagOf(const SharedMemoryLayout& sharedMemory, IDXGISwapChain* swapChain, DXGI_FORMAT format);
 PerformanceMetrics* GetPerformanceMetrics();
 uint32_t GetLatestSourceFrameIndex();
 void SetLatestSourceFrameIndex(uint32_t frameIndex);

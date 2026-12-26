@@ -460,7 +460,7 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
         return;
     const OverlayConfig cfg = GetActiveDX12OverlayConfig(shm);
     const ce::third_party_capture::CaptureExclusionDemand demand = ce::third_party_capture::EvaluateDemand(
-        isRecording, shm->runtimeState.IsInjectVideoCaptureRequested(), cfg.captureIncludeThirdPartyOverlays,
+        isRecording, shm->InjectVideoWantedFrom(GetCurrentProcessId()), cfg.captureIncludeThirdPartyOverlays,
         pendingScreenshotRequestId != 0, cfg.screenshotIncludeThirdPartyOverlays);
     if (!demand.AnyNeeded())
         return;

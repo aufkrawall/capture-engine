@@ -362,7 +362,7 @@ DWORD WINAPI HookThread(LPVOID lpParam) {
       SyncInheritedRendererRuntimeConfig(g_pSharedMem);
       if (ce::vulkan_renderer_policy::ShouldPublishHookAsSource(
               g_InheritedRendererProcess.load(std::memory_order_acquire))) {
-        g_pSharedMem->SetSourcePid(GetCurrentProcessId());
+        g_pSharedMem->BeginSource(GetCurrentProcessId());
       } else {
         HookLogImportant(
             "Inherited renderer: preserving profiled parent source PID %u",

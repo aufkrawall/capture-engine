@@ -67,8 +67,7 @@ void DX11Capture::Cleanup() {
         g_DeferredRelease.Queue(cachedContext);
         cachedContext = nullptr;
 
-        g_DeferredRelease.Queue(cachedSwapChainIdentity);
-        cachedSwapChainIdentity = nullptr;
+        source.Clear();
 
         cachedDevice = nullptr;
         initialized = false;
@@ -84,16 +83,7 @@ void DX11Capture::RequestGenerationReset(IDXGISwapChain* swapChain) {
 
 
         std::lock_guard<std::recursive_mutex> captureLock(captureMutex);
-        if (!initialized || !swapChain)
-            return;
-
-        IUnknown* identity = nullptr;
-        const HRESULT identityHr = swapChain->QueryInterface(IID_PPV_ARGS(&identity));
-        const bool matchesCaptureSwapChain =
-            SUCCEEDED(identityHr) && identity && cachedSwapChainIdentity && identity == cachedSwapChainIdentity;
-        if (identity)
-            identity->Release();
-        if (!matchesCaptureSwapChain)
+        if (!initialized || !source.Is(swapChain))
             return;
 
         initialized = false;

@@ -257,6 +257,7 @@ HRESULT WINAPI Wrapped_D3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D
     WrapperLog("Wrapped_D3D11CreateDeviceAndSwapChain: Original returned hr=0x%08X", hr);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "Wrapped_D3D11CreateDeviceAndSwapChain");
+    DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
 
     if (SUCCEEDED(hr)) {
         if (ppDevice && *ppDevice) {
@@ -385,6 +386,7 @@ HRESULT WINAPI Wrapped_D3D10CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D
         oD3D10CreateDeviceAndSwapChain(DeWrap(pAdapter), DriverType, Software, Flags, SDKVersion, pSwapChainDesc,
                                        ppSwapChain ? &pRealSwapChain : nullptr, ppDevice ? &pRealDevice : nullptr);
 
+    DXGIShared::NoteSwapChainCreated(hr, pRealSwapChain);
     if (SUCCEEDED(hr)) {
         translation.Publish(pRealSwapChain);
         if (pRealDevice) {
@@ -429,6 +431,7 @@ HRESULT WINAPI Wrapped_D3D10CreateDeviceAndSwapChain1(IDXGIAdapter* pAdapter, D3
         DeWrap(pAdapter), DriverType, Software, Flags, HardwareLevel, SDKVersion, pSwapChainDesc,
         ppSwapChain ? &pRealSwapChain : nullptr, ppDevice ? &pRealDevice : nullptr);
     if (SUCCEEDED(hr)) translation.Publish(pRealSwapChain);
+    DXGIShared::NoteSwapChainCreated(hr, pRealSwapChain);
 
     if (SUCCEEDED(hr)) {
         if (pRealDevice) {

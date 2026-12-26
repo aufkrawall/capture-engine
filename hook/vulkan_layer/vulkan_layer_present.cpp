@@ -93,7 +93,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
 
     if (runtimeEligible) {
         LayerIPC_ReportPresentedColor(
-            LayerLogHandle(sd->swapchain), static_cast<uint64_t>(sd->extent.width) * sd->extent.height,
+            LayerLogHandle(sd->swapchain), static_cast<uint64_t>(sd->extent.width) * sd->extent.height, sd->window,
             ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(sd->format, sd->colorSpace)));
         if (sd->replacedTransport.HandoverDue(LayerIPC_ReplacingTransportGeneration()))
             sd->captureHostGeneration.store(0, std::memory_order_release);  // hands it over below, as to a new host
@@ -242,7 +242,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     bool modified = false;
 
     const bool injectCaptureRequested =
-        shm && shm->runtimeState.IsInjectVideoCaptureRequested();
+        shm && shm->InjectVideoWantedFrom(GetCurrentProcessId());
     if (sd && !injectCaptureRequested) {
         ce::capture_policy::UpdateFinalOutputCaptureEpoch(
             sd->finalOutputCapture.timeline, false);

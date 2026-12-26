@@ -181,8 +181,26 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
             return ProcessFrameFlow::kReturn;
     }
 
-    DXGIShared::ReportPresentedColor(GetHookSharedMemory(), pSwapChain, frameDesc);
-    {
+    hasOutputWindow = frameDesc.OutputWindow != nullptr;
+    outputWindowVisible = hasOutputWindow && IsWindowVisible(frameDesc.OutputWindow) != FALSE;
+    if (ce::dx12_overlay_policy::ShouldSkipDX12PresentProcessingForInvisibleWindowSwapchain(hasOutputWindow,
+                                                                                            outputWindowVisible)) {
+        static std::atomic<int> s_invisibleSwapchainSkipLogCount{0};
+        const int logCount = s_invisibleSwapchainSkipLogCount.fetch_add(1, std::memory_order_relaxed);
+        if (logCount < 20 || (logCount % 256) == 0) {
+            HookLogImportant(
+                "DX12: Skipping overlay/capture processing for invisible-window swapchain "
+                "(sc=%p hwnd=%p size=%ux%u log=%d)",
+                pSwapChain, frameDesc.OutputWindow, frameDesc.BufferDesc.Width, frameDesc.BufferDesc.Height,
+                logCount + 1);
+        }
+            return ProcessFrameFlow::kReturn;
+    }
+
+    // Only the swapchain that speaks for the game, and none that shows nothing: the overlay's brightness and FSR's
+    // screenshots follow this state.
+    SharedMemoryLayout* const hostMemory = GetHookSharedMemory();
+    if (!hostMemory || DXGIShared::ReportPresentedColor(hostMemory, pSwapChain, frameDesc)) {
         DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         bool hasTrackedColorSpace = false;
         const auto encoding = DXGIShared::ResolveSwapChainPresentationEncoding(
@@ -209,22 +227,6 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
                                  recordedColorSpace, ce::presentation_color::Describe(encoding), isHdr ? 1 : 0);
             }
         }
-    }
-
-    hasOutputWindow = frameDesc.OutputWindow != nullptr;
-    outputWindowVisible = hasOutputWindow && IsWindowVisible(frameDesc.OutputWindow) != FALSE;
-    if (ce::dx12_overlay_policy::ShouldSkipDX12PresentProcessingForInvisibleWindowSwapchain(hasOutputWindow,
-                                                                                            outputWindowVisible)) {
-        static std::atomic<int> s_invisibleSwapchainSkipLogCount{0};
-        const int logCount = s_invisibleSwapchainSkipLogCount.fetch_add(1, std::memory_order_relaxed);
-        if (logCount < 20 || (logCount % 256) == 0) {
-            HookLogImportant(
-                "DX12: Skipping overlay/capture processing for invisible-window swapchain "
-                "(sc=%p hwnd=%p size=%ux%u log=%d)",
-                pSwapChain, frameDesc.OutputWindow, frameDesc.BufferDesc.Width, frameDesc.BufferDesc.Height,
-                logCount + 1);
-        }
-            return ProcessFrameFlow::kReturn;
     }
 
     // Track HWND → swapchain mapping for FG-switch recovery
