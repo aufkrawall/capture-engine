@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <thread>
 #include "common/ipc/shared_defs.h"
 
@@ -348,9 +349,11 @@ public:
         }
     }
 
-    // Signal frame ready to IPC ring buffer
+    // Signal frame ready to IPC ring buffer. `presentedColor`: what the frame was presented as, for a copy published
+    // later than it was made (SharedMemoryLayout::PresentedColorCaptureFlag); without it, what the process presents now.
     bool SignalFrameReady(SharedMemoryLayout* sharedMem, int textureIndex, int64_t timestamp, uint64_t gpuFenceValue,
-                          bool* transitionedFromEmpty = nullptr) {
+                          bool* transitionedFromEmpty = nullptr,
+                          std::optional<uint32_t> presentedColor = std::nullopt) {
         if (transitionedFromEmpty)
             *transitionedFromEmpty = false;
         if (!sharedMem)
@@ -383,7 +386,8 @@ public:
         slot.fenceValue = gpuFenceValue;
         slot.frameIndex = wIdx;
         slot.sourcePid = GetCurrentProcessId();
-        slot.captureFlags = sharedMem->PresentedColorCaptureFlag(GetCurrentProcessId());
+        slot.captureFlags =
+            presentedColor ? *presentedColor : sharedMem->PresentedColorCaptureFlag(GetCurrentProcessId());
         slot.displayTimingGeneration = 0;
         slot.transportGeneration = publishedTransportGeneration.load(std::memory_order_acquire);
 

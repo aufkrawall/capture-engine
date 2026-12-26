@@ -310,6 +310,17 @@ TEST(Dx11PreThirdPartySourceTest, AFailedSnapshotDoesNotSpendThePresentSitesCade
         << "only a frame the snapshot took may be charged to the Present site's gate";
 }
 
+// The snapshot can be the first anybody sees of a frame. Published before the Present site had reported what the game
+// presents, it carried the answer of the frame before, or none at all: the first FP16 frame opened the file as SDR.
+TEST(Dx11PreThirdPartySourceTest, TheSnapshotReportsTheColourBeforeItCopies) {
+    const std::string source = ReadHookSource("dx11_pre_third_party_capture.cpp");
+    const size_t branch = source.find("if (plan.triggerVideoCapture && g_IPC && g_IPC->IsRecording())");
+    ASSERT_NE(branch, std::string::npos);
+    const size_t report = source.find("DXGIShared::ReportPresentedColor(live.shm, swapChain, desc);", branch);
+    ASSERT_NE(report, std::string::npos);
+    EXPECT_LT(report, source.find("taken = live.holdVideoForOwnOverlay", branch));
+}
+
 // A slot another tool owns for good, or a chain that never names its context, cannot be fixed by
 // a GetDevice() at every Present: the attempts are bounded, and the settled chain is marked so no
 // frame pays for it again. The count and the marker are cleared together, so a resize or a

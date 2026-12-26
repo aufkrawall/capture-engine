@@ -175,6 +175,22 @@ TEST(CaptureBaseShmTest, TheFirstFrameAfterAnotherGameEndedHandsOverTheHandlesAg
     EXPECT_EQ(snapshot.sharedHandle, 0x1A4u);
 }
 
+// A clean Direct3D 11 copy is taken before a third-party overlay draws and published after CE's own overlay did.
+TEST(CaptureBaseShmTest, ACopyPublishedLaterKeepsTheColourItWasPresentedWith) {
+    MockCapture capture;
+    SharedMemoryLayout shm{};
+    InitShm(shm);
+    const uint32_t pid = GetCurrentProcessId();
+    ASSERT_TRUE(shm.PresentedColors().Report(pid, PresentedColor::Hdr));
+    const uint32_t copiedAs = shm.PresentedColorCaptureFlag(pid);
+    ASSERT_TRUE(shm.PresentedColors().Report(pid, PresentedColor::Sdr));
+
+    ASSERT_TRUE(capture.SignalFrameReady(&shm, 0, 1000, 1, nullptr, copiedAs));
+    ASSERT_TRUE(capture.SignalFrameReady(&shm, 1, 2000, 2));
+    EXPECT_EQ(shm.frameRing.slots[0].captureFlags, static_cast<uint32_t>(SHARED_FRAME_CAPTURE_PRESENTED_HDR));
+    EXPECT_EQ(shm.frameRing.slots[1].captureFlags, static_cast<uint32_t>(SHARED_FRAME_CAPTURE_NONE));
+}
+
 TEST(CaptureBaseShmTest, TransportSnapshotRejectsAGenerationChangeBetweenItsReads) {
     EXPECT_TRUE(ce::IsInjectTransportSnapshotConsistent(7, 7, 7));
     EXPECT_FALSE(ce::IsInjectTransportSnapshotConsistent(7, 8, 7));
