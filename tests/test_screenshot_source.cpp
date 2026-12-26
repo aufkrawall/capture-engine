@@ -183,20 +183,25 @@ TEST(ScreenshotSourceTest, TheDesktopFallbackOfAutoAlsoKnowsTheHdrGame) {
 }
 
 // The hook's image takes its time. By then another window can be in front, or another game attached, and a second image
-// of the whole display would be one of that.
+// of the whole display would be one of that. Taking that one takes a moment too, so both are asked again afterwards.
 TEST(ScreenshotSourceTest, ARetakeIsOneOfTheSameGame) {
     const std::string source = ReadScreenshotSource();
     const size_t retake = source.find("bool RetakeFromTheScreen(");
     ASSERT_NE(retake, std::string::npos);
     const std::string body = source.substr(retake, source.find("\n}\n", retake) - retake);
-    const size_t sameGame = body.find("SourceClaim{now.pid, now.attachment} != game");
+    EXPECT_NE(body.find("SourceClaim{now.pid, now.attachment} == game"), std::string::npos);
+    const size_t sameGame = body.find("if (!stillTheSessions(now))");
     const size_t fills = body.find("ProcessFillsMonitor(now.pid, monitor)");
-    const size_t window = body.find("TryWgcScreenshot(screenshot, taken, nullptr, window)");
-    ASSERT_NE(sameGame, std::string::npos);
-    ASSERT_NE(fills, std::string::npos);
-    ASSERT_NE(window, std::string::npos);
+    const size_t capture =
+        body.find("TryWgcScreenshot(screenshot, taken, fillsMonitor ? monitor : nullptr, fillsMonitor ? nullptr : window)");
+    const size_t sameGameAfter = body.find("if (!stillTheSessions(QueryActiveInjectSource()))");
+    const size_t fillsAfter = body.find("if (fillsMonitor && !ProcessFillsMonitor(game.pid, monitor))");
+    for (const size_t step : {sameGame, fills, capture, sameGameAfter, fillsAfter})
+        ASSERT_NE(step, std::string::npos);
     EXPECT_LT(sameGame, fills);
-    EXPECT_LT(fills, window);
+    EXPECT_LT(fills, capture);
+    EXPECT_LT(capture, sameGameAfter);
+    EXPECT_LT(sameGameAfter, fillsAfter);
     EXPECT_NE(source.find("if (RetakeFromTheScreen(hookedGame.source, hookMonitor, desktopShot, taken))"),
               std::string::npos);
 }
