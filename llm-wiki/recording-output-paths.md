@@ -257,8 +257,10 @@ HDR (ABI 84): a second HDR game took it, left it empty when it ended, and the fi
   the inject role that of an ended process (`RetireEnded`).
 - Readers ask for the source (`SourcePresentedColor`, the split renderer's entry first). Each inject frame carries the
   answer of the moment it was published (`SHARED_FRAME_CAPTURE_PRESENTED_HDR`, `..._UNDECLARED_SCRGB`).
-- Undeclared FP16 is HDR on an HDR display only (`PresentsHdrOn`). `WatchSourceDisplay` keeps what the game's display
-  shows, ten times a second.
+- Undeclared FP16 is HDR on an HDR display only (`PresentsHdrOn`). `SourceDisplay` (`captureengine/media/source_display.h`)
+  answers for one process and one report; the session's loop keeps that fresh ten times a second. A frame without an
+  answer for both looks itself on the inject thread: the first one decides about the whole file, and a recording can start
+  before the game reported anything, so waiting for the loop's next look opened it as SDR.
 - An undeclared 10-bit swapchain on an HDR display (`InjectColorsAreUnknown`): `capture_method=auto` records the composed
   picture instead of inject capture, explicit `inject` warns in the log and records it as SDR.
 - When the source ends, the hooked game in front takes the vacant place (`ClaimVacantSource`, from the hook thread's loop)

@@ -25,8 +25,8 @@
 #include "mediaengine/engine/mediaengine_abi.h"
 
 #include "captured_hdr_game.h"
-#include "display_color.h"
 #include "inject_source_read.h"
+#include "source_display.h"
 #include "thread_scope.h"
 #include "wgc_capture.h"
 
@@ -161,10 +161,8 @@ struct MediaSessionState {
     CapturedHdrGame capturedHdrGame;
     uint64_t capturedHdrGameLookedMs = 0;
     std::atomic<bool> capturesHdrGame{false};
-    // The display the attached game is on (WatchSourceDisplay), for a game that leaves its HDR to the display.
-    ce::display_color::Displays displays;
-    uint64_t sourceDisplayLookedMs = 0;
-    std::atomic<bool> sourceDisplayIsHdr{false};
+    // The display the attached game is on, for a game that leaves its HDR to the display. Never null.
+    std::unique_ptr<SourceDisplay> sourceDisplay = std::make_unique<SourceDisplay>();
     // Preserve several seconds even with a 1000 Hz DXGI hardware pointer so normal delayed screen-grab
     // targets retain the source history they still need.
     ce::cursor::Timeline wgcCursorTimeline{8192};
