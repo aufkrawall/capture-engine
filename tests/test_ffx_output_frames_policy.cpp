@@ -8,6 +8,7 @@
 #include <string>
 
 #include "hook/d3d12/dx12_overlay_policy/ffx_output_frames.h"
+#include "hook/d3d12/ffx_ui_substitutes.h"
 
 #include "source_fragment_reader.h"
 
@@ -251,13 +252,69 @@ TEST(FFXOutputFramesSourceTest, RetainedCallbackBridgeKeepsTheCallbackRoute) {
     EXPECT_NE(context.substr(active, end - active).find("retainedBridgeForNullCallbackToggle"), std::string::npos);
 }
 
+struct FakeTexture {
+    int references = 1;
+    void AddRef() {
+        ++references;
+    }
+    void Release() {
+        --references;
+    }
+};
+using Substitutes = ce::ffx_ui::SubstituteTextures<FakeTexture, int>;
+
 // Without AMD's copy of the UI resource CE alternates its two substitutes, one per registration.
-TEST(FFXOutputFramesSourceTest, SubstituteAlternatesWithoutTheSwapchainCopy) {
-    const std::string composite = ReadSource("hook/d3d12/dx12_hook_ffx_ui_composite.cpp");
-    ASSERT_FALSE(composite.empty());
-    EXPECT_NE(composite.find("g_CEUiSubstituteNextSlot = swapchainCopy ? 0 : (slot ^ 1u);"), std::string::npos);
-    EXPECT_NE(composite.find("g_CEUiSubstituteTextures[preparation->substituteSlot & 1u]"), std::string::npos);
-    EXPECT_NE(composite.find("for (ID3D12Resource*& substitute : g_CEUiSubstituteTextures)"), std::string::npos);
+TEST(FfxUiSubstitutesTest, AlternatesWithoutAmdsCopy) {
+    Substitutes substitutes;
+    EXPECT_EQ(substitutes.TakeSlot(false), 0u);
+    EXPECT_EQ(substitutes.TakeSlot(false), 1u);
+    EXPECT_EQ(substitutes.TakeSlot(false), 0u);
+    EXPECT_EQ(substitutes.TakeSlot(true), 0u);
+    EXPECT_EQ(substitutes.TakeSlot(true), 0u);
+    EXPECT_EQ(substitutes.TakeSlot(false), 0u);
+}
+
+// The game registers its placeholder in another state from frame 3 on. Frame 3 replaces the texture of slot 0; slot 1
+// still holds the one created in the old state, which must not pass for one in the new state on frame 4.
+TEST(FfxUiSubstitutesTest, ATextureIsOnlyFoundInTheStateItWasCreatedIn) {
+    constexpr int kOldState = 0;  // COMMON is zero and a state like any other
+    constexpr int kNewState = 128;
+    Substitutes substitutes;
+    FakeTexture first;
+    FakeTexture second;
+    FakeTexture replacement;
+    EXPECT_EQ(substitutes.Find(0, kOldState), nullptr);
+    substitutes.Commit(0, &first, kOldState);
+    substitutes.Commit(1, &second, kOldState);
+    EXPECT_EQ(substitutes.Find(0, kOldState), &first);
+    EXPECT_EQ(substitutes.Find(1, kOldState), &second);
+
+    EXPECT_EQ(substitutes.Find(0, kNewState), nullptr);
+    substitutes.Commit(0, &replacement, kNewState);
+    EXPECT_EQ(first.references, 1) << "the slot gave its reference back";
+    EXPECT_EQ(substitutes.Find(0, kNewState), &replacement);
+    EXPECT_EQ(substitutes.Find(1, kNewState), nullptr);
+    EXPECT_EQ(substitutes.Find(1, kOldState), &second);
+}
+
+TEST(FfxUiSubstitutesTest, HoldsOneReferencePerSlotAndKnowsTheRegisteredTexture) {
+    Substitutes substitutes;
+    FakeTexture first;
+    FakeTexture second;
+    EXPECT_FALSE(substitutes.IsRegistered(nullptr));
+    substitutes.Commit(0, &first, 4);
+    substitutes.Commit(0, &first, 4);
+    EXPECT_EQ(first.references, 2);
+    EXPECT_TRUE(substitutes.IsRegistered(&first));
+    substitutes.Commit(1, &second, 4);
+    EXPECT_TRUE(substitutes.IsRegistered(&second));
+    EXPECT_FALSE(substitutes.IsRegistered(&first));
+    substitutes.Release();
+    EXPECT_EQ(first.references, 1);
+    EXPECT_EQ(second.references, 1);
+    EXPECT_FALSE(substitutes.IsRegistered(&second));
+    EXPECT_EQ(substitutes.Find(0, 4), nullptr);
+    EXPECT_EQ(substitutes.TakeSlot(false), 0u);
 }
 
 }  // namespace

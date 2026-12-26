@@ -235,7 +235,7 @@ UiSnapshot SnapshotGameUiResource() {
     UiSnapshot snapshot;
     std::lock_guard<std::recursive_mutex> lock(dx12_hook_g_FFXUiCompositeMutex);
     ID3D12Resource* texture = g_CachedFFXUiTexture.load(std::memory_order_acquire);
-    if (!texture || (g_CEUiSubstituteTexture && texture == g_CEUiSubstituteTexture)) {
+    if (!texture || g_CEUiSubstitutes.IsRegistered(texture)) {
         return snapshot;
     }
     snapshot.texture = texture;

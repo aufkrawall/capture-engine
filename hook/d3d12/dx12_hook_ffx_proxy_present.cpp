@@ -21,7 +21,7 @@ static bool DX12_CompositeOverlayOntoCachedFFXUiResourceOnOwnerQueue(IDXGISwapCh
             uiTexture->AddRef();
             ffxState = g_CachedFFXUiState.load(std::memory_order_acquire);
             flags = g_CachedFFXUiFlags.load(std::memory_order_acquire);
-            isSubstitute = g_CEUiSubstituteTexture && uiTexture == g_CEUiSubstituteTexture;
+            isSubstitute = g_CEUiSubstitutes.IsRegistered(uiTexture);
             needsTransparentClear = g_BundleTargetNeedsTransparentClear.load(std::memory_order_acquire);
         }
     }
@@ -251,7 +251,7 @@ static void DX12_RunFFXProxyPrePresentWork(IDXGISwapChain* proxy, const char* en
         {
             std::lock_guard<std::recursive_mutex> lock(dx12_hook_g_FFXUiCompositeMutex);
             ID3D12Resource* cached = g_CachedFFXUiTexture.load(std::memory_order_acquire);
-            registeredSubstitute = cached && cached == g_CEUiSubstituteTexture ? cached : nullptr;
+            registeredSubstitute = g_CEUiSubstitutes.IsRegistered(cached) ? cached : nullptr;
         }
         if (ce::dx12_overlay_policy::ShouldRetireCESubstituteBeforeProxyBackbufferRoute(
                 true, registeredSubstitute != nullptr, s_substituteRetiredForBackbufferRoute == registeredSubstitute)) {

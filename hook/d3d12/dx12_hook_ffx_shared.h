@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ffx_ui_substitutes.h"
+
 inline ID3D12Device* g_FFXUiCompositeDevice = nullptr;
 
 inline ID3D12DescriptorHeap* g_FFXUiCompositeRtvHeap = nullptr;
@@ -29,22 +31,7 @@ inline std::atomic<uint32_t> g_CachedFFXUiFlags{0};
 
 inline std::atomic<bool> g_BundleTargetNeedsTransparentClear{false};
 
-// The substitute registered last (one of the two below, which hold the references). Without AMD's UI copy AMD reads the
-// registered texture while composing, so CE alternates two: frame N's outputs read one while the prework draws frame
-// N+1 into the other. With the copy only the first is used.
-inline ID3D12Resource* g_CEUiSubstituteTexture = nullptr;
-
-inline ID3D12Resource* g_CEUiSubstituteTextures[2] = {};
-
-inline uint32_t g_CEUiSubstituteNextSlot = 0;  // guarded by dx12_hook_g_FFXUiCompositeMutex
-
-inline uint32_t g_CEUiSubstituteWidth = 0;
-
-inline uint32_t g_CEUiSubstituteHeight = 0;
-
-inline DXGI_FORMAT g_CEUiSubstituteFormat = DXGI_FORMAT_UNKNOWN;
-
-inline D3D12_RESOURCE_STATES g_CEUiSubstituteInitialState = D3D12_RESOURCE_STATE_COMMON;
+inline ce::ffx_ui::SubstituteTextures<ID3D12Resource, D3D12_RESOURCE_STATES> g_CEUiSubstitutes;
 
 inline std::atomic<uint64_t> g_FFXUiPreparationSequence{0};
 

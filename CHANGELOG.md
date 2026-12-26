@@ -17,6 +17,7 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **A source could stay marked as not started for a whole recording:** two threads counted the silence before a late source's first sound at the same time without coordinating, and a lost update left the count wrong. The start of a track could then wait longer than needed or begin with too little buffered.
 - **The last moments of a recording's sound are complete:** packets that arrived exactly when a recording was stopped could be left out. So was everything a microphone or output had recorded since it was reconnected or changed, if that was right before the end.
 - **Torn or half-drawn pictures in recordings of games:** Capture Engine could read a frame while the game's GPU work on it was still running, because it mistook the signal of an earlier frame for this one's, or went on without a signal it could not open. Such a frame is tried again now, and the previous one is repeated if necessary.
+- **Possible crash with FSR frame generation when a game changes how it hands over its UI:** Capture Engine alternates two overlay textures there but remembered the state of only one, so the other could be used in the wrong one.
 
 ## v0.1.7169
 

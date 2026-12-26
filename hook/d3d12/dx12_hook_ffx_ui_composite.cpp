@@ -40,8 +40,8 @@ static ID3D12Resource* PrepareCEUiSubstituteTexture(ID3D12Device* device, uint32
     if (!device || width == 0 || height == 0 || format == DXGI_FORMAT_UNKNOWN) {
         return nullptr;
     }
-    ID3D12Resource* existing = g_CEUiSubstituteTextures[slot];
-    if (existing && IsResourceOwnedByDevice(existing, device) && g_CEUiSubstituteInitialState == initialState) {
+    ID3D12Resource* existing = g_CEUiSubstitutes.Find(slot, initialState);
+    if (existing && IsResourceOwnedByDevice(existing, device)) {
         const D3D12_RESOURCE_DESC desc = existing->GetDesc();
         if (desc.Width == width && desc.Height == height && desc.Format == format) {
             existing->AddRef();
@@ -153,8 +153,7 @@ bool DX12_PrepareFFXUiOverlayTarget(const ce::ffx_api::Resource& gameUi, uint32_
     // Without AMD's copy of the UI resource, alternate CE's two substitutes per registration (the game registers its
     // placeholder every frame), so AMD's late outputs of one frame never read the texture drawn for the next.
     const bool swapchainCopy = (flags & ce::ffx_api::kUiCompositionEnableInternalDoubleBuffering) != 0;
-    const uint32_t slot = swapchainCopy ? 0 : g_CEUiSubstituteNextSlot;
-    g_CEUiSubstituteNextSlot = swapchainCopy ? 0 : (slot ^ 1u);
+    const uint32_t slot = g_CEUiSubstitutes.TakeSlot(swapchainCopy);
     ID3D12Resource* ceTex = PrepareCEUiSubstituteTexture(device, bbW, bbH, substituteFmt, initialState, slot);
     device->Release();
     if (!ceTex) {
@@ -204,20 +203,7 @@ void DX12_CommitFFXUiOverlayTarget(DX12FFXUiOverlayTargetPreparation* preparatio
         } else {
             g_FFXUiCommittedPreparationSequence = preparation->sequence;
             if (preparation->substitute) {
-                ID3D12Resource*& slotTexture = g_CEUiSubstituteTextures[preparation->substituteSlot & 1u];
-                if (slotTexture != preparation->target) {
-                    preparation->target->AddRef();
-                    ID3D12Resource* oldSubstitute = slotTexture;
-                    slotTexture = preparation->target;
-                    if (oldSubstitute) {
-                        oldSubstitute->Release();
-                    }
-                }
-                g_CEUiSubstituteTexture = preparation->target;
-                g_CEUiSubstituteWidth = preparation->width;
-                g_CEUiSubstituteHeight = preparation->height;
-                g_CEUiSubstituteFormat = preparation->format;
-                g_CEUiSubstituteInitialState = preparation->initialState;
+                g_CEUiSubstitutes.Commit(preparation->substituteSlot, preparation->target, preparation->initialState);
             }
 
             SetBundleTargetTexture(preparation->target, preparation->state, preparation->flags,
@@ -286,18 +272,7 @@ void ReleaseFFXUiCompositeInfra() {
     FFXHook_ClearSubstituteUiReRegistration();
     // Release CE's own substitute UI texture (degenerate-game-texture path). Released here on teardown / device
     // change only — never from the per-frame composite path (that would blank the overlay every frame).
-    for (ID3D12Resource*& substitute : g_CEUiSubstituteTextures) {
-        if (substitute) {
-            substitute->Release();
-            substitute = nullptr;
-        }
-    }
-    g_CEUiSubstituteTexture = nullptr;
-    g_CEUiSubstituteNextSlot = 0;
-    g_CEUiSubstituteWidth = 0;
-    g_CEUiSubstituteHeight = 0;
-    g_CEUiSubstituteFormat = DXGI_FORMAT_UNKNOWN;
-    g_CEUiSubstituteInitialState = D3D12_RESOURCE_STATE_COMMON;
+    g_CEUiSubstitutes.Release();
 }
 
 DXGI_FORMAT FFXUiCompositeRtvFormat(DXGI_FORMAT texFormat) {

@@ -200,7 +200,7 @@ reached the route counts too). Closed after the merge of the debug-layer branch 
 - UI resource without AMD's copy: AMD composes from the texture registered for the frame, read live. A game
   alternating textures keeps frames exact (the prework detects two consecutive changes,
   `DX12_IsFFXUiResourceKeptPerFrame`); CE's substitute alternates two textures for a flagless placeholder
-  (`g_CEUiSubstituteTextures`, zero-copy); one texture every frame keeps the UI baseline as the only owner
+  (`g_CEUiSubstitutes`, zero-copy); one texture every frame keeps the UI baseline as the only owner
   (no handover: the game itself rewrites what AMD reads). Every prework-recorded frame is judged by frame.
 - Present-callback switches with FG on: CE keeps its bridge in AMD across an app->null toggle (the
   ffxQuery wedge) but reported `bridgeActive=0`, so its no-callback routes ran beside the bridge; the
