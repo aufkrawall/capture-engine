@@ -509,9 +509,7 @@ void StopInjectCapturePipeline() {
         SetEvent(MediaState().injectCaptureShutdownEvent);
     }
     JoinThreadWithTimeout(MediaState().injectCaptureThread, 5000, "inject capture");
-    // Only that thread holds the game it records.
-    if (MediaState().pSharedMem)
-        MediaState().pSharedMem->LetSourceGo();
+    // The recording owns its source across an inject-to-WGC handover, until detach or stop.
 }
 
 void SyncDuplicationCursorSuppression(bool suppress) {
@@ -571,7 +569,7 @@ void StopWgcCapturePipeline() {
     }
 }
 
-bool StartWgcRecordingCapture(const AppConfig& config, bool beginsRecording) {
+bool StartWgcRecordingCapture(const AppConfig& config, WgcStart start) {
     MediaState().wgcRuntimeLogSnapshot.Reset();
 
     if (MediaState().wgcCaptureThread.joinable()) {
@@ -701,12 +699,24 @@ bool StartWgcRecordingCapture(const AppConfig& config, bool beginsRecording) {
         publication->runtimeState.wgcSelectionEarlyMaxUs.store(0, std::memory_order_relaxed);
         publication->runtimeState.wgcSelectionLateMaxUs.store(0, std::memory_order_relaxed);
     }
-    if (beginsRecording)
+    if (start == WgcStart::FirstFrame)
         capture->WaitForDisplayAnswer();
     if (!capture->StartCapture()) {
         capture->SetDirectFrameCallback(nullptr);
         capture->SetDirectCursorCallback(nullptr);
         return false;
+    }
+    // A window recording stays with its owner even when another hooked application opens.
+    // Monitor recordings follow the desktop. Standby holds its game only at the handover.
+    if (IsActiveScreenGrab() && MediaState().pSharedMem && !MediaState().replayBuffer.load(std::memory_order_acquire)) {
+        HWND target = nullptr;
+        capture->GetTargetIdentity(&target, nullptr);
+        DWORD owner = 0;
+        if (target && GetWindowThreadProcessId(target, &owner)) {
+            const auto source = MediaState().pSharedMem->GetSource();
+            if (source.pid == owner)
+                MediaState().pSharedMem->HoldSource(source);
+        }
     }
     SnapshotWgcRuntimeLogState(capture);
 

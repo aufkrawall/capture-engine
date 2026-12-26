@@ -307,7 +307,7 @@ bool MediaProcessSession::applyPendingWgcRetarget() {
         currentCapturedMonitorStableId = previousCapturedMonitorStableId;
         currentTargetPrefersInject = previousTargetPrefersInject;
         SetPreferredScreenGrab(previousPreferredScreenGrab);
-        if (restartActiveCapture && !StartWgcRecordingCapture(config)) {
+        if (restartActiveCapture && !StartWgcRecordingCapture(config, WgcStart::Restart)) {
             LogError("[Media] WGC retarget rollback failed to restart previous source (%s)", failureReason);
             return false;
         }
@@ -390,7 +390,7 @@ bool MediaProcessSession::applyPendingWgcRetarget() {
     }
 
     if (restartActiveCapture) {
-        if (!StartWgcRecordingCapture(config)) {
+        if (!StartWgcRecordingCapture(config, WgcStart::Restart)) {
             LogError("[Media] Failed to start replacement WGC capture");
             failRetarget("replacement start failed");
             return false;

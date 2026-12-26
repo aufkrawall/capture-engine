@@ -132,6 +132,18 @@ TEST_F(DetachFrameRingHandoffTest, AStoppingSessionHandsTheLiveRingOverBeforeIts
     EXPECT_EQ(ring.slots[3].valid.load(std::memory_order_acquire), 1u);
 }
 
+TEST_F(DetachFrameRingHandoffTest, ScreenHandoverKeepsTheGameUntilLiveDetach) {
+    const auto game = live_->BeginSource(101);
+    session_.injectHandover.Begin(true);
+    ASSERT_TRUE(live_->HoldSource(game));
+    ASSERT_TRUE(session_.injectHandover.ClaimForScreen());
+    StopInjectCapturePipeline();
+    EXPECT_FALSE(live_->AttachSource(202));
+    EXPECT_EQ(live_->GetSource(), game);
+    DetachFromSharedLiveState("screen recording ended");
+    EXPECT_TRUE(live_->AttachSource(202));
+}
+
 TEST_F(DetachFrameRingHandoffTest, OldAttachmentAndRejectedTextureCannotDecideColours) {
     session_.sourceDisplay = HdrDisplay();
     const uint32_t pid = GetCurrentProcessId();

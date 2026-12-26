@@ -277,7 +277,8 @@ void ResetDuplicationCursorSuppression(const char* reason);
 void StopWgcCapturePipeline();
 
 // `beginsRecording`: its first frame decides about the colours of the file.
-bool StartWgcRecordingCapture(const AppConfig& config, bool beginsRecording = false);
+enum class WgcStart { FirstFrame, Restart };
+bool StartWgcRecordingCapture(const AppConfig& config, WgcStart start = WgcStart::FirstFrame);
 
 extern std::string GetProcessNameFromPID(DWORD pid);
 extern ce::process::ProcessIdentityResult GetProcessIdentityFromPID(DWORD pid);

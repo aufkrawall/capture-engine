@@ -494,6 +494,7 @@ void DetachFromSharedLiveState(const char* reason) {
         StopInjectCapturePipeline();
         ResetInjectFrameRingToLatest("detach from the shared live state");
     }
+    live->LetSourceGo();  // also when WGC has already stopped inject
     const FrameRingBuffer& ring = live->frameRing;
     auto detached = std::make_unique<SharedMemoryLayout>();
     SharedMemoryLayout* const view = detached.get();

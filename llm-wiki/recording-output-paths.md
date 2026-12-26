@@ -343,8 +343,8 @@ from then on. Rules:
 - A recording holds its game: `HoldSource` with exactly the attachment a frame was admitted for, before that frame decides
   about the file (a bit in the source word). If the place has changed since, the frame is dropped. A hook that attaches
   meanwhile does not become the source (`AttachSource`), or the recording would stand still. It takes the place when the
-  recording has ended and its window is in front (`ServiceSessionSource`). `StopInjectCapturePipeline` lets go once the thread
-  that holds has ended, and the inject role does when media is gone. A replay buffer does not hold, since it runs for
+  recording has ended and its window is in front (`ServiceSessionSource`). The hold survives stopping inject during screen
+  handover. Live detach or recording stop releases it, and the inject role does when media is gone. A replay buffer does not hold, since it runs for
   hours. Log: `[InjectLifecycle] A recording of another game is running`.
 - The D3D11 capture follows its swapchain without a COM reference (`hook/capture/captured_source.h`): the retained one kept
   the game's old swapchain alive. Size, format or device changes rebuild the textures with the next Present.

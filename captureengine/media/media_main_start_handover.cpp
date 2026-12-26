@@ -113,10 +113,12 @@ void MediaProcessSession::followInjectHandover() {
         };
         bool wgcReady = false;
         bool wgcFailed = true;
+        bool needsReset = false;
         uint32_t observedFrames = 0;
         if (auto capture = media.wgcCap.Read()) {
             observedFrames = capture->GetCallbackFrameCount();
-            wgcFailed = !capture->IsCapturing() || capture->NeedsReset();
+            needsReset = capture->NeedsReset();
+            wgcFailed = !capture->IsCapturing() || needsReset;
             wgcReady = !wgcFailed && (config.video.useVFR ? HasStandbyWgcHandoffFrame()
                                                           : observedFrames > autoWgcHandoffBaselineFrames);
         }
@@ -137,7 +139,12 @@ void MediaProcessSession::followInjectHandover() {
         // No other game may attach between the look and the claim. The claim fails when the game's first frame was
         // earlier.
         const SourceClaim& game = injectFallbackTarget.source;
-        if (wgcReady && (!game || media.pSharedMem->HoldSource(game)) && handover.ClaimForScreen()) {
+        const auto keepTarget = [&] {
+            if (!game || media.replayBuffer.load(std::memory_order_acquire))
+                return media.pSharedMem->GetSource() == game;
+            return media.pSharedMem->HoldSource(game);
+        };
+        if (wgcReady && keepTarget() && handover.ClaimForScreen()) {
             const auto transition = autoWgcHandoff.OnWgcFirstFrame();
             if (transition.action == ce::capture_handoff::Action::kCommitWgcStopInject) {
                 // Every cached/queued frame of the game is invalid from the claim on,
@@ -171,6 +178,16 @@ void MediaProcessSession::followInjectHandover() {
                     "inject remains authoritative");
             }
         } else if (wgcFailed) {
+            // A corrected display mode needs a new frame pool. A still desktop also needs a fresh first
+            // frame after a held one. Keep the same target, display wait and handover deadline.
+            if (needsReset && now < autoWgcHandoffDeadlineTick) {
+                StopWgcCapturePipeline();
+                media.retainStandbyWgcFrameForHandoff.store(config.video.useVFR, std::memory_order_release);
+                if (StartWgcRecordingCapture(config, WgcStart::Restart)) {
+                    LogInfo("[Media] Recreated standby screen capture before its first usable frame");
+                    return;
+                }
+            }
             const auto transition = autoWgcHandoff.OnWgcFailure();
             if (transition.action == ce::capture_handoff::Action::kStopWgcKeepInject) {
                 stopStandby();

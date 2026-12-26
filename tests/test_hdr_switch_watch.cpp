@@ -47,6 +47,16 @@ TEST(DisplayAnswerWaitTest, FirstFramesWaitUntilTheDisplayIsKnown) {
     EXPECT_FALSE(wait.HoldsBack(false, 1600)) << "once decided, the recording goes on";
 }
 
+TEST(DisplayAnswerWaitTest, AReusedTargetWaitsForItsNewAnswer) {
+    DisplayAnswerWait wait;
+    wait.Begin(1000);
+    EXPECT_FALSE(wait.HoldsBack(true, 1001));
+    wait.Begin(2000);
+    EXPECT_TRUE(wait.HoldsBack(false, 2001));
+    EXPECT_TRUE(wait.EndsWithoutFrame(true, 2010));
+    EXPECT_FALSE(wait.HoldsBack(true, 2011));
+}
+
 TEST(DisplayAnswerWaitTest, ItDoesNotWaitForever) {
     DisplayAnswerWait wait;
     wait.Begin(1000);

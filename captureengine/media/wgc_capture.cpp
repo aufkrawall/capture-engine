@@ -463,7 +463,8 @@ bool WGCCapture::KnowsDisplay() const {
 
 void WGCCapture::WaitForDisplayAnswer() {
 #if HAS_WGC
-    if (impl_ && !impl_->KnowsDisplay())
+    // A reused target still knows the previous recording's answer until StartCapture probes again.
+    if (impl_)
         impl_->displayAnswer_.Begin(GetTickCount64());
 #endif
 }

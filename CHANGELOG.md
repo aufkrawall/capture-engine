@@ -6,6 +6,8 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Automatic screen capture** — When Windows is switching HDR modes, fallback waits for the display mode before choosing the recording format. Opening another hooked game after handover preserves the recorded game's HDR calibration.
+
 - **HDR after switching games or replacing a swapchain** — Late frames from a previous attachment and discarded textures can no longer change how the next game frames are recorded. Restart already hooked games after updating.
 
 - **Repairing an interrupted recording never deletes what it could not read:** if the drive or network share failed while a recording was being repaired after a crash, the part read until then could be taken for the whole recording and the original was deleted. The repair now notices this, keeps the original and tries again at the next start. A recording that is damaged in the middle is repaired up to the damage, and the original stays beside it as `capture_incomplete_…`.
