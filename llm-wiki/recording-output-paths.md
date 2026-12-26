@@ -253,7 +253,9 @@ What a game presents is kept per process: `SharedMemoryLayout::PresentedColors()
 not see, `UndeclaredScRgb` an FP16 one that declared nothing. Before that one field named the one process that presents
 HDR (ABI 84): a second HDR game took it, left it empty when it ended, and the first game was SDR from then on. Rules:
 - A process reports only itself, with every Present. Of several swapchains the largest speaks
-  (`hook/present/speaking_swapchain.h`), so a tool window does not decide. A hook withdraws its entry when it goes dormant,
+  (`hook/present/speaking_swapchain.h`), so a tool window does not decide. A smaller one takes over with its second Present
+  in a row, told by the swapchain's own count (`GetLastPresentCount`): the capture and the overlay both report the same
+  Present, and counting reports let a tool window win with its first one. A hook withdraws its entry when it goes dormant,
   the inject role that of an ended process (`RetireEnded`).
 - Readers ask for the source (`SourcePresentedColor`, the split renderer's entry first). Each inject frame carries the
   answer of the moment it was published (`SHARED_FRAME_CAPTURE_PRESENTED_HDR`, `..._UNDECLARED_SCRGB`).

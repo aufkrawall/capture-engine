@@ -204,6 +204,36 @@ TEST(DxgiColorSpaceKnowledgeTest, TheReportFollowsTheSwapchainAlsoIntoTheUnknown
     DXGIShared::ReportPresentedColor(nullptr, &late, desc);  // no host
 }
 
+// Every Present of a game with the overlay on is reported where it is captured and where the overlay is drawn. A small
+// SDR window of the game used to win with that, and the HDR game was recorded as SDR.
+TEST(DxgiColorSpaceKnowledgeTest, AToolWindowReportedTwiceInOnePresentDoesNotOverrideTheGame) {
+    const auto memory = std::make_unique<SharedMemoryLayout>();
+    const uint32_t pid = GetCurrentProcessId();
+    DXGI_SWAP_CHAIN_DESC gameDesc{};
+    gameDesc.BufferDesc.Width = 7680;
+    gameDesc.BufferDesc.Height = 4320;
+    gameDesc.BufferDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    DXGI_SWAP_CHAIN_DESC toolDesc{};
+    toolDesc.BufferDesc.Width = 400;
+    toolDesc.BufferDesc.Height = 300;
+    toolDesc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+
+    FakeCountingSwapChain game(0);
+    ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&game, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
+    FakeCountingSwapChain tool(0);
+    for (UINT present = 0; present < 3; ++present) {
+        game.SetLastPresentCount(present);
+        tool.SetLastPresentCount(present);
+        DXGIShared::ReportPresentedColor(memory.get(), &game, gameDesc);
+        DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc);
+        DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc);
+        EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Hdr) << "Present " << present;
+    }
+    tool.SetLastPresentCount(3);
+    DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc);
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Sdr) << "the game's own window is gone";
+}
+
 // CaptureEngine was closed while the game switched to HDR10 and started again afterwards: the hook in the game must
 // have kept watching, or the game counts as what it showed before.
 TEST(DxgiColorSpaceKnowledgeTest, AColorSpaceSetWhileCaptureEngineIsClosedIsRecorded) {

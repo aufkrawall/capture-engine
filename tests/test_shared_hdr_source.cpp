@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -25,6 +26,23 @@ protected:
     }
 
     const std::unique_ptr<SharedMemoryLayout> layout_ = std::make_unique<SharedMemoryLayout>();
+};
+
+// Swapchains that present in turn, each of them counting its own Presents as DXGI does.
+class PresentingSwapchains {
+public:
+    // One Present, reported by `sites` places. Whether the swapchain spoke for the process in the end.
+    bool Present(uint64_t swapchain, uint64_t pixels, int sites = 1) {
+        const uint64_t present = ++presents_[swapchain];
+        bool speaks = false;
+        for (int site = 0; site < sites; ++site)
+            speaks = speaker_.Speaks(swapchain, pixels, [present] { return present; });
+        return speaks;
+    }
+
+private:
+    ce::SpeakingSwapchain speaker_;
+    std::map<uint64_t, uint64_t> presents_;
 };
 
 }  // namespace
@@ -204,24 +222,47 @@ TEST(PresentedColorReportTest, AContractIsReportedAsWhatIsKnownOfIt) {
 }
 
 TEST(SpeakingSwapchainTest, AToolWindowBesideTheGameDoesNotSpeak) {
-    ce::SpeakingSwapchain speaker;
+    PresentingSwapchains windows;
     constexpr uint64_t kGamePixels = 3840ull * 2160;
-    EXPECT_TRUE(speaker.Speaks(1, 400ull * 300)) << "the only one so far";
-    EXPECT_TRUE(speaker.Speaks(2, kGamePixels)) << "the larger one at once";
+    EXPECT_TRUE(windows.Present(1, 400ull * 300)) << "the only one so far";
+    EXPECT_TRUE(windows.Present(2, kGamePixels)) << "the larger one at once";
     for (int frame = 0; frame < 4; ++frame) {
-        EXPECT_FALSE(speaker.Speaks(1, 400ull * 300));
-        EXPECT_TRUE(speaker.Speaks(2, kGamePixels));
+        EXPECT_FALSE(windows.Present(1, 400ull * 300));
+        EXPECT_TRUE(windows.Present(2, kGamePixels));
     }
 }
 
+// The capture reports a Present, and the overlay drawn in it reports it again. That used to be two Presents, so with
+// the overlay on a tool window spoke with its first one.
+TEST(SpeakingSwapchainTest, SeveralReportsOfOnePresentAreOnePresent) {
+    PresentingSwapchains windows;
+    constexpr uint64_t kGamePixels = 3840ull * 2160;
+    EXPECT_TRUE(windows.Present(2, kGamePixels, 2));
+    for (int frame = 0; frame < 4; ++frame) {
+        EXPECT_FALSE(windows.Present(1, 400ull * 300, 3));
+        EXPECT_TRUE(windows.Present(2, kGamePixels, 2));
+    }
+    EXPECT_FALSE(windows.Present(1, 400ull * 300, 3));
+    EXPECT_TRUE(windows.Present(1, 400ull * 300, 3)) << "the game presents no more";
+}
+
+// A frame generation runtime's proxy and the swapchain below it are both seen in one Present.
+TEST(SpeakingSwapchainTest, SmallerOnesThatTakeTurnsDoNotSilenceEachOther) {
+    PresentingSwapchains windows;
+    EXPECT_TRUE(windows.Present(1, 3840ull * 2160));
+    EXPECT_FALSE(windows.Present(2, 1920ull * 1080));
+    EXPECT_FALSE(windows.Present(3, 1920ull * 1080));
+    EXPECT_TRUE(windows.Present(2, 1920ull * 1080));
+}
+
 TEST(SpeakingSwapchainTest, AGameThatLowersItsResolutionSpeaksOn) {
-    ce::SpeakingSwapchain speaker;
-    EXPECT_TRUE(speaker.Speaks(1, 3840ull * 2160));
-    EXPECT_FALSE(speaker.Speaks(2, 1920ull * 1080));
-    EXPECT_TRUE(speaker.Speaks(2, 1920ull * 1080)) << "the old one presents no more";
-    EXPECT_TRUE(speaker.Speaks(3, 1920ull * 1080)) << "a new swapchain of the same size";
-    EXPECT_TRUE(speaker.Speaks(3, 1280ull * 720)) << "the same swapchain resized";
-    EXPECT_TRUE(speaker.Speaks(4, 1280ull * 720));
+    PresentingSwapchains windows;
+    EXPECT_TRUE(windows.Present(1, 3840ull * 2160));
+    EXPECT_FALSE(windows.Present(2, 1920ull * 1080));
+    EXPECT_TRUE(windows.Present(2, 1920ull * 1080)) << "the old one presents no more";
+    EXPECT_TRUE(windows.Present(3, 1920ull * 1080)) << "a new swapchain of the same size";
+    EXPECT_TRUE(windows.Present(3, 1280ull * 720)) << "the same swapchain resized";
+    EXPECT_TRUE(windows.Present(4, 1280ull * 720));
 }
 
 TEST(VulkanPresentedColorReporterTest, AnEmptyEntryIsFilledAgain) {

@@ -35,6 +35,16 @@ FirstSight RecordFirstSight(IDXGISwapChain* swapChain, bool watched) {
     swapChain->SetPrivateData(kCESwapChainFirstSightGuid, sizeof(sight), &sight);
     return sight;
 }
+
+// The number of the Present this swapchain is in or preparing: all sites of one Present see the same count, the next one
+// a higher one. A swapchain that does not count cannot be told to repeat itself, so each call is a Present then.
+uint64_t PresentOf(IDXGISwapChain* swapChain) {
+    UINT presentCount = 0;
+    if (SUCCEEDED(swapChain->GetLastPresentCount(&presentCount)))
+        return presentCount;
+    static std::atomic<uint64_t> s_uncounted{uint64_t{1} << 32};
+    return s_uncounted.fetch_add(1, std::memory_order_relaxed);
+}
 }  // namespace
 
 void NoteSwapChainPresentedThroughCe(IDXGISwapChain* swapChain) {
@@ -88,7 +98,8 @@ void ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swap
     static ce::SpeakingSwapchain s_speaker;
     if (!sharedMemory || !swapChain ||
         !s_speaker.Speaks(reinterpret_cast<uintptr_t>(swapChain),
-                          static_cast<uint64_t>(desc.BufferDesc.Width) * desc.BufferDesc.Height)) {
+                          static_cast<uint64_t>(desc.BufferDesc.Width) * desc.BufferDesc.Height,
+                          [swapChain] { return PresentOf(swapChain); })) {
         return;
     }
     const DXGI_FORMAT format = desc.BufferDesc.Format;

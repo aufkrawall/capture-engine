@@ -574,8 +574,9 @@ void LayerIPC_SetLUID(int32_t low, int32_t high) {
 void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, PresentedColor presents) {
     static ce::SpeakingSwapchain s_speaker;
     static ce::vulkan_presented_color::Reporter s_reporter;
+    static std::atomic<uint64_t> s_present{0};  // the layer reports once per present
     auto* mem = g_IPCClient.GetSharedMem();
-    if (!mem || !s_speaker.Speaks(swapchain, pixels))
+    if (!mem || !s_speaker.Speaks(swapchain, pixels, [] { return ++s_present; }))
         return;
     const uint32_t pid = GetCurrentProcessId();
     const PresentedColor entry = mem->PresentedColors().Of(pid);
