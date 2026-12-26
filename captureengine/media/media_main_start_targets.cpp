@@ -434,6 +434,11 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
     autoWgcHandoffBaselineFrames = 0;
     autoWgcHandoffDeadlineTick = 0;
     MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);
+    WatchSourceDisplay(true);  // before the first inject frame
+    const bool injectColorsUnknown =
+        MediaState().pSharedMem &&
+        InjectColorsAreUnknown(MediaState().pSharedMem->SourcePresentedColor(),
+                               MediaState().sourceDisplayIsHdr.load(std::memory_order_acquire));
 
     std::vector<WhitelistEntry> profileTargets = config.profileWgcTargets;
     profileTargets.insert(profileTargets.end(), config.profileDxgiDupTargets.begin(), config.profileDxgiDupTargets.end());
@@ -501,6 +506,11 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
     }
 
     if (isExplicitInjectConfig()) {
+        if (injectColorsUnknown) {
+            LogWarn("[Media] %s set its colours before Capture Engine could see it, on an HDR display: inject capture "
+                    "takes them for SDR. Restarting the game or capture_method=auto gives the right ones",
+                    processName.c_str());
+        }
         SetPreferredScreenGrab(false);
         clearCurrentWgcTarget();
         return;
@@ -550,6 +560,13 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
                 "[Media] Auto inject fallback could not resolve a window/monitor for source PID %lu; "
                 "leaving fallback unarmed instead of capturing an unrelated primary monitor",
                 static_cast<unsigned long>(sourcePid));
+        }
+        if (fallbackReady && injectColorsUnknown) {
+            LogWarn("[Media] %s set its colours before Capture Engine could see it, on an HDR display: recording the "
+                    "composed picture, which has the right ones, instead of inject capture (hwnd=0x%p hmon=0x%p)",
+                    processName.c_str(), fallbackWindow, fallbackMonitor);
+            SetPreferredScreenGrab(true);
+            return;
         }
         MediaState().autoWgcFallbackArmed.store(fallbackReady, std::memory_order_release);
         SetPreferredScreenGrab(false);

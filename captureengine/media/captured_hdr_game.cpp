@@ -1,6 +1,7 @@
 #include "captured_hdr_game.h"
 
 #include "common/capture/screen_grab_privacy.h"
+#include "media_main_internal.h"
 #include "media_session_state.h"
 
 namespace {
@@ -98,6 +99,29 @@ bool ProcessFillsMonitor(uint32_t pid, HMONITOR monitor) {
     return search.found;
 }
 
+HMONITOR MonitorOfProcess(uint32_t pid) {
+    const HWND window = pid != 0 ? GetMainWindowForProcess(pid) : nullptr;
+    return window ? MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST)
+                  : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+}
+
+void WatchSourceDisplay(bool atOnce) {
+    MediaSessionState& media = MediaState();
+    const uint64_t nowMs = GetTickCount64();
+    if (!media.pSharedMem || (!atOnce && nowMs - media.sourceDisplayLookedMs < kLookEveryMs))
+        return;
+    media.sourceDisplayLookedMs = nowMs;
+    const PresentedColor color = media.pSharedMem->SourcePresentedColor();
+    if (color != PresentedColor::Undeclared && color != PresentedColor::UndeclaredScRgb)
+        return;
+    const uint32_t pid = media.pSharedMem->GetSourcePid();
+    const bool hdr = media.displays.IsHdr(MonitorOfProcess(pid), nowMs);
+    if (media.sourceDisplayIsHdr.exchange(hdr, std::memory_order_acq_rel) != hdr) {
+        LogInfo("[Media] The game's display shows %s; it presents %s (pid=%u)", hdr ? "HDR" : "SDR",
+                PresentedColorName(color), pid);
+    }
+}
+
 void WatchCapturedHdrGame(bool atOnce) {
     MediaSessionState& media = MediaState();
     const uint64_t nowMs = GetTickCount64();
@@ -108,7 +132,9 @@ void WatchCapturedHdrGame(bool atOnce) {
     CapturedHdrGame::Observation now;
     if (media.pSharedMem) {
         now.pid = media.pSharedMem->GetSourcePid();
-        now.hdr = media.pSharedMem->SourcePresentsHDR();
+        WatchSourceDisplay(atOnce);
+        now.hdr = PresentsHdrOn(media.pSharedMem->SourcePresentedColor(),
+                                media.sourceDisplayIsHdr.load(std::memory_order_acquire));
     }
     // Without an HDR game there is nothing to look for among the windows.
     now.fillsCapture = (now.hdr || media.capturedHdrGame.Active()) && FillsTheCapture(now.pid);

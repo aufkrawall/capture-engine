@@ -394,7 +394,8 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     qf.format = MediaState().pSharedMem->GetFormat();
                     qf.luidLow = MediaState().pSharedMem->GetLuidLowPart();
                     qf.luidHigh = MediaState().pSharedMem->GetLuidHighPart();
-                    qf.isHDR = (slot.captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_HDR) != 0;
+                    qf.isHDR = FramePresentsHdrOn(
+                        slot.captureFlags, MediaState().sourceDisplayIsHdr.load(std::memory_order_acquire));
                     if (qf.isShmem) {
                         const auto geometry = MediaState().pShmem
                             ? MediaState().pShmem->ReadGeometry(

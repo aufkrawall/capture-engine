@@ -466,6 +466,8 @@ void MediaProcessSession::Loop() {
 
         bool hasPendingInputs = false;
 
+        if (MediaState().recording)
+            WatchSourceDisplay(false);
         if (IsActiveScreenGrab() && MediaState().recording) {
             WatchCapturedHdrGame(false);
             if (recordingStartTime == 0) {

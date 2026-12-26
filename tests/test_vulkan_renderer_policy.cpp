@@ -745,6 +745,15 @@ TEST(VulkanRendererPolicySourceTest, DeviceLossStopsOverlayWorkAndSkipsIdleWait)
     EXPECT_NE(lifecycle.find("skipping device-idle wait during cleanup"), std::string::npos);
 }
 
+// After another game ended, the one the user returns to names itself again; one in the background does not.
+TEST(VulkanRendererPolicyTest, TheHookedGameInFrontClaimsAVacantSource) {
+    using ce::vulkan_renderer_policy::ShouldClaimVacantSource;
+    EXPECT_TRUE(ShouldClaimVacantSource(false, 4000, 4000));
+    EXPECT_FALSE(ShouldClaimVacantSource(false, 5000, 4000));
+    EXPECT_FALSE(ShouldClaimVacantSource(true, 4000, 4000)) << "a split renderer's client publishes nothing";
+    EXPECT_FALSE(ShouldClaimVacantSource(false, 0, 0));
+}
+
 TEST(VulkanRendererPolicySourceTest, FifoIsAppliedBeforeStreamlineDlssgSeesSwapchainCreation) {
     namespace fs = std::filesystem;
     const fs::path installSource = fs::current_path() / "hook" / "streamline" / "streamline_hook_install.cpp";
