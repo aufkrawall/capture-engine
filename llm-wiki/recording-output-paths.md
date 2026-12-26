@@ -182,7 +182,7 @@ Limits:
   Live and finalized replay require complete records. Crash recovery alone can salvage a truncated final record,
   and malformed magic or offsets outside the signed file-position range leave the spool available for recovery.
 - **Media-initiated stop notice (`common/capture/media_ended_recording.h`, ABI 75):** when the media helper ends a live
-  recording on its own (`OutputFailed`, `SourceContractChanged`, `VideoOutputLost`, or `OutputSpoolExhausted`), it
+  recording on its own (`OutputFailed`, `VideoOutputFailed`, or `OutputSpoolExhausted`), it
   publishes `ce::media_end::RequestStop` (`CaptureState::mediaEndedRecording`, encoding the recording's live stamp and
   reason) alongside `cmdStopRecording`. `RecordingSession::Reconcile` (`runtime/recording/recording_session.cpp`)
   recognizes the stamp-matched notice and retires the media child into `finalizing_` instead of mistaking its normal
@@ -198,20 +198,18 @@ Limits:
 
 `mediaengine/video/encode_geometry_policy.h` decides what a committed recording does when its capture source changes:
 
-- **Colour contract** (HDR on/off, 10-bit input appearing/disappearing): `ReinitForFormatModeChange` /
-  `PrepareFrameD3D11` used to `Stop()` and re-`Init()` with the preserved staging reservation, and the next
-  `avio_open2(AVIO_FLAG_WRITE)` truncated the same staging file - everything before the switch was lost. After
-  `fileOpened` the encoder now refuses the frame, calls `RequestStopForSourceContractChange` (shm
-  `cmdStopRecording`) and `WasLastOutputDegraded` reports it via `sourceContractChanged`. Pre-open re-init is
-  unchanged; `Init` itself refuses an encoder with `initDone` or `fileOpened` and releases the previous unopened
-  `fmtCtx`/`codecCtx`/`stream` (2026-10-19; they leaked once per recording start, `VideoEncoderReinitTest`). The
-  deferred writer thread already runs at that point but touches `fmtCtx` only once the output is open. Open: seamless continuation would need an SDR->HDR transform (`RgbColorTransform` has none) or
-  segmenting into a second file with a re-anchored audio timeline. Assessment 2026-09-24 (audit 4, not implemented):
-  SDR recording + source turns HDR is the bounded case - `SelectRgbColorTransform` already has `kScRgbToSdr` /
-  `kHdr10ToSdr`, so the 8-bit encoder can stay and only the conversion stage (VP/direct-RGB/shader resources keyed
-  on input format) must switch mid-stream without `Stop()`/`Init()`. HDR recording + source turns SDR needs a new
-  sRGB->PQ/BT.2020 transform with the Windows SDR white level as reference white. Segmenting needs a common split
-  instant across all audio tracks with exact per-file lengths, which the CFR lattice/priming design does not offer.
+- **Colour** (HDR on/off, 10-bit input appearing/disappearing; since 2026-12-26 the recording goes on, before that it
+  was ended there): `OutputColorContract` (`mediaengine/video/output_color_contract.h`) keeps the HDR state and bit depth
+  the stream header states, committed with the locked size in `CommitOutputContract`. `ShouldEncodeHdrOutput` and
+  `ShouldUse10BitOutput` answer from it while the output is open, and `AdoptSourceColor` only takes over what the source
+  is now (log `Source colour changed`). `GetRgbColorTransform` then converts: HDR into an SDR file by the existing tone
+  mapping, SDR into an HDR file by `kSrgbToHdr10`/`kLinearSdrToHdr10`, with white at the Windows SDR white of the
+  display and nothing above it, as DWM shows SDR on an HDR desktop. That white is the last one read while the source was
+  HDR (`UpdateSdrWhiteLevelForCaptureArea`), because an SDR display has none. Such frames stay RGB in the retained
+  reservoir. Before the output is open a re-initialization picks the new contract; `Init` refuses an encoder with
+  `initDone` or `fileOpened` and releases the previous unopened `fmtCtx`/`codecCtx`/`stream` (2026-10-19,
+  `VideoEncoderReinitTest`). Tests: `OutputColorContractTest`, `ScreenGrabColorContractTest`,
+  `HdrTonemapParityTest.SdrInAnHdrRecordingSitsAtTheWindowsSdrWhite`. No recording of a real HDR switch yet.
 - **Size**: the geometry is locked at header acceptance (`lockedGeometryWidth/Height`). A resized source is drawn
   by `FitSourceToLockedGeometry` (`video_encoder_geometry.cpp`) into a CE texture of the locked size, aspect
   preserved, centred on black, linear sampling, same typed format - every downstream path (VP, direct RGB, HDR
@@ -250,15 +248,23 @@ another monitor changes nothing. It is looked at ten times a second and stamped 
 frames of a mode switch are bridged for 2 s; a minimized game is the desktop at once. Log: `[Media] The captured picture is
 ...` and `[HDR->SDR] ... content=absolute-HDR|desktop-1:1`, both on change.
 
-Whether a game presents HDR is one field of the shared layout, `hdrSourcePid_`: the process that does, not yes or no
-(ABI 84, 2026-12-22). The layout outlives games, only the D3D11, D3D12 and Vulkan hooks report, and nobody cleared the old
-flag, so a D3D8/9, DirectDraw or OpenGL game was HDR when the game before it had been: inject recordings got the HDR
-labels, screen grabs and WGC screenshots the HDR calibration. Rules (`SetPresentsHDR`, `test_shared_hdr_source.cpp`): SDR
-only takes back the process's own report, and HDR does not displace that of the session's source or its split renderer.
-Readers ask for the source (`SourcePresentsHDR`) or for the process a frame came from (`PresentsHDR(slot.sourcePid)`).
-The DXGI hooks report with every Present. The Vulkan layer learns it once per swapchain, so it repeats the report to a new
-host (`RepublishCaptureTransportForHost`; a restarted CE took a running HDR Vulkan game for SDR) and when another process
-has taken the field (`LayerIPC_KeepPresentsHDR`, log `HDR reported again`).
+What a game presents is kept per process: `SharedMemoryLayout::PresentedColors()` (`presented_color_reports.h`, ABI 87,
+2026-12-26) holds eight entries of PID and `PresentedColor`. `Undeclared` is a 10-bit swapchain whose colour space CE could
+not see, `UndeclaredScRgb` an FP16 one that declared nothing. Before that one field named the one process that presents
+HDR (ABI 84): a second HDR game took it, left it empty when it ended, and the first game was SDR from then on. Rules:
+- A process reports only itself, with every Present. Of several swapchains the largest speaks
+  (`hook/present/speaking_swapchain.h`), so a tool window does not decide. A hook withdraws its entry when it goes dormant,
+  the inject role that of an ended process (`RetireEnded`).
+- Readers ask for the source (`SourcePresentedColor`, the split renderer's entry first). Each inject frame carries the
+  answer of the moment it was published (`SHARED_FRAME_CAPTURE_PRESENTED_HDR`, `..._UNDECLARED_SCRGB`).
+- Undeclared FP16 is HDR on an HDR display only (`PresentsHdrOn`). `WatchSourceDisplay` keeps what the game's display
+  shows, ten times a second.
+- An undeclared 10-bit swapchain on an HDR display (`InjectColorsAreUnknown`): `capture_method=auto` records the composed
+  picture instead of inject capture, explicit `inject` warns in the log and records it as SDR.
+- When the source ends, the hooked game in front takes the vacant place (`ClaimVacantSource`, from the hook thread's loop)
+  and publishes its own textures again if another process had replaced them (`TransportReplacedByAnother`).
+Tests: `test_shared_hdr_source.cpp`, `test_dxgi_color_space_knowledge.cpp`. Not followed: which of several running games is
+in front while the source is still alive. No hardware run yet.
 
 Limits: an HDR game CE is not hooked into counts as the desktop, so its highlights above the slider's white are cut off. The
 slider is read when the captured monitor changes, not while a recording runs. No hardware run yet (2026-12-22).
