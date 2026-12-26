@@ -49,6 +49,14 @@ const char* ParentCheckName(ce::inject_frame_source::ParentCheck check) {
     return "unknown";
 }
 
+// Whether `source` still is the session's, and stays it for the recording. A replay buffer has no end to wait for: the next
+// game is followed there.
+bool KeepSourceForRecording(const SourceClaim& source) {
+    SharedMemoryLayout& shared = *MediaState().pSharedMem;
+    return MediaState().replayBuffer.load(std::memory_order_acquire) ? shared.GetSource() == source
+                                                                     : shared.HoldSource(source);
+}
+
 // The first frame decides about the file's colours. A game that had presented nothing when the recording began can turn
 // out to have set its colours before the hook could see it; on an HDR display the composed picture has the right ones.
 // Once one is recorded the file stays with the game; `reported` keeps what such a frame means then to one line.
@@ -374,7 +382,8 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     // names the session source as client and it is still that source's direct
                     // child (common/capture/inject_frame_source_policy.h). Rejecting it here left Remix
                     // recordings stuck before the first live frame (session 20260929_031827).
-                    const uint32_t sessionSourcePid = MediaState().pSharedMem->GetSourcePid();
+                    const SourceClaim sessionSource = MediaState().pSharedMem->GetSource();
+                    const uint32_t sessionSourcePid = sessionSource.pid;
                     const uint64_t vulkanLayerClaim =
                         MediaState().pSharedMem->runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
                     const uint32_t claimRendererPid = ce::vulkan_layer_claim::RendererPid(vulkanLayerClaim);
@@ -502,6 +511,13 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                         }
                     }
 
+                    // Another game can have become the source since the frame was admitted. It is kept out before this
+                    // frame decides about the file.
+                    if (!dropFrame && validHandles && !KeepSourceForRecording(sessionSource)) {
+                        LogInfo("[Inject Thread] Dropping frame=%u: the session follows another game now (was pid=%u)",
+                                slot.frameIndex, sessionSource.pid);
+                        dropFrame = true;
+                    }
                     if (!dropFrame && validHandles) {
                         const bool firstFrame = !MediaState().injectHandover.GameDelivers();
                         if (OfferToRecording(slot.captureFlags, unknownColorsReported) !=
@@ -512,9 +528,6 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                         } else {
                             // Push cannot fail and always takes ownership; qf is moved-from
                             // below, so no post-push recovery path may touch it.
-                            // A replay buffer has no end to wait for: the next game is followed there.
-                            if (!MediaState().replayBuffer.load(std::memory_order_acquire))
-                                MediaState().pSharedMem->HoldSource(sessionSourcePid);
                             const InjectFrameLineage lineage = MakeInjectFrameLineage(qf);
                             MediaState().frameQueue.Push(std::move(qf));
                             static uint64_t s_lastQueuedLineageLogTick = 0;

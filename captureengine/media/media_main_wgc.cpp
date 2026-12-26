@@ -509,6 +509,9 @@ void StopInjectCapturePipeline() {
         SetEvent(MediaState().injectCaptureShutdownEvent);
     }
     JoinThreadWithTimeout(MediaState().injectCaptureThread, 5000, "inject capture");
+    // Only that thread holds the game it records.
+    if (MediaState().pSharedMem)
+        MediaState().pSharedMem->LetSourceGo();
 }
 
 void SyncDuplicationCursorSuppression(bool suppress) {

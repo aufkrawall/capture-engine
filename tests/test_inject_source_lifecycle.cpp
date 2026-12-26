@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include "common/ipc/shared_defs.h"
 #include "source_fragment_reader.h"
@@ -118,15 +120,14 @@ TEST_F(SourceRetirementTest, AGameOnlyGivesUpItsOwnPlace) {
 // A second hooked program that was started during a recording took the place of the recorded game, whose frames were
 // refused from then on: the recording went on with a still picture.
 TEST_F(SourceRetirementTest, ARecordingKeepsItsGame) {
-    auto& state = layout_->runtimeState;
-    state.captureRequested.store(true);
-    state.SetRuntimeFlag(kCaptureRuntimeFlagInjectVideoCaptureRequested, true);
     PublishAsSource(kGame);
+    const SourceClaim before = layout_->GetSource();
     EXPECT_TRUE(layout_->AttachSource(kNextGame)) << "nothing is recorded yet";
     ASSERT_TRUE(layout_->AttachSource(kGame));
-    layout_->HoldSource(kNextGame);
+    EXPECT_FALSE(layout_->HoldSource(before)) << "a later attachment with the same process id";
     const SourceClaim recorded = layout_->GetSource();
-    layout_->HoldSource(kGame);
+    EXPECT_TRUE(layout_->HoldSource(recorded));
+    EXPECT_TRUE(layout_->HoldSource(recorded)) << "with every frame";
     EXPECT_EQ(layout_->GetSource(), recorded) << "being held changes nothing about who it is";
 
     EXPECT_FALSE(layout_->AttachSource(kNextGame));
@@ -135,29 +136,52 @@ TEST_F(SourceRetirementTest, ARecordingKeepsItsGame) {
     EXPECT_TRUE(layout_->MayProduceFrames(kGame));
 
     // The recording ends, and the other one is asked again.
-    state.SetRuntimeFlag(kCaptureRuntimeFlagInjectVideoCaptureRequested, false);
+    layout_->LetSourceGo();
     EXPECT_TRUE(layout_->TakeSourcePlace(kNextGame));
     EXPECT_EQ(layout_->GetSourcePid(), kNextGame);
 }
 
 TEST_F(SourceRetirementTest, ARecordedGameThatEndsLeavesItsPlace) {
-    auto& state = layout_->runtimeState;
-    state.captureRequested.store(true);
-    state.SetRuntimeFlag(kCaptureRuntimeFlagInjectVideoCaptureRequested, true);
     PublishAsSource(kGame);
-    layout_->HoldSource(kGame);
+    ASSERT_TRUE(layout_->HoldSource(layout_->GetSource()));
     ASSERT_TRUE(layout_->RetireSource(layout_->GetSource()));
     EXPECT_TRUE(layout_->ClaimVacantSource(kNextGame));
     PublishAsSource(kGame);
-    layout_->HoldSource(kGame);
+    ASSERT_TRUE(layout_->HoldSource(layout_->GetSource()));
     layout_->ReleaseSource(kGame);
     EXPECT_TRUE(layout_->AttachSource(kNextGame));
 
     // The next recording starts with nothing recorded.
     PublishAsSource(kGame);
-    layout_->HoldSource(kGame);
+    ASSERT_TRUE(layout_->HoldSource(layout_->GetSource()));
     layout_->LetSourceGo();
     EXPECT_TRUE(layout_->AttachSource(kNextGame));
+}
+
+// A game attached between the look at the source and the hold. The hold failed without a word, the frame opened the file,
+// and the other game's frames went into it.
+TEST_F(SourceRetirementTest, AFrameIsRecordedOnlyOfTheGameThatIsHeld) {
+    constexpr int kRecordings = 5000;
+    std::atomic<int> attaching{0};
+    std::thread other([&] {
+        for (int i = 0; i < kRecordings; ++i) {
+            while (attaching.load(std::memory_order_acquire) <= i)
+                std::this_thread::yield();
+            layout_->AttachSource(kNextGame);
+        }
+    });
+    for (int i = 0; i < kRecordings; ++i) {
+        layout_->LetSourceGo();
+        const SourceClaim admitted = layout_->BeginSource(kGame);
+        attaching.store(i + 1, std::memory_order_release);
+        const bool held = layout_->HoldSource(admitted);
+        const SourceClaim now = layout_->GetSource();
+        if (held)
+            EXPECT_EQ(now, admitted) << "recorded, so it stays";
+        else
+            EXPECT_EQ(now.pid, kNextGame);
+    }
+    other.join();
 }
 
 // The game a screenshot was asked of ended, and Windows gave its id to the next one.

@@ -437,16 +437,14 @@ public:
         return TakeSourcePlace(pid);
     }
     bool TakeSourcePlace(uint32_t pid) {
-        if (runtimeState.IsInjectVideoCaptureRequested())
-            return source_.BeginUnlessHeld(pid);
-        source_.Begin(pid);
-        return true;
+        return source_.BeginUnlessHeld(pid);
     }
-    // A frame of `pid` went into a recording, which keeps to its game from then on.
-    void HoldSource(uint32_t pid) {
-        source_.Hold(pid);
+    // Before a frame of `source` goes into a recording, which keeps to its game from then on. False: another game has the
+    // place, and the frame does not belong into the recording.
+    bool HoldSource(const SourceClaim& source) {
+        return source_.Hold(source);
     }
-    // The next recording has recorded nothing yet.
+    // The recording has ended, or the next one has recorded nothing yet.
     void LetSourceGo() {
         source_.LetGo();
     }

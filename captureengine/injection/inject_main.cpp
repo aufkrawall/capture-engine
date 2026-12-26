@@ -427,6 +427,7 @@ int RunInjectRole(RoleContext& context, const AppConfig& config) {
                     case ProcessCommand::StopRecording:
                         pSharedMem->runtimeState.SetRecordingStartIntent(RecordingStartIntent::Idle);
                         pSharedMem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectVideoCaptureRequested, false);
+                        pSharedMem->LetSourceGo();  // a media process that has crashed does not
                         // Replay buffer telemetry is media-owned live state: no session feeds it after a stop.
                         pSharedMem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive, false);
                         pSharedMem->runtimeState.replayBufferedMs.store(0, std::memory_order_release);

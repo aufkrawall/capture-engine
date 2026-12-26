@@ -45,12 +45,16 @@ public:
         return true;
     }
 
-    // Holds `pid`, if it is the source, until it gives the place up, another takes it, or LetGo().
-    void Hold(uint32_t pid) {
+    // Holds exactly this attachment until it gives the place up or LetGo(). False when it is not the source any more: who
+    // was going to use it as that must not.
+    bool Hold(const SourceClaim& source) {
         uint64_t before = value_.load(std::memory_order_acquire);
-        while (pid != 0 && Unpack(before).pid == pid && (before & kHeld) == 0 &&
-               !value_.compare_exchange_weak(before, before | kHeld, std::memory_order_acq_rel)) {
+        while (source && Unpack(before) == source) {
+            if ((before & kHeld) != 0 ||
+                value_.compare_exchange_weak(before, before | kHeld, std::memory_order_acq_rel))
+                return true;
         }
+        return false;
     }
     void LetGo() {
         value_.fetch_and(~kHeld, std::memory_order_acq_rel);
