@@ -82,6 +82,7 @@ CWrapDXGISwapChain::CWrapDXGISwapChain(IDXGISwapChain* pReal, IUnknown* pDevice,
         // Store wrapper pointer on real swapchain for retrieval
         void* pThis = this;
         pReal->SetPrivateData(IID_CWrapDXGISwapChain, sizeof(void*), reinterpret_cast<void*>(&pThis));
+        DXGIShared::NoteSwapChainWrapped(pReal);
     }
 
     WrapperStateManager::Get().RegisterSwapchain(this, pReal);

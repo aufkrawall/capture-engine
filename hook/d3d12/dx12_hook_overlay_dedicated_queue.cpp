@@ -248,7 +248,7 @@ if (outSupported)
     *outSupported = supported;
 if (logPrefix) {
     const auto knowledge = DXGIShared::QuerySwapChainColorSpaceKnowledge(swapchain);
-    const bool ambiguous = ce::presentation_color::IsColorSpaceAmbiguous(format, knowledge);
+    const bool ambiguous = !isActualHDR && ce::presentation_color::IsColorSpaceAmbiguous(format, knowledge);
     HookLogImportant("%s - format=%d tracked=%d colorSpace=%d knowledge=%s encoding=%s isHDR=%d%s", logPrefix,
                      static_cast<int>(format), hasTrackedColorSpace ? 1 : 0, static_cast<int>(colorSpace),
                      ce::presentation_color::DescribeColorSpaceKnowledge(knowledge),

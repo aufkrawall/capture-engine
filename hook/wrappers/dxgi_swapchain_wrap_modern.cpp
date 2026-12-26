@@ -277,8 +277,7 @@ HRESULT STDMETHODCALLTYPE CWrapDXGISwapChain::CheckColorSpaceSupport(DXGI_COLOR_
 HRESULT STDMETHODCALLTYPE CWrapDXGISwapChain::SetColorSpace1(DXGI_COLOR_SPACE_TYPE ColorSpace) {
     if (!m_pReal3)
         return DXGI_ERROR_UNSUPPORTED;
-    if (HookIsShuttingDown())
-        return m_pReal3->SetColorSpace1(ColorSpace);
+    // Recorded while dormant as well, like the detour of an unwrapped swapchain does.
     return DXGIShared::SetSwapChainColorSpaceFromWrapper(m_pReal3, m_pReal, ColorSpace);
 }
 

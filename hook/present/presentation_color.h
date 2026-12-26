@@ -12,10 +12,11 @@ enum class Encoding {
     Unsupported,
 };
 
-// A presentation's encoding and whether CE saw how it was established. `colorSpaceUnknown` means the
-// swapchain had presented before CE attached and never set its colour space since: whatever the game set
-// back then is invisible (DXGI has no getter), so `encoding` is DXGI's default for the format - for
-// R10G10B10A2 that is SDR, although the game may well be presenting HDR10 (session 20261212_092059).
+// A presentation's encoding and whether CE saw how it was established. With `colorSpaceUnknown`, `encoding` is
+// DXGI's default for the format, and one of two things is open. R10G10B10A2: the swapchain had presented before
+// CE could see its colour space set and never set it since (DXGI has no getter), so the game may well be
+// presenting HDR10 although the default is SDR (session 20261212_092059). FP16: the game declared nothing, so the
+// pixels are linear scRGB for certain, but only an HDR display shows them as HDR.
 struct PresentationContract {
     Encoding encoding = Encoding::Unsupported;
     bool colorSpaceUnknown = false;
