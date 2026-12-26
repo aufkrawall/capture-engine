@@ -49,6 +49,10 @@ bool WriteBytes(const std::filesystem::path& path, const std::string& bytes) {
     return ok != FALSE && written == bytes.size();
 }
 
+// The start of a 320x180 JPEG, up to its frame header. A build that finishes between two requests is answered from the
+// cache, which reads the size back: bytes without a header are no picture there, and the file would be built again.
+const std::string kPicture("\xFF\xD8\xFF\xC0\x00\x11\x08\x00\xB4\x01\x40\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01", 21);
+
 AgentFrame Request(const std::filesystem::path& path) {
     AgentFrame frame;
     frame.request_id = 41;
@@ -114,8 +118,8 @@ protected:
     ce::frontend::agent::ThumbnailEncoder Encoder() {
         return [this](const ThumbnailImage&, bool, const std::wstring& path, uint64_t& bytes, std::string&) {
             ++encoded_;
-            bytes = 7;
-            return WriteBytes(path, "picture");
+            bytes = kPicture.size();
+            return WriteBytes(path, kPicture);
         };
     }
     // Asks until the build that is running has been collected.
@@ -145,7 +149,7 @@ TEST_F(ThumbnailBuildTest, ASlowPictureCostsNoAnswerAndIsCollectedLater) {
     ASSERT_EQ(reply.fields.size(), 3u);
     EXPECT_EQ(reply.fields[0], 320);
     EXPECT_EQ(reply.fields[1], 180);
-    EXPECT_EQ(reply.fields[2], 7);
+    EXPECT_EQ(reply.fields[2], static_cast<int64_t>(kPicture.size()));
     EXPECT_EQ(stuck.calls, 1) << "later questions wait for the build of the first";
     EXPECT_EQ(encoded_, 1);
 }
