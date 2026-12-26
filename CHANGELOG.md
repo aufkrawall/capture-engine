@@ -6,6 +6,8 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Building from a long Windows path** — MediaEngine now links through a response file when the command would exceed the Windows limit, including during sanitizer verification.
+
 - **DirectX 11 and 12 HDR tracking** — A failed or occluded presentation no longer updates the game's reported colours when Capture Engine can match the result to the swapchain.
 
 - **Vulkan and DXVK capture** — A smaller or equally sized tool window can no longer take over recording or screenshots just by rendering faster. Changing Vulkan devices keeps each frame paired with its own synchronization fence.

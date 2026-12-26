@@ -26,7 +26,7 @@ class BuildFlagPolicyTest(unittest.TestCase):
         self.assertTrue(build.should_reuse_product_objects(False, False, True, False))
         self.assertFalse(build.should_reuse_product_objects(True, False, True, False, True))
 
-    def test_long_hook_link_uses_a_clang_response_file(self) -> None:
+    def test_long_hook_and_mediaengine_links_use_clang_response_files(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             response_file = str(Path(temporary) / "hook_x64_link.rsp")
             command = [
@@ -49,10 +49,12 @@ class BuildFlagPolicyTest(unittest.TestCase):
                 '"C:/output/capture_hook_x64.dll"\n',
             )
 
-        project_source = (Path(build.__file__).parent / "tools" / "build" / "build_project.py").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("prepare_command_with_response_file(", project_source)
+            # Long worktree paths pushed the sanitizer MediaEngine link past CreateProcess's limit.
+            media_rsp = str(Path(temporary) / "mediaengine_link.rsp")
+            objects = [f"C:/nested worktree/{'x' * 110}/mediaengine/{i}.o" for i in range(250)]
+            link = ["clang++.exe", *objects, "-o", "mediaengine.tmp.dll"]
+            self.assertEqual(build.prepare_command_with_response_file(link, media_rsp), [link[0], "@" + media_rsp])
+            self.assertEqual(Path(media_rsp).read_text(encoding="utf-8").splitlines(), [f'"{arg}"' for arg in link[1:]])
 
     def test_ffmpeg_notice_documents_vendor_runtime_boundary(self) -> None:
         notice = (Path(build.__file__).parent / "tools" / "licenses" / "FFmpeg_NOTICE.txt").read_text(encoding="utf-8")

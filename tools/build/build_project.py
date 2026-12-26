@@ -565,7 +565,10 @@ def compile_project(
                 cmd: List[str] = (
                     [curr_clang_exe] + me_objs + common_objs + me_ldflags + ffmpeg_import_libs + ["-o", temp_me_dll]
                 )
-                run_command(cmd, env=curr_env)
+                execute_cmd = prepare_command_with_response_file(
+                    cmd, os.path.join(curr_obj_dir, "mediaengine_link.rsp")
+                )
+                run_command(execute_cmd, env=curr_env)
                 if not safe_copy_file(temp_me_dll, me_dll):
                     log("ERROR: Failed to place mediaengine.dll (destination may be locked)")
                     sys.exit(1)
