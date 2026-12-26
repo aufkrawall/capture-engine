@@ -6,6 +6,8 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **DirectX 11 and 12 HDR tracking** — A failed or occluded presentation no longer updates the game's reported colours when Capture Engine can match the result to the swapchain.
+
 - **Vulkan and DXVK capture** — A smaller or equally sized tool window can no longer take over recording or screenshots just by rendering faster. Changing Vulkan devices keeps each frame paired with its own synchronization fence.
 
 - **Automatic screen capture** — When Windows is switching HDR modes, fallback waits for the display mode before choosing the recording format. Opening another hooked game after handover preserves the recorded game's HDR calibration.

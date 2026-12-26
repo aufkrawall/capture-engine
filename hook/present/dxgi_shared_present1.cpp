@@ -1,5 +1,6 @@
 #include "dxgi_shared_forwarded_present.h"
 #include "dxgi_shared_internal.h"
+#include "dxgi_present_color_scope.h"
 #include "hook/fg/fg_transition_trace.h"
 #include "hook/streamline/streamline_runtime_policy.h"
 #include "d3d11_prerender_present_scope.h"
@@ -20,6 +21,7 @@ namespace DXGIShared {
 HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags,
                                          const DXGI_PRESENT_PARAMETERS* pPresentParameters) {
     detail::PresentPacingScope pacing(pSwapChain, (Flags & DXGI_PRESENT_TEST) == 0);
+    PresentColorScope colors(pSwapChain);
     if (ce::translated_swapchain::HasNativeOwner(pSwapChain)) {
         pacing.Suppress();
         return CallOriginalPresent1(pSwapChain, SyncInterval, Flags, pPresentParameters);

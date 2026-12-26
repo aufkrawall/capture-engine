@@ -20,6 +20,7 @@
 #include "common/ipc/shared_defs.h"
 #include "hook/capture/screenshot_hook.h"
 #include "hook/present/dxgi_presentation_color.h"
+#include "hook/present/dxgi_present_color_scope.h"
 #include "hook/present/dxgi_shared.h"
 #include "hook/present/dxgi_shared_internal.h"
 #include "hook/present/presented_color_report.h"
@@ -210,6 +211,37 @@ TEST(DxgiColorSpaceKnowledgeTest, AnUndeclaredFp16ChainIsScRgbWhoseHdrDependsOnT
     const auto declared = DXGIShared::ResolveSwapChainPresentationContract(&game, DXGI_FORMAT_R16G16B16A16_FLOAT);
     EXPECT_FALSE(declared.colorSpaceUnknown);
     EXPECT_EQ(pc::ReportedColor(declared), PresentedColor::Hdr);
+}
+
+TEST(DxgiColorSpaceKnowledgeTest, OnlyTheMatchingSuccessfulPresentPublishesItsColour) {
+    const auto memory = std::make_unique<SharedMemoryLayout>();
+    const uint32_t pid = GetCurrentProcessId();
+    DXGI_SWAP_CHAIN_DESC desc{};
+    desc.BufferDesc.Width = 7680;
+    desc.BufferDesc.Height = 4320;
+    desc.BufferDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    FakeCountingSwapChain game(0), nested(0);
+    ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&game, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
+    using DXGIShared::PresentColorScope;
+    PresentColorScope outer(&game);
+    ASSERT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &game, desc));
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::NotReported);
+    desc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    {
+        PresentColorScope inner(&nested);
+        ASSERT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &nested, desc));
+        PresentColorScope::Finish(S_OK, memory.get());
+    }
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Sdr);
+    PresentColorScope::Finish(DXGI_ERROR_WAS_STILL_DRAWING, memory.get());
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Sdr);
+    desc.BufferDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    for (HRESULT result : {static_cast<HRESULT>(DXGI_STATUS_OCCLUDED), S_OK}) {
+        PresentColorScope wrapper(&nested, &game);
+        ASSERT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &game, desc));
+        PresentColorScope::Finish(result, memory.get());
+        EXPECT_EQ(memory->PresentedColors().Of(pid), result == S_OK ? PresentedColor::Hdr : PresentedColor::Sdr);
+    }
 }
 
 // What every site that sees a swapchain reports to the host, a stale answer included: a Direct3D 12 game that went from

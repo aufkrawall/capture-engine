@@ -1,4 +1,5 @@
 #include "dxgi_swapchain_wrap_internal.h"
+#include "hook/present/dxgi_present_color_scope.h"
 #include "hook/present/translated_swapchain_owner.h"
 #include "hook/present/dxgi_shared_detail/present_pacing_scope.h"
 #include "hook/present/present_stage_cost.h"
@@ -174,9 +175,7 @@ void CWrapDXGISwapChain::DrawOverlay() {
 HRESULT STDMETHODCALLTYPE CWrapDXGISwapChain::Present(UINT SyncInterval, UINT Flags) {
     IDXGISwapChain* pRealCached = nullptr;
     const bool perfLoggingEnabled = !m_IsD3D12 && PerfLogger::Get().IsEnabled();
-    // A D3D12 frame's CSV row is ProcessFrame's; this present only owes it the detailed debug sample, picked
-    // before the acquire so the sample times the acquire too. A pass-through below takes its tick without
-    // committing a sample; a status probe presents nothing and takes none.
+    // ProcessFrame owns D3D12 CSV rows. Pick debug samples before acquisition to include its cost.
     uint64_t debugFrameNum = 0;
     if (m_IsD3D12 && (Flags & DXGI_PRESENT_TEST) == 0 && PerfLogger::Get().IsEnabled()) {
         static std::atomic<uint64_t> s_presentDebugFrame{0};
@@ -195,6 +194,7 @@ HRESULT STDMETHODCALLTYPE CWrapDXGISwapChain::Present(UINT SyncInterval, UINT Fl
     auto realSwapchainGuard = ::ce::make_scope_guard([&] { if (pRealCached) pRealCached->Release(); });
     const int32_t acquireUs = phaseClock.ElapsedUs(acquireStartUs);
     DXGIShared::detail::PresentPacingScope pacing(pRealCached, (Flags & DXGI_PRESENT_TEST) == 0);
+    DXGIShared::PresentColorScope colors(pRealCached, this);
     if ((Flags & DXGI_PRESENT_TEST) || HookIsShuttingDown() || ce::translated_swapchain::HasNativeOwner(pRealCached)) {
         pacing.Suppress();
         return pRealCached ? pRealCached->Present(SyncInterval, Flags) : DXGI_ERROR_INVALID_CALL;
@@ -585,6 +585,7 @@ HRESULT STDMETHODCALLTYPE CWrapDXGISwapChain::Present1(UINT SyncInterval, UINT P
     }
     auto realSwapchainGuard = ::ce::make_scope_guard([&] { if (pReal1Cached) pReal1Cached->Release(); });
     DXGIShared::detail::PresentPacingScope pacing(pReal1Cached, (PresentFlags & DXGI_PRESENT_TEST) == 0);
+    DXGIShared::PresentColorScope colors(pReal1Cached, this);
     if ((PresentFlags & DXGI_PRESENT_TEST) || HookIsShuttingDown() || ce::translated_swapchain::HasNativeOwner(pReal1Cached)) {
         pacing.Suppress();
         return pReal1Cached ? pReal1Cached->Present1(SyncInterval, PresentFlags, pPresentParameters) : DXGI_ERROR_INVALID_CALL;

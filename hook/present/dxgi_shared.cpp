@@ -1,4 +1,5 @@
 #include "dxgi_shared_internal.h"
+#include "dxgi_present_color_scope.h"
 #include "hook/fg/fg_transition_trace.h"
 #include "device_loss_latch.h"
 #include "swapchain_api_classifier.h"
@@ -363,6 +364,7 @@ DWORD GetThreadStuckInsideCePresentHook() {
 }
 
 void NotePresentDeviceResult(HRESULT presentResult, const char* source) {
+    PresentColorScope::Finish(presentResult, GetHookSharedMemory());
     using ce::device_loss::PresentResultTransition;
     const bool latched = g_SharedState.deviceRemovedFatal.load(std::memory_order_acquire);
     const PresentResultTransition transition =

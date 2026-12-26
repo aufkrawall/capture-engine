@@ -1,4 +1,5 @@
 #include "dxgi_shared_internal.h"
+#include "dxgi_present_color_scope.h"
 #include "hook/fg/fg_transition_trace.h"
 #include "hook/streamline/streamline_runtime_policy.h"
 #include "scanout_stall_report.h"
@@ -333,6 +334,7 @@ PresentCallContext CapturePresentCallContext(IDXGISwapChain* pSwapChain,
 
 namespace DXGIShared {
 HRESULT STDMETHODCALLTYPE DetourPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags) {
+    PresentColorScope colors(pSwapChain);
     detail::PresentPacingScope pacing(pSwapChain, (Flags & DXGI_PRESENT_TEST) == 0);
     if (ce::translated_swapchain::HasNativeOwner(pSwapChain)) {
         pacing.Suppress();

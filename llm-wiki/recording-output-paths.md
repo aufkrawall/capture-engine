@@ -273,10 +273,9 @@ from then on. Rules:
   present won, frame by frame. That holds for one window (ABI 90): in two they see two swapchains, the larger picture is
   the game's (`PictureOf`), and a frame takes nothing from the other observer (`FrameColor`).
 - The Vulkan layer reports after a Present that succeeded (`ce::vulkan_present::Presented`, own result in `pResults`), and
-  only takes its place back before it (`LayerIPC_ClaimPresentation`). DXGI reports before it. A DXGI Present can fail
-  without a lost device (`DXGI_ERROR_WAS_STILL_DRAWING`), but then the same swapchain presents again, so the report is at
-  most one Present early, and each recorded frame carries its own colour. The result belongs to another swapchain object
-  than the report where frame generation or an overlay wraps it, so tying the two together could lose the report.
+  only takes its place back before it (`LayerIPC_ClaimPresentation`). DXGI defers a matching receiver or wrapper's
+  observation to S_OK (`PresentColorScope`). Nested calls have separate results. An independent FG callback with
+  no matching receiver still reports at observation time. Frame colour remains stamped at copy time.
 - D3D12 keeps what is known of the game's swapchain for everything drawn elsewhere (overlay under FG, FSR screenshots) in
   `KnownPresentation` (`hook/present/known_presentation.h`), written only through `NotePresentation`. A 10-bit chain CE could
   not see inherits the state in the same window and clears it in another. Two of three writers used to store it as SDR.

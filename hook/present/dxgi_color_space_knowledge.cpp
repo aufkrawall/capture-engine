@@ -4,6 +4,7 @@
 // Vulkan title on NVIDIA's DXGI transport: HDR10 content saved as a washed-out SDR PNG).
 
 #include "dxgi_shared_internal.h"
+#include "dxgi_present_color_scope.h"
 #include "presented_color_report.h"
 #include "speaking_swapchain.h"
 
@@ -114,6 +115,33 @@ FrameColorStamp FrameColorOf(const SharedMemoryLayout& sharedMemory, IDXGISwapCh
         PresentedColorObserver::kDxgi, window);
 }
 
+static void PublishPicture(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
+                           const PresentedSwapchain& picture, DXGI_FORMAT format) {
+    const uint32_t pid = GetCurrentProcessId();
+    PresentedColorReports& reports = sharedMemory->PresentedColors();
+    const PresentedColor color = picture.color;
+    const PresentedColor before = reports.Of(pid, PresentedColorObserver::kDxgi).color;
+    const bool taken = reports.Report(pid, picture, PresentedColorObserver::kDxgi);
+    if (color == before)
+        return;
+    static ce::log_meter::ChangeGate s_gate;
+    if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapChain, format, color, before, taken))) {
+        HookLogImportant("DXGI: Presented color %s reported (was %s, sc=%p format=%d window=%p taken=%d)%s",
+                         PresentedColorName(color), PresentedColorName(before), static_cast<void*>(swapChain),
+                         static_cast<int>(format), ULongToHandle(picture.window), taken ? 1 : 0,
+                         ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    }
+}
+
+void PresentColorScope::Finish(HRESULT result, SharedMemoryLayout* live) {
+    if (!current_ || !current_->mapping_)
+        return;
+    const bool publish = result == S_OK && current_->mapping_ == live;
+    current_->mapping_ = nullptr;
+    if (publish)
+        PublishPicture(live, current_->chain_, current_->picture_, current_->format_);
+}
+
 bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
                           const DXGI_SWAP_CHAIN_DESC& desc) {
     static ce::SpeakingSwapchain s_speaker;
@@ -124,22 +152,12 @@ bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swap
         return false;
     }
     const DXGI_FORMAT format = desc.BufferDesc.Format;
-    const uint32_t pid = GetCurrentProcessId();
-    PresentedColorReports& reports = sharedMemory->PresentedColors();
     const PresentedColor color =
         ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format));
-    const PresentedColor before = reports.Of(pid, PresentedColorObserver::kDxgi).color;
-    const bool taken =
-        reports.Report(pid, {color, HandleToULong(desc.OutputWindow), pixels}, PresentedColorObserver::kDxgi);
-    if (color == before)
-        return true;
-    static ce::log_meter::ChangeGate s_gate;
-    if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapChain, format, color, before, taken))) {
-        HookLogImportant("DXGI: Presented color %s reported (was %s, sc=%p format=%d window=%p taken=%d)%s",
-                         PresentedColorName(color), PresentedColorName(before), static_cast<void*>(swapChain),
-                         static_cast<int>(format), static_cast<void*>(desc.OutputWindow), taken ? 1 : 0,
-                         ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
-    }
+    const PresentedSwapchain picture{color, HandleToULong(desc.OutputWindow), pixels};
+    // Independent FG callbacks can name a different output with no corresponding result here.
+    if (!PresentColorScope::Defer(sharedMemory, swapChain, picture, format))
+        PublishPicture(sharedMemory, swapChain, picture, format);
     return true;
 }
 
