@@ -318,7 +318,7 @@ public:
 
         // A new generation must be visible before any of its handles: a
         // re-created texture or fence can reuse a closed handle's value.
-        publishedTransportGeneration.store(static_cast<uint32_t>(sharedMem->BeginTransportGeneration()),
+        publishedTransportGeneration.store(sharedMem->BeginTransportGeneration(GetCurrentProcessId()),
                                            std::memory_order_release);
         for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++) {
             sharedMem->SetSharedHandle(i, (uint64_t)sharedTextureHandles[i].load(std::memory_order_relaxed));

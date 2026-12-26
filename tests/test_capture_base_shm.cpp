@@ -9,6 +9,7 @@
 namespace {
 
 constexpr uint32_t SHM_MAGIC = 0xCECAB001;
+constexpr uint32_t kProducerPid = 100;
 
 class MockCapture : public CaptureBase {
 public:
@@ -149,6 +150,31 @@ TEST(CaptureBaseShmTest, RepublishWithReusedHandleValuesStartsANewTransportGener
     EXPECT_TRUE(ce::ReadInjectTransportSnapshot(shm, 0, false, newFrameGeneration).consistent);
 }
 
+// Another game recorded in between and ended. Media drops every frame of a generation it does not find in the layout, so
+// the first frame of the game that runs on has to bring its handles along, whatever its metrics thread published.
+TEST(CaptureBaseShmTest, TheFirstFrameAfterAnotherGameEndedHandsOverTheHandlesAgain) {
+    constexpr uint32_t kOtherGame = 0xFFFFFFF0u;  // no process id of Windows: those are multiples of four below it
+    MockCapture capture;
+    capture.sharedTextureHandles[0].store(reinterpret_cast<HANDLE>(static_cast<uintptr_t>(0x1A4)),
+                                          std::memory_order_relaxed);
+    SharedMemoryLayout shm{};
+    InitShm(shm);
+    capture.PublishToSharedMemory(&shm);
+    ASSERT_TRUE(capture.SignalFrameReady(&shm, 0, 1000, 1));
+
+    shm.SetSourcePid(kOtherGame);
+    shm.BeginTransportGeneration(kOtherGame);
+    shm.SetSharedHandle(0, 0x999);
+    shm.SetSourcePid(0);
+    shm.SetLuidSourcePid(GetCurrentProcessId());
+    ASSERT_TRUE(shm.ClaimVacantSource(GetCurrentProcessId()));
+
+    ASSERT_TRUE(capture.SignalFrameReady(&shm, 0, 2000, 2));
+    const auto snapshot = ce::ReadInjectTransportSnapshot(shm, 0, false, shm.frameRing.slots[1].transportGeneration);
+    EXPECT_TRUE(snapshot.consistent);
+    EXPECT_EQ(snapshot.sharedHandle, 0x1A4u);
+}
+
 TEST(CaptureBaseShmTest, TransportSnapshotRejectsAGenerationChangeBetweenItsReads) {
     EXPECT_TRUE(ce::IsInjectTransportSnapshotConsistent(7, 7, 7));
     EXPECT_FALSE(ce::IsInjectTransportSnapshotConsistent(7, 8, 7));
@@ -160,7 +186,7 @@ TEST(CaptureBaseShmTest, TransportSnapshotRejectsAGenerationChangeBetweenItsRead
 TEST(CaptureBaseShmTest, TransportSnapshotReadsTheEncoderTextureFenceWhenAdopted) {
     SharedMemoryLayout shm{};
     InitShm(shm);
-    const uint32_t generation = static_cast<uint32_t>(shm.BeginTransportGeneration());
+    const uint32_t generation = shm.BeginTransportGeneration(kProducerPid);
     shm.SetSharedHandle(2, 0x300);
     shm.SetFenceShareHandle(0x400);
     shm.encoderTextures.SetFenceHandle(0x500);
@@ -181,14 +207,14 @@ TEST(CaptureBaseShmTest, TransportSnapshotReadsTheEncoderTextureFenceWhenAdopted
 TEST(CaptureBaseShmTest, FenceRepublishedAfterResizeReachesTheSlotMediaReads) {
     SharedMemoryLayout shm{};
     InitShm(shm);
-    shm.BeginTransportGeneration();
+    shm.BeginTransportGeneration(kProducerPid);
     ASSERT_FALSE(ce::PublishInjectFenceHandle(shm, 0x2050));
 
     shm.encoderTextures.SetFenceHandle(0xB0C);
     shm.encoderTextures.ready.store(true, std::memory_order_release);
     shm.useEncoderTextures.store(false, std::memory_order_release);
 
-    const uint32_t resizedGeneration = static_cast<uint32_t>(shm.BeginTransportGeneration());
+    const uint32_t resizedGeneration = shm.BeginTransportGeneration(kProducerPid);
     EXPECT_FALSE(ce::PublishInjectFenceHandle(shm, 0x2184));
 
     const ce::InjectTransportSnapshot snapshot =
@@ -204,13 +230,13 @@ TEST(CaptureBaseShmTest, FenceRepublishedAfterResizeReachesTheSlotMediaReads) {
 TEST(CaptureBaseShmTest, LateEncoderTextureAdoptionPublishesTheProducerFence) {
     SharedMemoryLayout shm{};
     InitShm(shm);
-    shm.BeginTransportGeneration();
+    shm.BeginTransportGeneration(kProducerPid);
     ASSERT_FALSE(ce::PublishInjectFenceHandle(shm, 0x2200));
 
     shm.encoderTextures.kmtReady.store(true, std::memory_order_release);
     shm.encoderTextures.ready.store(true, std::memory_order_release);
 
-    const uint32_t adoptedGeneration = static_cast<uint32_t>(shm.BeginTransportGeneration());
+    const uint32_t adoptedGeneration = shm.BeginTransportGeneration(kProducerPid);
     ce::AdoptEncoderTexturesWithFence(shm, 0x2210);
 
     ASSERT_TRUE(ce::InjectFenceUsesEncoderTextureSlot(shm));
@@ -312,7 +338,7 @@ TEST(CaptureBaseShmTest, FencePublishFollowsEncoderTextureAdoption) {
     SharedMemoryLayout shm{};
     InitShm(shm);
     shm.useEncoderTextures.store(true, std::memory_order_release);
-    const uint32_t generation = static_cast<uint32_t>(shm.BeginTransportGeneration());
+    const uint32_t generation = shm.BeginTransportGeneration(kProducerPid);
     shm.SetFenceShareHandle(0x400);
     EXPECT_TRUE(ce::PublishInjectFenceHandle(shm, 0x600));
 

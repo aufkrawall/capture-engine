@@ -144,22 +144,35 @@ TEST_F(SharedHdrSourceTest, AFullTableRefusesInsteadOfForgettingAnotherGame) {
 // frames are read, or media opens the other's or drops every frame as stale.
 TEST_F(SharedHdrSourceTest, TheTransportOfAnEndedGameIsReplacedByTheSourcesOwn) {
     layout_->SetSourcePid(kGame);
-    layout_->SetLuidSourcePid(kGame);
-    const auto own = static_cast<uint32_t>(layout_->BeginTransportGeneration());
+    const uint32_t own = layout_->BeginTransportGeneration(kGame);
     EXPECT_FALSE(layout_->TransportReplacedByAnother(kGame, own));
 
     layout_->SetSourcePid(kOther);
-    layout_->SetLuidSourcePid(kOther);
-    layout_->BeginTransportGeneration();
+    layout_->BeginTransportGeneration(kOther);
     EXPECT_FALSE(layout_->TransportReplacedByAnother(kGame, own)) << "the other game is the source";
     layout_->SetSourcePid(0);
-    layout_->SetLuidSourcePid(0);
     layout_->ClaimVacantSource(kGame);
     EXPECT_TRUE(layout_->TransportReplacedByAnother(kGame, own));
     EXPECT_FALSE(layout_->TransportReplacedByAnother(kGame, 0)) << "it has published none";
 
-    layout_->SetLuidSourcePid(kGame);
+    layout_->BeginTransportGeneration(kGame);
     EXPECT_FALSE(layout_->TransportReplacedByAnother(kGame, own)) << "another capture of this process did";
+}
+
+// The metrics thread of every hooked game names its process as the one the adapter belongs to, several times a second
+// and without publishing textures. That used to pass for a transport of its own.
+TEST_F(SharedHdrSourceTest, AGameThatPublishesItsAdapterAgainStillHandsOverItsTextures) {
+    layout_->SetSourcePid(kGame);
+    const uint32_t own = layout_->BeginTransportGeneration(kGame);
+    layout_->SetSourcePid(kOther);
+    layout_->SetLuidSourcePid(kOther);
+    layout_->BeginTransportGeneration(kOther);
+
+    layout_->SetSourcePid(0);
+    layout_->SetLuidSourcePid(0);
+    layout_->SetLuidSourcePid(kGame);  // before its next capture
+    layout_->ClaimVacantSource(kGame);
+    EXPECT_TRUE(layout_->TransportReplacedByAnother(kGame, own));
 }
 
 // Windows takes undeclared FP16 pixels for scRGB. Whether that is HDR depends on the display alone.

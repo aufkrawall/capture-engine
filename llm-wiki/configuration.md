@@ -528,6 +528,7 @@ that key's default and warns with the value and the accepted spellings (`tests/t
 - ABI 51 adds final-presented-output and expected-display timing metadata to each `FrameSlot`.
 - ABI 52 adds `OverlayConfig::showSystemLatency`.
 - ABI 84 turns the HDR flag into the process that presents HDR (`recording-output-paths.md`); the layout is unchanged.
+- ABI 88 (`SHARED_MEMORY_VERSION = 88`) puts the process that began it into the upper half of the transport generation (`TransportReplacedByAnother`); the layout is unchanged.
 - ABI 87 (`SHARED_MEMORY_VERSION = 87`) replaces the process that presents HDR with a report per process and adds two capture flags per frame (`recording-output-paths.md`).
 - ABI 86 (`SHARED_MEMORY_VERSION = 86`) adds `CaptureState::gpuSchedulingStuck` (media engine -> runtime status).
 - ABI 85 (`SHARED_MEMORY_VERSION = 85`) appends the GPU hotspot and GPU memory temperatures and their validity bits to `SharedSystemMetrics`.

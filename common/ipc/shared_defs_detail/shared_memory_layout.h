@@ -273,7 +273,7 @@ public:
 private:
     std::atomic<uint64_t> sharedHandles_[SHARED_TEXTURE_SLOT_COUNT]{};  // HANDLE cast to uint64_t
     std::atomic<uint64_t> fenceShareHandle_{0};
-    std::atomic<uint64_t> transportGeneration_{0};
+    std::atomic<uint64_t> transport_{0};  // process that began the generation << 32 | generation
     std::atomic<uint64_t> fenceValue_{0};
     std::atomic<int32_t> currentReadIndex_{0};
     std::atomic<int64_t> timestamp_{0};
@@ -314,16 +314,24 @@ public:
     // Protocol (lock-free, seqlock-like):
     //  - The producer calls BeginTransportGeneration() BEFORE storing the new
     //    handles and stamps every frame it publishes afterwards with the value
-    //    returned (low 32 bits in FrameSlot::transportGeneration).
+    //    returned (FrameSlot::transportGeneration).
     //  - The consumer reads the generation, then the handles, then the
     //    generation again (all acquire) and uses the handles only when both
     //    reads equal the frame's stamp. Observing any newer handle implies the
     //    second read already sees the newer generation.
-    uint64_t GetTransportGeneration() const {
-        return transportGeneration_.load(std::memory_order_acquire);
+    uint32_t GetTransportGeneration() const {
+        return static_cast<uint32_t>(transport_.load(std::memory_order_acquire));
     }
-    uint64_t BeginTransportGeneration() {
-        return transportGeneration_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    // `publisherPid` is the process whose handles follow (TransportReplacedByAnother).
+    uint32_t BeginTransportGeneration(uint32_t publisherPid) {
+        uint64_t before = transport_.load(std::memory_order_relaxed);
+        for (;;) {
+            const uint32_t generation = static_cast<uint32_t>(before) + 1;
+            if (transport_.compare_exchange_weak(before, (static_cast<uint64_t>(publisherPid) << 32) | generation,
+                                                 std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                return generation;
+            }
+        }
     }
 
     uint64_t GetFenceValue() const {
@@ -449,10 +457,12 @@ public:
     }
 
     // Whether another process has published its textures over those `pid` published as `generation`, although `pid` is
-    // the source (again): the game that did has ended, and its handles are what media would open.
+    // the source (again): the game that did has ended, and its handles are what media would open. Not to be told from
+    // GetLuidSourcePid(): every hooked process keeps publishing its adapter for the sensors, textures or not.
     bool TransportReplacedByAnother(uint32_t pid, uint32_t generation) const {
-        return generation != 0 && static_cast<uint32_t>(GetTransportGeneration()) != generation &&
-               GetLuidSourcePid() != pid && SpeaksForSource(pid);
+        const uint64_t transport = transport_.load(std::memory_order_acquire);
+        return generation != 0 && static_cast<uint32_t>(transport) != generation &&
+               static_cast<uint32_t>(transport >> 32) != pid && SpeaksForSource(pid);
     }
 
     CaptureState runtimeState;

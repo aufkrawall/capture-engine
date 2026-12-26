@@ -78,8 +78,8 @@ void LayerIPC_SetLUID(int32_t low, int32_t high);
 // Every present, before anything of it is captured or handed to a new host: tells the host what this process presents
 // (speaking_swapchain.h, vulkan_presented_color.h).
 void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, PresentedColor presents);
-// Another game had published its textures over this one's, which is the session's source again.
-bool LayerIPC_TransportReplacedByAnother();
+// The transport generation another game published over this one's, which is the session's source again; 0: none did.
+uint32_t LayerIPC_ReplacingTransportGeneration();
 
 // SHMEM mode functions (for Vulkan CPU staging)
 void* LayerIPC_GetShmemBuffer();

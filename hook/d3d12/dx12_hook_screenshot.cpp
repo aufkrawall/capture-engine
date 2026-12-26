@@ -350,7 +350,7 @@ if (newTransportGeneration) {
     // Before Initialize() closes the previous handles, not after: a frame of the
     // outgoing generation that media reads in between must already fail the
     // generation check instead of resolving a reused handle value to a new texture.
-    g_TransportGeneration = static_cast<uint32_t>(shm->BeginTransportGeneration());
+    g_TransportGeneration = shm->BeginTransportGeneration(GetCurrentProcessId());
     g_TransportGenerationShm = shm;
 }
 if (!captureInitialized && !dx12_hook_g_SharedCaptureD3D12.Initialize(captureDevice, pSwapChain, embeddedCopy)) {

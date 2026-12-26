@@ -96,4 +96,14 @@ TEST(VulkanCaptureTransportPolicyTest, OnlyTheRelaySignalsTheRelayFence) {
     EXPECT_FALSE(PublishesRelayFence(false, false));
 }
 
+// A rebuild that waits for old leases leaves the other game's generation in place, present after present.
+TEST(VulkanCaptureTransportPolicyTest, AReplacedTransportIsHandedOverOncePerGenerationThatReplacedIt) {
+    ce::vulkan_capture_transport::ReplacedTransport transport;
+    EXPECT_FALSE(transport.HandoverDue(0));
+    EXPECT_TRUE(transport.HandoverDue(7));
+    EXPECT_FALSE(transport.HandoverDue(7));
+    EXPECT_FALSE(transport.HandoverDue(0)) << "its own again";
+    EXPECT_TRUE(transport.HandoverDue(9)) << "another game replaced it later";
+}
+
 }  // namespace
