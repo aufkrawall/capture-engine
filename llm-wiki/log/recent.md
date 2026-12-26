@@ -1,5 +1,19 @@
 # llm-wiki Log
 
+### 2026-12-26 - Second audit of HDR and source tracking: the colours were right per game, their transport was not
+
+- Checked finding by finding against `ca7288279`; nearly all hold. Rules are in `recording-output-paths.md`, `screenshots.md` and `wgc-capture.md`. What went wrong:
+- One ring, one screenshot request and one set of width/format/LUID fields for all hooked games, and each hook acted on "a recording is running" instead of
+  "I am recorded".
+- Two observers of one process (DXGI and the Vulkan layer) shared one value.
+- State of the process was used for one of its swapchains: D3D11 capture, D3D12's HDR cache, Vulkan's first swapchain of a Present.
+- "Windows did not answer" was stored as SDR.
+- Found on the way: the D3D11 capture held a reference on the game's swapchain, and CAS/RCAS clamped undeclared FP16 at SDR white on the screen itself.
+- Left out: reports of failed Presents (harmless now that frames carry their colour), HLG and other Vulkan HDR spaces, HDR through NVAPI/AGS, studio-range PQ,
+  the two-second hold after a game leaves HDR (it keeps mode switches from flickering), HDR calibration of games CE is not hooked into. Desktop duplication
+  needs no label per frame: on an HDR display it negotiates FP16 only and checks the first frame.
+- A 10-bit swapchain whose creation CE did not see now counts as undeclared, no longer as certain SDR. **No hardware run yet.**
+
 ### 2026-12-26 - Review of the HDR branch: five findings, all hold, all fixed
 
 - Reviewed at `05bcab362` (PR 24), checked against the source one by one. Rules are in `recording-output-paths.md` and `screenshots.md`; what went wrong:
