@@ -187,10 +187,11 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
         bool hasTrackedColorSpace = false;
         const auto encoding = DXGIShared::ResolveSwapChainPresentationEncoding(
             pSwapChain, frameDesc.BufferDesc.Format, &colorSpace, &hasTrackedColorSpace);
-        const bool dependsOnPresentationContract = ce::dx12_overlay_policy::IsPresentationContractDependentFormat(
-            static_cast<int>(frameDesc.BufferDesc.Format));
+        // A 10-bit chain whose colour space CE could not see keeps the state known before it.
         const bool reliableState = encoding != ce::presentation_color::Encoding::Unsupported &&
-                                   (!dependsOnPresentationContract || hasTrackedColorSpace);
+                                   (encoding == ce::presentation_color::Encoding::LinearScRgb ||
+                                    !DXGIShared::ResolveSwapChainPresentationContract(
+                                         pSwapChain, frameDesc.BufferDesc.Format).colorSpaceUnknown);
         if (reliableState) {
             const bool isHdr = ce::presentation_color::IsHDR(encoding);
             const int recordedColorSpace = hasTrackedColorSpace ? static_cast<int>(colorSpace) : -1;

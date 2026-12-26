@@ -11,65 +11,68 @@
 
 namespace DXGIShared {
 namespace {
-// GetLastPresentCount() + 1 at CE's first intercepted Present on the swapchain (0 is "not recorded").
+// What CE knew of the swapchain when it first met it: at its creation when CE wraps it, else at the first Present CE
+// intercepts.
+struct FirstSight {
+    uint32_t presentCount = 0;
+    uint32_t watched = 0;  // CE saw SetColorSpace1 calls on it from then on
+};
 // {9E4B2F07-6C31-4A58-B2D9-1F7A3C5E8D40}
 constexpr GUID kCESwapChainFirstSightGuid = {
     0x9e4b2f07, 0x6c31, 0x4a58, {0xb2, 0xd9, 0x1f, 0x7a, 0x3c, 0x5e, 0x8d, 0x40}};
 
-bool QueryFirstSightPresentCount(IDXGISwapChain* swapChain, unsigned* presentCount) {
-    uint32_t stored = 0;
-    UINT storedSize = sizeof(stored);
-    if (!swapChain || FAILED(swapChain->GetPrivateData(kCESwapChainFirstSightGuid, &storedSize, &stored)) ||
-        storedSize != sizeof(stored) || stored == 0) {
-        return false;
-    }
-    *presentCount = stored - 1;
-    return true;
+bool QueryFirstSight(IDXGISwapChain* swapChain, FirstSight* sight) {
+    UINT storedSize = sizeof(*sight);
+    return SUCCEEDED(swapChain->GetPrivateData(kCESwapChainFirstSightGuid, &storedSize, sight)) &&
+           storedSize == sizeof(*sight);
+}
+
+FirstSight RecordFirstSight(IDXGISwapChain* swapChain, bool watched) {
+    UINT presentCount = 0;
+    if (FAILED(swapChain->GetLastPresentCount(&presentCount)))
+        presentCount = 0;
+    const FirstSight sight{presentCount, watched ? 1u : 0u};
+    swapChain->SetPrivateData(kCESwapChainFirstSightGuid, sizeof(sight), &sight);
+    return sight;
 }
 }  // namespace
 
 void NoteSwapChainPresentedThroughCe(IDXGISwapChain* swapChain) {
-    if (!swapChain)
+    // Asked of the swapchain every time: a remembered address would take a new swapchain that got it for the old one,
+    // also one the game created while CaptureEngine was closed.
+    FirstSight sight;
+    if (!swapChain || QueryFirstSight(swapChain, &sight))
         return;
-    // A new swapchain at a reused address skips the record: it was created while CE was attached, and "not
-    // recorded" resolves to DXGI's default exactly as a zero count does. Process-wide atomic rather than
-    // thread_local: capture_hook_x64.dll's per-thread TLS template is capped at 16 KiB, and almost every
-    // process presents one swapchain at a time.
-    static std::atomic<IDXGISwapChain*> s_lastSwapChain{nullptr};
-    if (s_lastSwapChain.load(std::memory_order_acquire) == swapChain)
-        return;
-    unsigned recorded = 0;
-    if (QueryFirstSightPresentCount(swapChain, &recorded)) {
-        s_lastSwapChain.store(swapChain, std::memory_order_release);
-        return;
-    }
-    UINT presentCount = 0;
-    if (FAILED(swapChain->GetLastPresentCount(&presentCount)))
-        presentCount = 0;
-    const uint32_t stored = static_cast<uint32_t>(presentCount) + 1u;
-    swapChain->SetPrivateData(kCESwapChainFirstSightGuid, sizeof(stored), &stored);
-    s_lastSwapChain.store(swapChain, std::memory_order_release);
+    sight = RecordFirstSight(swapChain, dxgi_shared_oSetColorSpace1Trampoline.load(std::memory_order_acquire) ||
+                                            IsWrappedSwapChainObject(swapChain));
     DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-    if (presentCount != 0 && !QuerySwapChainColorSpace(swapChain, colorSpace)) {
-        // One line per swapchain CE meets mid-stream: a late attach, or a swapchain created before CE's hooks.
+    if ((sight.presentCount != 0 || sight.watched == 0) && !QuerySwapChainColorSpace(swapChain, colorSpace)) {
+        // One line per swapchain CE meets mid-stream: a late attach, a swapchain created before CE's hooks or while
+        // CaptureEngine was closed, or no SetColorSpace1 hook.
         static std::atomic<uint32_t> s_lateSightCount{0};
         const uint32_t count = s_lateSightCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if (count <= 8 || (count & (count - 1)) == 0) {
             HookLogImportant(
-                "DXGI: sc=%p first intercepted after %u Presents (#%u) - CE attached after it was created, so a "
-                "colour space it set before is invisible; an R10G10B10A2 chain stays HDR-unknown until it sets one "
-                "again",
-                static_cast<void*>(swapChain), presentCount, count);
+                "DXGI: sc=%p first intercepted after %u Presents (colorSpaceWatched=%u #%u) - a colour space it set "
+                "before is invisible; an R10G10B10A2 chain stays HDR-unknown until it sets one again",
+                static_cast<void*>(swapChain), sight.presentCount, sight.watched, count);
         }
     }
+}
+
+void NoteSwapChainWrapped(IDXGISwapChain* swapChain) {
+    FirstSight sight;
+    if (swapChain && !QueryFirstSight(swapChain, &sight))
+        RecordFirstSight(swapChain, /*watched=*/true);
 }
 
 ce::presentation_color::ColorSpaceKnowledge QuerySwapChainColorSpaceKnowledge(IDXGISwapChain* swapChain) {
     DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     const bool tracked = QuerySwapChainColorSpace(swapChain, colorSpace);
-    unsigned presentCount = 0;
-    const bool recorded = !tracked && QueryFirstSightPresentCount(swapChain, &presentCount);
-    return ce::presentation_color::ClassifyColorSpaceKnowledge(tracked, recorded, presentCount);
+    FirstSight sight;
+    const bool recorded = !tracked && swapChain && QueryFirstSight(swapChain, &sight);
+    return ce::presentation_color::ClassifyColorSpaceKnowledge(tracked, recorded, sight.presentCount,
+                                                               sight.watched != 0);
 }
 
 ce::presentation_color::PresentationContract ResolveSwapChainPresentationContract(IDXGISwapChain* swapChain,

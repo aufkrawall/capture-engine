@@ -97,10 +97,12 @@ bool ConvertHdrPixelToSdrBgra(ScreenshotPixelFormat format, const uint8_t* pixel
 // The hook could not see how the game set its colour space (it attached after the game did), so the image's
 // encoding is DXGI's default guess - SDR for 10-bit storage that may well hold HDR10 (session 20261212_092059:
 // a washed-out PNG). On an HDR display the composed desktop has the true colours, so the capture is retaken
-// from there; on an SDR display the guess stands.
+// from there; on an SDR display the guess stands. FP16 pixels are always retaken: what the game did not declare as
+// HDR is HDR or not depending on the display, and the desktop is composed for the display.
 inline bool ShouldRetakeHookScreenshotFromComposedDesktop(const ScreenshotRawHeaderV2& header,
                                                           bool sourceMonitorIsHdr) {
-    return (header.flags & ScreenshotRawHeaderV2::kFlagColorSpaceUnknown) != 0 && sourceMonitorIsHdr;
+    return (header.flags & ScreenshotRawHeaderV2::kFlagColorSpaceUnknown) != 0 &&
+           (sourceMonitorIsHdr || header.pixelFormat == static_cast<uint32_t>(ScreenshotPixelFormat::RGBA16F));
 }
 
 // True when the payload carries genuine HDR content, which is the only case in

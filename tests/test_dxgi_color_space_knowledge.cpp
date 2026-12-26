@@ -13,12 +13,16 @@
 
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "common/ipc/shared_defs.h"
 #include "hook/capture/screenshot_hook.h"
 #include "hook/present/dxgi_presentation_color.h"
 #include "hook/present/dxgi_shared.h"
+#include "hook/present/dxgi_shared_internal.h"
+#include "hook/present/presented_color_report.h"
 
 namespace {
 
@@ -97,29 +101,31 @@ TEST(DxgiColorSpaceKnowledgeTest, AnUntrackedChainKeepsTheSdrDefault) {
 }
 
 TEST(DxgiColorSpaceKnowledgeTest, OnlyAChainMetMidStreamWithNothingTrackedIsUnknown) {
-    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(/*tracked=*/true, true, 500), ColorSpaceKnowledge::kTracked);
-    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(false, /*firstSightRecorded=*/true, /*presentCountAtFirstSight=*/0),
+    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(/*tracked=*/true, true, 500, false), ColorSpaceKnowledge::kTracked);
+    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(false, /*firstSightRecorded=*/true, /*presentCountAtFirstSight=*/0,
+                                              /*watchedAtFirstSight=*/true),
               ColorSpaceKnowledge::kDefault)
         << "CE saw its first Present: never set means DXGI's default for certain";
-    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(false, true, 4000), ColorSpaceKnowledge::kUnknown);
-    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(false, false, 0), ColorSpaceKnowledge::kDefault)
+    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(false, true, 0, false), ColorSpaceKnowledge::kUnknown)
+        << "without a SetColorSpace1 hook nothing says it was never set";
+    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(false, true, 4000, true), ColorSpaceKnowledge::kUnknown);
+    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(false, false, 0, false), ColorSpaceKnowledge::kDefault)
         << "a chain CE never intercepted keeps the default it always had";
 }
 
-TEST(DxgiColorSpaceKnowledgeTest, OnlyTenBitStorageIsAmbiguous) {
+TEST(DxgiColorSpaceKnowledgeTest, OnlyStorageThatCanHoldHdrIsAmbiguous) {
     EXPECT_TRUE(pc::IsColorSpaceAmbiguous(DXGI_FORMAT_R10G10B10A2_UNORM, ColorSpaceKnowledge::kUnknown));
     EXPECT_FALSE(pc::IsColorSpaceAmbiguous(DXGI_FORMAT_R10G10B10A2_UNORM, ColorSpaceKnowledge::kDefault));
-    EXPECT_FALSE(pc::IsColorSpaceAmbiguous(DXGI_FORMAT_R16G16B16A16_FLOAT, ColorSpaceKnowledge::kUnknown))
-        << "FP16 is scRGB whenever it is HDR at all";
+    EXPECT_FALSE(pc::IsColorSpaceAmbiguous(DXGI_FORMAT_R16G16B16A16_FLOAT, ColorSpaceKnowledge::kTracked));
+    EXPECT_TRUE(pc::IsColorSpaceAmbiguous(DXGI_FORMAT_R16G16B16A16_FLOAT, ColorSpaceKnowledge::kDefault))
+        << "scRGB for certain, but HDR on an HDR display only";
+    EXPECT_TRUE(pc::IsColorSpaceAmbiguous(DXGI_FORMAT_R16G16B16A16_FLOAT, ColorSpaceKnowledge::kUnknown));
     EXPECT_FALSE(pc::IsColorSpaceAmbiguous(DXGI_FORMAT_B8G8R8A8_UNORM, ColorSpaceKnowledge::kUnknown));
 }
 
 TEST(DxgiColorSpaceKnowledgeTest, ALateAttachMakesTheTenBitContractUnknown) {
     // The session's shape: 4000 Presents before CE's first one, no SetColorSpace1 seen.
-    // Evict any prior test's address from the fast-skip slot so stack-frame reuse cannot mask `&late`.
-    FakeCountingSwapChain prior(0);
     FakeCountingSwapChain late(4000);
-    DXGIShared::NoteSwapChainPresentedThroughCe(&prior);
     DXGIShared::NoteSwapChainPresentedThroughCe(&late);
     EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&late), ColorSpaceKnowledge::kUnknown);
     const auto contract = DXGIShared::ResolveSwapChainPresentationContract(&late, DXGI_FORMAT_R10G10B10A2_UNORM);
@@ -135,18 +141,87 @@ TEST(DxgiColorSpaceKnowledgeTest, ALateAttachMakesTheTenBitContractUnknown) {
 }
 
 TEST(DxgiColorSpaceKnowledgeTest, AChainSeenFromItsFirstPresentKeepsItsDefault) {
-    FakeCountingSwapChain prior(0);
+    // The wrapper sees every SetColorSpace1 call from the swapchain's creation on.
     FakeCountingSwapChain fresh(0);
-    DXGIShared::NoteSwapChainPresentedThroughCe(&prior);
+    DXGIShared::NoteSwapChainWrapped(&fresh);
     DXGIShared::NoteSwapChainPresentedThroughCe(&fresh);
-    // Later Presents never move the first-sight record, even across a swapchain switch.
+    // Later Presents never move the first-sight record.
     fresh.SetLastPresentCount(900);
-    DXGIShared::NoteSwapChainPresentedThroughCe(&prior);
     DXGIShared::NoteSwapChainPresentedThroughCe(&fresh);
     EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&fresh), ColorSpaceKnowledge::kDefault);
     const auto contract = DXGIShared::ResolveSwapChainPresentationContract(&fresh, DXGI_FORMAT_R10G10B10A2_UNORM);
     EXPECT_FALSE(contract.colorSpaceUnknown);
     EXPECT_EQ(ScreenshotHeaderFlagsFor(contract), 0u);
+}
+
+// A game can set HDR10 between creating its swapchain and its first Present. Without a hook that saw it, DXGI's default
+// is a guess, not a fact.
+TEST(DxgiColorSpaceKnowledgeTest, AChainNobodyWatchedIsUnknownFromItsFirstPresent) {
+    FakeCountingSwapChain unwatched(0);
+    DXGIShared::NoteSwapChainPresentedThroughCe(&unwatched);
+    EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&unwatched), ColorSpaceKnowledge::kUnknown);
+}
+
+// Windows shows FP16 pixels a game declares nothing about as scRGB. They used to be drawn on and recorded as something
+// CE did not support.
+TEST(DxgiColorSpaceKnowledgeTest, AnUndeclaredFp16ChainIsScRgbWhoseHdrDependsOnTheDisplay) {
+    FakeCountingSwapChain game(0);
+    DXGIShared::NoteSwapChainWrapped(&game);
+    const auto undeclared = DXGIShared::ResolveSwapChainPresentationContract(&game, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    EXPECT_EQ(undeclared.encoding, Encoding::LinearScRgb);
+    EXPECT_TRUE(undeclared.colorSpaceUnknown);
+    EXPECT_EQ(pc::ReportedColor(undeclared), PresentedColor::UndeclaredScRgb);
+
+    ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&game, DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709));
+    const auto declared = DXGIShared::ResolveSwapChainPresentationContract(&game, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    EXPECT_FALSE(declared.colorSpaceUnknown);
+    EXPECT_EQ(pc::ReportedColor(declared), PresentedColor::Hdr);
+}
+
+// What every site that sees a swapchain reports to the host, a stale answer included: a Direct3D 12 game that went from
+// HDR10 to a swapchain CE knew nothing about stayed HDR.
+TEST(DxgiColorSpaceKnowledgeTest, TheReportFollowsTheSwapchainAlsoIntoTheUnknown) {
+    const auto memory = std::make_unique<SharedMemoryLayout>();
+    const uint32_t pid = GetCurrentProcessId();
+    DXGI_SWAP_CHAIN_DESC desc{};
+    desc.BufferDesc.Width = 7680;  // speaks before any swapchain of another test
+    desc.BufferDesc.Height = 4320;
+    desc.BufferDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+
+    FakeCountingSwapChain hdr(0);
+    ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&hdr, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
+    DXGIShared::ReportPresentedColor(memory.get(), &hdr, desc);
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Hdr);
+
+    FakeCountingSwapChain late(4000);
+    DXGIShared::NoteSwapChainPresentedThroughCe(&late);
+    DXGIShared::ReportPresentedColor(memory.get(), &late, desc);
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Undeclared);
+
+    desc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    DXGIShared::ReportPresentedColor(memory.get(), &late, desc);
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Sdr);
+    DXGIShared::ReportPresentedColor(nullptr, &late, desc);  // no host
+}
+
+// CaptureEngine was closed while the game switched to HDR10 and started again afterwards: the hook in the game must have
+// kept watching, or the game counts as what it showed before.
+TEST(DxgiColorSpaceKnowledgeTest, AColorSpaceSetWhileCaptureEngineIsClosedIsRecorded) {
+    static int forwarded = 0;
+    const PFN_SetColorSpace1 previous = DXGIShared::dxgi_shared_oSetColorSpace1Trampoline.load();
+    DXGIShared::dxgi_shared_oSetColorSpace1Trampoline.store(+[](IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE) -> HRESULT {
+        ++forwarded;
+        return S_OK;
+    });
+    FakeCountingSwapChain game(0);
+    ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&game, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709));
+    RequestHookShutdown();
+    EXPECT_EQ(DXGIShared::DetourSetColorSpace1(&game, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020), S_OK);
+    ResumeHookRuntime();
+    DXGIShared::dxgi_shared_oSetColorSpace1Trampoline.store(previous);
+    EXPECT_EQ(forwarded, 1);
+    EXPECT_EQ(DXGIShared::ResolveSwapChainPresentationContract(&game, DXGI_FORMAT_R10G10B10A2_UNORM).encoding,
+              Encoding::Hdr10Pq);
 }
 
 TEST(DxgiColorSpaceKnowledgeTest, KnownEncodingsConvertToCertainContracts) {

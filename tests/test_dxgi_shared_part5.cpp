@@ -289,8 +289,9 @@ TEST(DXGISharedTest, HDRDetectionRecognizesHDRAndSDRTenBitColorSpaces) {
 }
 
 TEST(DXGISharedTest, HDRDetectionResolvesActualOverlayTargetStateFromFormatAndColorSpace) {
-    EXPECT_FALSE(
-        ce::dx12_overlay_policy::ResolveActualHDRStateForOverlayTarget(DXGI_FORMAT_R16G16B16A16_FLOAT, false, -1));
+    EXPECT_TRUE(
+        ce::dx12_overlay_policy::ResolveActualHDRStateForOverlayTarget(DXGI_FORMAT_R16G16B16A16_FLOAT, false, -1))
+        << "the overlay draws onto undeclared FP16 as the linear scRGB it is";
     EXPECT_TRUE(ce::dx12_overlay_policy::ResolveActualHDRStateForOverlayTarget(
         DXGI_FORMAT_R16G16B16A16_FLOAT, true, DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709));
     EXPECT_FALSE(

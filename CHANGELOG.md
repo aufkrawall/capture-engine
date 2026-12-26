@@ -25,6 +25,9 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **An HDR game stays HDR after another HDR game ran beside it:** a Vulkan game kept open while a second HDR game was started and closed again was recorded and photographed with SDR colours from then on. Every game now has its own entry, so what one game shows no longer changes what is known about another.
 - **A game you return to is picked up again:** after a second game was closed, Capture Engine did not notice that the first one was still running, and recorded the screen instead of the game. Bringing the game to the front is enough now.
 - **A tool window beside the game no longer decides about HDR:** with several windows drawn by one game, the last one created counted. The largest one does now.
+- **HDR switched in a game while Capture Engine was closed is noticed:** a game that turned HDR on or off in that time counted as what it had shown before once Capture Engine ran again.
+- **DirectX 12 games that change to a picture Capture Engine knows nothing about no longer stay HDR:** what an earlier output of the game had shown was kept for recordings and screenshots.
+- **The overlay has the right colours in games that use HDR without saying so:** some games output a format that Windows itself treats as HDR on an HDR display. The overlay was too bright there.
 
 ## v0.1.7169
 
