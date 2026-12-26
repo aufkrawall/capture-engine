@@ -455,7 +455,8 @@ Last verified: 2026-10-08 (unit + GPU readback + 32 FG flow scenarios with `srgb
   (long arrays split into `*_partN.inl` for the 800-line ceiling).
 - Quality: float math, sRGB-view targets are read raw (`sourceRaw`) to avoid a double quantisation, final
   8/10-bit output is dithered with spatially stable noise. HDR (PQ/scRGB) is passed through
-  (`gamma_hdr_passthrough`); `SdrLinear` distinguishes FP16 SDR from scRGB.
+  (`gamma_hdr_passthrough`); `SdrLinear` is FP16 the game did not declare as scRGB: gamma applies, and the
+  kernel runs in PQ as for scRGB (2026-12-26), because on an HDR display such a game is HDR and the gamma space clamps at white.
   A gamma-only request on an HDR target is a deliberate no-op, not a failure: `RequestHasWork(request, encoding)`
   (`sharpen_policy.h`, the same predicate `Decide` uses) is asked before every DX12 call (`SharpenDX12PresentedFrame`, FSR
   callback, FSR overlay output) and a frame without work returns `PassResult::NotRequested`, which neither the frame ledger nor a
