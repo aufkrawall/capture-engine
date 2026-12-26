@@ -476,7 +476,7 @@ void LayerIPC_BeginTransportGeneration() {
         return;
     // Must be visible before the handles it covers: a re-created texture or
     // fence can reuse the numeric value of one that was just closed.
-    const uint32_t generation = static_cast<uint32_t>(mem->BeginTransportGeneration());
+    const uint32_t generation = mem->BeginTransportGeneration(GetCurrentProcessId());
     g_TransportGeneration.store(generation, std::memory_order_release);
     LayerLog("Layer IPC: Began shared transport generation %u", generation);
 }
@@ -590,10 +590,10 @@ void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, Presente
     }
 }
 
-bool LayerIPC_TransportReplacedByAnother() {
+uint32_t LayerIPC_ReplacingTransportGeneration() {
     const auto* mem = g_IPCClient.GetSharedMem();
-    return mem && mem->TransportReplacedByAnother(GetCurrentProcessId(),
-                                                  g_TransportGeneration.load(std::memory_order_acquire));
+    const uint32_t own = g_TransportGeneration.load(std::memory_order_acquire);
+    return mem && mem->TransportReplacedByAnother(GetCurrentProcessId(), own) ? mem->GetTransportGeneration() : 0;
 }
 
 uint32_t LayerIPC_GetWriteIndex() {

@@ -17,6 +17,9 @@
 // capture that is not adopting right now - published null texture handles
 // and a relay fence nobody signals any more.
 
+#include <atomic>
+#include <cstdint>
+
 namespace ce::vulkan_capture_transport {
 
 enum class HostRepublish {
@@ -61,5 +64,19 @@ inline bool CanServeUnadoptedTransport(bool valid, bool encoderTextureImport) {
 inline bool PublishesRelayFence(bool entryHasIpcRelay, bool relayFenceAvailable) {
     return entryHasIpcRelay && relayFenceAvailable;
 }
+
+// When a swapchain hands its transport over again because another game replaced it: once for each generation that did.
+// A handover that has to rebuild waits for old leases, which can take until the next recording, and the capture path
+// retries that; asking again with every present would start a capture every time.
+class ReplacedTransport {
+public:
+    // `replacedBy`: the generation in the place of this process's own; 0: none is.
+    bool HandoverDue(uint32_t replacedBy) {
+        return replacedBy != 0 && handled_.exchange(replacedBy, std::memory_order_acq_rel) != replacedBy;
+    }
+
+private:
+    std::atomic<uint32_t> handled_{0};
+};
 
 }  // namespace ce::vulkan_capture_transport

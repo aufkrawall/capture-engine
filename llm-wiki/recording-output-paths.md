@@ -262,7 +262,9 @@ HDR (ABI 84): a second HDR game took it, left it empty when it ended, and the fi
 - An undeclared 10-bit swapchain on an HDR display (`InjectColorsAreUnknown`): `capture_method=auto` records the composed
   picture instead of inject capture, explicit `inject` warns in the log and records it as SDR.
 - When the source ends, the hooked game in front takes the vacant place (`ClaimVacantSource`, from the hook thread's loop)
-  and publishes its own textures again if another process had replaced them (`TransportReplacedByAnother`).
+  and publishes its own textures again if another process had replaced them (`TransportReplacedByAnother`). The transport
+  generation itself names the process that began it (ABI 88). `GetLuidSourcePid()` does not answer that: the metrics thread
+  of every hooked game writes it several times a second, which hid the replacement, and media dropped every frame as stale.
 Tests: `test_shared_hdr_source.cpp`, `test_dxgi_color_space_knowledge.cpp`. Not followed: which of several running games is
 in front while the source is still alive. No hardware run yet.
 

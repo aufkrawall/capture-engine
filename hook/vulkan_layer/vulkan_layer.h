@@ -219,6 +219,7 @@ struct SwapchainData {
     uint32_t currentImageIndex = 0;
     std::atomic<bool> runtimeInitialized{false};
     std::atomic<uint64_t> captureHostGeneration{0};
+    ce::vulkan_capture_transport::ReplacedTransport replacedTransport;
     std::atomic<uint32_t> lastAcquireThreadId{0};
     std::atomic<uint64_t> lastAcquireTick{0};
     std::atomic<bool> asyncPresentDetected{false};
