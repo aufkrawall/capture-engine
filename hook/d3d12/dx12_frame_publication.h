@@ -16,9 +16,11 @@ struct CopiedFrame {
     LUID adapter{};                                       // of the device that made the textures
 };
 
-// Writes `frame` as the ring's next entry.
+// Writes `frame` as the ring's next entry, along with the handles of the textures it is one of: a replacement host starts
+// with none.
 inline ce::frame_ring::Publication WriteRingEntry(SharedMemoryLayout& shm, const CopiedFrame& frame,
-                                                  int64_t timestampQpc, const FrameCaptureMetadata* metadata) {
+                                                  int64_t timestampQpc, const FrameCaptureMetadata* metadata,
+                                                  ce::producer::Transport transport) {
     ce::frame_ring::Frame entry;
     entry.timestampQpc = timestampQpc;
     entry.fenceValue = frame.desc.fenceValue;
@@ -29,7 +31,8 @@ inline ce::frame_ring::Publication WriteRingEntry(SharedMemoryLayout& shm, const
     entry.presentedColor = frame.presentedColor;
     entry.metadata = metadata;
     entry.frameNumber = frame.desc.frameNumber;
-    return ce::frame_ring::Publish(shm, GetCurrentProcessId(), entry);
+    transport.geometry = entry.geometry;
+    return ce::frame_ring::Publish(shm, GetCurrentProcessId(), entry, &transport);
 }
 
 }  // namespace ce::dx12_frame_publication

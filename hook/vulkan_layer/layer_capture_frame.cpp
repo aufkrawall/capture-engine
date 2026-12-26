@@ -188,20 +188,23 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     }
 
     if (mem) {
+        // Another game's textures, and what it asks media for, are not touched once the session follows that one.
+        const ce::producer::Turn turn(*mem, GetCurrentProcessId());
+        if (!turn)
+            return;  // the capture path comes back here
         mem->useEncoderTextures.store(false, std::memory_order_release);
-        if (!allowDxvkEncoderTextures)
-            mem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested, false);
+        if (allowDxvkEncoderTextures) {
+            // Old leases and GPU copies have drained. Publish the new request before
+            // withdrawing the old export so media creates textures for this swapchain.
+            mem->SetWidth(extent.width);
+            mem->SetHeight(extent.height);
+            mem->SetFormat(DxgiFormat(format));
+        }
+        mem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested, allowDxvkEncoderTextures);
     }
     if (allowDxvkEncoderTextures && mem) {
         // DXVK D3D11 zero-copy path: import encoder's KMT handles into Vulkan.
-
-        // Old leases and GPU copies have drained. Publish the new request before
-        // withdrawing the old export so media creates textures for this swapchain.
         const uint32_t ourDxgiFormat = DxgiFormat(format);
-        mem->SetWidth(extent.width);
-        mem->SetHeight(extent.height);
-        mem->SetFormat(ourDxgiFormat);
-        mem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested, true);
         const auto offer = ce::ValidateEncoderKmtOffer(*mem, extent.width, extent.height, ourDxgiFormat,
                                                        luidKey);
         if (offer == ce::EncoderKmtOffer::Withdrawn) {
@@ -470,17 +473,15 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
                 InstallEncoderCaptureTextures(std::move(encoderEntry), disp);
             }
             cleanupCandidate.dismiss();
-            LayerIPC_SetTextures(kmtHandles, ENCODER_TEXTURE_SLOT_COUNT, extent.width, extent.height,
-                                 DxgiFormat(format));
-            ce::AdoptEncoderTexturesWithFence(*mem, (uint64_t)fenceToPublish);
+            LayerIPC_PublishTransport(kmtHandles, ENCODER_TEXTURE_SLOT_COUNT, extent.width, extent.height,
+                                      DxgiFormat(format), fenceToPublish, true);
         } else {
             const auto& handles = sharedTextures->hasIpcRelay ? sharedTextures->ipcHandles : sharedTextures->textureHandles;
-            LayerIPC_SetTextures(handles.data(), static_cast<uint32_t>(handles.size()), extent.width, extent.height,
-                                 DxgiFormat(format));
-            mem->SetFenceShareHandle(reinterpret_cast<uint64_t>(fenceToPublish));
+            LayerIPC_PublishTransport(handles.data(), static_cast<uint32_t>(handles.size()), extent.width,
+                                      extent.height, DxgiFormat(format), fenceToPublish, false);
         }
         LayerLog(
-            "Vulkan Layer: Published capture fence handle %p (slot=%s usingEncoderTextures=%d "
+            "Vulkan Layer: Capture fence handle %p (slot=%s usingEncoderTextures=%d "
             "encoderTexturesReady=%d)",
             fenceToPublish, usingEncoderTextures ? "encoderTextures" : "shared", usingEncoderTextures ? 1 : 0,
             mem->encoderTextures.ready.load(std::memory_order_acquire) ? 1 : 0);
@@ -555,20 +556,19 @@ ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(VkD
         return decision;
     }
 
-    LayerIPC_SetTextures(handles->data(), static_cast<uint32_t>(handles->size()), state->captureWidth,
-                         state->captureHeight, DxgiFormat(static_cast<VkFormat>(state->captureFormat)));
     // A replacement media process does not own any texture allocation that an
     // earlier host may have supplied. It opens the still-live shared transport
     // just like a game-owned generation.
-    SharedMemoryLayout* sharedMemory = g_IPCClient.GetSharedMem();
-    sharedMemory->useEncoderTextures.store(false, std::memory_order_release);
-    state->encoderImport = {};  // a new host recording gets a fresh import budget
-    sharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested,
-                                               state->interopMode == VulkanCaptureInteropMode::kDxvkD3D11);
     const bool relayFence =
         ce::vulkan_capture_transport::PublishesRelayFence(entry->hasIpcRelay, state->ipcFenceHandle != nullptr);
     HANDLE fenceHandle = relayFence ? state->ipcFenceHandle : state->sharedFenceHandle;
-    LayerIPC_SetFence(fenceHandle);
+    if (!LayerIPC_PublishTransport(handles->data(), static_cast<uint32_t>(handles->size()), state->captureWidth,
+                                   state->captureHeight, DxgiFormat(static_cast<VkFormat>(state->captureFormat)),
+                                   fenceHandle, false))
+        return decision;  // LayerIPC_ReplacingTransport() brings the swapchain back here
+    state->encoderImport = {};  // a new host recording gets a fresh import budget
+    g_IPCClient.GetSharedMem()->runtimeState.SetRuntimeFlag(
+        kCaptureRuntimeFlagEncoderKmtRequested, state->interopMode == VulkanCaptureInteropMode::kDxvkD3D11);
     LayerLog(
         "[InjectLifecycle] Republished Vulkan capture transport for host generation (swapchain=0x%llx fence=%p "
         "relayFence=%d)",
@@ -629,7 +629,7 @@ void CleanupCapture(VkDevice device) {
         // The VkImages we exported are gone; the D3D11 textures in the media process
         // are now unused and should be freed to reclaim VRAM.
         auto* sharedMem = g_IPCClient.GetSharedMem();
-        if (sharedMem) {
+        if (sharedMem && LayerIPC_OwnsTransport()) {  // else another game uses it now
             sharedMem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested, false);
             if (sharedMem->useEncoderTextures.load(std::memory_order_acquire)) {
                 sharedMem->useEncoderTextures.store(false, std::memory_order_release);

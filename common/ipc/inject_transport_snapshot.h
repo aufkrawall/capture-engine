@@ -33,19 +33,6 @@ inline bool InjectFenceUsesEncoderTextureSlot(const SharedMemoryLayout& sharedMe
     return sharedMem.useEncoderTextures.load(std::memory_order_acquire);
 }
 
-// Stores the producer's fence handle in the slot ReadInjectTransportSnapshot
-// reads it from. The caller begins the transport generation first. Returns
-// whether the encoder-texture slot was written.
-inline bool PublishInjectFenceHandle(SharedMemoryLayout& sharedMem, uint64_t fenceHandle) {
-    const bool encoderTextureSlot = InjectFenceUsesEncoderTextureSlot(sharedMem);
-    if (encoderTextureSlot) {
-        sharedMem.encoderTextures.SetFenceHandle(fenceHandle);
-    } else {
-        sharedMem.SetFenceShareHandle(fenceHandle);
-    }
-    return encoderTextureSlot;
-}
-
 enum class EncoderKmtOffer { Pending, Matches, Withdrawn };
 
 // Validate an advertised KMT set before attempting to import it. The producer
@@ -89,14 +76,6 @@ struct EncoderKmtImportRetry {
         return failures < kEncoderKmtImportAttempts ? EncoderKmtImportFailure::Retry : EncoderKmtImportFailure::GiveUp;
     }
 };
-
-// Switches media to the encoder textures a producer has just adopted. Publish
-// the producer's fence before the flag, so every frame finds its timeline.
-// The caller begins the transport generation first.
-inline void AdoptEncoderTexturesWithFence(SharedMemoryLayout& sharedMem, uint64_t fenceHandle) {
-    sharedMem.encoderTextures.SetFenceHandle(fenceHandle);
-    sharedMem.useEncoderTextures.store(true, std::memory_order_release);
-}
 
 // Whether a producer that publishes into `sharedMem` must start a new transport
 // generation before its next frame. That is the case whenever its capture is about

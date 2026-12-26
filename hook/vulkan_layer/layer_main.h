@@ -58,10 +58,15 @@ enum class InheritedRendererBootstrap {
 InheritedRendererBootstrap LayerBootstrapInheritedRendererHook();
 void LayerIPC_StartHostLifecycleWatcher();
 // Whether this process's textures may go into shared memory, and what is asked of the encoder with them: not while the
-// session follows another game. LayerIPC_ReplacingTransportGeneration() tells when that has changed.
+// session follows another game. LayerIPC_ReplacingTransport() tells when that has changed.
 bool LayerIPC_MayPublishTransport();
-void LayerIPC_SetTextures(const HANDLE* handles, uint32_t count, uint32_t width, uint32_t height, uint32_t format);
-void LayerIPC_SetFence(HANDLE fenceHandle);
+// Hands the textures frames are copied into over to media, with the fence that says when: all of it, or nothing and
+// false when another process has the place or is still writing (LayerIPC_ReplacingTransport). `mediasOwn`: media made
+// the textures and this process imported them.
+bool LayerIPC_PublishTransport(const HANDLE* textures, uint32_t count, uint32_t width, uint32_t height, uint32_t format,
+                               HANDLE fence, bool mediasOwn);
+// Whether the textures in shared memory are this process's.
+bool LayerIPC_OwnsTransport();
 // `color`: what the swapchain the frame was copied from presents.
 void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_t timestampQpc,
                                PresentedColor color, const FrameCaptureMetadata* metadata = nullptr);
@@ -75,13 +80,11 @@ void LayerIPC_SetLUID(int32_t low, int32_t high);
 // Every present, before anything of it is captured or handed to a new host: tells the host what this process presents
 // and in which window (speaking_swapchain.h).
 void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, void* window, PresentedColor presents);
-// The transport generation in the place of this process's own although it is the session's source (again): another game
-// published over it, or this one's was withheld. 0: its own is there.
-uint32_t LayerIPC_ReplacingTransportGeneration();
+// What is in the place of this process's transport although it is the session's source (again): the generation of
+// another game's, or a number for the last time this one's was refused. 0: its own is there.
+uint32_t LayerIPC_ReplacingTransport();
 
 // SHMEM mode functions (for Vulkan CPU staging)
-void* LayerIPC_GetShmemBuffer();
-void LayerIPC_SetShmemDimensions(uint32_t width, uint32_t height, uint32_t format);
 // void LayerIPC_SignalFrameReady(int32_t textureIndex); // Replaced by overload
 // above
 

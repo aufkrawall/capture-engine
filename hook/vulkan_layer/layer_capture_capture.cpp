@@ -134,12 +134,13 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
                 InstallEncoderCaptureTextures(std::move(encoderEntry), disp);
             }
 
-            LayerIPC_SetTextures(kmtHandles, ENCODER_TEXTURE_SLOT_COUNT, state.captureWidth, state.captureHeight,
-                                 DxgiFormat((VkFormat)state.captureFormat));
             // The adopted entry has no IPC relay, so frames are now signaled on the
             // exported timeline fence (encoderFenceValue == vulkanSignalValue), never
             // on the relay's IPC fence. Publish that fence where media now reads it.
-            ce::AdoptEncoderTexturesWithFence(*mem, reinterpret_cast<uint64_t>(state.sharedFenceHandle));
+            if (!LayerIPC_PublishTransport(kmtHandles, ENCODER_TEXTURE_SLOT_COUNT, state.captureWidth,
+                                           state.captureHeight, DxgiFormat(static_cast<VkFormat>(state.captureFormat)),
+                                           state.sharedFenceHandle, true))
+                return false;
             state.sharedImageInitialized.fill(false);
             state.relayCompletionValues.fill(0);
             static std::atomic<uint64_t> s_lateAdoptionCount{0};

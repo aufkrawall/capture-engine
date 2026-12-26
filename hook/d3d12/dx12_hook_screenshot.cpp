@@ -194,18 +194,14 @@ std::atomic<bool> g_HeldWantsOwnOverlay{false};
 bool PublishFrameToRing(SharedMemoryLayout* shm, const CopiedFrame& frame, int64_t sourceTimestampQpc,
                         const FrameCaptureMetadata* metadata) {
     const SharedFrameDescriptor& desc = frame.desc;
-    // Asked before the handles go out: those of a game the session does not follow would replace its own.
-    if (!shm->TakeProduction(GetCurrentProcessId()))
-        return false;
-    for (UINT i = 0; i < SharedCaptureD3D12::kSharedTextureCount; ++i) {
-        shm->SetSharedHandle(static_cast<int>(i), (uint64_t)dx12_hook_g_SharedCaptureD3D12.GetSharedHandle((int)i));
-    }
-    shm->SetFenceShareHandle((uint64_t)dx12_hook_g_SharedCaptureD3D12.GetFenceShareHandle());
-    shm->SetWidth(desc.width);
-    shm->SetHeight(desc.height);
-    shm->SetFormat(desc.format);
+    ce::producer::Transport transport;
+    static_assert(SharedCaptureD3D12::kSharedTextureCount <= SHARED_TEXTURE_SLOT_COUNT);
+    for (UINT i = 0; i < SharedCaptureD3D12::kSharedTextureCount; ++i)
+        transport.textures[i] = (uint64_t)dx12_hook_g_SharedCaptureD3D12.GetSharedHandle((int)i);
+    transport.fence = (uint64_t)dx12_hook_g_SharedCaptureD3D12.GetFenceShareHandle();
 
-    const auto entry = ce::dx12_frame_publication::WriteRingEntry(*shm, frame, sourceTimestampQpc, metadata);
+    const auto entry =
+        ce::dx12_frame_publication::WriteRingEntry(*shm, frame, sourceTimestampQpc, metadata, transport);
     if (!entry)
         return false;
     if (entry.wasEmpty && g_IPC) {
@@ -352,7 +348,10 @@ if (newTransportGeneration) {
     // Before Initialize() closes the previous handles, not after: a frame of the
     // outgoing generation that media reads in between must already fail the
     // generation check instead of resolving a reused handle value to a new texture.
-    g_TransportGeneration = shm->BeginTransportGeneration(GetCurrentProcessId());
+    ce::producer::Turn turn(*shm, GetCurrentProcessId());
+    if (!turn)
+        return false;  // another game's generation stays; the next frame asks again
+    g_TransportGeneration = turn.BeginTransport();
     g_TransportGenerationShm = shm;
 }
 if (!captureInitialized && !dx12_hook_g_SharedCaptureD3D12.Initialize(captureDevice, pSwapChain, embeddedCopy)) {

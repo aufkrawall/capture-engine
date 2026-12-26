@@ -2,11 +2,12 @@
 
 #include <cstdint>
 
+#include "common/capture/producer_turn.h"
 #include "common/ipc/shared_defs.h"
 
 // How a hooked process hands a captured frame to media: the one way into SharedMemoryLayout::frameRing, for every
-// graphics API. Several hooked processes see a recording, and the ring has room for one writer at a time, so a frame of
-// a game the session does not follow is refused here instead of being written over the session's own.
+// graphics API. A frame of a game the session does not follow is refused here instead of being written over the
+// session's own (producer_turn.h).
 
 namespace ce::frame_ring {
 
@@ -27,8 +28,9 @@ struct Frame {
 enum class Outcome : uint8_t {
     kPublished,
     kRingFull,
-    kNotTheSource,    // SharedMemoryLayout::TakeProduction
-    kOtherWriter,     // the previous source is writing its last frame
+    kNotTheSource,       // producer::Refusal
+    kOtherWriter,        // producer::Refusal
+    kTransportReplaced,  // media could not read it: other textures than the frame's are in shared memory
 };
 
 inline const char* OutcomeName(Outcome outcome) {
@@ -41,6 +43,8 @@ inline const char* OutcomeName(Outcome outcome) {
             return "not-the-source";
         case Outcome::kOtherWriter:
             return "other-writer";
+        case Outcome::kTransportReplaced:
+            return "transport-replaced";
     }
     return "unknown";
 }
@@ -56,25 +60,30 @@ struct Publication {
     }
 };
 
-// One thread of `pid` calls it at a time.
-inline Publication Publish(SharedMemoryLayout& shm, uint32_t pid, const Frame& frame) {
+// One thread of `pid` calls it at a time. `transport`: the textures of the frame's generation, for a producer that began
+// the generation before it had them (Direct3D 12) and writes them along with each frame.
+inline Publication Publish(SharedMemoryLayout& shm, uint32_t pid, const Frame& frame,
+                           const producer::Transport* transport = nullptr) {
     Publication result;
     FrameRingBuffer& ring = shm.frameRing;
-    if (!ring.TryBeginWrite(pid)) {
-        result.outcome = Outcome::kOtherWriter;
-        shm.runtimeState.injectProducerCaptureLockDrops.fetch_add(1, std::memory_order_relaxed);
+    producer::Turn turn(shm, pid);
+    if (!turn) {
+        const bool otherWriter = turn.WhyNot() == producer::Refusal::kOtherWriter;
+        if (otherWriter)
+            shm.runtimeState.injectProducerCaptureLockDrops.fetch_add(1, std::memory_order_relaxed);
+        result.outcome = otherWriter ? Outcome::kOtherWriter : Outcome::kNotTheSource;
         return result;
     }
-    // Asked with the ring held: a new source finds no frame of the old one behind its own.
-    if (!shm.TakeProduction(pid)) {
-        ring.EndWrite();
-        result.outcome = Outcome::kNotTheSource;
+    const bool pixelsInSharedMemory = frame.textureIndex >= 100;
+    if (!pixelsInSharedMemory && !shm.TransportInPlace(pid, frame.transportGeneration)) {
+        result.outcome = Outcome::kTransportReplaced;
         return result;
     }
+    if (transport)
+        turn.WriteTransport(*transport);
     result.index = ring.writeIndex.load(std::memory_order_acquire);
     result.depth = result.index - ring.readIndex.load(std::memory_order_acquire);
     if (result.depth >= static_cast<uint32_t>(FRAME_RING_SIZE)) {
-        ring.EndWrite();
         ring.droppedFrames.fetch_add(1, std::memory_order_relaxed);
         shm.runtimeState.injectProducerMetadataFullDrops.fetch_add(1, std::memory_order_relaxed);
         result.outcome = Outcome::kRingFull;
@@ -98,7 +107,6 @@ inline Publication Publish(SharedMemoryLayout& shm, uint32_t pid, const Frame& f
     std::atomic_thread_fence(std::memory_order_release);
     slot.valid.store(1, std::memory_order_release);
     ring.writeIndex.store(result.index + 1, std::memory_order_release);
-    ring.EndWrite();
     return result;
 }
 

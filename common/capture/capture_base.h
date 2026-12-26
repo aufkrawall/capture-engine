@@ -226,7 +226,8 @@ public:
     // Transport generation stamped on every published frame (see
     // SharedMemoryLayout::BeginTransportGeneration).
     std::atomic<uint32_t> publishedTransportGeneration{0};
-    // The textures exist and shared memory does not name them, as the session follows another game.
+    // The textures exist and shared memory does not name them: the session follows another game, or that one was still
+    // writing.
     bool transportUnpublished = false;
 
     // Initialization state
@@ -320,22 +321,15 @@ public:
     void PublishToSharedMemory(SharedMemoryLayout* sharedMem) {
         if (!sharedMem)
             return;
-        transportUnpublished = !sharedMem->TakeProduction(GetCurrentProcessId());
-        if (transportUnpublished)
-            return;
-
-        // A new generation must be visible before any of its handles: a
-        // re-created texture or fence can reuse a closed handle's value.
-        publishedTransportGeneration.store(sharedMem->BeginTransportGeneration(GetCurrentProcessId()),
-                                           std::memory_order_release);
-        for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++) {
-            sharedMem->SetSharedHandle(i, (uint64_t)sharedTextureHandles[i].load(std::memory_order_relaxed));
-        }
-        sharedMem->SetFenceShareHandle((uint64_t)sharedFenceHandle.load(std::memory_order_relaxed));
-        sharedMem->SetWidth(width);
-        sharedMem->SetHeight(height);
-        sharedMem->SetFormat(format);
-        sharedMem->PublishAdapter(GetCurrentProcessId(), luidLow, luidHigh);
+        ce::producer::Transport transport;
+        for (int i = 0; i < CAPTURE_TEXTURE_COUNT; i++)
+            transport.textures[i] = (uint64_t)sharedTextureHandles[i].load(std::memory_order_relaxed);
+        transport.fence = (uint64_t)sharedFenceHandle.load(std::memory_order_relaxed);
+        transport.geometry = {width, height, format, luidLow, luidHigh};
+        const uint32_t generation = ce::producer::PublishTransport(*sharedMem, GetCurrentProcessId(), transport);
+        transportUnpublished = generation == 0;
+        if (!transportUnpublished)
+            publishedTransportGeneration.store(generation, std::memory_order_release);
     }
 
     // Advance write index (called after copy completes)

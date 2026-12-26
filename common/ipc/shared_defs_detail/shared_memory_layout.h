@@ -322,7 +322,7 @@ public:
     // consumer must never identify a transport by handle value alone.
     //
     // Protocol (lock-free, seqlock-like):
-    //  - The producer calls BeginTransportGeneration() BEFORE storing the new
+    //  - The producer (ce::producer::Turn) calls BeginTransportGeneration() BEFORE storing the new
     //    handles and stamps every frame it publishes afterwards with the value
     //    returned (FrameSlot::transportGeneration).
     //  - The consumer reads the generation, then the handles, then the
@@ -551,6 +551,18 @@ public:
         const uint64_t transport = transport_.load(std::memory_order_acquire);
         return generation != 0 && static_cast<uint32_t>(transport) != generation &&
                static_cast<uint32_t>(transport >> 32) != pid && MayProduceFrames(pid);
+    }
+
+    // Whether the textures in shared memory are those `pid` published as `generation`. 0 is that of a layout into which
+    // nobody has published any.
+    bool TransportInPlace(uint32_t pid, uint32_t generation) const {
+        const uint64_t transport = transport_.load(std::memory_order_acquire);
+        return static_cast<uint32_t>(transport) == generation &&
+               (generation == 0 || static_cast<uint32_t>(transport >> 32) == pid);
+    }
+    // Whether the textures in shared memory are any of `pid`.
+    bool TransportIsOf(uint32_t pid) const {
+        return pid != 0 && static_cast<uint32_t>(transport_.load(std::memory_order_acquire) >> 32) == pid;
     }
 
     CaptureState runtimeState;

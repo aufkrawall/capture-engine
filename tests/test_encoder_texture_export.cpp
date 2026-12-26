@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "common/capture/producer_turn.h"
 #include "common/capture/recording_memory.h"
 #include "common/ipc/inject_transport_snapshot.h"
 #include "common/ipc/shared_defs.h"
@@ -100,7 +101,10 @@ TEST_F(EncoderTextureExportTest, ARepeatedRequestKeepsTheSetAndAdvertisesItAgain
 TEST_F(EncoderTextureExportTest, ARepeatedRequestCannotOverwriteAnAdoptedProducerFence) {
     EncoderTextureExport exported(route_);
     ASSERT_TRUE(exported.Ensure(Request(), layout_.get()));
-    ce::AdoptEncoderTexturesWithFence(*layout_, 0x12345678ull);
+    ce::producer::Transport adopted;
+    adopted.fence = 0x12345678ull;
+    adopted.encoderTextures = true;
+    ASSERT_NE(ce::producer::PublishTransport(*layout_, GetCurrentProcessId(), adopted), 0u);
     EXPECT_EQ(layout_->encoderTextures.GetFenceHandle(), 0x12345678ull);
     EXPECT_TRUE(layout_->useEncoderTextures.load());
 

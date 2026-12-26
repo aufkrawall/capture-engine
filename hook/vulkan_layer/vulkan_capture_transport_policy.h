@@ -65,12 +65,12 @@ inline bool PublishesRelayFence(bool entryHasIpcRelay, bool relayFenceAvailable)
     return entryHasIpcRelay && relayFenceAvailable;
 }
 
-// When a swapchain hands its transport over again because another game replaced it: once for each generation that did.
+// When a swapchain hands its transport over again because another game replaced it or was in its way: once for each time.
 // A handover that has to rebuild waits for old leases, which can take until the next recording, and the capture path
 // retries that; asking again with every present would start a capture every time.
 class ReplacedTransport {
 public:
-    // `replacedBy`: the generation in the place of this process's own; 0: none is.
+    // `replacedBy`: what has the place of this process's own (LayerIPC_ReplacingTransport); 0: nothing.
     bool HandoverDue(uint32_t replacedBy) {
         return replacedBy != 0 && handled_.exchange(replacedBy, std::memory_order_acq_rel) != replacedBy;
     }

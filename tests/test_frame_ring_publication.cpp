@@ -121,7 +121,7 @@ TEST_F(FrameRingPublicationTest, AFrameCarriesWhatItIsMadeOf) {
     frame.timestampQpc = 1234;
     frame.fenceValue = 9;
     frame.textureIndex = 2;
-    frame.transportGeneration = 5;
+    frame.transportGeneration = ce::producer::PublishTransport(*layout_, kGame, {});
     frame.geometry = {2560, 1440, 24, 3, 4};
     frame.presentedColor = SHARED_FRAME_CAPTURE_PRESENTED_HDR;
     ASSERT_TRUE(Publish(*layout_, kGame, frame));
@@ -129,7 +129,7 @@ TEST_F(FrameRingPublicationTest, AFrameCarriesWhatItIsMadeOf) {
     EXPECT_EQ(slot.timestamp, 1234);
     EXPECT_EQ(slot.fenceValue, 9u);
     EXPECT_EQ(slot.textureIndex, 2);
-    EXPECT_EQ(slot.transportGeneration, 5u);
+    EXPECT_EQ(slot.transportGeneration, layout_->GetTransportGeneration());
     EXPECT_EQ(slot.geometry.width, 2560u);
     EXPECT_EQ(slot.geometry.height, 1440u);
     EXPECT_EQ(slot.geometry.format, 24u);
@@ -137,6 +137,99 @@ TEST_F(FrameRingPublicationTest, AFrameCarriesWhatItIsMadeOf) {
     EXPECT_EQ(slot.geometry.adapterLuidHigh, 4);
     EXPECT_EQ(slot.captureFlags, SHARED_FRAME_CAPTURE_PRESENTED_HDR);
     EXPECT_EQ(slot.valid.load(), 1u);
+}
+
+// The handles went out before the ring was taken. A game that lost the place in between wrote them under the generation of
+// the next one, which media cannot tell from that one's own.
+TEST_F(FrameRingPublicationTest, AGameThatLostThePlaceLeavesTheNextOnesHandlesAlone) {
+    ce::producer::Transport own;
+    own.textures[0] = 0x100;
+    own.fence = 0x101;
+    ce::producer::Transport next;
+    next.textures[0] = 0x200;
+    next.fence = 0x201;
+    Frame late;
+    late.transportGeneration = ce::producer::PublishTransport(*layout_, kGame, own);
+    layout_->BeginSource(kOther);
+    const uint32_t generation = ce::producer::PublishTransport(*layout_, kOther, next);
+
+    EXPECT_EQ(Publish(*layout_, kGame, late, &own).outcome, Outcome::kNotTheSource);
+    ce::producer::Refusal refusal{};
+    EXPECT_EQ(ce::producer::PublishTransport(*layout_, kGame, own, &refusal), 0u);
+    EXPECT_EQ(refusal, ce::producer::Refusal::kNotTheSource);
+    EXPECT_EQ(layout_->GetSharedHandle(0), 0x200u);
+    EXPECT_EQ(layout_->GetFenceShareHandle(), 0x201u);
+    EXPECT_EQ(layout_->GetTransportGeneration(), generation);
+
+    // Back in its place, it has to hand its textures over again before a frame of them can be read.
+    layout_->BeginSource(kGame);
+    EXPECT_EQ(Publish(*layout_, kGame, late).outcome, Outcome::kTransportReplaced);
+    late.transportGeneration = ce::producer::PublishTransport(*layout_, kGame, own);
+    EXPECT_TRUE(Publish(*layout_, kGame, late));
+}
+
+// The place can change hands while the handles are being written.
+TEST_F(FrameRingPublicationTest, TheNextGameWaitsUntilTheHandlesAreComplete) {
+    layout_->BeginSource(kGame);
+    ce::producer::Refusal refusal{};
+    {
+        ce::producer::Turn turn(*layout_, kGame);
+        ASSERT_TRUE(turn);
+        turn.BeginTransport();
+        layout_->BeginSource(kOther);
+        EXPECT_EQ(ce::producer::PublishTransport(*layout_, kOther, {}, &refusal), 0u);
+        EXPECT_EQ(refusal, ce::producer::Refusal::kOtherWriter);
+    }
+    EXPECT_NE(ce::producer::PublishTransport(*layout_, kOther, {}, &refusal), 0u);
+    EXPECT_EQ(refusal, ce::producer::Refusal::kNone);
+}
+
+TEST_F(FrameRingPublicationTest, GamesThatTakeTurnsNeverMixTheirHandles) {
+    constexpr int kTurns = 20000;
+    const auto handlesAreOf = [&](uint32_t pid) {
+        for (int slot = 0; slot < SHARED_TEXTURE_SLOT_COUNT; ++slot) {
+            if (layout_->GetSharedHandle(slot) != pid)
+                return false;
+        }
+        return layout_->GetFenceShareHandle() == pid && layout_->GetWidth() == pid;
+    };
+    const auto produce = [&](uint32_t pid) {
+        ce::producer::Transport transport;
+        transport.textures.fill(pid);
+        transport.fence = pid;
+        transport.geometry.width = pid;
+        for (int turn = 0; turn < kTurns; ++turn) {
+            layout_->BeginSource(pid);
+            ce::producer::PublishTransport(*layout_, pid, transport);
+            ce::producer::Turn look(*layout_, pid);
+            if (look && layout_->TransportIsOf(pid) && !handlesAreOf(pid)) {
+                ADD_FAILURE() << "handles of two games under one generation";
+                return;
+            }
+        }
+    };
+    std::thread first([&] { produce(kGame); });
+    std::thread second([&] { produce(kOther); });
+    first.join();
+    second.join();
+    EXPECT_EQ(layout_->frameRing.writerPid.load(), 0u);
+}
+
+// Media looks for the fence in the place this flag names. It stayed set when the next game brought textures of its own.
+TEST_F(FrameRingPublicationTest, TheNextGamesFenceIsFoundAfterOneThatUsedMediasTextures) {
+    ce::producer::Transport imported;
+    imported.fence = 0x300;
+    imported.encoderTextures = true;
+    layout_->BeginSource(kGame);
+    ce::producer::PublishTransport(*layout_, kGame, imported);
+    EXPECT_TRUE(layout_->useEncoderTextures.load());
+
+    layout_->BeginSource(kOther);
+    ce::producer::Transport own;
+    own.fence = 0x400;
+    ce::producer::PublishTransport(*layout_, kOther, own);
+    EXPECT_FALSE(layout_->useEncoderTextures.load());
+    EXPECT_EQ(layout_->GetFenceShareHandle(), 0x400u);
 }
 
 namespace {

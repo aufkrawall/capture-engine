@@ -456,8 +456,10 @@ static FrameGeometry g_PublishedGeometry;
 static std::mutex g_PublishedGeometryMutex;
 // Stamped on every published frame; see SharedMemoryLayout::BeginTransportGeneration.
 static std::atomic<uint32_t> g_TransportGeneration{0};
-// This process has textures and shared memory does not name them: the session follows another game.
+// This process has textures and shared memory does not name them: the session follows another game, or that one was
+// still writing.
 static std::atomic<bool> g_TransportWithheld{false};
+static std::atomic<uint32_t> g_TransportRefusals{0};
 
 static void LogUnpublishedFrame(const ce::frame_ring::Publication& result, uint32_t sourcePid) {
     static std::atomic<uint32_t> s_count{0};
@@ -480,58 +482,56 @@ bool LayerIPC_MayPublishTransport() {
     auto* mem = g_IPCClient.GetSharedMem();
     if (!mem)
         return false;
-    const bool withheld = !mem->MayProduceFrames(GetCurrentProcessId());
-    if (g_TransportWithheld.exchange(withheld, std::memory_order_acq_rel) != withheld) {
-        LayerLog("Layer IPC: Shared transport %s (session source PID %u)",
-                 withheld ? "withheld, the session follows another game" : "published after it was withheld",
+    if (mem->MayProduceFrames(GetCurrentProcessId()))
+        return true;
+    if (!g_TransportWithheld.exchange(true, std::memory_order_acq_rel)) {
+        g_TransportRefusals.fetch_add(1, std::memory_order_acq_rel);
+        LayerLog("Layer IPC: Shared transport withheld, the session follows another game (session source PID %u)",
                  mem->GetSourcePid());
     }
-    return !withheld;
+    return false;
 }
 
-static bool LayerIPC_BeginTransportGeneration() {
-    auto* mem = g_IPCClient.GetSharedMem();
-    if (!mem || !LayerIPC_MayPublishTransport())
-        return false;
-    // Must be visible before the handles it covers: a re-created texture or
-    // fence can reuse the numeric value of one that was just closed.
-    const uint32_t generation = mem->BeginTransportGeneration(GetCurrentProcessId());
-    g_TransportGeneration.store(generation, std::memory_order_release);
-    LayerLog("Layer IPC: Began shared transport generation %u", generation);
-    return true;
+bool LayerIPC_OwnsTransport() {
+    const auto* mem = g_IPCClient.GetSharedMem();
+    return mem && mem->TransportIsOf(GetCurrentProcessId());
 }
 
-// Update shared texture handles (called when swapchain created)
-void LayerIPC_SetTextures(const HANDLE* handles, uint32_t count, uint32_t width, uint32_t height, uint32_t format) {
+bool LayerIPC_PublishTransport(const HANDLE* textures, uint32_t count, uint32_t width, uint32_t height, uint32_t format,
+                               HANDLE fence, bool mediasOwn) {
     auto* mem = g_IPCClient.GetSharedMem();
     if (!mem)
-        return;
+        return false;
+    ce::producer::Transport transport;
+    for (uint32_t i = 0; i < count && i < transport.textures.size(); i++)
+        transport.textures[i] = reinterpret_cast<uint64_t>(textures[i]);
+    transport.fence = reinterpret_cast<uint64_t>(fence);
+    transport.encoderTextures = mediasOwn;
     {
         std::lock_guard<std::mutex> lock(g_PublishedGeometryMutex);
         g_PublishedGeometry.width = width;
         g_PublishedGeometry.height = height;
         g_PublishedGeometry.format = format;
+        transport.geometry = g_PublishedGeometry;
     }
-    if (!LayerIPC_BeginTransportGeneration())
-        return;
-
-    // Write metadata
-    mem->SetWidth(width);
-    mem->SetHeight(height);
-    mem->SetFormat(format);
-
-    // Write handles up to the shared-memory layout limit.
-    uint32_t maxHandles = SHARED_TEXTURE_SLOT_COUNT;
-    for (uint32_t i = 0; i < count && i < maxHandles; i++) {
-        // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-        mem->SetSharedHandle(i, (uint64_t)handles[i]);
-        LayerLog("Layer IPC: Wrote handle %d = %p to shared memory", i, handles[i]);
+    ce::producer::Refusal refusal{};
+    const uint32_t generation =
+        ce::producer::PublishTransport(*mem, GetCurrentProcessId(), transport, &refusal);
+    if (generation == 0) {
+        g_TransportRefusals.fetch_add(1, std::memory_order_acq_rel);
+        g_TransportWithheld.store(true, std::memory_order_release);
+        LayerLog("Layer IPC: Shared transport not published: %s (session source PID %u)",
+                 refusal == ce::producer::Refusal::kOtherWriter ? "another process is writing"
+                                                                : "the session follows another game",
+                 mem->GetSourcePid());
+        return false;
     }
-
-    // Memory fence: ensure handles are written before encoder sees them
-    std::atomic_thread_fence(std::memory_order_seq_cst);
-
-    LayerLog("Layer IPC: Published %d textures (%dx%d)", count, width, height);
+    g_TransportGeneration.store(generation, std::memory_order_release);
+    g_TransportWithheld.store(false, std::memory_order_release);
+    LayerLog("Layer IPC: Published shared transport generation %u: %u textures %ux%u format=%u first=%p fence=%p "
+             "mediasOwn=%d",
+             generation, count, width, height, format, count ? textures[0] : nullptr, fence, mediasOwn ? 1 : 0);
+    return true;
 }
 
 // Update frame timing (called each present)
@@ -633,44 +633,18 @@ void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, void* wi
     }
 }
 
-uint32_t LayerIPC_ReplacingTransportGeneration() {
+uint32_t LayerIPC_ReplacingTransport() {
     const auto* mem = g_IPCClient.GetSharedMem();
     if (!mem)
         return 0;
     const uint32_t pid = GetCurrentProcessId();
-    const uint32_t own = g_TransportGeneration.load(std::memory_order_acquire);
-    if (g_TransportWithheld.load(std::memory_order_acquire) && mem->MayProduceFrames(pid)) {
-        const uint32_t current = mem->GetTransportGeneration();
-        return current != 0 ? current : UINT32_MAX;  // nobody has published any
+    if (g_TransportWithheld.load(std::memory_order_acquire)) {
+        // The generation in place need not have changed since the refusal, so each refusal has a number of its own.
+        constexpr uint32_t kRefusal = 0x80000000u;
+        return mem->MayProduceFrames(pid) ? kRefusal | g_TransportRefusals.load(std::memory_order_acquire) : 0;
     }
+    const uint32_t own = g_TransportGeneration.load(std::memory_order_acquire);
     return mem->TransportReplacedByAnother(pid, own) ? mem->GetTransportGeneration() : 0;
-}
-
-// Get pointer to the ShmemBuffer for CPU staging
-void* LayerIPC_GetShmemBuffer() {
-    return g_IPCClient.GetShmem();
-}
-
-// Set dimensions for SHMEM mode (updates SharedMemoryLayout)
-void LayerIPC_SetShmemDimensions(uint32_t width, uint32_t height, uint32_t format) {
-    auto* mem = g_IPCClient.GetSharedMem();
-    if (!mem)
-        return;
-
-    mem->SetWidth(width);
-    mem->SetHeight(height);
-    mem->SetFormat(format);
-    LayerLog("Layer IPC: Set SHMEM dimensions %ux%u format=%u", width, height, format);
-}
-
-void LayerIPC_SetFence(HANDLE fenceHandle) {
-    auto* mem = g_IPCClient.GetSharedMem();
-    if (!mem)
-        return;
-    if (!LayerIPC_BeginTransportGeneration())
-        return;
-    mem->SetFenceShareHandle((uint64_t)fenceHandle);
-    LayerLog("Layer IPC: Set Fence Handle %p", fenceHandle);
 }
 
 void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_t timestampQpc,
