@@ -11,7 +11,7 @@
 #include "source_fragment_reader.h"
 
 // A game that presents FP16 pixels and declares nothing: the hook marks its image as linear scRGB of an unknown colour
-// space, and it is retaken from the composed desktop. These are about the image that is saved when that fails.
+// space. Cover when to retake it from the desktop and what to save if that fails.
 
 using ce::display_color::Mode;
 using ce::screenshot::RawScreenshot;
@@ -35,6 +35,21 @@ RawScreenshot UndeclaredHookImage() {
 }
 
 }  // namespace
+
+TEST(ScreenshotRawHeaderTest, OnlyAnUnknownColourSpaceOnAnHdrDisplayIsRetaken) {
+    ScreenshotRawHeaderV2 header{};
+    header.pixelFormat = static_cast<uint32_t>(ScreenshotPixelFormat::BGRA8);
+    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, Mode::kHdr))
+        << "a colour space the hook saw is trusted";
+    header.flags = ScreenshotRawHeaderV2::kFlagColorSpaceUnknown;
+    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, Mode::kHdr));
+    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, Mode::kSdr));
+    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, Mode::kUnknown))
+        << "a display nobody described may be an HDR one";
+    const auto fp16 = UndeclaredHookImage();
+    for (Mode display : {Mode::kSdr, Mode::kHdr, Mode::kUnknown})
+        EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(fp16.header, display));
+}
 
 TEST(ScreenshotUndeclaredScRgbTest, OnAnSdrDisplayTheHooksImageIsOnePng) {
     RawScreenshot screenshot = UndeclaredHookImage();
