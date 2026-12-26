@@ -39,4 +39,4 @@ Primary sources:
 ## Open questions / verification status
 
 - Verified on the main checkout: `ReplayBufferMuxTest` (MKV five-codec matrix, MKV mid-buffer keyframe, MP4 four-codec, MOV three-codec, both also mid-buffer, disk-mode pinned chunks, video-only, concurrent push during a save), `ReplayBufferTest` (RAM rolling window, preroll GOP, disk chunks, caps, cleanup) and `ReplayBufferRemuxPlanTest` all pass.
-- Still open: the closing product build, lint/clang-tidy ratchet and installer packaging for this change.
+- Closing gate and lint passed on 0.1.7845 (2026-12-26). Still open: a clip of a real game after the audio timestamp fix.
