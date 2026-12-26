@@ -117,7 +117,17 @@ void DisplayTimingService::Impl::Start() {
             queryStatus);
 }
 
-void DisplayTimingService::Impl::UpdateTargets(const std::vector<DisplayTimingTarget>& targets) {
+void DisplayTimingService::Impl::UpdateTargets(const std::vector<DisplayTimingTarget>& requested) {
+    std::vector<DisplayTimingTarget> targets = requested;
+    const uint64_t nowMs = GetTickCount64();
+    std::optional<display_timing_presenters::Window> window;
+    if (consuming_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        window = presenters_.TakeWindow(nowMs);
+    }
+    // Outside the lock: it may read the process list, and the trace callback must not wait for that.
+    rendererSearch_.Resolve(targets, window, nowMs);
+
     std::lock_guard<std::mutex> lock(mutex_);
 
     for (const auto& oldTarget : targets_) {

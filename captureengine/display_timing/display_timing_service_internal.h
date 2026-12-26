@@ -14,6 +14,7 @@
 #include "display_timing_intervals.h"
 #include "display_timing_nvidia.h"
 #include "display_timing_policy.h"
+#include "display_timing_presenters.h"
 #include "display_timing_publication.h"
 #include "display_timing_refresh.h"
 #include "display_timing_session_reclaim.h"
@@ -39,6 +40,7 @@
 #include <deque>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -169,8 +171,11 @@ private:
     std::thread processThread_;
     std::thread flushThread_;
 
+    display_timing_presenters::RendererSearch rendererSearch_;  // UpdateTargets' thread only
+
     std::mutex mutex_;
     std::vector<DisplayTimingTarget> targets_;
+    display_timing_presenters::Census presenters_;
     DisplaySubmissionTracker submissions_;
     DisplayTimingCorrelation correlation_;
     NvidiaFlipSchedule nvidiaSchedule_;
