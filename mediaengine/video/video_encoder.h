@@ -271,6 +271,10 @@ private:
     bool ResolveFrameInput(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t fenceValue, uint32_t sourcePid,
                            int format, bool isShmem, int shmemSlot, ID3D11Texture2D** outBgraTex,
                            ID3D11Fence** outD3d11Fence);
+    void AdoptSourceProcess(uint32_t sourcePid);
+    // Null for a frame that names no fence; false (frame deferred) when it names one that cannot be opened.
+    bool AcquireFrameFence(HANDLE fenceHandle, uint64_t fenceValue, uint32_t sourcePid, ID3D11Fence** outFence);
+    ID3D11Fence* OpenFrameFence(HANDLE fenceHandle, uint32_t sourcePid, HRESULT* result);
     bool WaitForFrameFence(ID3D11Fence*& d3d11Fence, uint64_t fenceValue, ID3D11Texture2D* bgraTex,
                            FrameStats& stats, std::chrono::high_resolution_clock::time_point& afterFence, HANDLE inputFenceHandle, uint32_t sourcePid);
     bool ConvertFrameToYuv(ID3D11Texture2D* bgraTex, bool useDirectRgbPath, AVFrame** outFrame, FrameStats& stats,
@@ -514,7 +518,6 @@ private:
     // When the GPU ran the copy/convert each encoder submit consumes; see encoder_gpu_stage_probe.h.
     ce::media::gpu_stage::Monitor gpuStageMonitor;
     std::atomic<bool> lastFrameDeferred{false};
-    HANDLE fenceEvent = nullptr;
 
     // Cached copy of the most recently encoded video frame *after* all
     // conversion/compositing. Repeating this texture produces a true duplicate

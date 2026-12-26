@@ -33,7 +33,7 @@ struct VideoEncoderDiagnostics {
     int overloadLogCount = 0;
     ce::log_meter::ChangeGate sourceReadQueryFailureLog{1000};
     ce::log_meter::ChangeGate deviceRemovalLog{1000};
-    ce::log_meter::ChangeGate fenceWaitFailureLog{1000};
+    ce::log_meter::ChangeGate fenceUnavailableLog{1000};
     ce::log_meter::ChangeGate allocationFailureLog{1000};
     ce::log_meter::ChangeGate retainedMismatchLog{5000};
     ce::log_meter::ChangeGate retainedKeyedMutexLog{5000};

@@ -114,6 +114,7 @@ bool VideoEncoder::ResolveFrameInput(HANDLE sharedHandle, HANDLE fenceHandle, ui
             }
         }
     } else {
+        AdoptSourceProcess(sourcePid);
         // Check if layer told us to use our own encoder textures directly
         // (DXVK zero-copy path: layer imported our KMT handles into Vulkan)
         if (pSharedMem && pSharedMem->useEncoderTextures.load(std::memory_order_acquire)) {
@@ -126,54 +127,9 @@ bool VideoEncoder::ResolveFrameInput(HANDLE sharedHandle, HANDLE fenceHandle, ui
                     directFenceHandle = reinterpret_cast<HANDLE>(pSharedMem->encoderTextures.GetFenceHandle());
                 }
 
-                if (directFenceHandle && directFenceHandle != INVALID_HANDLE_VALUE && fenceValue > 0) {
-                    HANDLE directFenceHandleAlt = NormalizeSourceHandleForWow64(directFenceHandle, sourcePid);
-                    const bool hasDirectFenceAlt = (directFenceHandleAlt != directFenceHandle);
-
-                    if (sourcePid > 0 && sourcePid == cachedSourcePid && cachedFenceHandle == directFenceHandle &&
-                        cachedD3D11Fence) {
-                        d3d11Fence = cachedD3D11Fence;
-                        d3d11Fence->AddRef();
-                    } else {
-                        ce::HandleGuard hProcess(OpenProcess(PROCESS_DUP_HANDLE, FALSE, sourcePid));
-                        HRESULT fenceHr = E_FAIL;
-                        if (hProcess) {
-                            ce::HandleGuard dupFence;
-                            if (DuplicateHandle(hProcess.get(), directFenceHandle, GetCurrentProcess(),
-                                                dupFence.addressof(), 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-                                fenceHr = CallOpenSharedFence(diagnostics.handleFailures, d3d11Device, dupFence.get(), &d3d11Fence);
-                            }
-                            if (FAILED(fenceHr) && hasDirectFenceAlt) {
-                                ce::HandleGuard dupFenceAlt;
-                                if (DuplicateHandle(hProcess.get(), directFenceHandleAlt, GetCurrentProcess(),
-                                                    dupFenceAlt.addressof(), 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-                                    fenceHr = CallOpenSharedFence(diagnostics.handleFailures, d3d11Device, dupFenceAlt.get(), &d3d11Fence);
-                                }
-                            }
-                        }
-                        if (FAILED(fenceHr) && !diagnostics.handleFailures.ShouldSkipFence(directFenceHandle)) {
-                            fenceHr = CallOpenSharedFence(diagnostics.handleFailures, d3d11Device, directFenceHandle, &d3d11Fence);
-                        }
-                        if (FAILED(fenceHr) && hasDirectFenceAlt) {
-                            fenceHr = CallOpenSharedFence(diagnostics.handleFailures, d3d11Device, directFenceHandleAlt, &d3d11Fence);
-                        }
-
-                        if (d3d11Fence) {
-                            if (cachedD3D11Fence) {
-                                cachedD3D11Fence->Release();
-                            }
-                            cachedD3D11Fence = d3d11Fence;
-                            cachedD3D11Fence->AddRef();
-                            cachedFenceHandle = directFenceHandle;
-                            cachedSourcePid = sourcePid;
-                        } else if (encodeFrameCounter < 20) {
-                            DLL_Log(
-                                "[VideoEncoder] Frame %d: Failed to open encoder-texture fence handle=%p value=%llu "
-                                "pid=%u",
-                                encodeFrameCounter, directFenceHandle, static_cast<unsigned long long>(fenceValue),
-                                sourcePid);
-                        }
-                    }
+                if (!AcquireFrameFence(directFenceHandle, fenceValue, sourcePid, &d3d11Fence)) {
+                    bgraTex->Release();
+                    return false;
                 }
             }
             if (matchIdx >= 0 && encodeFrameCounter < 10) {
@@ -186,184 +142,42 @@ bool VideoEncoder::ResolveFrameInput(HANDLE sharedHandle, HANDLE fenceHandle, ui
         if (!bgraTex) {
             // Standard shared handle path
             HANDLE sharedHandleAlt = NormalizeSourceHandleForWow64(sharedHandle, sourcePid);
-            HANDLE fenceHandleAlt = NormalizeSourceHandleForWow64(fenceHandle, sourcePid);
             const bool hasSharedAlt = (sharedHandleAlt != sharedHandle);
-            const bool hasFenceAlt = (fenceHandleAlt != fenceHandle);
 
-            // Check cache for valid fence and texture (Quad-Buffered Cache)
-            // Texture caching works independently of fence (for D3D11 KMT path)
+            // The fence comes first, on a texture that is opened already too: a slot can be reused with another fence.
+            if (!AcquireFrameFence(fenceHandle, fenceValue, sourcePid, &d3d11Fence))
+                return false;
+
+            // An already opened texture of this process, by its handle.
             cacheSlot = -1;
-            bool skipFence = (fenceValue == 0 || fenceHandle == 0 || fenceHandle == INVALID_HANDLE_VALUE);
-            bool fenceValid = !skipFence && (sourcePid > 0 && sourcePid == cachedSourcePid &&
-                                             fenceHandle == cachedFenceHandle && cachedD3D11Fence);
-
-            // For texture matching, we only need matching PID and handle
-            // (fence-independent)
-            bool pidMatches = (sourcePid > 0 && sourcePid == cachedSourcePid);
-
-            // Search for cached texture by handle (works with or without fence)
-            if (pidMatches) {
+            if (sourcePid > 0) {
                 for (int i = 0; i < SHARED_TEXTURE_SLOT_COUNT; i++) {
                     if (cachedTextureHandles[i] == sharedHandle && cachedSharedTextures[i]) {
                         cacheSlot = i;
                         break;
                     }
                 }
-            } else if (sourcePid > 0) {
-                // New process -> Clear all cache
-                for (int i = 0; i < SHARED_TEXTURE_SLOT_COUNT; i++) {
-                    if (cachedSharedTextures[i]) {
-                        cachedSharedTextures[i]->Release();
-                        cachedSharedTextures[i] = nullptr;
-                    }
-                    cachedTextureHandles[i] = nullptr;
-                }
-                if (cachedD3D11Fence) {
-                    cachedD3D11Fence->Release();
-                    cachedD3D11Fence = nullptr;
-                }
-                cachedFenceHandle = nullptr;
-                cachedSourcePid = sourcePid;  // Remember new PID
             }
 
-            // ID3D11Texture2D *bgraTex = nullptr; // Moved up
-            // ID3D11Fence *d3d11Fence = nullptr;   // Moved up
-
             if (cacheSlot >= 0) {
-
-                // Full Cache Hit
                 bgraTex = cachedSharedTextures[cacheSlot];
-                d3d11Fence = cachedD3D11Fence;  // May be null for D3D11 KMT path (no fence)
                 bgraTex->AddRef();
-                if (d3d11Fence) {
-                    d3d11Fence->AddRef();
-                }
 
                 if (encodeFrameCounter % kCacheLogIntervalFrames == 1) {
                     DLL_Log("[VideoEncoder] Using cached handles (pid=%u, slot=%d, frame=%d)", sourcePid, cacheSlot,
                             encodeFrameCounter);
                 }
             } else {
-                // Cache Miss (Partial or Full)
                 // Use RAII to ensure handle is closed if we return early
                 ce::HandleGuard hProcess(OpenProcess(PROCESS_DUP_HANDLE, FALSE, sourcePid));
 
                 if (!hProcess) {
                     DLL_Log("[VideoEncoder] Frame %d: Failed to Open Process %u", encodeFrameCounter, sourcePid);
+                    if (d3d11Fence)
+                        d3d11Fence->Release();
                     return false;
                 }
 
-                // 1. Handle Fence (Reuse if valid, Open if not)
-                if (skipFence) {
-                    d3d11Fence = nullptr;
-                    if (encodeFrameCounter % 60 == 0)
-                        DLL_Log("[VideoEncoder] Frame %d: SkipFence is true (Val=%llu Hnd=%p)", encodeFrameCounter,
-                                fenceValue, fenceHandle);
-                } else if (fenceValid) {
-                    d3d11Fence = cachedD3D11Fence;
-                    d3d11Fence->AddRef();
-                } else {
-                    ce::HandleGuard dupFence;
-                    HRESULT hr = E_FAIL;
-
-                    // CRITICAL: Always DuplicateHandle first to validate handles.
-                    if (DuplicateHandle(hProcess.get(), fenceHandle, GetCurrentProcess(), dupFence.addressof(), 0,
-                                        FALSE, DUPLICATE_SAME_ACCESS)) {
-                        // Handle duplicated successfully - safe to call OpenSharedFence
-                        hr = CallOpenSharedFence(diagnostics.handleFailures, d3d11Device, dupFence.get(), &d3d11Fence);
-                        if (FAILED(hr) && encodeFrameCounter < 10) {
-                            DLL_Log("[VideoEncoder] OpenSharedFence(dup) failed: HR=%x (Hnd=%p)", hr, dupFence.get());
-                        }
-                    } else {
-                        DWORD err = GetLastError();
-                        if (encodeFrameCounter < 10) {
-                            DLL_Log("[VideoEncoder] DuplicateHandle failed: Err=%d (SrcPid=%u Hnd=%p)", err, sourcePid,
-                                    fenceHandle);
-                        }
-                        // Last resort: try direct handle (may work for same-process or KMT handles)
-                        if (!diagnostics.handleFailures.ShouldSkipFence(fenceHandle)) {
-                            hr = CallOpenSharedFence(diagnostics.handleFailures, d3d11Device, fenceHandle, &d3d11Fence);
-                        }
-                    }
-
-                    // Alternate handle representation for WOW64 sources
-                    if (FAILED(hr) && hasFenceAlt) {
-                        ce::HandleGuard dupFenceAlt;
-                        // Try direct first
-                        hr = CallOpenSharedFence(diagnostics.handleFailures, d3d11Device, fenceHandleAlt, &d3d11Fence);
-                        if (FAILED(hr)) {
-                            if (DuplicateHandle(hProcess.get(), fenceHandleAlt, GetCurrentProcess(),
-                                                dupFenceAlt.addressof(), 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-                                hr = CallOpenSharedFence(diagnostics.handleFailures, d3d11Device, dupFenceAlt.get(), &d3d11Fence);
-                            }
-                        }
-                    }
-
-                    // Final fallback - try as generic shared resource
-                    if (FAILED(hr)) {
-                        hr = CallOpenSharedResource(diagnostics.handleFailures, d3d11Device, fenceHandle, IID_PPV_ARGS(&d3d11Fence));
-                    }
-                    if (FAILED(hr) && hasFenceAlt) {
-                        hr = CallOpenSharedResource(diagnostics.handleFailures, d3d11Device, fenceHandleAlt, IID_PPV_ARGS(&d3d11Fence));
-                    }
-                    if (FAILED(hr) && encodeFrameCounter < 10) {
-                        DLL_Log(
-                            "[VideoEncoder] OpenSharedFence(direct) failed: HR=%x (Hnd=%p), trying "
-                            "DuplicateHandle...",
-                            hr, fenceHandle);
-                    }
-
-                    // Fallback to DuplicateHandle path (for handles that support it)
-                    if (FAILED(hr)) {
-                        if (DuplicateHandle(hProcess.get(), fenceHandle, GetCurrentProcess(), dupFence.addressof(), 0,
-                                            FALSE, DUPLICATE_SAME_ACCESS)) {
-                            hr = CallOpenSharedFence(diagnostics.handleFailures, d3d11Device, dupFence.get(), &d3d11Fence);
-                            if (FAILED(hr)) {
-                                DLL_Log("[VideoEncoder] OpenSharedFence(dup) failed: HR=%x (Hnd=%p)", hr,
-                                        dupFence.get());
-                            }
-                        } else {
-                            DWORD err = GetLastError();
-                            DLL_Log(
-                                "[VideoEncoder] DuplicateHandle failed: Err=%d (SrcPid=%u "
-                                "Hnd=%p)",
-                                err, sourcePid, fenceHandle);
-                        }
-                    }
-
-                    // Alternate handle representation for WOW64 sources
-                    if (FAILED(hr) && hasFenceAlt) {
-                        ce::HandleGuard dupFenceAlt;
-                        // Use DuplicateHandle first for safety
-                        if (DuplicateHandle(hProcess.get(), fenceHandleAlt, GetCurrentProcess(),
-                                            dupFenceAlt.addressof(), 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-                            hr = CallOpenSharedFence(diagnostics.handleFailures, d3d11Device, dupFenceAlt.get(), &d3d11Fence);
-                        }
-                    }
-
-                    // Final fallback - try as generic shared resource
-                    if (FAILED(hr)) {
-                        hr = CallOpenSharedResource(diagnostics.handleFailures, d3d11Device, fenceHandle, IID_PPV_ARGS(&d3d11Fence));
-                    }
-                    if (FAILED(hr) && hasFenceAlt) {
-                        hr = CallOpenSharedResource(diagnostics.handleFailures, d3d11Device, fenceHandleAlt, IID_PPV_ARGS(&d3d11Fence));
-                    }
-
-                    if (d3d11Fence && encodeFrameCounter < 10) {
-                        DLL_Log("[VideoEncoder] Successfully opened shared fence for PID %u", sourcePid);
-                    }
-                    // Cache Fence if successfully opened
-                    if (d3d11Fence) {
-                        if (cachedD3D11Fence)
-                            cachedD3D11Fence->Release();
-                        cachedD3D11Fence = d3d11Fence;
-                        cachedD3D11Fence->AddRef();
-                        cachedFenceHandle = fenceHandle;
-                        cachedSourcePid = sourcePid;
-                    }
-                }
-
-                // 2. Open Texture (We know it's missing if we are here)
                 ce::HandleGuard dupTex;
                 HRESULT hr = E_FAIL;
                 HRESULT hrNtDirect = E_FAIL;
@@ -506,7 +320,7 @@ bool VideoEncoder::ResolveFrameInput(HANDLE sharedHandle, HANDLE fenceHandle, ui
                 cachedSharedTextures[targetSlot]->AddRef();
                 cachedTextureHandles[targetSlot] = sharedHandle;
 
-                // hProcess, dupTex, dupFence are auto-closed by RAII here
+                // hProcess and dupTex are auto-closed by RAII here
                 cacheSlot = targetSlot;
             }
         }  // End of if (!bgraTex) - standard shared handle path

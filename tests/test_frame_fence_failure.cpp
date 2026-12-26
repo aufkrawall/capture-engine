@@ -24,7 +24,7 @@ TEST(FrameFenceFailureTest, RemovedFenceIsNeverSuccessfulCompletion) {
     EXPECT_EQ(Classify(1, 1), Readiness::Ready);
 }
 
-TEST(FrameFenceFailureTest, RemovedFenceRejectsAndCompletionErrorsPropagate) {
+TEST(FrameFenceFailureTest, RemovedFenceRejectsTheTransport) {
     const std::string source = ce::test_source::ReadLogicalSource(
         std::filesystem::current_path() / "mediaengine" / "video" / "video_encoder_encode.cpp");
     const size_t begin = source.find("bool VideoEncoder::WaitForFrameFence(");
@@ -35,24 +35,19 @@ TEST(FrameFenceFailureTest, RemovedFenceRejectsAndCompletionErrorsPropagate) {
     const size_t removed = body.find("readiness == ce::frame_fence::Readiness::Removed");
     const size_t defer = body.find("lastFrameDeferred.store(false", removed);
     const size_t reject = body.find("return false;", defer);
-    const size_t failed = body.find("if (FAILED(hr))", reject);
     ASSERT_NE(removed, std::string::npos);
     ASSERT_NE(defer, std::string::npos);
     ASSERT_NE(reject, std::string::npos);
-    ASSERT_NE(failed, std::string::npos);
     EXPECT_LT(removed, defer);
     EXPECT_LT(defer, reject);
     EXPECT_NE(body.find("removedFrameTransport.Mark", removed), std::string::npos);
     EXPECT_NE(body.find("cachedD3D11Fence = nullptr", removed), std::string::npos);
-    EXPECT_NE(body.find("hr = d3d11Fence->SetEventOnCompletion"), std::string::npos);
-    EXPECT_NE(body.find("hr = HRESULT_FROM_WIN32(GetLastError())"), std::string::npos);
-    EXPECT_NE(body.find("waitRes == WAIT_FAILED"), std::string::npos);
 }
 
-// The frame proceeds only once the CPU saw the producer's value complete
-// (ready on entry, or the zero-timeout event fired); a pending fence defers
-// the frame. A GPU Wait on that already-satisfied value only added a scheduler
-// sync point per fresh frame (session 20261015_223320).
+// The frame proceeds only once the CPU saw the producer's value complete; a
+// pending fence defers it (test_frame_fence_acquisition.cpp). A GPU Wait on that
+// already-satisfied value only added a scheduler sync point per fresh frame
+// (session 20261015_223320).
 TEST(FrameFenceFailureTest, CpuVerifiedFenceQueuesNoGpuWait) {
     const std::string source = ce::test_source::ReadLogicalSource(
         std::filesystem::current_path() / "mediaengine" / "video" / "video_encoder_encode.cpp");
@@ -61,16 +56,9 @@ TEST(FrameFenceFailureTest, CpuVerifiedFenceQueuesNoGpuWait) {
     ASSERT_NE(begin, std::string::npos);
     ASSERT_NE(end, std::string::npos);
     const std::string body = source.substr(begin, end - begin);
-    const size_t pending = body.find("readiness == ce::frame_fence::Readiness::Pending");
-    const size_t poll = body.find("WaitForSingleObject(fenceEvent, 0)", pending);
-    const size_t timeout = body.find("waitRes == WAIT_TIMEOUT", poll);
-    const size_t deferred = body.find("lastFrameDeferred.store(true", timeout);
-    ASSERT_NE(pending, std::string::npos);
-    ASSERT_NE(poll, std::string::npos);
-    ASSERT_NE(timeout, std::string::npos);
-    ASSERT_NE(deferred, std::string::npos);
-    EXPECT_NE(body.find("return false;", deferred), std::string::npos);
+    EXPECT_NE(body.find("readiness == ce::frame_fence::Readiness::Pending"), std::string::npos);
     EXPECT_EQ(body.find("->Wait("), std::string::npos);
+    EXPECT_EQ(body.find("WaitForSingleObject"), std::string::npos);
 }
 
 TEST(FrameFenceFailureTest, RemovedTransportStaysFailedUntilAnActualPublicationChangesIdentity) {

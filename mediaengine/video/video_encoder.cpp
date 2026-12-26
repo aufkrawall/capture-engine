@@ -196,7 +196,6 @@ VideoEncoder::VideoEncoder(MediaEngineInstance& owner)
       pSharedMem(owner.recordingMemory),
       lastEncodeTimeUs(owner.lastVideoEncodeUs),
       lastFenceWaitUs(owner.lastVideoFenceWaitUs),
-      fenceEvent(nullptr),
       videoDevice(nullptr),
       videoContext(nullptr),
       videoProcessor(nullptr),
@@ -214,11 +213,6 @@ VideoEncoder::~VideoEncoder() {
         DLL_Log("[VideoEncoder] Destructor: Waiting for async writer to finish...");
         writerThread.join();
     }
-
-    if (fenceEvent) {
-        CloseHandle(fenceEvent);
-        fenceEvent = nullptr;
-        }
     } catch (...) {
         DLL_Log("[VideoEncoder] Suppressed exception during destruction");
     }
@@ -339,6 +333,7 @@ void VideoEncoder::SetInjectTransportGeneration(uint32_t transportGeneration) {
     cachedFenceHandle = nullptr;
     DLL_Log("[VideoEncoder] Inject transport generation %u -> %u: dropped %d opened texture(s)%s", cachedTransportGeneration,
             transportGeneration, releasedTextures, releasedFence ? " and the opened fence" : "");
+    diagnostics.handleFailures.Clear();  // the same values can name something else now
     cachedTransportGeneration = transportGeneration;
 }
 

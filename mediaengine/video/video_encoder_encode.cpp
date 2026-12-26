@@ -473,8 +473,6 @@ bool VideoEncoder::WaitForFrameFence(ID3D11Fence*& d3d11Fence, uint64_t fenceVal
     // PROTECTED: Immediate Context access
     D3D11ScopedLock lock(instance.d3d11Mutex);
 
-    HRESULT hr = S_OK;
-
     // D3D11 FENCE PATH (Async GPU sync)
     auto beforeFence = PerfTimer::now();
     if (d3d11Fence) {
@@ -504,45 +502,27 @@ bool VideoEncoder::WaitForFrameFence(ID3D11Fence*& d3d11Fence, uint64_t fenceVal
             lastFrameDeferred.store(false, std::memory_order_relaxed);
             return false;
         }
-        // Check if fence is already satisfied (avoid SetEvent overhead if possible)
+        // Never wait: at 100% GPU load a fence can take 1-5 ms, and blocking the encoder thread collapses the cadence.
+        // The completed value alone answers the question. An event asked with a zero timeout can still be set from an
+        // earlier value of the fence, and then a frame the GPU was still drawing was read.
         if (readiness == ce::frame_fence::Readiness::Pending) {
-            if (!fenceEvent) {
-                fenceEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-                if (!fenceEvent) {
-                    hr = HRESULT_FROM_WIN32(GetLastError());
-                }
+            // Skip this frame; the encoder thread stays responsive and CFR repeats the last one.
+            // A completed value that never advances means media waits on a
+            // fence the producer no longer signals (e.g. a stale handle slot).
+            const uint64_t nowTick = GetTickCount64();
+            if (nowTick - diagnostics.fenceDeferLogTick >= 1000) {
+                diagnostics.fenceDeferLogTick = nowTick;
+                DLL_Log(
+                    "[VideoEncoder] Frame %d: fence not ready (value=%llu completed=%llu generation=%u); "
+                    "deferring frame",
+                    encodeFrameCounter, static_cast<unsigned long long>(fenceValue),
+                    static_cast<unsigned long long>(completedValue), cachedTransportGeneration);
             }
-            if (SUCCEEDED(hr)) {
-                hr = d3d11Fence->SetEventOnCompletion(fenceValue, fenceEvent);
-            }
-            // Non-blocking fence check: poll with 0ms timeout instead of
-            // blocking the encoder thread. At 100% GPU, the fence may take
-            // 1-5ms to signal — blocking for 200ms collapses the cadence.
-            // If the fence isn't ready, we skip this frame (return false)
-            // and the Bresenham produces a duplicate. Stutter > corruption.
-            DWORD waitRes = SUCCEEDED(hr) ? WaitForSingleObject(fenceEvent, 0) : WAIT_FAILED;
-            if (waitRes == WAIT_FAILED && SUCCEEDED(hr)) {
-                hr = HRESULT_FROM_WIN32(GetLastError());
-            }
-            if (waitRes == WAIT_TIMEOUT) {
-                // Fence not ready — skip this frame, encoder thread stays responsive.
-                // A completed value that never advances means media waits on a
-                // fence the producer no longer signals (e.g. a stale handle slot).
-                const uint64_t nowTick = GetTickCount64();
-                if (nowTick - diagnostics.fenceDeferLogTick >= 1000) {
-                    diagnostics.fenceDeferLogTick = nowTick;
-                    DLL_Log(
-                        "[VideoEncoder] Frame %d: fence not ready (value=%llu completed=%llu generation=%u); "
-                        "deferring frame",
-                        encodeFrameCounter, static_cast<unsigned long long>(fenceValue),
-                        static_cast<unsigned long long>(d3d11Fence->GetCompletedValue()), cachedTransportGeneration);
-                }
-                bgraTex->Release();
-                d3d11Fence->Release();
-                d3d11Fence = nullptr;
-                lastFrameDeferred.store(true, std::memory_order_relaxed);
-                return false;
-            }
+            bgraTex->Release();
+            d3d11Fence->Release();
+            d3d11Fence = nullptr;
+            lastFrameDeferred.store(true, std::memory_order_relaxed);
+            return false;
         }
         // Past this point the CPU has seen the producer's value complete, so
         // the slot's writes are finished and no GPU Wait is queued. A satisfied
@@ -557,17 +537,6 @@ bool VideoEncoder::WaitForFrameFence(ID3D11Fence*& d3d11Fence, uint64_t fenceVal
     if (d3d11Fence) {
         d3d11Fence->Release();
         d3d11Fence = nullptr;
-    }
-
-    if (FAILED(hr)) {
-        const auto log = diagnostics.fenceWaitFailureLog.Observe(ce::log_meter::FieldKey(hr, cachedTransportGeneration),
-                                                GetTickCount64());
-        if (log) {
-            DLL_Log("[VideoEncoder] Shared fence completion check failed HR=%x generation=%u%s", hr,
-                    cachedTransportGeneration, ce::log_meter::SuppressedNote(log.suppressed).c_str());
-        }
-        bgraTex->Release();
-        return false;
     }
 
     return true;
