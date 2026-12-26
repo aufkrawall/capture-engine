@@ -214,7 +214,6 @@ bool MediaEngine::StartRecording() {
                 src.retainedTrimOwedSilenceSamples = 0;
                 src.retainedTrimSilenceSamples = 0;
                 src.underrunPadSamples = 0;
-                src.startupSyntheticRingSamples = 0;
                 src.startupSyntheticResamplerSamples = 0;
                 src.startupSyntheticPostSamples = 0;
                 src.startupGapProtectionSamples = 0;
@@ -234,7 +233,6 @@ bool MediaEngine::StartRecording() {
                 src.bootstrapComplete = false;
                 src.pendingUnderrunRecoveryFade = false;
                 src.sawSyncPendingPackets = false;
-                src.startupRealAudioSeen = false;
                 src.pendingStartupJoinFade = false;
                 src.pendingRetainedTrimSamples = 0;
                 src.pendingRetainedTrimEvents = 0;

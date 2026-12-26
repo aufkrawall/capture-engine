@@ -335,14 +335,13 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                             const bool seamless =
                                 correctedInSilence || src.gapConcealer.Fill(cover.data(), gapSamples, writeFloats,
                                                                             writeSamples, targetFmt.channels);
-                            const size_t writtenGapFloats =
-                                src.ringBuffer->WriteRetainNew(cover.data(), cover.size());
+                            const bool startup = !src.bootstrapComplete;
+                            const size_t writtenGapFloats = src.ringBuffer->WriteRetainNew(
+                                cover.data(), cover.size(),
+                                startup ? AudioRingBuffer::Kind::kStartupSilence : AudioRingBuffer::Kind::kSound);
                             const size_t writtenGapSamples = writtenGapFloats / targetFmt.channels;
-                            if (!src.bootstrapComplete) {
-                                src.startupSyntheticRingSamples += writtenGapSamples;
-                                if (firstTimelinePacket) {
-                                    src.startupGapProtectionSamples += writtenGapSamples;
-                                }
+                            if (startup && firstTimelinePacket) {
+                                src.startupGapProtectionSamples += writtenGapSamples;
                             }
                             src.qpcAlignedWrittenSamples += writtenGapSamples;
                             src.packetTimelineGapSamples += correctedInSilence ? 0 : writtenGapSamples;

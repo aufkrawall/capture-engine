@@ -19,6 +19,7 @@ class MediaEngine;
 #include "common/logging/log_privacy.h"
 
 #include "common/platform/path_utils.h"
+#include "common/platform/cross_thread_value.h"
 #include "common/platform/wake_signal.h"
 
 #include "common/capture/reserved_capture_output.h"
@@ -137,31 +138,30 @@ public:
         uint64_t retainedTrimOwedSilenceSamples = 0;    // CFR: dropped span still owed as silence at its position
         uint64_t retainedTrimSilenceSamples = 0;        // CFR: owed silence emitted so far
         uint64_t underrunPadSamples = 0;                // Silence-padded samples due to source underrun
-        uint64_t startupSyntheticRingSamples = 0;       // Startup silence still queued in ringBuffer (48k samples/ch)
-        uint64_t startupSyntheticResamplerSamples =
-            0;                                     // Startup silence already read from ringBuffer into syncResampler
-        uint64_t startupSyntheticPostSamples = 0;  // Startup silence staged in postResampleBuffer
-        uint64_t startupGapProtectionSamples = 0;  // Initial post-start silence that must be emitted before trims
+        // Startup silence on its way (48k samples/ch): the ring counts its own, these two belong to the pull owner.
+        uint64_t startupSyntheticResamplerSamples = 0;  // already read from ringBuffer into syncResampler
+        uint64_t startupSyntheticPostSamples = 0;       // staged in postResampleBuffer
+        // A ce::CrossThreadValue below is written by AudioLoop and read by the pull owner, or the other way round.
+        ce::CrossThreadValue<uint64_t> startupGapProtectionSamples;  // Initial silence to be emitted before trims
         uint64_t qpcAlignedWrittenSamples = 0;     // Timeline samples represented in the ring from packet QPC stitching
-        uint64_t packetTimelineGapSamples = 0;     // Silence inserted to preserve packet-QPC continuity
-        uint64_t packetTimelineOverlapSamples = 0;  // Packet-leading samples trimmed to avoid time overlap
+        ce::CrossThreadValue<uint64_t> packetTimelineGapSamples;  // Silence inserted for packet-QPC continuity
+        ce::CrossThreadValue<uint64_t> packetTimelineOverlapSamples;  // Packet heads trimmed to avoid time overlap
         ce::audio::SteadyPlacementCorrectionStats steadyPlacement;  // Post-startup seam corrections
         ce::audio::PlacementDriftLane placementDrift;  // Device-clock drift absorbed by the intake resampler, not cuts
         uint64_t heardEndpoint = 0;  // the endpoint it hears, as AudioPacket::endpointKey; of a program: plays on
         ce::audio::StampCorrection outputCorrection;  // for an output that is another one than when the recording began
         uint64_t lateAppJoinSuppressedGapSamples = 0;  // First app packet gap suppressed to join live timeline
         uint64_t lateAppJoinPreservedGapSamples = 0;   // Small live-join cushion retained for click-free fade-in
-        int64_t alignedStartMs = -1;                   // First source packet offset relative to recording start
-        int64_t observedLateStartMs = 0;               // Latest observed startup delay used for startup pull slack
-        bool hasAlignedStart = false;                  // True after first packet aligned to recording start
+        ce::CrossThreadValue<int64_t> alignedStartMs = -1;  // First source packet offset relative to recording start
+        ce::CrossThreadValue<int64_t> observedLateStartMs;  // Latest startup delay used for startup pull slack
+        ce::CrossThreadValue<bool> hasAlignedStart;         // True after first packet aligned to recording start
         bool sawCaptureEpoch = false;                  // Activation succeeded even if WASAPI delivered no data
-        bool timelineValid = false;  // Epoch-local: source can contribute silence/real audio on the current timeline
-        bool isPrimed = false;       // Epoch-local: source has buffered the post-activation safety cushion
-        bool bootstrapComplete = false;  // Recording-sticky after startup settles; capture epochs must preserve it
+        ce::CrossThreadValue<bool> timelineValid;  // Epoch-local: source can contribute on the current timeline
+        ce::CrossThreadValue<bool> isPrimed;       // Epoch-local: source has buffered the post-activation cushion
+        ce::CrossThreadValue<bool> bootstrapComplete;  // Recording-sticky once startup settles; the pull owner sets it
         bool pendingUnderrunRecoveryFade = false;  // Arm fade-in when real audio resumes after padded silence
-        bool sawSyncPendingPackets = false;        // App audio arrived before its post-anchor timeline opened
-        bool startupRealAudioSeen = false;         // Real audio has been emitted for this source since sync reset
-        bool pendingStartupJoinFade = false;       // Fade in real audio when a late source joins after startup silence
+        ce::CrossThreadValue<bool> sawSyncPendingPackets;   // App audio arrived before its timeline opened
+        ce::CrossThreadValue<bool> pendingStartupJoinFade;  // Fade in a source that joins after startup silence
         bool fadeInAppliedThisPull = false;        // A source-level fade-in shaped this pull's samples
         uint64_t pendingRetainedTrimSamples = 0;   // Aggregated ring-headroom trims since the last periodic log
         uint32_t pendingRetainedTrimEvents = 0;    // Aggregated ring-headroom trim events since the last periodic log
@@ -170,7 +170,7 @@ public:
         // Ingest starvation attribution. A packet whose whole timeline range falls behind the
         // already-exported cursor is real audio destroyed by consumer overrun, not a source gap.
         // One that only overlaps this source's own unexported samples is a driver re-delivery.
-        uint64_t lastRealPacketIngestTick = 0;       // Last tick a real packet was placed on the timeline
+        ce::CrossThreadValue<uint64_t> lastRealPacketIngestTick;  // Last tick a packet was placed on the timeline
         uint64_t timelineStarvationDropSamples = 0;  // Real samples destroyed because the consumer ran ahead
         uint64_t timelineDuplicateDropSamples = 0;   // Re-delivered samples de-duplicated (not loss)
         uint32_t timelineDuplicateDropEvents = 0;

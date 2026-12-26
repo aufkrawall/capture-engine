@@ -44,7 +44,7 @@ size_t AudioRingBuffer::Write(const float* data, size_t count) {
     return count;
 }
 
-size_t AudioRingBuffer::WriteRetainNew(const float* data, size_t count) {
+size_t AudioRingBuffer::WriteRetainNew(const float* data, size_t count, Kind kind) {
     std::lock_guard<std::mutex> lock(mutex);
 
     const size_t currentCapacity = capacity.load(std::memory_order_relaxed);
@@ -75,6 +75,7 @@ size_t AudioRingBuffer::WriteRetainNew(const float* data, size_t count) {
         overflowFlag.store(true, std::memory_order_relaxed);
         readPos = (readPos + needDrop) % currentCapacity;
         avail -= needDrop;
+        startupSilence -= std::min(startupSilence, needDrop);
     }
 
     size_t firstChunk = std::min(count, currentCapacity - writePos);
@@ -86,13 +87,19 @@ size_t AudioRingBuffer::WriteRetainNew(const float* data, size_t count) {
     }
 
     writePos = (writePos + count) % currentCapacity;
+    if (kind == Kind::kStartupSilence) {
+        startupSilence += count;
+    }
     available.store(avail + count, std::memory_order_release);
 
     return count;
 }
 
-size_t AudioRingBuffer::Read(float* outData, size_t count) {
+size_t AudioRingBuffer::Read(float* outData, size_t count, size_t* startupSilenceRead) {
     std::lock_guard<std::mutex> lock(mutex);
+    if (startupSilenceRead) {
+        *startupSilenceRead = 0;
+    }
 
     // CRITICAL FIX: Use acquire ordering to synchronize with writes
     size_t avail = available.load(std::memory_order_acquire);
@@ -113,6 +120,11 @@ size_t AudioRingBuffer::Read(float* outData, size_t count) {
     readPos = (readPos + toRead) % currentCapacity;
     // CRITICAL FIX: Use release ordering to publish the updated available count
     available.store(avail - toRead, std::memory_order_release);
+    const size_t silence = std::min(startupSilence, toRead);
+    startupSilence -= silence;
+    if (startupSilenceRead) {
+        *startupSilenceRead = silence;
+    }
 
     return toRead;
 }
@@ -152,6 +164,7 @@ size_t AudioRingBuffer::Skip(size_t count) {
     readPos = (readPos + toSkip) % currentCapacity;
     // CRITICAL FIX: Use release ordering to publish the updated available count
     available.store(avail - toSkip, std::memory_order_release);
+    startupSilence -= std::min(startupSilence, toSkip);
     return toSkip;
 }
 
@@ -161,6 +174,7 @@ void AudioRingBuffer::Clear() {
     writePos = 0;
     // CRITICAL FIX: Use release ordering to publish the cleared state
     available.store(0, std::memory_order_release);
+    startupSilence = 0;
     overflowFlag.store(false, std::memory_order_relaxed);
     droppedSamples.store(0, std::memory_order_relaxed);  // Reset dropped counter on clear
     retainedSamples.store(0, std::memory_order_relaxed);

@@ -68,8 +68,7 @@ void MediaEngine::AccountRingLosses(AudioPullState& s, size_t srcIdx) {
     const size_t retained = src.ringBuffer->GetAndClearRetainedSamples() / static_cast<size_t>(s.CHANNELS);
     if (retained == 0)
         return;
-    ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticRingSamples, retained);
-    ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples, retained);
+    src.startupGapProtectionSamples.LowerBy(retained);
     src.retainedNewestTrimSamples += retained;
     src.pendingRetainedTrimSamples += retained;
     src.pendingRetainedTrimEvents++;

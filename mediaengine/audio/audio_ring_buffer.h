@@ -17,6 +17,10 @@
  * - retainedSamples counter tracks OLD samples trimmed to keep the newest audio
  * - Downstream encoder should check GetAndClearDroppedSamples() and insert
  * silence
+ *
+ * Startup silence: a source that begins late gets silence in front of its first sound, which must not count as sound
+ * when the start decides whether enough of it is buffered. The ring knows how much of its content that is, because only
+ * under its lock do the two numbers fit together. It lies at the read end, so it leaves first, read or dropped.
  */
 class AudioRingBuffer {
 public:
@@ -40,13 +44,14 @@ public:
     // Write(). Trims are tracked separately via GetAndClearRetainedSamples() so
     // telemetry can distinguish latency management from dropped new input.
     // Returns count (always writes all data unless count > capacity).
-    size_t WriteRetainNew(const float* data, size_t count);
+    enum class Kind { kSound, kStartupSilence };
+    size_t WriteRetainNew(const float* data, size_t count, Kind kind = Kind::kSound);
 
     // Pull samples from the buffer.
     // Returns number of samples read.
     // If not enough data, returns what is available (Reader must handle
-    // underflow/silence).
-    size_t Read(float* outData, size_t count);
+    // underflow/silence). `startupSilence` receives how many of them were startup silence.
+    size_t Read(float* outData, size_t count, size_t* startupSilence = nullptr);
 
     // Peek only (for analysis)
     size_t Peek(float* outData, size_t count);
@@ -62,6 +67,16 @@ public:
     // Get available samples to read
     size_t GetAvailable() const {
         return available.load(std::memory_order_acquire);
+    }
+
+    // How much there is to read, and how much of that is startup silence.
+    struct Content {
+        size_t samples = 0;
+        size_t startupSilence = 0;
+    };
+    Content GetContent() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        return {available.load(std::memory_order_relaxed), startupSilence};
     }
 
     // Get free space to write
@@ -136,8 +151,9 @@ private:
     size_t readPos;
     size_t writePos;
     std::atomic<size_t> available;
+    size_t startupSilence = 0;  // of `available`; under the mutex
     std::atomic<bool> overflowFlag{false};
     std::atomic<size_t> droppedSamples{0};   // Track samples dropped due to overflow
     std::atomic<size_t> retainedSamples{0};  // Track oldest samples trimmed to keep latest audio
-    std::mutex mutex;
+    mutable std::mutex mutex;
 };

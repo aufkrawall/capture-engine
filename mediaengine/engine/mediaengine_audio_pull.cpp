@@ -257,19 +257,18 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
 
                 primedSampleCount = ce::audio::ComputeBufferedRealAudioSamples(
                     src.postResampleBuffer.size() / CHANNELS, src.startupSyntheticPostSamples);
-                if (src.ringBuffer) {
-                    primedSampleCount += ce::audio::ComputeBufferedRealAudioSamples(
-                        src.ringBuffer->GetAvailable() / CHANNELS, src.startupSyntheticRingSamples);
-                }
+                const AudioRingBuffer::Content ring =
+                    src.ringBuffer ? src.ringBuffer->GetContent() : AudioRingBuffer::Content{};
+                primedSampleCount += (ring.samples - ring.startupSilence) / CHANNELS;
                 if (src.hasAlignedStart && !src.isPrimed &&
                     primedSampleCount >= static_cast<size_t>(kPrimedSourceCushionSamples)) {
                     src.isPrimed = true;
                     DLL_Log(
                         "[PullAudio] Source primed - src=%d realBuffered=%zu samples synthetic(ring=%llu inflight=%llu "
                         "post=%llu) lateStart=%lldms app=%d",
-                        (int)srcIdx, primedSampleCount, (unsigned long long)src.startupSyntheticRingSamples,
+                        (int)srcIdx, primedSampleCount, (unsigned long long)(ring.startupSilence / CHANNELS),
                         (unsigned long long)src.startupSyntheticResamplerSamples,
-                        (unsigned long long)src.startupSyntheticPostSamples, src.observedLateStartMs,
+                        (unsigned long long)src.startupSyntheticPostSamples, src.observedLateStartMs.load(),
                         isAppAudioSource ? 1 : 0);
                 }
 
@@ -296,7 +295,7 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
                     trackAllPrimed && ce::audio::IsSourceStartupPrimed(src.isPrimed, src.timelineValid,
                                                                        isAppAudioSource, src.sawSyncPendingPackets,
                                                                        sourceEpochClosed);
-                trackMaxObservedLateStartMs = std::max(trackMaxObservedLateStartMs, src.observedLateStartMs);
+                trackMaxObservedLateStartMs = std::max(trackMaxObservedLateStartMs, src.observedLateStartMs.load());
             }
 
             trackStartupSettled =
@@ -346,8 +345,8 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
                 bufferedRealSamples = ce::audio::ComputeBufferedRealAudioSamples(
                     src.postResampleBuffer.size() / CHANNELS, src.startupSyntheticPostSamples);
                 if (src.ringBuffer) {
-                    bufferedRealSamples += ce::audio::ComputeBufferedRealAudioSamples(
-                        src.ringBuffer->GetAvailable() / CHANNELS, src.startupSyntheticRingSamples);
+                    const AudioRingBuffer::Content ring = src.ringBuffer->GetContent();
+                    bufferedRealSamples += (ring.samples - ring.startupSilence) / CHANNELS;
                 }
                 srcReady = ce::audio::IsSourceBootstrapReady(
                     src.bootstrapComplete, src.timelineValid, src.isPrimed, isAppAudioSource, bufferedRealSamples,

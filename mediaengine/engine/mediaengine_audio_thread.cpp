@@ -280,7 +280,6 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation, int64_t startQpcM
             src.retainedTrimOwedSilenceSamples = 0;
             src.retainedTrimSilenceSamples = 0;
             src.underrunPadSamples = 0;
-            src.startupSyntheticRingSamples = 0;
             src.startupSyntheticResamplerSamples = 0;
             src.startupSyntheticPostSamples = 0;
             src.startupGapProtectionSamples = 0;
@@ -301,7 +300,6 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation, int64_t startQpcM
             src.isPrimed = false;
             src.bootstrapComplete = false;
             src.pendingUnderrunRecoveryFade = false;
-            src.startupRealAudioSeen = false;
             src.pendingStartupJoinFade = false;
             src.pendingRetainedTrimSamples = 0;
             src.pendingRetainedTrimEvents = 0;

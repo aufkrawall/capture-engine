@@ -266,10 +266,8 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                     ce::audio::ComputeAudioCaptureEpochReadinessReset(src.bootstrapComplete);
                 src.timelineValid = epochReadiness.timelineValid;
                 src.isPrimed = epochReadiness.isPrimed;
-                src.bootstrapComplete = epochReadiness.bootstrapComplete;
+                // bootstrapComplete stays as it is, and is not written back: the pull owner may just have set it.
                 src.sawSyncPendingPackets = false;
-                src.startupRealAudioSeen = false;
-                src.startupSyntheticRingSamples = 0;
                 src.startupGapProtectionSamples = 0;
                 src.ingestBoundaryFade.Arm(0);
                 src.gapConcealer.Reset();

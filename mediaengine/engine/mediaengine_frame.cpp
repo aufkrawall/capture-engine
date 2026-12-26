@@ -495,15 +495,14 @@ bool MediaEngine::PumpSourceRingThroughSyncResampler(AudioSource& src,  size_t s
         const size_t bufferedSamples = src.ringBuffer->GetAvailable() / static_cast<size_t>(channels);
         src.ringBufferPeakSamples = std::max(src.ringBufferPeakSamples, static_cast<uint64_t>(bufferedSamples));
         std::vector<float> ringData(chunkFloats);
-        const size_t actualRead = src.ringBuffer->Read(ringData.data(), chunkFloats);
+        size_t startupSilence = 0;
+        const size_t actualRead = src.ringBuffer->Read(ringData.data(), chunkFloats, &startupSilence);
         if (actualRead == 0) {
             return false;
         }
 
         const size_t actualReadSamples = actualRead / static_cast<size_t>(channels);
-        const uint64_t syntheticReadSamples =
-            ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticRingSamples, actualReadSamples);
-        src.startupSyntheticResamplerSamples += syntheticReadSamples;
+        src.startupSyntheticResamplerSamples += startupSilence / static_cast<size_t>(channels);
 
         uint8_t** resampledData = nullptr;
         int outSamples = 0;

@@ -34,7 +34,6 @@ bool MediaEngine::CopySourcePostResampleSamples(AudioPullState& s, int track, si
                     }
                     if (realCopiedSamples > 0) {
                         activeSources++;
-                        src.startupRealAudioSeen = true;
                     }
                 }
                 // Consume/drain diagnostics (throttled 1/s, app sources). If an app source has

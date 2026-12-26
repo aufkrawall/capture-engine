@@ -14,6 +14,7 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **Audio-only recordings: all tracks have the same length again:** with tracks of different sample rates or codecs, for example 48 and 96 kHz or PCM and AAC, some ended up to half as long as others or a little too long.
 - **An audio-only recording that cannot capture anything says so:** when not a single source could be started, it ran on without recording. It now fails with the usual message and leaves no empty file. When only one of several sources cannot be started, the recording is reported as having degraded audio, with video as well.
 - **The first milliseconds of a recording's sound are complete:** the packet in which a recording begins was often dropped as a whole, which left up to 15 ms of silence at the start of a track, depending on the device.
+- **A source could stay marked as not started for a whole recording:** two threads counted the silence before a late source's first sound at the same time without coordinating, and a lost update left the count wrong. The start of a track could then wait longer than needed or begin with too little buffered.
 
 ## v0.1.7169
 

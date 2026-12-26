@@ -341,14 +341,15 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                     if (srcIdx < audioSources.size()) {
                         auto& src = audioSources[srcIdx];
                         if (src.ringBuffer) {
-                            rbLevel = src.ringBuffer->GetAvailable() / CHANNELS;
+                            const AudioRingBuffer::Content ring = src.ringBuffer->GetContent();
+                            rbLevel = ring.samples / CHANNELS;
+                            srcSyntheticRing = ring.startupSilence / CHANNELS;
                         }
                         syncOutput = src.syncSamplesOutput;
                         alignedStartMs = src.alignedStartMs;
                         srcOverflowDropped = src.overflowDropSamples;
                         srcRetainedTrimmed = src.retainedNewestTrimSamples;
                         srcUnderrunPadded = src.underrunPadSamples;
-                        srcSyntheticRing = src.startupSyntheticRingSamples;
                         srcSyntheticInflight = src.startupSyntheticResamplerSamples;
                         srcSyntheticPost = src.startupSyntheticPostSamples;
                         srcPacketGapAdjusted = src.packetTimelineGapSamples;

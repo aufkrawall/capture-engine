@@ -269,3 +269,73 @@ TEST(AudioRingBufferTest, FailedGrowthPreservesExistingEmptyBuffer) {
     EXPECT_FLOAT_EQ(output[0], 1.0f);
     EXPECT_FLOAT_EQ(output[3], 4.0f);
 }
+
+TEST(AudioRingBufferTest, StartupSilenceIsCountedUntilItLeaves) {
+    using Kind = AudioRingBuffer::Kind;
+    AudioRingBuffer ring(10);
+    const std::vector<float> block(10, 0.0f);
+    float output[10] = {};
+    size_t silence = 99;
+
+    EXPECT_EQ(ring.WriteRetainNew(block.data(), 4, Kind::kStartupSilence), 4u);
+    EXPECT_EQ(ring.WriteRetainNew(block.data(), 5), 5u);
+    EXPECT_EQ(ring.GetContent().samples, 9u);
+    EXPECT_EQ(ring.GetContent().startupSilence, 4u);
+
+    EXPECT_EQ(ring.Read(output, 1, &silence), 1u);
+    EXPECT_EQ(silence, 1u);
+    EXPECT_EQ(ring.WriteRetainNew(block.data(), 4), 4u) << "drops the two oldest, both silence";
+    EXPECT_EQ(ring.GetContent().samples, 10u);
+    EXPECT_EQ(ring.GetContent().startupSilence, 1u);
+    EXPECT_EQ(ring.Skip(1), 1u);
+    EXPECT_EQ(ring.GetContent().startupSilence, 0u);
+    EXPECT_EQ(ring.Read(output, 9, &silence), 9u);
+    EXPECT_EQ(silence, 0u);
+
+    EXPECT_EQ(ring.WriteRetainNew(block.data(), 6, Kind::kStartupSilence), 6u);
+    ring.Clear();
+    EXPECT_EQ(ring.GetContent().startupSilence, 0u);
+    EXPECT_EQ(ring.Read(output, 4, &silence), 0u);
+    EXPECT_EQ(silence, 0u);
+}
+
+// The writer adds silence while the reader takes some out. Counted beside the ring, both changed the same number, one of
+// the changes could be lost, and a source stayed "silent" for as long as it was recorded.
+TEST(AudioRingBufferTest, StartupSilenceAddsUpWithTwoThreads) {
+    constexpr size_t kRounds = 20000;
+    constexpr size_t kSilence = 3;
+    constexpr size_t kSound = 5;
+    AudioRingBuffer ring(64);
+    std::atomic<bool> done{false};
+    std::thread writer([&] {
+        const std::vector<float> silence(kSilence, 0.0f);
+        const std::vector<float> sound(kSound, 1.0f);
+        for (size_t round = 0; round < kRounds; ++round) {
+            while (ring.GetFree() < kSilence + kSound)
+                std::this_thread::yield();
+            ring.WriteRetainNew(silence.data(), kSilence, AudioRingBuffer::Kind::kStartupSilence);
+            ring.WriteRetainNew(sound.data(), kSound);
+        }
+        done.store(true, std::memory_order_release);
+    });
+    size_t samples = 0;
+    size_t silence = 0;
+    bool consistent = true;
+    float output[7];
+    while (true) {
+        const bool last = done.load(std::memory_order_acquire);
+        const AudioRingBuffer::Content content = ring.GetContent();
+        consistent = consistent && content.startupSilence <= content.samples;
+        size_t silenceRead = 0;
+        const size_t read = ring.Read(output, 7, &silenceRead);
+        samples += read;
+        silence += silenceRead;
+        if (last && read == 0)
+            break;
+    }
+    writer.join();
+    EXPECT_TRUE(consistent);
+    EXPECT_EQ(samples, kRounds * (kSilence + kSound));
+    EXPECT_EQ(silence, kRounds * kSilence);
+    EXPECT_EQ(ring.GetContent().startupSilence, 0u);
+}
