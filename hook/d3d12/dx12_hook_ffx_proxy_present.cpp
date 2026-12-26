@@ -483,6 +483,9 @@ static HRESULT STDMETHODCALLTYPE DX12_FFXProxyDetourPresent(IDXGISwapChain* self
     const HRESULT hr = original(self, SyncInterval, Flags);
     if (frame) {
         DX12_EndFFXProxyForward(frame);
+        if ((Flags & DXGI_PRESENT_TEST) == 0) {
+            DX12_EndFsrProxyPresent();
+        }
     }
     trace.Finish(static_cast<uint32_t>(hr));
     const int64_t returnUs = PerfLogger::GetQpcUs();
@@ -528,6 +531,9 @@ static HRESULT STDMETHODCALLTYPE DX12_FFXProxyDetourPresent1(IDXGISwapChain* sel
     const HRESULT hr = original(self, SyncInterval, Flags, pParams);
     if (frame) {
         DX12_EndFFXProxyForward(frame);
+        if ((Flags & DXGI_PRESENT_TEST) == 0) {
+            DX12_EndFsrProxyPresent();
+        }
     }
     trace.Finish(static_cast<uint32_t>(hr));
     const int64_t returnUs = PerfLogger::GetQpcUs();

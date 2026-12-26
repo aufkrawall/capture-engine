@@ -721,7 +721,6 @@ void DX12_EndFFXProxyForward(uint64_t frame) {
     }
     t_FFXForwardFrame = 0;
     t_FFXForwardBoundaryNoted = false;
-    DX12_EndFsrProxyPresent();
 }
 
 void DX12_RecordFFXFrameOverlayOwner(uint64_t frame, ce::dx12_overlay_policy::FFXFrameOwnerRecord record) {

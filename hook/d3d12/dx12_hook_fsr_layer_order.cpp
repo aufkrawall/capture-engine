@@ -334,6 +334,7 @@ void DX12_EndFsrProxyPresent() {
     ThreadOutput& output = t_output;
     if (output.route != Route::kPassthrough)
         return;
+    DiscardUnsentProbe(output);
     // Without a placement AMD generated outputs for this frame and presents them from its own thread.
     if (output.insideProxyPresent && !output.order.Open()) {
         output.insideProxyPresent = false;

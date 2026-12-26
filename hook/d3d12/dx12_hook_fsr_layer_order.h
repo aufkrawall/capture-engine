@@ -43,7 +43,8 @@ DX12FsrOverlayPlacement DX12_PlaceFsrFinalBatchOverlay(const DX12FsrFinalBatchOu
 // inside the game's Present on `proxy`, which is about to be forwarded. A recording's copy follows at the Present too;
 // one that leaves other overlays out has no place there, and then the overlay does not wait either.
 DX12FsrOverlayPlacement DX12_PlaceFsrPassthroughOverlay(IDXGISwapChain* proxy);
-// The game's Present on AMD's swapchain returned, whether or not an overlay was placed for it.
+// The game's Present on AMD's swapchain returned, whether or not an overlay was placed for it. Not for a Present that
+// shows nothing (DXGI_PRESENT_TEST).
 void DX12_EndFsrProxyPresent();
 
 // The final-batch route's account of the output this thread presents now: its overlay was drawn at the Present
