@@ -30,6 +30,12 @@ enum SharedFrameCaptureFlags : uint32_t {
     SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB = 1u << 4,
 };
 
+// Whether a frame with these flags is HDR, given what the display its process is on shows (PresentsHdrOn).
+inline bool FramePresentsHdrOn(uint32_t captureFlags, bool displayIsHdr) {
+    return (captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_HDR) != 0 ||
+           (displayIsHdr && (captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB) != 0);
+}
+
 struct FrameCaptureMetadata {
     int64_t timestampQpc = 0;
     uint64_t displayTimingSequence = 0;

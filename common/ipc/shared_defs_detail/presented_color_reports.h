@@ -26,6 +26,12 @@ inline bool PresentsHdrOn(PresentedColor color, bool displayIsHdr) {
     return color == PresentedColor::Hdr || (color == PresentedColor::UndeclaredScRgb && displayIsHdr);
 }
 
+// Whether frames taken from the process itself may be HDR without saying so. An SDR display settles it: what it shows is
+// SDR either way.
+inline bool InjectColorsAreUnknown(PresentedColor color, bool displayIsHdr) {
+    return color == PresentedColor::Undeclared && displayIsHdr;
+}
+
 inline const char* PresentedColorName(PresentedColor color) {
     switch (color) {
         case PresentedColor::Sdr:

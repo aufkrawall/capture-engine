@@ -1,0 +1,116 @@
+#include "display_color.h"
+
+#include "common/logging/logging.h"
+#include "common/platform/raii_helpers.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace ce::display_color {
+namespace {
+
+class DxgiOutputs final : public Outputs {
+public:
+    bool IsCurrent() override { return factory_ && factory_->IsCurrent(); }
+
+    bool List(std::vector<DXGI_OUTPUT_DESC1>& outputs) override {
+        // A factory lists the displays as they were when it was created.
+        factory_.reset();
+        const HRESULT created = CreateDXGIFactory1(IID_PPV_ARGS(factory_.addressof()));
+        if (FAILED(created) || !factory_) {
+            LogWarn("[Display] CreateDXGIFactory1 failed while listing displays: 0x%lX",
+                    static_cast<unsigned long>(created));
+            return false;
+        }
+        for (UINT adapterIndex = 0;; ++adapterIndex) {
+            ComGuard<IDXGIAdapter1> adapter;
+            const HRESULT hr = factory_->EnumAdapters1(adapterIndex, adapter.addressof());
+            if (hr == DXGI_ERROR_NOT_FOUND)
+                return true;
+            if (FAILED(hr) || !adapter || !ListOutputs(adapter.get(), outputs))
+                return false;
+        }
+    }
+
+private:
+    static bool ListOutputs(IDXGIAdapter1* adapter, std::vector<DXGI_OUTPUT_DESC1>& outputs) {
+        bool complete = true;
+        for (UINT outputIndex = 0;; ++outputIndex) {
+            ComGuard<IDXGIOutput> output;
+            const HRESULT hr = adapter->EnumOutputs(outputIndex, output.addressof());
+            if (hr == DXGI_ERROR_NOT_FOUND)
+                return complete;
+            if (FAILED(hr) || !output)
+                return false;
+            ComGuard<IDXGIOutput6> output6;
+            DXGI_OUTPUT_DESC1 description{};
+            if (SUCCEEDED(output->QueryInterface(IID_PPV_ARGS(output6.addressof()))) && output6 &&
+                SUCCEEDED(output6->GetDesc1(&description))) {
+                outputs.push_back(description);
+            } else {
+                complete = false;
+            }
+        }
+    }
+
+    ComGuard<IDXGIFactory1> factory_;
+};
+
+}  // namespace
+
+bool IsHdr(DXGI_COLOR_SPACE_TYPE outputColorSpace) {
+    switch (outputColorSpace) {
+        case DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020:
+        case DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020:
+        case DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020:
+        case DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_TOPLEFT_P2020:
+        case DXGI_COLOR_SPACE_YCBCR_STUDIO_GHLG_TOPLEFT_P2020:
+        case DXGI_COLOR_SPACE_YCBCR_FULL_GHLG_TOPLEFT_P2020:
+            return true;
+        default:
+            return false;
+    }
+}
+
+Displays::Displays() : Displays(std::make_unique<DxgiOutputs>()) {}
+
+bool Displays::Describe(HMONITOR monitor, DXGI_OUTPUT_DESC1& description, uint64_t nowMs) {
+    if (!monitor)
+        return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool retry = !complete_ && nowMs - listedMs_ >= kRetryMs;
+    if (askAgain_ || retry || (complete_ && !outputs_->IsCurrent()))
+        List(nowMs);
+    const auto found = std::ranges::find(known_, monitor, &DXGI_OUTPUT_DESC1::Monitor);
+    if (found == known_.end())
+        return false;
+    description = *found;
+    return true;
+}
+
+bool Displays::IsHdr(HMONITOR monitor, uint64_t nowMs) {
+    DXGI_OUTPUT_DESC1 description{};
+    return Describe(monitor, description, nowMs) && display_color::IsHdr(description.ColorSpace);
+}
+
+void Displays::AskAgain() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    askAgain_ = true;
+}
+
+void Displays::List(uint64_t nowMs) {
+    std::vector<DXGI_OUTPUT_DESC1> listed;
+    complete_ = outputs_->List(listed);
+    askAgain_ = false;
+    listedMs_ = nowMs;
+    // A display Windows did not describe this time keeps its last answer: a mode switch says nothing about HDR.
+    for (const DXGI_OUTPUT_DESC1& output : listed) {
+        const auto known = std::ranges::find(known_, output.Monitor, &DXGI_OUTPUT_DESC1::Monitor);
+        if (known != known_.end())
+            *known = output;
+        else
+            known_.push_back(output);
+    }
+}
+
+}  // namespace ce::display_color

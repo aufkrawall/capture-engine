@@ -236,3 +236,21 @@ TEST(SharedHdrSourceVulkanTest, TheLayerReportsWithEveryPresentBeforeItHandsOver
     EXPECT_LT(report, source.find("InitializeCapture("));
     EXPECT_LT(report, source.find("CaptureFrame("));
 }
+
+// FP16 pixels a game declares nothing about are HDR where the display is, and that is decided when they are recorded.
+TEST(PresentedColorTest, AFrameOfUndeclaredScRgbIsHdrOnAnHdrDisplayOnly) {
+    EXPECT_TRUE(FramePresentsHdrOn(SHARED_FRAME_CAPTURE_PRESENTED_HDR, false));
+    EXPECT_TRUE(FramePresentsHdrOn(SHARED_FRAME_CAPTURE_PRESENTED_HDR, true));
+    EXPECT_TRUE(FramePresentsHdrOn(SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB, true));
+    EXPECT_FALSE(FramePresentsHdrOn(SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB, false));
+    EXPECT_FALSE(FramePresentsHdrOn(SHARED_FRAME_CAPTURE_DISPLAY_TIMING_RESOLVED, true));
+}
+
+// Automatic capture records the composed picture then, instead of taking HDR10 pixels for SDR.
+TEST(PresentedColorTest, OnlyATenBitChainOnAnHdrDisplayLeavesInjectColoursOpen) {
+    EXPECT_TRUE(InjectColorsAreUnknown(PresentedColor::Undeclared, true));
+    EXPECT_FALSE(InjectColorsAreUnknown(PresentedColor::Undeclared, false));
+    for (const PresentedColor known : {PresentedColor::NotReported, PresentedColor::Sdr, PresentedColor::Hdr,
+                                       PresentedColor::UndeclaredScRgb})
+        EXPECT_FALSE(InjectColorsAreUnknown(known, true)) << PresentedColorName(known);
+}
