@@ -714,7 +714,10 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
     if (TryHookScreenshot(outputDirectory, screenshot, hookSourceMonitor)) {
         const HMONITOR hookMonitor = hookSourceMonitor ? hookSourceMonitor : desktopMonitor;
         bool colorUnverified = false;
-        if (ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(screenshot.header, IsHdrMonitor(hookMonitor))) {
+        DXGI_OUTPUT_DESC1 display{};
+        const bool displayKnown = ce::display_color::Displays().Describe(hookMonitor, display);
+        const bool displayIsHdr = displayKnown && ce::display_color::IsHdr(display.ColorSpace);
+        if (ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(screenshot.header, displayIsHdr)) {
             LogWarn("[Screenshot] The hook could not see the game's colour space (Capture Engine attached after the "
                     "game set it; encoding=%u): retaking from the composed HDR desktop (WGC) instead of saving HDR "
                     "content as SDR. The retake shows what is on screen, overlays included",
@@ -734,9 +737,11 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
                     return {false, PublishedScreenshotPaths(published)};
                 }
             }
-            LogWarn("[Screenshot] WGC retake failed; saving the hook's image as its default (SDR) encoding - its "
-                    "colours are unverified");
-            colorUnverified = true;
+            colorUnverified = !displayKnown || !ce::screenshot::SettleUndeclaredScRgb(screenshot.header, displayIsHdr);
+            LogWarn("[Screenshot] WGC retake failed; saving the hook's image (encoding=%u display=%s) - its colours are "
+                    "%s",
+                    screenshot.header.colorEncoding, !displayKnown ? "unknown" : displayIsHdr ? "HDR" : "SDR",
+                    colorUnverified ? "unverified" : "those the display shows");
         }
         // Direct swapchain HDR captures (HDR10 PQ and native scRGB) emit absolute
         // luminance calibrated to ITU-R BT.2408 203-nit diffuse white independent
