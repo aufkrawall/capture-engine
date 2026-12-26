@@ -54,6 +54,11 @@ bool VideoEncoder::ResolveAutoEncoder(const char* site, bool retireCurrent) {
     DLL_Log("%s site=%s", resolution.log.c_str(), site);
     autoEncoder.resolved = true;
     autoEncoder.adapter = luid;
+    if (resolution.tenBit) {
+        autoEncoder.tenBit.encoder = resolution.encoder;
+        autoEncoder.tenBit.adapter = luid;
+        autoEncoder.tenBit.refused = false;
+    }
     if (resolution.encoder.empty()) {
         // Nothing opens here: keep the current name so the real open reports
         // the concrete failure instead of a missing codec.
@@ -70,6 +75,36 @@ bool VideoEncoder::ResolveAutoEncoder(const char* site, bool retireCurrent) {
     if (!codecCtx)
         return true;  // Start() or a later EnsureDevice allocates it by name
     return ReplaceVideoCodecContext(codec, site);
+}
+
+// bit_depth=auto and a 10-bit SDR source: finds out whether the encoder records 10-bit here, before anything is laid
+// out for it. What the settings rule out needs no graphics card; the rest is opened once per process, since H.264 (and
+// HEVC on old cards) has 10-bit on some generations of a vendor only.
+void VideoEncoder::ResolveEncoderTenBit(const char* site, bool input10Bit, bool hdrOutput) {
+    const bool source10Bit = input10Bit || sourcePrefers10Bit_.load(std::memory_order_relaxed);
+    if (initDone || hdrOutput || !source10Bit || savedConfig.bitDepth == "10" || savedConfig.bitDepth == "8")
+        return;
+    LUID luid = {};
+    const bool adapterKnown = EncodeAdapterLuid(d3d11Device, instance.sharedDevice, luidLow, luidHigh, &luid);
+    ce::media::EncoderTenBitAnswer& answer = autoEncoder.tenBit;
+    if (answer.encoder == savedConfig.encoder && (!adapterKnown || ce::media::SameAdapterLuid(answer.adapter, luid)))
+        return;
+    std::string reason = ce::video::TenBitRefusal(savedConfig);
+    if (reason.empty()) {
+        if (!adapterKnown)
+            return;
+        const ce::media::AutoEncoderResolution probed =
+            ce::media::ProbeEncoderTenBitSdr(savedConfig.encoder, luid, savedConfig);
+        DLL_Log("%s site=%s", probed.log.c_str(), site);
+        if (!probed.encoder.empty() && !probed.tenBit)
+            reason = "this graphics card opens it with 8-bit only";
+    }
+    answer.encoder = savedConfig.encoder;
+    answer.adapter = luid;
+    answer.refused = !reason.empty();
+    if (answer.refused)
+        DLL_Log("[VideoEncoder] bit_depth=auto: 10-bit SDR source is recorded as 8-bit with %s (%s) site=%s",
+                savedConfig.encoder.c_str(), reason.c_str(), site);
 }
 
 // Pools and the Quick Sync derivation belong to the previous attempt's route

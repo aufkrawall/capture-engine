@@ -256,6 +256,10 @@ BackendBitrateUsage AddQsvRateControlOptions(const VideoConfig& config, const En
     return {};
 }
 
+bool AmfRateControlRequiresPreanalysis(const std::string& rateControl) {
+    return rateControl == "cq" || rateControl == "qvbr" || rateControl == "hqvbr" || rateControl == "hqcbr";
+}
+
 void AddAmfOptions(const VideoConfig& config, const EncoderKind& kind, bool use10Bit, EncoderOptionPlan* plan) {
     const std::string usage = Canonicalize(config.amfUsage);
     if (!IsAllowedValue(usage, {"transcoding", "ultralowlatency", "lowlatency", "webcam", "high_quality",
@@ -275,8 +279,7 @@ void AddAmfOptions(const VideoConfig& config, const EncoderKind& kind, bool use1
     const std::string rateControl = Canonicalize(config.rateControl.empty() ? "vbr" : config.rateControl);
     const bool isCqp = (rateControl == "cqp" || rateControl == "constqp");
     const bool isCbrFamily = (rateControl == "cbr" || rateControl == "hqcbr");
-    const bool rcRequiresPreanalysis =
-        (rateControl == "cq" || rateControl == "qvbr" || rateControl == "hqvbr" || rateControl == "hqcbr");
+    const bool rcRequiresPreanalysis = AmfRateControlRequiresPreanalysis(rateControl);
     const bool isLowLatencyUsage = (usage == "ultralowlatency" || usage == "lowlatency" || usage == "webcam" ||
                                     usage == "lowlatency_high_quality");
 
@@ -307,13 +310,9 @@ void AddAmfOptions(const VideoConfig& config, const EncoderKind& kind, bool use1
         }
     } else if (use10Bit) {
         // AMF's PreAnalysis component operates on 8-bit NV12 surfaces; enabling it with 10-bit P010 input
-        // fails encoder initialization in AMF drivers. Rate controls that depend on PA fail closed, while
-        // optional PA assists degrade cleanly so HDR recordings still work.
-        if (rcRequiresPreanalysis) {
-            AddError(plan, "AMF rate_control=" + config.rateControl +
-                               " requires PreAnalysis, which only supports 8-bit NV12 input; use VBR, CBR, or CQP "
-                               "for 10-bit/HDR output");
-        } else if (explicitPreanalysisOn || requestedLookahead > 0 || config.amfTemporalAq) {
+        // fails encoder initialization in AMF drivers. Rate controls that depend on PA fail closed
+        // (TenBitRefusal), while optional PA assists degrade cleanly so HDR recordings still work.
+        if (!rcRequiresPreanalysis && (explicitPreanalysisOn || requestedLookahead > 0 || config.amfTemporalAq)) {
             AddWarning(plan, "AMF preanalysis, lookahead, and temporal_aq only support 8-bit NV12 input and are "
                              "disabled for 10-bit output");
         }
@@ -541,12 +540,7 @@ void AddQsvOptions(const VideoConfig& config, const EncoderKind& kind, EncoderOp
     }
 }
 
-void AddMediaFoundationOptions(const VideoConfig& config, const EncoderKind& kind, bool use10Bit, bool outputIsHDR,
-                               EncoderOptionPlan* plan) {
-    if (use10Bit || outputIsHDR) {
-        AddError(plan, "Media Foundation accepts only NV12 in the bundled D3D11 path; use an 8-bit SDR output");
-    }
-
+void AddMediaFoundationOptions(const VideoConfig& config, const EncoderKind& kind, EncoderOptionPlan* plan) {
     const std::string rateControl = Canonicalize(config.mfRateControl);
     if (!IsAllowedValue(rateControl, {"default", "cbr", "pc_vbr", "u_vbr", "quality", "ld_vbr", "g_vbr",
                                       "gld_vbr"})) {
@@ -606,8 +600,7 @@ std::optional<BackendBitrateUsage> AddHardwareRateControlOptions(const VideoConf
     }
 }
 
-void AddHardwareEncoderOptions(const VideoConfig& config, bool use10Bit, bool outputIsHDR,
-                               EncoderOptionPlan* plan) {
+void AddHardwareEncoderOptions(const VideoConfig& config, bool use10Bit, EncoderOptionPlan* plan) {
     const EncoderKind kind = ClassifyEncoder(config.encoder);
     switch (kind.backend) {
         case EncoderBackend::kAMF:
@@ -617,7 +610,7 @@ void AddHardwareEncoderOptions(const VideoConfig& config, bool use10Bit, bool ou
             AddQsvOptions(config, kind, plan);
             break;
         case EncoderBackend::kMF:
-            AddMediaFoundationOptions(config, kind, use10Bit, outputIsHDR, plan);
+            AddMediaFoundationOptions(config, kind, plan);
             break;
         case EncoderBackend::kOther:
         default:
@@ -626,3 +619,24 @@ void AddHardwareEncoderOptions(const VideoConfig& config, bool use10Bit, bool ou
 }
 
 }  // namespace ce::video::detail
+
+namespace ce::video {
+
+std::string TenBitRefusal(const VideoConfig& config) {
+    const detail::EncoderKind kind = detail::ClassifyEncoder(config.encoder);
+    if (kind.backend == detail::EncoderBackend::kMF) {
+        return "Media Foundation accepts only NV12 in the bundled D3D11 path; use an 8-bit SDR output";
+    }
+    if (kind.family == detail::CodecFamily::kH264 &&
+        (kind.backend == detail::EncoderBackend::kAMF || kind.backend == detail::EncoderBackend::kQSV)) {
+        return "10-bit H.264 is not supported by the selected hardware encoder path";
+    }
+    if (kind.backend == detail::EncoderBackend::kAMF &&
+        detail::AmfRateControlRequiresPreanalysis(detail::Canonicalize(config.rateControl))) {
+        return "AMF rate_control=" + config.rateControl +
+               " requires PreAnalysis, which only supports 8-bit NV12 input; use VBR, CBR, or CQP for 10-bit/HDR output";
+    }
+    return {};
+}
+
+}  // namespace ce::video

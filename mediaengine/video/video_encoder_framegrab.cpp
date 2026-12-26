@@ -38,7 +38,8 @@ bool VideoEncoder::PrepareFrameD3D11(ID3D11Texture2D* bgraTexture, uint32_t fram
     // A resize can switch retained P010/NV12 back to RGB without changing the
     // configured output depth. Compare the output contract, not its storage.
     const bool contractChanged =
-        initDone && (isHDR != currentIsHDR || ShouldUse10BitOutput(wants10BitInput) != ShouldUse10BitOutput());
+        initDone && (isHDR != currentIsHDR ||
+                     ShouldUse10BitOutput(wants10BitInput, ShouldEncodeHdrOutput()) != ShouldUse10BitOutput());
     if (ce::encode_geometry::ClassifySourceChange(fileOpened, contractChanged, frameWidth, frameHeight,
                                                   lockedGeometryWidth, lockedGeometryHeight) ==
         ce::encode_geometry::SourceChangeAction::kFinalizeAndStop) {

@@ -498,10 +498,11 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
         AddGeneratedOption(&plan, "preset", TrimAscii(config.preset));
     }
 
-    if (use10Bit && kind.family == CodecFamily::kH264 &&
-        (kind.backend == EncoderBackend::kAMF || kind.backend == EncoderBackend::kQSV ||
-         kind.backend == EncoderBackend::kMF)) {
-        AddError(&plan, "10-bit H.264 is not supported by the selected hardware encoder path");
+    if (use10Bit || (outputIsHDR && kind.backend == EncoderBackend::kMF)) {
+        const std::string refusal = TenBitRefusal(config);
+        if (!refusal.empty()) {
+            AddError(&plan, refusal);
+        }
     }
     if (outputIsHDR && kind.family == CodecFamily::kH264) {
         AddError(&plan, "HDR output requires HEVC or AV1; H.264 HDR is not broadly interoperable");
@@ -565,7 +566,7 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
         AddError(&plan, "The selected Quick Sync rate-control mode requires bitrate");
     }
     plan.maxBFrames = ClampBFrames(config.bFrames, &plan);
-    detail::AddHardwareEncoderOptions(config, use10Bit, outputIsHDR, &plan);
+    detail::AddHardwareEncoderOptions(config, use10Bit, &plan);
 
     const bool qsvQualityWithTarget = selectedRateControl == "cq" || selectedRateControl == "qvbr";
     if (kind.backend == EncoderBackend::kQSV && qsvQualityWithTarget && plan.bitRate.has_value() &&

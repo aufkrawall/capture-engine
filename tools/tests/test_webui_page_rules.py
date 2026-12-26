@@ -413,13 +413,13 @@ class PageRulesTest(unittest.TestCase):
             "nvenc": [[depths, False, False], [colors, False, False]],
             "h264": [[depths, False, False], [no_hdr, True, False]],
             "quickSync": [[no_ten, True, False], [no_hdr, False, False]],
-            "windows": [[no_ten, False, True], [no_hdr, False, True]],
+            "windows": [[no_ten, False, False], [no_hdr, False, True]],
             "safe": [[no_ten, False, False], [no_hdr, False, False]],
             "amd": [[depths, False, False], [colors, False, False]],
             "amdQuality": [[no_ten, True, False], [no_hdr, False, True]],
             "automatic": [[depths, False, False], [colors, False, False]],
-            "onlyH264": [[no_ten, False, True], [no_hdr, False, True]],
-            "codec": [[no_ten, False, True], [no_hdr, False, True]],
+            "onlyH264": [[no_ten, False, False], [no_hdr, False, True]],
+            "codec": [[no_ten, False, False], [no_hdr, False, True]],
             "noList": [[depths, False, False], [colors, False, False]]
         })
 

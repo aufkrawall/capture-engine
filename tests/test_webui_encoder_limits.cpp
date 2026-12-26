@@ -115,10 +115,13 @@ TEST_F(EncoderLimitsTest, TenBitIsOfferedWhereTheEncoderHasIt) {
         const bool fails = !Plan(encoder, rate_control, true, false).errors.empty();
         refused += fails ? 1 : 0;
         EXPECT_EQ(fails, Limited("Video.bit_depth", "10", encoder, rate_control));
-        // Automatic turns into 10-bit on a 10-bit or HDR display, so the page says when that fails.
-        EXPECT_EQ(fails, Limited("Video.bit_depth", "auto", encoder, rate_control, true));
+        // Automatic asks the same question and falls back to 8-bit, so there is nothing to say about it.
+        VideoConfig config = ce::video::option_test::MakeBaseVideoConfig(encoder);
+        config.rateControl = rate_control;
+        EXPECT_EQ(fails, !ce::video::TenBitRefusal(config).empty());
         EXPECT_FALSE(Limited("Video.bit_depth", "8", encoder, rate_control)) << "every encoder records 8-bit";
-        EXPECT_FALSE(Limited("Video.bit_depth", "auto", encoder, rate_control)) << "it works for 8-bit sources";
+        EXPECT_FALSE(Limited("Video.bit_depth", "auto", encoder, rate_control));
+        EXPECT_FALSE(Limited("Video.bit_depth", "auto", encoder, rate_control, true));
     });
     EXPECT_GT(refused, 0u);
 }

@@ -221,8 +221,9 @@ b_frames=0
 ; Extra FFmpeg options in key=value:key=value form. Empty means none.
 custom_options=
 capture_cursor=true
-; auto preserves an HDR source as 10-bit and uses 8-bit for ordinary SDR.
-; Explicit 10-bit needs a compatible source and encoder.
+; auto records HDR and 10-bit sources in 10-bit and everything else in 8-bit. SDR
+; recordings are also 8-bit when the encoder has no 10-bit mode. Explicit 10-bit
+; needs a compatible source and encoder.
 bit_depth=auto
 ; auto follows the captured source. bt709 forces SDR and tone-maps HDR input;
 ; bt2020 preserves HDR input as BT.2020/PQ. On an SDR source it selects SDR

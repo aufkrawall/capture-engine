@@ -594,6 +594,7 @@ bool VideoEncoder::EnsureDeviceOnce() {
     // encoder=auto: the device's GPU is the one that encodes, so the choice is
     // made (or confirmed) here, before anything derives from the encoder name.
     ResolveAutoEncoder("ensure-device");
+    ResolveEncoderTenBit("ensure-device", currentUse10BitInput, ShouldEncodeHdrOutput());
 
     // EnsureDevice can run before Start() recreates codec/container contexts after a
     // previous Stop(). In that pre-start phase only the D3D11 device is needed; defer

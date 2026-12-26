@@ -102,12 +102,11 @@ void VideoEncoder::ResolveRetainedFrameRoute(const MediaEngineRetainedFrameQuery
     in.height = query.height;
     in.sourceIsHdr = query.sourceIsHdr;
     in.hdrOutput = ce::video_format::ShouldEncodeHdrOutput(query.sourceIsHdr, savedConfig.colorSpace);
-    // ShouldUse10BitOutput() as it will be once this source's RGB is the input.
-    const bool prefer10Bit = savedConfig.bitDepth == "10" ||
-                             (savedConfig.bitDepth != "8" &&
-                              (ce::video_format::IsHighPrecisionRgbInputFormat(sourceFormat) ||
-                               sourcePrefers10Bit_.load(std::memory_order_relaxed)));
     ResolveAutoEncoder("retained-route");  // the route depends on the encoder's formats
+    const bool input10Bit = ce::video_format::IsHighPrecisionRgbInputFormat(sourceFormat);
+    ResolveEncoderTenBit("retained-route", input10Bit, in.hdrOutput);
+    // ShouldUse10BitOutput() as it will be once this source's RGB is the input.
+    const bool prefer10Bit = ShouldUse10BitOutput(input10Bit, in.hdrOutput);
     const AVCodec* codec = avcodec_find_encoder_by_name(savedConfig.encoder.c_str());
     ResolvedVideoFormat resolved;
     std::string error;
@@ -130,6 +129,9 @@ void VideoEncoder::ResolveRetainedFrameRoute(const MediaEngineRetainedFrameQuery
     in.geometryMismatch = lockedGeometryWidth != 0 &&
                           (lockedGeometryWidth != query.width || lockedGeometryHeight != query.height);
     const auto decision = ce::video_format::DecideRetainedFrameRoute(in);
+
+    // Frames of the reservoir are copied as they are, so the depth they were made for has to stay.
+    autoEncoder.tenBit.slotsAre10Bit = decision.yuv && in.use10BitOutput;
 
     *route = MediaEngineRetainedFrameRoute{};
     route->yuvFormat = decision.yuv ? static_cast<uint32_t>(decision.format) : 0u;

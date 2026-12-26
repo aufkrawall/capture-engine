@@ -32,6 +32,23 @@ Primary sources:
 - No device tables: every candidate is opened for real. VP9 is not a candidate: the pipeline has no VP9 option or
   format support, and no Intel generation encodes VP9 without also encoding HEVC.
 
+## `bit_depth=auto` and an encoder without 10-bit
+
+- One policy decides the depth of a recording, `ce::video_format::Use10BitOutput`: 8 and 10 are literal; auto follows a
+  10-bit source (R10/FP16 input or a display above 8 bpc) where the encoder records 10-bit, and is 8-bit otherwise. HDR
+  output stays 10-bit, so an encoder without it still refuses the recording: HDR is never tone-mapped unasked.
+- What the settings rule out is `ce::video::TenBitRefusal` (WMF, H.264 on AMF/Quick Sync, AMF's pre-analysis rate
+  controls), the same text the option plan reports. What only the card knows (10-bit H.264 on NVENC, HEVC on old cards)
+  is `ProbeEncoderTenBitSdr`: opens the concrete encoder at 10-bit SDR, then at 8-bit, with the probe cache below. Only
+  "8-bit opens, 10-bit does not" counts; an encoder that opens with neither is left to the real open and its error.
+- `VideoEncoder::ResolveEncoderTenBit` asks at `ensure-device` and `retained-route`, only for a 10-bit SDR source with
+  auto, so nobody else pays the probe (about 0.2 s once per process). The answer lives in `AutoEncoderBinding::tenBit`.
+- The retained reservoir is converted before the encoder opens and its frames are copied as they are. Once its route is
+  10-bit the output stays 10-bit (`slotsAre10Bit`), because a P010 slot in an NV12 recording would be refused frame by frame.
+- Log: `[VideoEncoder] bit_depth=auto: 10-bit SDR source is recorded as 8-bit with <encoder> (<reason>)`.
+- Until 2026-12-26 auto was 10-bit for every 10-bit source and those encoders did not start the recording.
+  `tests/test_video_encoder_auto_depth.cpp` records through WMF and NVENC.
+
 ## Probe (`encoder_auto_probe.cpp`)
 
 1. Contract check without the GPU (never cached): compiled in, `ResolveVideoFormat` (pixel/sw format, Quick Sync

@@ -86,6 +86,10 @@ inline constexpr int kOwnLookaheadFrames = 4;
 // What the configuration asks for. An option of the same purpose in custom_options asks for NVENC's own explicitly.
 OwnRateWork WantedOwnRateWork(const VideoConfig& config);
 
+// Why the configured encoder cannot record 10-bit with these settings; empty when it can, as far as the settings tell.
+// Whether this graphics card can is the probe's answer (encoder_auto_probe.h).
+std::string TenBitRefusal(const VideoConfig& config);
+
 // `own` is what runs: NVENC's counterparts stay off.
 EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bit, const std::string& resolvedChroma,
                                          bool outputIsHDR, const OwnRateWork& own = {});

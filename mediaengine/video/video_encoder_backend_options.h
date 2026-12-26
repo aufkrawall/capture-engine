@@ -17,7 +17,6 @@ struct BackendBitrateUsage {
 std::optional<BackendBitrateUsage> AddHardwareRateControlOptions(const VideoConfig& config,
                                                                  EncoderOptionPlan* plan);
 
-void AddHardwareEncoderOptions(const VideoConfig& config, bool use10Bit, bool outputIsHDR,
-                               EncoderOptionPlan* plan);
+void AddHardwareEncoderOptions(const VideoConfig& config, bool use10Bit, EncoderOptionPlan* plan);
 
 }  // namespace ce::video::detail

@@ -109,6 +109,18 @@ inline bool ShouldApplySdrLinearToSrgbBeforeRgb10(DXGI_FORMAT textureFormat, boo
     return !isHdr && IsFp16RgbInputFormat(textureFormat);
 }
 
+// Whether a recording is 10-bit. An explicit bit_depth is taken literally, so an encoder that lacks it fails with its
+// reason. "auto" follows a 10-bit source where the encoder can record it and is 8-bit otherwise. HDR has no 8-bit form
+// and is never tone-mapped unasked: there "auto" stays 10-bit, and the encoder says why it cannot.
+template <typename EncoderHasTenBit>
+bool Use10BitOutput(std::string_view configuredBitDepth, bool sourceIs10Bit, bool hdrOutput,
+                    const EncoderHasTenBit& encoderHasTenBit) {
+    if (configuredBitDepth == "10" || configuredBitDepth == "8") {
+        return configuredBitDepth == "10";
+    }
+    return sourceIs10Bit && (hdrOutput || encoderHasTenBit());
+}
+
 inline bool IsOutputBitDepthCompatibleWithHdr(bool isHdr, bool use10Bit) {
     return !isHdr || use10Bit;
 }

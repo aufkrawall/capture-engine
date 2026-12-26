@@ -365,19 +365,17 @@ bool VideoEncoder::IsLiveOutput() const {
     return liveOutput;
 }
 
-bool VideoEncoder::ShouldUse10BitOutput(bool input10Bit) const {
-    if (savedConfig.bitDepth == "10") {
-        return true;
-    }
-    if (savedConfig.bitDepth == "8") {
-        return false;
-    }
-    // "auto": prefer 10-bit when input is high-precision OR the source
-    // display runs at >8 bpc (even if the capture texture is 8-bit due
-    // to WGC frame pool format fallback).
-    return input10Bit || sourcePrefers10Bit_.load(std::memory_order_relaxed);
+bool VideoEncoder::ShouldUse10BitOutput(bool input10Bit, bool hdrOutput) const {
+    // The source counts as 10-bit when the input is high-precision OR its display runs at >8 bpc (even if the capture
+    // texture is 8-bit due to WGC frame pool format fallback).
+    const bool source10Bit = input10Bit || sourcePrefers10Bit_.load(std::memory_order_relaxed);
+    return ce::video_format::Use10BitOutput(savedConfig.bitDepth, source10Bit, hdrOutput, [this] {
+        const ce::media::EncoderTenBitAnswer& answer = autoEncoder.tenBit;
+        return answer.slotsAre10Bit || (!(answer.refused && answer.encoder == savedConfig.encoder) &&
+                                        ce::video::TenBitRefusal(savedConfig).empty());
+    });
 }
 
 bool VideoEncoder::ShouldUse10BitOutput() const {
-    return ShouldUse10BitOutput(currentUse10BitInput);
+    return ShouldUse10BitOutput(currentUse10BitInput, ShouldEncodeHdrOutput());
 }

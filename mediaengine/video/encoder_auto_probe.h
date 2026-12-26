@@ -24,16 +24,27 @@ struct ID3D11Device;
 
 namespace ce::media {
 
+// Whether bit_depth=auto may follow a 10-bit SDR source (VideoEncoder::ResolveEncoderTenBit). The settings alone rule
+// out some encoders (ce::video::TenBitRefusal); this is what the graphics card said about the others.
+struct EncoderTenBitAnswer {
+    std::string encoder;         // the one asked about on `adapter`; empty: none yet
+    LUID adapter = {};
+    bool refused = false;        // it opens, but only with 8-bit
+    bool slotsAre10Bit = false;  // the retained reservoir was laid out for 10-bit output
+};
+
 // One VideoEncoder's auto request and what it was resolved for.
 struct AutoEncoderBinding {
     std::string request;                // "auto", "h264_auto", ...; empty for a concrete encoder
     bool resolved = false;              // `adapter` holds the GPU of the current resolution
     LUID adapter = {};
     std::vector<std::string> excluded;  // candidates whose real open failed on `adapter`
+    EncoderTenBitAnswer tenBit;         // also for a concrete encoder
 };
 
 struct AutoEncoderResolution {
     std::string encoder;  // empty: no candidate is usable on the adapter
+    bool tenBit = false;  // it opened with 10-bit; false also when 10-bit was not asked for
     std::string log;      // one line describing the decision
 };
 
@@ -57,6 +68,11 @@ AutoEncoderResolution ResolveAutoEncoderForAdapter(const std::string& request, c
                                                    const VideoConfig& config,
                                                    AutoEncoderLastResolutions& lastResolutions,
                                                    const std::vector<std::string>& excluded = {});
+
+// Whether the concrete `encoder` records 10-bit SDR on the adapter with `config`: `tenBit` when it opens so, false with
+// an `encoder` when it only opens with 8-bit, and no encoder when it does not open at all, which says nothing. Uses
+// the cache above.
+AutoEncoderResolution ProbeEncoderTenBitSdr(const std::string& encoder, const LUID& luid, const VideoConfig& config);
 
 // A concrete name for `request` before the encode GPU is known, without a
 // probe: the last resolution of the same request in this pipeline, else the

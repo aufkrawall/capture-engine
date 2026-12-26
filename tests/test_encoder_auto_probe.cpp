@@ -183,6 +183,28 @@ TEST(EncoderAutoProbeTest, StreamingRequestResolvesToAnH264Encoder) {
     EXPECT_NE(resolution.log.find("10bit=0"), std::string::npos) << resolution.log;
 }
 
+TEST(EncoderAutoProbeTest, AConcreteEncoderAnswersForTenBitSdr) {
+    LUID luid = {};
+    uint32_t vendorId = 0;
+    if (!FirstHardwareAdapter(&luid, &vendorId))
+        GTEST_SKIP() << "no hardware adapter";
+    VideoConfig config = DefaultVideoConfig();
+    // Whatever the settings rule out needs no graphics card, and it never opens as 10-bit.
+    for (const char* encoder : {"hevc_mf", "h264_mf", "h264_amf", "h264_qsv"})
+        EXPECT_FALSE(ce::media::ProbeEncoderTenBitSdr(encoder, luid, config).tenBit) << encoder;
+    // color_space=auto must not turn the question into one about HDR, which H.264 never has: the answers agree.
+    config.colorSpace = "auto";
+    const auto automatic = ce::media::ProbeEncoderTenBitSdr("h264_nvenc", luid, config);
+    config.colorSpace = "bt709";
+    const auto sdr = ce::media::ProbeEncoderTenBitSdr("h264_nvenc", luid, config);
+    EXPECT_EQ(sdr.tenBit, automatic.tenBit) << automatic.log;
+    EXPECT_EQ(automatic.log.find("h264_nvenc:10=plan"), std::string::npos) << automatic.log;
+    LUID unknown = {};
+    unknown.LowPart = 0xFFFFFFF0;
+    unknown.HighPart = 0x7FFFFFFF;
+    EXPECT_TRUE(ce::media::ProbeEncoderTenBitSdr("hevc_nvenc", unknown, config).encoder.empty());
+}
+
 TEST(EncoderAutoProbeTest, UnknownAdapterResolvesToNothing) {
     LUID bogus = {};
     bogus.LowPart = 0xFFFFFFF0u;

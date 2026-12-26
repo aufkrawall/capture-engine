@@ -101,6 +101,29 @@ TEST(VideoFormatPolicyTest, ForcedSdrOutputToneMapsBothHdrSourceContracts) {
                  "PQ-P2020-tone-map-to-SDR-P709");
 }
 
+TEST(VideoFormatPolicyTest, AutomaticDepthIsTenBitWhereTheEncoderHasItAndLiteralOtherwise) {
+    struct Case {
+        const char* configured;
+        bool source10Bit;
+        bool hdrOutput;
+        bool encoderHasTenBit;
+        bool expected;
+    };
+    const Case cases[] = {
+        {"auto", true, false, true, true},   {"auto", true, false, false, false}, {"auto", false, false, true, false},
+        {"", true, false, false, false},     {"", true, false, true, true},
+        {"auto", true, true, false, true},  // HDR has no 8-bit form: the encoder has to refuse it
+        {"10", false, false, false, true},  // an explicit choice is never changed
+        {"8", true, false, true, false},     {"8", true, true, true, false},
+    };
+    for (const Case& c : cases) {
+        EXPECT_EQ(c.expected, ce::video_format::Use10BitOutput(c.configured, c.source10Bit, c.hdrOutput,
+                                                               [&c] { return c.encoderHasTenBit; }))
+            << "'" << c.configured << "' source10=" << c.source10Bit << " hdr=" << c.hdrOutput
+            << " encoder10=" << c.encoderHasTenBit;
+    }
+}
+
 TEST(VideoFormatPolicyTest, HdrOutputRequiresTenBitEncoding) {
     EXPECT_TRUE(vf::IsOutputBitDepthCompatibleWithHdr(false, false));
     EXPECT_TRUE(vf::IsOutputBitDepthCompatibleWithHdr(false, true));

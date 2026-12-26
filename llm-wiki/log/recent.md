@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-26 - Automatic bit depth is 8-bit where the encoder has no 10-bit mode
+
+- With `bit_depth=auto` a 10-bit SDR source always asked for 10-bit, and WMF, H.264 on AMF/Quick Sync, AMF's quality rate controls and older GeForce
+  cards with H.264 failed the start. One policy and one probe answer it now (`encoder-auto-selection.md`). Checked by real recordings through WMF and
+  NVENC on the RTX 5070 with synthetic pictures; the AMD and Intel paths and an older GeForce card only by their rules, and no game was recorded.
+
 ### 2026-12-26 - The Web UI offered what the chosen encoder refuses: rate controls, 10-bit and HDR
 
 - All nine rate controls were listed for every encoder; ICQ with NVENC failed the start, and `auto` passed over NVENC for WMF. The same held for

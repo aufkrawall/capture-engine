@@ -6,6 +6,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <mutex>
 
@@ -268,52 +269,11 @@ AutoEncoderProbeResult OpenOnDevice(ID3D11Device* device, const Precheck& check,
     return finish({true, "ok"});
 }
 
-}  // namespace
-
-bool AdapterLuidOfDevice(ID3D11Device* device, LUID* luid) {
-    if (!device || !luid)
-        return false;
-    IDXGIDevice* dxgiDevice = nullptr;
-    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgiDevice))) || !dxgiDevice)
-        return false;
-    IDXGIAdapter* adapter = nullptr;
-    HRESULT hr = dxgiDevice->GetAdapter(&adapter);
-    dxgiDevice->Release();
-    if (FAILED(hr) || !adapter)
-        return false;
-    DXGI_ADAPTER_DESC desc = {};
-    hr = adapter->GetDesc(&desc);
-    adapter->Release();
-    if (FAILED(hr))
-        return false;
-    *luid = desc.AdapterLuid;
-    return true;
-}
-
-void AutoEncoderLastResolutions::Remember(const std::string& request, const std::string& encoder) {
-    byRequest_[Lowercase(request)] = encoder;
-}
-
-bool AutoEncoderLastResolutions::Recall(const std::string& request, std::string* encoder) const {
-    const auto last = byRequest_.find(Lowercase(request));
-    if (last == byRequest_.end())
-        return false;
-    *encoder = last->second;
-    return true;
-}
-
-AutoEncoderResolution ResolveAutoEncoderForAdapter(const std::string& request, const LUID& luid,
-                                                   const VideoConfig& config,
-                                                   AutoEncoderLastResolutions& lastResolutions,
-                                                   const std::vector<std::string>& excluded) {
+// The best of `candidatesFor(vendor)` that opens on the adapter. The caller holds g_AutoEncoderMutex.
+AutoEncoderResolution ChooseOnAdapter(const std::string& request, const LUID& luid, const VideoConfig& config,
+                                      size_t excluded,
+                                      const std::function<std::vector<std::string>(uint32_t)>& candidatesFor) {
     AutoEncoderResolution resolution;
-    std::vector<encoder_auto::CodecFamily> families;
-    if (!encoder_auto::ParseAutoEncoderRequest(request, &families)) {
-        resolution.log = "[EncoderAuto] '" + request + "' is not an auto request";
-        return resolution;
-    }
-
-    std::lock_guard<std::mutex> lock(g_AutoEncoderMutex);
     const auto started = std::chrono::steady_clock::now();
     AdapterInfo adapter;
     if (!FindAdapter(luid, &adapter)) {
@@ -322,13 +282,8 @@ AutoEncoderResolution ResolveAutoEncoderForAdapter(const std::string& request, c
         return resolution;
     }
 
-    std::vector<std::string> candidates;
-    if (!adapter.software) {
-        for (std::string& candidate : AutoEncoderCandidates(families, adapter.vendorId)) {
-            if (std::find(excluded.begin(), excluded.end(), candidate) == excluded.end())
-                candidates.push_back(std::move(candidate));
-        }
-    }
+    const std::vector<std::string> candidates =
+        adapter.software ? std::vector<std::string>{} : candidatesFor(adapter.vendorId);
 
     const std::string luidText = LuidText(luid);
     ProbeDevice device(adapter.adapter);
@@ -369,8 +324,7 @@ AutoEncoderResolution ResolveAutoEncoderForAdapter(const std::string& request, c
     const bool wantTenBit = _stricmp(config.bitDepth.c_str(), "8") != 0;
     const AutoEncoderChoice choice = ChooseAutoEncoder(candidates, wantTenBit, probe);
     resolution.encoder = choice.encoder;
-    if (!choice.encoder.empty())
-        lastResolutions.Remember(request, choice.encoder);
+    resolution.tenBit = choice.tenBit;
 
     const auto totalMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
@@ -381,10 +335,76 @@ AutoEncoderResolution ResolveAutoEncoderForAdapter(const std::string& request, c
                   request.c_str(), adapter.name.c_str(), adapter.vendorId, luidText.c_str(),
                   adapter.software ? " software" : "", config.bitDepth.c_str(),
                   choice.encoder.empty() ? "none usable" : choice.encoder.c_str(), choice.tenBit ? 1 : 0,
-                  candidates.size(), excluded.size(), choice.probes, hardwareProbes, cacheHits,
+                  candidates.size(), excluded, choice.probes, hardwareProbes, cacheHits,
                   static_cast<long long>(totalMs));
     resolution.log = line + (choice.trail.empty() ? std::string("(none)") : choice.trail);
     return resolution;
+}
+
+}  // namespace
+
+bool AdapterLuidOfDevice(ID3D11Device* device, LUID* luid) {
+    if (!device || !luid)
+        return false;
+    IDXGIDevice* dxgiDevice = nullptr;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgiDevice))) || !dxgiDevice)
+        return false;
+    IDXGIAdapter* adapter = nullptr;
+    HRESULT hr = dxgiDevice->GetAdapter(&adapter);
+    dxgiDevice->Release();
+    if (FAILED(hr) || !adapter)
+        return false;
+    DXGI_ADAPTER_DESC desc = {};
+    hr = adapter->GetDesc(&desc);
+    adapter->Release();
+    if (FAILED(hr))
+        return false;
+    *luid = desc.AdapterLuid;
+    return true;
+}
+
+void AutoEncoderLastResolutions::Remember(const std::string& request, const std::string& encoder) {
+    byRequest_[Lowercase(request)] = encoder;
+}
+
+bool AutoEncoderLastResolutions::Recall(const std::string& request, std::string* encoder) const {
+    const auto last = byRequest_.find(Lowercase(request));
+    if (last == byRequest_.end())
+        return false;
+    *encoder = last->second;
+    return true;
+}
+
+AutoEncoderResolution ResolveAutoEncoderForAdapter(const std::string& request, const LUID& luid,
+                                                   const VideoConfig& config,
+                                                   AutoEncoderLastResolutions& lastResolutions,
+                                                   const std::vector<std::string>& excluded) {
+    std::vector<encoder_auto::CodecFamily> families;
+    if (!encoder_auto::ParseAutoEncoderRequest(request, &families)) {
+        AutoEncoderResolution resolution;
+        resolution.log = "[EncoderAuto] '" + request + "' is not an auto request";
+        return resolution;
+    }
+    std::lock_guard<std::mutex> lock(g_AutoEncoderMutex);
+    AutoEncoderResolution resolution =
+        ChooseOnAdapter(request, luid, config, excluded.size(), [&](uint32_t vendorId) {
+            std::vector<std::string> candidates = AutoEncoderCandidates(families, vendorId);
+            std::erase_if(candidates, [&excluded](const std::string& candidate) {
+                return std::find(excluded.begin(), excluded.end(), candidate) != excluded.end();
+            });
+            return candidates;
+        });
+    if (!resolution.encoder.empty())
+        lastResolutions.Remember(request, resolution.encoder);
+    return resolution;
+}
+
+AutoEncoderResolution ProbeEncoderTenBitSdr(const std::string& encoder, const LUID& luid, const VideoConfig& config) {
+    VideoConfig sdr = config;
+    sdr.colorSpace = "bt709";
+    sdr.bitDepth = "auto";
+    std::lock_guard<std::mutex> lock(g_AutoEncoderMutex);
+    return ChooseOnAdapter(encoder, luid, sdr, 0, [&](uint32_t) { return std::vector<std::string>{encoder}; });
 }
 
 std::string ProvisionalAutoEncoder(const std::string& request, const AutoEncoderLastResolutions& lastResolutions) {

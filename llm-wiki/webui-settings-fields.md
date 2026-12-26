@@ -29,12 +29,13 @@ file's spelling, and a wrong guess failed in silence:
   rate_control`, so the general row is hidden, and a row that waits for it (`Video.max_bitrate`, which WMF does read) no
   longer does. The engine refuses such a word: a named encoder does not start the recording, `auto` passes over the
   vendor encoder (`plan` in the probe trail) and WMF records instead.
-- `advised` words stay in the list but get an amber note, because they fail only for some sources: `bit_depth=auto`
-  becomes 10-bit on an HDR or 10-bit display, `color_space=auto` becomes HDR in an HDR game.
+- `advised` words stay in the list but get an amber note, because they fail only for some sources: `color_space=auto`
+  becomes HDR in an HDR game. `bit_depth=auto` needs none: it is 8-bit where the encoder has no 10-bit
+  (`encoder-auto-selection.md`).
 - With `encoder=auto` a word is withheld when a vendor's card has no encoder that can do it (two vendors: only what both
   can do), and nothing is without an encoder list. `tests/test_webui_encoder_limits.cpp` compares every rule with
   `BuildEncoderOptionPlan`, so a new mode or limit in the engine needs the layout too. Not covered, because only the
-  graphics card knows: 10-bit H.264 with NVENC, which older cards refuse.
+  graphics card knows: an explicit 10-bit with H.264 on NVENC, which older cards refuse.
 - A row that would change nothing is hidden, not explained: `VideoScaling.quality` and `sharpness` need
   `VideoScaling.enabled` (the schema's `depends_on`) and a size other than `native` (the layout's, with `except`, because
   a size can be any WxH). Both conditions have to hold, and values compare the way the loader reads them

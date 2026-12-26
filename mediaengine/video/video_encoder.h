@@ -347,6 +347,7 @@ private:
     ce::media::Av1ShowExistingSession av1Repeats;  // AV1 repeats without an encode (av1_show_existing_session.h)
     ce::media::AutoEncoderBinding autoEncoder;  // encoder=auto (video_encoder_auto.cpp)
     bool ResolveAutoEncoder(const char* site, bool retireCurrent = false);
+    void ResolveEncoderTenBit(const char* site, bool input10Bit, bool hdrOutput);  // for bit_depth=auto
     bool ReinitWithSavedConfig(int frameWidth, int frameHeight);  // internal Init keeping autoEncoder
     bool EnsureDeviceOnce();
     bool ReplaceVideoCodecContext(const AVCodec* codec, const char* site);
@@ -710,7 +711,7 @@ private:
     bool ShouldEncodeHdrOutput() const;
     void UpdateSdrWhiteLevelForCaptureArea(int captureOriginX, int captureOriginY, UINT captureWidth,
                                            UINT captureHeight);
-    bool ShouldUse10BitOutput(bool input10Bit) const;
+    bool ShouldUse10BitOutput(bool input10Bit, bool hdrOutput) const;
     bool ShouldUse10BitOutput() const;
 
     void CleanupResources();
