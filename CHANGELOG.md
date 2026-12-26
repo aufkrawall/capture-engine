@@ -10,6 +10,7 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **Recordings that were finished on the local drive because a network share was gone:** if the local copy was damaged, everything in front of the damage was restored and then deleted as an empty file. It is kept and repaired now.
 - **Rare hangs when a recording starts or stops:** the audio thread or the thread that writes the file could miss the one signal it was waiting for, and then the recording hung for good. The same gap is closed for games with FSR frame generation when Capture Engine lets go of the game's output.
 - **DirectX 12 games could freeze with a prerender limit:** if the graphics driver refused one of the limit's markers, a later frame waited for it without end. Such a marker is no longer counted.
+- **A mono microphone on its own track comes back after a disconnect:** it stayed silent for the rest of the recording once it had been unplugged or its device had been reset. With a microphone that does not run at 48 kHz, a tiny tick from before the disconnect is no longer heard seconds later.
 
 ## v0.1.7169
 

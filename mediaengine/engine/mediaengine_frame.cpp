@@ -530,7 +530,8 @@ bool MediaEngine::FlushCaptureResamplerForEpoch(AudioSource& src,  size_t srcIdx
 
         const size_t channels = static_cast<size_t>(std::clamp(src.mixChannels, 1, 8));
         const int64_t delayedSamples = std::max<int64_t>(0, src.resampler->GetDelay());
-        if (delayedSamples > static_cast<int64_t>(std::numeric_limits<size_t>::max() / channels)) {
+        // Unsigned: for one channel the bound is the largest size_t, which is -1 as an int64_t.
+        if (static_cast<uint64_t>(delayedSamples) > std::numeric_limits<size_t>::max() / channels) {
             DLL_Log(
                 "[AudioEpoch] ERROR: Capture-resampler tail size overflow src=%zu track=%d epoch=%llu->%llu "
                 "delay=%lld channels=%zu",
@@ -555,7 +556,17 @@ bool MediaEngine::FlushCaptureResamplerForEpoch(AudioSource& src,  size_t srcIdx
             return false;
         }
 
+        // A device that was away gives its last samples only now. The file holds silence where they belong once the pull
+        // side has gone past, and written anyway they would be heard late, inside that silence.
+        int64_t encodedCursor = 0;
+        {
+            std::lock_guard<std::mutex> cursorLock(audioCursorSyncMutex);
+            if (srcIdx < encodedSamplesPerSource.size())
+                encodedCursor = encodedSamplesPerSource[srcIdx];
+        }
+
         size_t flushedSamples = 0;
+        size_t lateSamples = 0;
         constexpr size_t kMaxFlushPasses = 8;
         bool flushComplete = false;
         for (size_t pass = 0; pass < kMaxFlushPasses; ++pass) {
@@ -576,9 +587,13 @@ bool MediaEngine::FlushCaptureResamplerForEpoch(AudioSource& src,  size_t srcIdx
                 break;
             }
             if (tailSamples > 0 && tailData && tailData[0]) {
-                const size_t tailFloats = static_cast<size_t>(tailSamples) * channels;
+                const int64_t behind = encodedCursor - static_cast<int64_t>(src.qpcAlignedWrittenSamples);
+                const size_t late = static_cast<size_t>(std::clamp<int64_t>(behind, 0, tailSamples));
+                lateSamples += late;
+                src.qpcAlignedWrittenSamples += late;
+                const size_t tailFloats = (static_cast<size_t>(tailSamples) - late) * channels;
                 const size_t writtenFloats =
-                    src.ringBuffer->Write(reinterpret_cast<const float*>(tailData[0]), tailFloats);
+                    src.ringBuffer->Write(reinterpret_cast<const float*>(tailData[0]) + late * channels, tailFloats);
                 if (writtenFloats != tailFloats) {
                     DLL_Log(
                         "[AudioEpoch] ERROR: Capture tail could not be preserved src=%zu track=%d "
@@ -606,9 +621,9 @@ bool MediaEngine::FlushCaptureResamplerForEpoch(AudioSource& src,  size_t srcIdx
 
         DLL_Log(
             "[AudioEpoch] Capture owner published epoch reset src=%zu track=%d epoch=%llu->%llu "
-            "captureTail=%zu ringBuffered=%zu",
+            "captureTail=%zu tooLate=%zu ringBuffered=%zu",
             srcIdx, src.track, static_cast<unsigned long long>(oldEpoch), static_cast<unsigned long long>(newEpoch),
-            flushedSamples, src.ringBuffer->GetAvailable() / channels);
+            flushedSamples, lateSamples, src.ringBuffer->GetAvailable() / channels);
         return true;
 
 }

@@ -261,6 +261,29 @@ TEST(AudioDeviceSimulationTest, AMicrophoneComesBackInPlaceWithoutDisturbingItsT
     EXPECT_EQ(session.EngineSource(1).capture->GetDeviceUnavailableEpisodes(), 1u);
 }
 
+// A track of one channel, as a mono microphone on a track of its own gets: the bound for its resampler's tail wrapped to
+// -1, no tail ever fitted, and the microphone stayed silent for the rest of the recording once it had been away. The
+// tail itself, which another sample rate leaves behind, is not heard in the silence either.
+TEST(AudioDeviceSimulationTest, AMicrophoneOnItsOwnTrackComesBackTooWhateverItsFormat) {
+    for (const int channels : {1, 2}) {
+        for (const int rate : {48000, 44100}) {
+            SCOPED_TRACE(::testing::Message() << channels << " channels, rate " << rate);
+            Device mic{.id = "mic", .input = true, .rate = rate, .channels = channels, .periodFrames = rate / 100};
+            mic.connected = [](int64_t moment) { return moment < At(5.0) || moment >= At(9.0); };
+            Session session(Devices({mic}), {Input("mic", {1})});
+            session.Preroll(kSecond);
+            session.Start();
+            session.Record(14 * kSecond);
+            const int64_t length = session.Finish();
+            ASSERT_EQ(session.Channels(1), channels);
+            EXPECT_EQ(static_cast<int64_t>(session.Track(1).size()) / channels, length);
+            EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 3.9}), 1.5);
+            EXPECT_EQ(Loudest(session, 1, 0, {4.05, 7.95}), 0.0);
+            EXPECT_IN_PLACE(Read(session, 1, 0, {8.2, 13.9}), 1.5);
+        }
+    }
+}
+
 // A device named in the settings that is not there at the start is taken up when it arrives.
 TEST(AudioDeviceSimulationTest, ADeviceThatArrivesLateIsRecordedFromThen) {
     Session session(Devices({{.id = "speakers"},
