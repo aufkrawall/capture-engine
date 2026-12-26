@@ -127,6 +127,14 @@ void PerformanceMetrics::ApplyRecordingTransition(MetricSeries& series) {
 
 void PerformanceMetrics::SetFGMetrics(float outputFPS, float baseFPS, int multiplier, int fgType,
                                       int reportedMultiplier) {
+    m_processGenerates.store(multiplier >= 2, std::memory_order_release);
+    if (multiplier < 2 && m_rendererGenerates.load(std::memory_order_acquire))
+        return;
+    StoreFGMetrics(outputFPS, baseFPS, multiplier, fgType, reportedMultiplier);
+}
+
+void PerformanceMetrics::StoreFGMetrics(float outputFPS, float baseFPS, int multiplier, int fgType,
+                                        int reportedMultiplier) {
     m_fgOutputFPS.store(outputFPS, std::memory_order_relaxed);
     m_fgBaseFPS.store(baseFPS, std::memory_order_relaxed);
     m_fgMultiplier.store(multiplier, std::memory_order_relaxed);
@@ -177,8 +185,11 @@ void PerformanceMetrics::Update(int64_t currentQpcUs) {
     // free of process-wide state so it stays unit-testable. The presenting
     // thread decides whether a sleep can belong to this frame.
     const uint32_t threadId = GetCurrentThreadId();
-    m_systemLatency.ObservePresent(currentQpcUs, ce::system_latency::ObserveFrameBegin(currentQpcUs, threadId),
-                                   threadId);
+    const auto frameBegin = ce::system_latency::ObserveFrameBegin(currentQpcUs, threadId);
+    m_systemLatency.ObservePresent(currentQpcUs, frameBegin, threadId);
+    // The generated frames are presented elsewhere, so every Present here is a frame the game made.
+    if (m_rendererGenerates.load(std::memory_order_acquire) && !m_processGenerates.load(std::memory_order_acquire))
+        m_systemLatency.ObserveApplicationPresent(currentQpcUs, frameBegin, threadId);
     {
         std::lock_guard<std::mutex> lock(m_presentationUpdateMutex);
         UpdateSeries(m_presentation, currentQpcUs);
@@ -471,6 +482,7 @@ void PerformanceMetrics::ConsumeDisplayTiming(const SharedDisplayTiming& timing,
     m_displayScreenTimePermille.store(m_displayScreenTimeCadence.permille(), std::memory_order_relaxed);
 
     RefreshEffectiveSource(timing, currentQpcUs);
+    RefreshRendererGeneration(timing, currentQpcUs);
     RefreshMeasuredFGRates(currentQpcUs);
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/ipc/display_timing_shared.h"
+#include "renderer_generation.h"
 #include "system_latency_metrics.h"
 #include "hook/overlay/graph_scroll_policy.h"
 #include "hook/overlay/graph_step_audit.h"
@@ -148,7 +149,8 @@ public:
     // preventing the periodic aggregate from ever filling.
     void NotifyFSRFrameGenerationTransition(bool enabled, const char* site);
 
-    // Frame Generation metrics (for displaying base vs output FPS)
+    // Frame Generation metrics (for displaying base vs output FPS): what the generator in this process does. While it
+    // does nothing, a generator found in the game's separate renderer stands.
     // fgType: 0=None, 1=DLSS_FG, 2=FSR_FG, 3=NVIDIA_SM, 4=XeFG (ce::overlay_metrics::FGMetricType)
     void SetFGMetrics(float outputFPS, float baseFPS, int multiplier, int fgType = 0, int reportedMultiplier = 0);
     // Base and output rates under DLSS or FSR frame generation: measured from
@@ -314,6 +316,8 @@ private:
         return (type >= 1 && type <= 4) && m_fgMultiplier.load(std::memory_order_relaxed) >= 2;
     }
     void RefreshMeasuredFGRates(int64_t currentQpcUs);
+    void RefreshRendererGeneration(const SharedDisplayTiming& timing, int64_t currentQpcUs);
+    void StoreFGMetrics(float outputFPS, float baseFPS, int multiplier, int fgType, int reportedMultiplier);
     // Rate-limited cadence-health aggregation line; early-outs to one timestamp
     // comparison on the per-present path.
     void MaybeLogPacingHealth(int64_t currentQpcUs);
@@ -361,6 +365,9 @@ private:
     std::atomic<int> m_fgMultiplier{1};
     std::atomic<int> m_reportedFgMultiplier{1};
     std::atomic<int> m_fgType{0};
+    ce::renderer_generation::Detector m_rendererGeneration;  // guarded by m_displayConsumeMutex
+    std::atomic<bool> m_rendererGenerates{false};
+    std::atomic<bool> m_processGenerates{false};
     std::atomic<float> m_measuredFgOutputFPS{0.0f};
     std::atomic<float> m_measuredFgBaseFPS{0.0f};
     bool m_fgRatesDiverged = false;

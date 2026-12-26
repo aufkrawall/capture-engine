@@ -36,6 +36,7 @@ struct Presenter {
 
 struct Window {
     std::vector<Presenter> presenters;
+    uint64_t durationMs = kWindowMs;
 
     uint32_t PresentsOf(uint32_t processId) const;
 };
@@ -101,6 +102,8 @@ public:
     // Fills in the renderer of every target whose hook announced none. `window` is a finished census window, if one is
     // due; between two windows the previous answer stands.
     void Resolve(std::vector<DisplayTimingTarget>& targets, const std::optional<Window>& window, uint64_t nowMs);
+    // The renderer found for a target, or 0: also for one the hook announced, which it runs in itself.
+    uint32_t FoundFor(uint32_t sourcePid) const;
 
 private:
     struct State {

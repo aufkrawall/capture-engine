@@ -62,8 +62,9 @@ std::optional<Window> Census::TakeWindow(uint64_t nowMs) {
     }
     if (nowMs - windowStartMs_ < kWindowMs)
         return std::nullopt;
-    windowStartMs_ = nowMs;
     Window window;
+    window.durationMs = nowMs - windowStartMs_;
+    windowStartMs_ = nowMs;
     window.presenters.reserve(counts_.size());
     for (const Count& count : counts_)
         window.presenters.push_back({count.processId, (std::max)(count.runtime, count.packets)});
@@ -137,6 +138,11 @@ void RendererSearch::Resolve(std::vector<DisplayTimingTarget>& targets, const st
         }
         target.rendererPid = state.renderer;
     }
+}
+
+uint32_t RendererSearch::FoundFor(uint32_t sourcePid) const {
+    const auto found = states_.find(sourcePid);
+    return found == states_.end() ? 0 : found->second.renderer;
 }
 
 void RendererSearch::Judge(uint32_t source, State& state, const Window& window, uint64_t nowMs) {

@@ -82,6 +82,7 @@ def compile_vulkan_layer(env, clang_exe, cflags, arch):
         os.path.join(PROJECT_ROOT, "hook", "metrics", "system_metrics_gpu.cpp"),
         os.path.join(PROJECT_ROOT, "hook", "metrics", "performance_metrics.cpp"),
         os.path.join(PROJECT_ROOT, "hook", "metrics", "performance_metrics_source.cpp"),
+        os.path.join(PROJECT_ROOT, "hook", "metrics", "renderer_generation.cpp"),
         os.path.join(PROJECT_ROOT, "hook", "pacing", "pacing_health_telemetry.cpp"),
         # performance_metrics.cpp resolves a displayed transition back to the
         # frame-generation callback that produced it. The layer has no such

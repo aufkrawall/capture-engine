@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "renderer_output.h"
+
 enum class FrameTimeSource : uint32_t {
     DisplayChange = 0,
     Presentation = 1,
@@ -140,12 +142,15 @@ struct SharedDisplayTiming {
     // index and under its sequence. The Present stall probe places them against
     // its down-calls (hook/present/present_flip_timing.h).
     DisplayTimingMilestones milestones[DISPLAY_TIMING_RING_SIZE]{};
+    // Appended in ABI 89: a ce::renderer_output::Report, or 0 while the game presents itself.
+    std::atomic<uint64_t> rendererOutput{0};
 
     void Reset(uint32_t source, uint32_t renderer, DisplayTimingStatus newStatus) {
         publicationGeneration.fetch_add(1, std::memory_order_acq_rel);
         writeSequence.store(0, std::memory_order_relaxed);
         inputWriteSequence.store(0, std::memory_order_relaxed);
         refreshPeriodUs.store(0, std::memory_order_relaxed);
+        rendererOutput.store(0, std::memory_order_relaxed);
         lastPublishQpcUs.store(0, std::memory_order_relaxed);
         sourcePid.store(source, std::memory_order_relaxed);
         rendererPid.store(renderer, std::memory_order_relaxed);

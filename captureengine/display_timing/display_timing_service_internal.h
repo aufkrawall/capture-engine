@@ -9,6 +9,7 @@
 #include "display_timing_compositor.h"
 #include "display_timing_correlation.h"
 #include "common/platform/display_timing_etw.h"
+#include "display_timing_generator.h"
 #include "display_timing_health.h"
 #include "display_timing_input.h"
 #include "display_timing_intervals.h"
@@ -171,7 +172,9 @@ private:
     std::thread processThread_;
     std::thread flushThread_;
 
-    display_timing_presenters::RendererSearch rendererSearch_;  // UpdateTargets' thread only
+    // UpdateTargets' thread only.
+    display_timing_presenters::RendererSearch rendererSearch_;
+    display_timing_presenters::RendererReports rendererReports_;
 
     std::mutex mutex_;
     std::vector<DisplayTimingTarget> targets_;

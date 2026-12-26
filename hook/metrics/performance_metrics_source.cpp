@@ -12,6 +12,25 @@ constexpr int64_t kDisplayTimingStaleThresholdUs = 2'000'000;
 constexpr int64_t kDisplayWaitStepUs = 250'000;
 }  // namespace
 
+void PerformanceMetrics::RefreshRendererGeneration(const SharedDisplayTiming& timing, int64_t currentQpcUs) {
+    if (!m_rendererGeneration.Observe(timing.rendererOutput.load(std::memory_order_acquire),
+                                      m_presentation.sampleCount.load(std::memory_order_acquire), currentQpcUs))
+        return;
+    using ce::renderer_output::Generator;
+    const auto& found = m_rendererGeneration.Current();
+    m_rendererGenerates.store(found.multiplier >= 2, std::memory_order_release);
+    if (m_processGenerates.load(std::memory_order_acquire))
+        return;
+    int type = 0;  // SetFGMetrics' fgType; 0 with a multiplier reads "FG"
+    if (found.generator == Generator::Dlss)
+        type = 1;
+    else if (found.generator == Generator::Fsr)
+        type = 2;
+    else if (found.generator == Generator::Xe)
+        type = 4;
+    StoreFGMetrics(found.outputFps, found.baseFps, found.multiplier, type, found.multiplier);
+}
+
 bool PerformanceMetrics::KeepWaitingForDisplay(int64_t currentQpcUs) {
     if (m_displayGivenUp)
         return false;
