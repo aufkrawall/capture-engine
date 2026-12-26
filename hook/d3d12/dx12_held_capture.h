@@ -20,7 +20,8 @@ bool PublishDX12CapturedFrame(IDXGISwapChain* pSwapChain, SharedMemoryLayout* sh
                              ID3D12CommandQueue* captureQueue, bool hasCurrentBackBufferIdx,
                              UINT currentBackBufferIdx, const FrameCaptureMetadata* metadata = nullptr,
                              ExecuteCommandListsPtr executeCommandLists = nullptr, bool embeddedCopy = false,
-                             DX12CaptureHandoff handoff = DX12CaptureHandoff::kPublish);
+                             DX12CaptureHandoff handoff = DX12CaptureHandoff::kPublish,
+                             SharedCaptureD3D12::PaintCopyPtr paintCopy = nullptr);
 // A held copy as a render target for a command list submitted to `queue` next, for `swapChain`'s overlay pass: the
 // copy's own queue and chain only, so the draw is ordered after the copy. Valid until DX12_ReleaseHeldCapture.
 struct DX12HeldCaptureTarget {

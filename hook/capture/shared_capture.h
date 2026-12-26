@@ -94,13 +94,17 @@ public:
     // completion) are always handed over immediately; HasHeldFrame says which one a capture became.
     enum class Handoff : uint8_t { kImmediate, kHeld };
 
+    // Draws onto the shared copy, which is in COMMON, inside the copy's own list and before its completion - what the
+    // copy lacks and no later submission may add to an embedded one. False: nothing was drawn, and nothing is copied.
+    using PaintCopyPtr = bool (*)(ID3D12GraphicsCommandList* list, ID3D12Resource* copy);
+
     // Call before Present to capture the frame using the specified command
     // queue. `pSwapChain` is the chain being presented: the capture copies from
     // it only while it is the one this generation was initialized for. Refused
     // while a held copy is outstanding.
     bool CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISwapChain* pSwapChain, UINT backBufferIndex,
                       int64_t timestampQpc = 0, SharedCaptureExecuteCommandListsPtr executeCommandLists = nullptr,
-                      Handoff handoff = Handoff::kImmediate);
+                      Handoff handoff = Handoff::kImmediate, PaintCopyPtr paintCopy = nullptr);
 
     // The held copy as a render target for work recorded for `queue`, the queue the copy ran on (the only one
     // ordered after it) and `pSwapChain`, the chain it was copied from. The pointers stay valid until

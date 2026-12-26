@@ -45,7 +45,7 @@ struct EmbeddedBatchSubmitContext {
     ID3D12CommandQueue* queue = nullptr;
     UINT commandListCount = 0;
     ID3D12CommandList* const* commandLists = nullptr;
-    bool mayCopy = true;  // the recording's copy joins this batch, not the Present's
+    DX12FsrBatchCopy copy;
     bool submitted = false;
 };
 
@@ -235,7 +235,7 @@ bool SubmitOverlayInsideObservedBatch(ID3D12CommandQueue* queue, ID3D12CommandLi
 
     if (!DX12_SubmitFSRBatchWithCapture(g_TopmostBatchSwapChain, queue, context->commandListCount,
                                       context->commandLists, overlayCommandList, context->original, postProcessList,
-                                      context->mayCopy))
+                                      context->copy))
         return false;
     context->submitted = true;
     return true;
@@ -334,7 +334,7 @@ bool DX12_TryAppendNoCallbackFSRTopmostOverlayToECL(
         hdr = ResolveSwapchainOutputHDRState(g_TopmostBatchSwapChain, desc.BufferDesc.Format, nullptr);
     }
 
-    EmbeddedBatchSubmitContext submitContext = {original, queue, commandListCount, commandLists};
+    EmbeddedBatchSubmitContext submitContext = {original, queue, commandListCount, commandLists, {}, false};
     t_EmbeddedBatchSubmitContext = &submitContext;
     auto submitContextGuard = ce::make_scope_guard([]() { t_EmbeddedBatchSubmitContext = nullptr; });
 
@@ -365,6 +365,7 @@ bool DX12_TryAppendNoCallbackFSRTopmostOverlayToECL(
     request.renderOverlay = renderOverlay;
     request.applyPostProcess = renderOverlay;
     const bool frameAttributed = frameOwner.owner != ce::dx12_overlay_policy::FFXFrameOverlayOwner::kUnknown;
+    ce::dx12_ffx_suspend_overlay::OutputRequest copyPaint;
     if (renderOverlay) {
         request.graphOutput = NextGraphOutput();
         // While overlays draw in the Present chain, this batch only finishes the picture and carries the route's
@@ -373,7 +374,11 @@ bool DX12_TryAppendNoCallbackFSRTopmostOverlayToECL(
             {g_TopmostBatchSwapChain, queue, hdr, frameAttributed, request.graphOutput});
         request.overlayAtPresent = placement.atPresent;
         request.renderOverlay = !placement.atPresent;
-        submitContext.mayCopy = !placement.copyAtPresent;
+        submitContext.copy.allowed = !placement.copyAtPresent;
+        if (placement.paintCopy) {
+            copyPaint = {g_TopmostBatchSwapChain, nullptr, queue, nullptr, hdr, request.graphOutput};
+            submitContext.copy.paint = &copyPaint;
+        }
     }
     request.routeName = request.renderOverlay      ? "no-callback-fsr-topmost-same-batch"
                         : request.overlayAtPresent ? "no-callback-fsr-topmost-at-present"

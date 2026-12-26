@@ -85,16 +85,16 @@ private:
 
 // Where the recording's copy of a final-batch output is taken while CE's overlay waits for the Present.
 enum class FsrRecordingCopy : uint8_t {
-    kWithComposition,           // nothing is recorded, or neither CE's overlay nor the layers belong in the recording
-    kAtPresent,                 // the layers belong in the recording: after them
-    kNeedsOverlayInComposition  // CE's overlay does and the layers do not: only the composition offers that picture
+    kWithComposition,        // nothing is recorded, or neither CE's overlay nor the layers belong in the recording
+    kAtPresent,              // the layers belong in the recording: after them
+    kWithCompositionPainted  // CE's overlay does and the layers do not: before them, the overlay drawn onto the copy
 };
 constexpr FsrRecordingCopy PlanFsrRecordingCopy(bool recording, bool excludesLayers, bool includesOwnOverlay) {
     if (!recording)
         return FsrRecordingCopy::kWithComposition;
     if (!excludesLayers)
         return FsrRecordingCopy::kAtPresent;
-    return includesOwnOverlay ? FsrRecordingCopy::kNeedsOverlayInComposition : FsrRecordingCopy::kWithComposition;
+    return includesOwnOverlay ? FsrRecordingCopy::kWithCompositionPainted : FsrRecordingCopy::kWithComposition;
 }
 
 }  // namespace ce::dx12_overlay_policy

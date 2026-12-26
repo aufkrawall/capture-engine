@@ -267,6 +267,22 @@ bool SubmitPreparedOutput(const PreparedOutput& prepared, SubmitCommandListCallb
     return true;
 }
 
+bool PaintOutputCopy(const OutputRequest& request, ID3D12GraphicsCommandList* list, ID3D12Resource* copy,
+                     PreparedOutput* painted) {
+    if (!painted || !list || !copy || !request.swapChain || g_ShuttingDown.load(std::memory_order_acquire)) {
+        return false;
+    }
+    const D3D12_RESOURCE_DESC desc = copy->GetDesc();
+    std::lock_guard<std::recursive_mutex> lock(g_StateMutex);
+    const auto known = g_InlineProxyStates.find(request.swapChain);
+    if (known == g_InlineProxyStates.end() || !IsDrawableTarget(desc) ||
+        !known->second->MatchesOutput(request.queue, ResolveRtvFormat(desc.Format), nullptr)) {
+        return false;
+    }
+    known->second->UpdateHdr(request.hdr);
+    return known->second->Paint(list, copy, desc, request.graphOutput, painted);
+}
+
 void DiscardPreparedOutput(const PreparedOutput& prepared) {
     if (g_ShuttingDown.load(std::memory_order_acquire)) {
         return;

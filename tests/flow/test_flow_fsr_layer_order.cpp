@@ -12,32 +12,62 @@
 namespace {
 using namespace ce::flow;
 
-// The runtime's outputs, read back between the lowest overlay's Present and the system's.
+// The presented outputs, read back after every overlay drew: below the scenario's overlays, or - under a nested
+// presenter - by that presenter after its own Present, since a probe above the native swapchain would be its presenter.
 class PanelWatch {
 public:
-    explicit PanelWatch(FlowGame& game) : game_(game), probe_(RuntimeOutputProbe()) {
-        probe_.SetHistoryPoint(kHudPointX, kHudPointY);
-        probe_.SetHistoryRegion(kPanelRegion[0], kPanelRegion[1], kPanelRegion[2], kPanelRegion[3]);
-        probe_.Enable(true);
+    explicit PanelWatch(FlowGame& game, bool nestedPresenter = false) : game_(game) {
+        if (nestedPresenter)
+            AttachToNestedPresenter();
+        else
+            AttachToRuntime();
+        if (enable_)
+            enable_(true);
     }
-    ~PanelWatch() { probe_.Enable(false); }
+    ~PanelWatch() {
+        if (enable_)
+            enable_(false);
+    }
 
     // The outputs since the last call.
     std::vector<OutputPanelObservation> Take() {
         EXPECT_TRUE(game_.WaitForFSRPresents()) << game_.Error();
         OutputPanelObservation ignored{};
-        const uint64_t end = probe_.ReadObservation(0, &ignored);
-        const PixelOracleReader reader{[this](uint64_t ordinal, OutputPanelObservation* out) {
-            return probe_.ReadObservation(ordinal, out);
-        }};
+        const uint64_t end = read_ ? read_(0, &ignored) : 0;
+        const PixelOracleReader reader{read_};
         std::vector<OutputPanelObservation> outputs = reader.Collect(cursor_, end);
         cursor_ = end;
         return outputs;
     }
 
 private:
+    void AttachToRuntime() {
+        ce::flow::fake::OutputPixelProbe& probe = RuntimeOutputProbe();
+        probe.SetHistoryPoint(kHudPointX, kHudPointY);
+        probe.SetHistoryRegion(kPanelRegion[0], kPanelRegion[1], kPanelRegion[2], kPanelRegion[3]);
+        enable_ = [&probe](bool enabled) { probe.Enable(enabled); };
+        read_ = [&probe](uint64_t ordinal, OutputPanelObservation* out) { return probe.ReadObservation(ordinal, out); };
+    }
+    void AttachToNestedPresenter() {
+        const HMODULE plugin = GetModuleHandleW(L"sl.dlss_g.dll");
+        const auto lookup = reinterpret_cast<void* (*)(const char*)>(
+            plugin ? GetProcAddress(plugin, "slGetPluginFunction") : nullptr);
+        ASSERT_NE(lookup, nullptr);
+        const auto setPoint = reinterpret_cast<void (*)(UINT, UINT)>(lookup("flowSetNestedHistoryPoint"));
+        const auto setRegion = reinterpret_cast<void (*)(UINT, UINT, UINT, UINT)>(lookup("flowSetNestedHistoryRegion"));
+        const auto enable = reinterpret_cast<void (*)(bool)>(lookup("flowSampleNestedOutput"));
+        const auto read = reinterpret_cast<uint64_t (*)(uint64_t, OutputPanelObservation*)>(
+            lookup("flowReadNestedObservation"));
+        ASSERT_TRUE(setPoint && setRegion && enable && read);
+        setPoint(kHudPointX, kHudPointY);
+        setRegion(kPanelRegion[0], kPanelRegion[1], kPanelRegion[2], kPanelRegion[3]);
+        enable_ = enable;
+        read_ = read;
+    }
+
     FlowGame& game_;
-    ce::flow::fake::OutputPixelProbe& probe_;
+    std::function<void(bool)> enable_;
+    std::function<uint64_t(uint64_t, OutputPanelObservation*)> read_;
     uint64_t cursor_ = 0;
 };
 
@@ -107,7 +137,7 @@ void ExpectPanelOnTopWhileActive(bool presentCallback, const GameOptions& option
     FlowGame game(PixelScenarioName());
     ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
     ASSERT_TRUE(game.RenderFrames(12)) << game.Error();
-    PanelWatch watch(game);
+    PanelWatch watch(game, options.fsrNestedPresenter);
     for (int cycle = 0; cycle < 2; ++cycle) {
         SCOPED_TRACE(cycle);
         ASSERT_TRUE(game.SetFSRFrameGeneration(true, presentCallback)) << game.Error();
@@ -142,6 +172,20 @@ TEST(FlowFSRLayerOrder, WithoutAPresentCallbackCEStaysAboveAStackWithReShade) {
     ExpectPanelOnTopWhileActive(false, PixelGame({{OverlayStandIn::kRockstar, 0, true},
                                                   {OverlayStandIn::kEpic, 0, false},
                                                   {OverlayStandIn::kReShade, 0, true}}));
+}
+
+// GTA V Enhanced after DLSS FG -> FSR FG: AMD presents to Streamline's DLSS-G plugin, whose copy into the native back
+// buffer is the composition CE joins; the other overlays draw below the plugin.
+GameOptions NestedPixelGame() {
+    GameOptions options = PixelGame({{OverlayStandIn::kSteam, 0, true}, {OverlayStandIn::kReShade, 0, true}});
+    options.streamline = true;
+    options.fsrNestedPresenter = true;
+    options.probeRuntimeOutput = false;
+    return options;
+}
+
+TEST(FlowFSRLayerOrder, WithoutAPresentCallbackCEStaysOnTopUnderANestedPresenter) {
+    ExpectPanelOnTopWhileActive(false, NestedPixelGame());
 }
 
 // A toast that ends: CE goes back into the runtime's composition. Neither edge may cost an output its panel or blend
@@ -387,6 +431,15 @@ TEST(FlowFSRLayerOrder, ARecordingWithAPresentCallbackShowsBothInScreenOrder) {
 
 TEST(FlowFSRLayerOrder, ARecordingWithoutAPresentCallbackShowsBothInScreenOrder) {
     RecordUnderALayer(false, Recorded::kEverything);
+}
+
+// The recording gets CE's overlay over the game's image alone, while CE stays on top of both on screen.
+TEST(FlowFSRLayerOrder, ARecordingWithAPresentCallbackLeavesTheOtherOverlayOut) {
+    RecordUnderALayer(true, Recorded::kWithoutOtherOverlays);
+}
+
+TEST(FlowFSRLayerOrder, ARecordingWithoutAPresentCallbackLeavesTheOtherOverlayOut) {
+    RecordUnderALayer(false, Recorded::kWithoutOtherOverlays);
 }
 
 }  // namespace

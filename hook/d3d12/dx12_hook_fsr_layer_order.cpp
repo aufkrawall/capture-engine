@@ -20,6 +20,7 @@ struct ThreadOutput {
     ID3D12Resource* target = nullptr;
     IDXGISwapChain* swapChain = nullptr;
     ID3D12CommandQueue* ownerQueue = nullptr;
+    GraphOutputContext graphOutput;
     uint64_t registrationEpoch = 0;
     Route route = Route::kPresentCallback;
     bool compositionSubmitted = false;
@@ -136,6 +137,31 @@ bool AdoptPresentation(ThreadOutput& output, IDXGISwapChain* swapChain) {
     return sameOwner;
 }
 
+// Other overlays excluded from the recording or a screenshot: the clean copies taken before they drew are held for CE's
+// overlay (dx12_held_capture.h), and on the callback route the overlay that just followed them was this Present's only one.
+void PaintHeldCopies(const ThreadOutput& output, IDXGISwapChain* swapChain) {
+    DX12HeldCaptureTarget held[CustomOverlay::MirrorTargets::kMax];
+    const uint32_t count = DX12_HeldCaptureOverlayTargets(output.ownerQueue, swapChain, held, std::size(held));
+    if (count == 0)
+        return;
+    std::lock_guard<std::recursive_mutex> lock(dx12_hook_g_OverlayMutex);
+    renderer::OutputRequest request;
+    request.queue = output.ownerQueue;
+    request.overlay = &DX12_PrepareFFXCallbackOverlayForDraw();
+    request.graphOutput = output.graphOutput;
+    uint32_t painted = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        request.target = held[i].texture;
+        renderer::PreparedOutput copy;
+        if (renderer::PrepareOutput(request, &copy) && renderer::SubmitPreparedOutput(copy, &SubmitOverlay))
+            ++painted;
+    }
+    if (painted != count)
+        return;  // released at the end of this Present, naming the missing overlay
+    DX12_NoteHeldCaptureOverlayRecorded();
+    DX12_ReleaseHeldCapture(DX12HeldCaptureMoment::kAfterOverlayList, nullptr);
+}
+
 void SubmitWaitingOverlay(ThreadOutput& output, IDXGISwapChain* swapChain) {
     t_copySource = swapChain;
     const bool submitted = renderer::SubmitPreparedOutput(
@@ -149,6 +175,7 @@ void SubmitWaitingOverlay(ThreadOutput& output, IDXGISwapChain* swapChain) {
     if (output.route == Route::kPresentCallback) {
         NoteDX12OverlayRendered(DX12OverlayRenderRoute::kFFXPresentCallback);
         NoteDX12FFXCallbackOverlayDrawnAtPresent(output.target);
+        PaintHeldCopies(output, swapChain);
     } else {
         NoteDX12OverlayRendered(DX12OverlayRenderRoute::kBelowForeignChainRuntimeOwnedFSR, output.frameAttributed);
         DX12_NoteNoCallbackFSRTopmostDrawnAtPresent();
@@ -159,10 +186,9 @@ void SubmitWaitingOverlay(ThreadOutput& output, IDXGISwapChain* swapChain) {
 
 DX12FsrOverlayPlacement DX12_PlaceFsrCallbackOverlay(ID3D12Resource* target, GraphOutputContext graphOutput) {
     ThreadOutput& output = t_output;
-    if (!BeginOutput(output, Route::kPresentCallback, target) ||
-        ce::dx12_pre_third_party_capture::ExclusionConfigured()) {
+    if (!BeginOutput(output, Route::kPresentCallback, target))
         return {};
-    }
+    output.graphOutput = graphOutput;
     renderer::OutputRequest request;
     request.queue = output.ownerQueue;
     request.target = target;
@@ -172,7 +198,7 @@ DX12FsrOverlayPlacement DX12_PlaceFsrCallbackOverlay(ID3D12Resource* target, Gra
     if (!renderer::PrepareOutput(request, &output.prepared))
         return {};
     output.order.NoteWaiting();
-    return {true, false};
+    return {true};
 }
 
 DX12FsrOverlayPlacement DX12_PlaceFsrFinalBatchOverlay(const DX12FsrFinalBatchOutput& batch) {
@@ -189,11 +215,10 @@ DX12FsrOverlayPlacement DX12_PlaceFsrFinalBatchOverlay(const DX12FsrFinalBatchOu
 
     auto* const shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
     const OverlayConfig config = GetActiveDX12OverlayConfig(shm);
-    const auto copy = ce::dx12_overlay_policy::PlanFsrRecordingCopy(
+    using ce::dx12_overlay_policy::FsrRecordingCopy;
+    const FsrRecordingCopy copy = ce::dx12_overlay_policy::PlanFsrRecordingCopy(
         shm && g_IPC->IsRecording() && shm->runtimeState.IsInjectVideoCaptureRequested(),
         !config.captureIncludeThirdPartyOverlays, config.showOverlay && config.captureIncludeOverlay);
-    if (copy == ce::dx12_overlay_policy::FsrRecordingCopy::kNeedsOverlayInComposition)
-        return {};
 
     renderer::OutputRequest request;
     request.swapChain = batch.swapChain;
@@ -205,8 +230,8 @@ DX12FsrOverlayPlacement DX12_PlaceFsrFinalBatchOverlay(const DX12FsrFinalBatchOu
         return {};
     output.order.NoteWaiting();
     output.frameAttributed = batch.frameAttributed;
-    output.copyAtPresent = copy == ce::dx12_overlay_policy::FsrRecordingCopy::kAtPresent;
-    return {true, output.copyAtPresent};
+    output.copyAtPresent = copy == FsrRecordingCopy::kAtPresent;
+    return {true, output.copyAtPresent, copy == FsrRecordingCopy::kWithCompositionPainted};
 }
 
 void DX12_NoteFsrOutputSubmission(ID3D12CommandQueue* queue, const void* caller, bool nested) {

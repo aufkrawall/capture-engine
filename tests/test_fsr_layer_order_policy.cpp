@@ -123,7 +123,7 @@ TEST(FsrRecordingCopyTest, ThePictureTheRecordingAsksForDecidesWhereItIsCopied) 
     EXPECT_EQ(PlanFsrRecordingCopy(true, false, true), FsrRecordingCopy::kAtPresent);
     EXPECT_EQ(PlanFsrRecordingCopy(true, false, false), FsrRecordingCopy::kAtPresent);
     EXPECT_EQ(PlanFsrRecordingCopy(true, true, false), FsrRecordingCopy::kWithComposition);
-    EXPECT_EQ(PlanFsrRecordingCopy(true, true, true), FsrRecordingCopy::kNeedsOverlayInComposition);
+    EXPECT_EQ(PlanFsrRecordingCopy(true, true, true), FsrRecordingCopy::kWithCompositionPainted);
 }
 
 // The overlay drawn at the Present covers that Present's output, and only that Present.

@@ -319,10 +319,11 @@ public:
             return RenderResult::kFailed;
         }
         const UINT64 submitFenceValue = lastSubmittedFenceValue + 1;
-        RecordTargetWrites(slotIndex, targetResource, targetDesc, request.targetState, request.clearTransparent,
-                           request.renderOverlay, submitFenceValue, request.graphOutput);
+        RecordTargetWrites(slot.commandList.Get(), slotIndex, targetResource, targetDesc, request.targetState,
+                           request.clearTransparent, request.renderOverlay, submitFenceValue, request.graphOutput);
 
-        const uint32_t submitMarkerValue = inlineCompletionMarker ? RecordCompletionMarker(slotIndex) : 0;
+        const uint32_t submitMarkerValue =
+            inlineCompletionMarker ? RecordCompletionMarker(slot.commandList.Get(), slotIndex) : 0;
 
         const HRESULT closeHr = slot.commandList->Close();
         if (FAILED(closeHr)) {
@@ -335,11 +336,16 @@ public:
             return RenderResult::kFailed;
         }
         slot.inFlightTarget = targetResource;
+        // Taken before the submission: its callback may draw this output's recording copy, from a slot of its own.
+        if (inlineCompletionMarker) {
+            slot.markerValue = submitMarkerValue;
+        }
         ID3D12CommandList* preceding = request.separatePostProcess && postProcessRecorded ? postProcessList : request.precedingCommandList;
         const bool submitted = request.submitPreparedCommandLists
             ? request.submitPreparedCommandLists(queue.Get(), preceding, slot.commandList.Get())
             : request.submitCommandList(queue.Get(), slot.commandList.Get());
         if (!submitted) {
+            slot.markerValue = 0;
             slot.inFlightTarget.Reset();
             if (postProcessRecorded) {
                 ce::sharpen::AbandonRuntimePostProcessCommandList(postProcessList);
@@ -351,7 +357,6 @@ public:
         }
 
         if (inlineCompletionMarker) {
-            slot.markerValue = submitMarkerValue;
             ++frameCount;
             slot.submissionSequence = frameCount;
             static std::atomic<int> s_markerRenderLogCount{0};
@@ -427,26 +432,25 @@ public:
             OpenSlot(0, /*reservedSlot=*/false, &slotIndex) != RenderResult::kRendered) {
             return false;
         }
-        FrameSlot& slot = slots[slotIndex];
-        RecordTargetWrites(slotIndex, targetResource, targetDesc, D3D12_RESOURCE_STATE_PRESENT,
-                           /*clearTransparent=*/false, /*renderOverlay=*/true, 0, graphOutput);
-        const CustomOverlay::DX12DrawRecord draw = (sharedOverlay ? *sharedOverlay : overlay).LastDX12Draw();
-        // A hidden overlay records nothing, which is not worth a submission.
-        const bool drew = draw.commandList == slot.commandList.Get();
-        const uint32_t markerValue = drew ? RecordCompletionMarker(slotIndex) : 0;
-        const bool closed = SUCCEEDED(slot.commandList->Close());
-        slot.markerValue = 0;
-        if (markerValue == 0 || !closed) {
-            if (drew)
-                (sharedOverlay ? *sharedOverlay : overlay).AbandonDX12Draw(draw);
+        ID3D12GraphicsCommandList* const list = slots[slotIndex].commandList.Get();
+        const bool drew = DrawOutput(list, slotIndex, targetResource, targetDesc, graphOutput, prepared);
+        if (SUCCEEDED(list->Close()))
+            return drew;
+        if (drew)
+            DiscardPrepared(*prepared);
+        return false;
+    }
+
+    // The same draw into a list of the caller's, which goes to this renderer's queue.
+    bool Paint(ID3D12GraphicsCommandList* list, ID3D12Resource* targetResource, const D3D12_RESOURCE_DESC& targetDesc,
+               GraphOutputContext graphOutput, PreparedOutput* painted) {
+        size_t slotIndex = kFrameSlotCount;
+        if (!inlineCompletionMarker || !DeviceHealthy() ||
+            OpenSlot(0, /*reservedSlot=*/false, &slotIndex) != RenderResult::kRendered) {
             return false;
         }
-        slot.markerValue = markerValue;
-        // Never proof that the final-batch route's own submission completed.
-        slot.submissionSequence = 0;
-        ++frameCount;
-        *prepared = {this, slotIndex, markerValue, targetResource, draw};
-        return true;
+        slots[slotIndex].commandList->Close();  // the slot lends its upload buffers and view only
+        return DrawOutput(list, slotIndex, targetResource, targetDesc, graphOutput, painted);
     }
 
     bool SubmitPrepared(const PreparedOutput& prepared, SubmitCommandListCallback submit) {
@@ -468,6 +472,31 @@ public:
     }
 
 private:
+    // The overlay and the marker that frees `slotIndex`, on an output or a copy of it. False when the overlay is hidden
+    // or the marker cannot be written; the slot stays free then.
+    bool DrawOutput(ID3D12GraphicsCommandList* list, size_t slotIndex, ID3D12Resource* targetResource,
+                    const D3D12_RESOURCE_DESC& targetDesc, GraphOutputContext graphOutput, PreparedOutput* drawn) {
+        RecordTargetWrites(list, slotIndex, targetResource, targetDesc, D3D12_RESOURCE_STATE_PRESENT,
+                           /*clearTransparent=*/false, /*renderOverlay=*/true, 0, graphOutput);
+        FrameSlot& slot = slots[slotIndex];
+        slot.markerValue = 0;
+        OverlayAdapter& adapter = sharedOverlay ? *sharedOverlay : overlay;
+        const CustomOverlay::DX12DrawRecord draw = adapter.LastDX12Draw();
+        if (draw.commandList != list)
+            return false;
+        const uint32_t markerValue = RecordCompletionMarker(list, slotIndex);
+        if (markerValue == 0) {
+            adapter.AbandonDX12Draw(draw);
+            return false;
+        }
+        slot.markerValue = markerValue;
+        // Never proof that the final-batch route's own submission completed.
+        slot.submissionSequence = 0;
+        ++frameCount;
+        *drawn = {this, slotIndex, markerValue, targetResource, draw};
+        return true;
+    }
+
     // One reusable slot with its command list open, or the reason there is none.
     RenderResult OpenSlot(UINT backBufferIndex, bool reservedSlot, size_t* openedSlot) {
         const UINT64 completed = fence ? fence->GetCompletedValue() : 0;
@@ -562,10 +591,10 @@ private:
         return RenderResult::kRendered;
     }
 
-    void RecordTargetWrites(size_t slotIndex, ID3D12Resource* targetResource, const D3D12_RESOURCE_DESC& targetDesc,
-                            D3D12_RESOURCE_STATES targetState, bool clearTransparent, bool renderOverlay,
-                            UINT64 submitFenceValue, GraphOutputContext graphOutput) {
-        FrameSlot& slot = slots[slotIndex];
+    void RecordTargetWrites(ID3D12GraphicsCommandList* list, size_t slotIndex, ID3D12Resource* targetResource,
+                            const D3D12_RESOURCE_DESC& targetDesc, D3D12_RESOURCE_STATES targetState,
+                            bool clearTransparent, bool renderOverlay, UINT64 submitFenceValue,
+                            GraphOutputContext graphOutput) {
         const bool writesTarget = clearTransparent || renderOverlay;
         if (writesTarget) {
             D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvHeap->GetCPUDescriptorHandleForHeapStart();
@@ -575,10 +604,10 @@ private:
             rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
             device->CreateRenderTargetView(targetResource, &rtvDesc, rtv);
 
-            Transition(slot.commandList.Get(), targetResource, targetState, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            Transition(list, targetResource, targetState, D3D12_RESOURCE_STATE_RENDER_TARGET);
             if (clearTransparent) {
                 constexpr float kTransparent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                slot.commandList->ClearRenderTargetView(rtv, kTransparent, 0, nullptr);
+                list->ClearRenderTargetView(rtv, kTransparent, 0, nullptr);
             }
             if (renderOverlay) {
                 // A shared adapter is configured by its owner and picks its own upload slot, freed by a marker in
@@ -593,18 +622,18 @@ private:
                     adapter.SetDX12UploadSlotFence(fence.Get(), inlineCompletionMarker ? 0 : submitFenceValue);
                     adapter.SetDX12NextUploadSlot(static_cast<int>(slotIndex));
                 }
-                adapter.SetDX12RenderTarget(slot.commandList.Get(), reinterpret_cast<void*>(rtv.ptr));
+                adapter.SetDX12RenderTarget(list, reinterpret_cast<void*>(rtv.ptr));
                 adapter.RenderOverlay(static_cast<int>(targetDesc.Width), static_cast<int>(targetDesc.Height),
                                       graphOutput);
             }
-            Transition(slot.commandList.Get(), targetResource, D3D12_RESOURCE_STATE_RENDER_TARGET, targetState);
+            Transition(list, targetResource, D3D12_RESOURCE_STATE_RENDER_TARGET, targetState);
         }
     }
 
-    // The slot is reusable once the GPU reached this end of its list.
-    uint32_t RecordCompletionMarker(size_t slotIndex) {
+    // The slot is reusable once the GPU reached this point of the list.
+    uint32_t RecordCompletionMarker(ID3D12GraphicsCommandList* list, size_t slotIndex) {
         ComPtr<ID3D12GraphicsCommandList2> commandList2;
-        if (FAILED(slots[slotIndex].commandList.As(&commandList2)) || !commandList2) {
+        if (FAILED(list->QueryInterface(IID_PPV_ARGS(&commandList2))) || !commandList2) {
             return 0;  // OpenSlot refused such a list already
         }
         uint32_t markerValue = nextMarkerValue++;

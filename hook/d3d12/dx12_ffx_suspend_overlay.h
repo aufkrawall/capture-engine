@@ -98,6 +98,11 @@ bool PrepareOutput(const OutputRequest& request, PreparedOutput* prepared);
 // complete, and the Present they belong to is running. False: not submitted, and discarded.
 bool SubmitPreparedOutput(const PreparedOutput& prepared, SubmitCommandListCallback submit);
 void DiscardPreparedOutput(const PreparedOutput& prepared);
+// The same overlay drawn into `list`, onto `copy` (R8/R10/FP16 like the output, in COMMON): the recording's copy of an
+// output whose own overlay follows at the Present. The final-batch renderer only, whose queue `list` has to go to.
+// Discard `painted` when it does not; nothing else has to be done once it was submitted.
+bool PaintOutputCopy(const OutputRequest& request, ID3D12GraphicsCommandList* list, ID3D12Resource* copy,
+                     PreparedOutput* painted);
 
 // Latches true after at least one inline-marker submission for this swapchain key reaches its command-list tail
 // on the GPU. Later in-flight outputs do not erase that route proof; their allocator/upload slots are guarded

@@ -17,10 +17,12 @@ struct IDXGISwapChain;
 // All state belongs to the calling thread: AMD composes an output and presents it on the same one.
 
 // The composition of an output. `atPresent`: the overlay was recorded and follows at the Present; the caller draws
-// none. `copyAtPresent` (final-batch route): the recording's copy of this output follows there as well.
+// none. The recording's copy of a final-batch output then follows there as well (`copyAtPresent`), or stays with the
+// composition, before the other overlays, and needs CE's overlay drawn onto it (`paintCopy`).
 struct DX12FsrOverlayPlacement {
     bool atPresent = false;
     bool copyAtPresent = false;
+    bool paintCopy = false;
 };
 
 // Present callback route: `output` is the back buffer the callback composes into.

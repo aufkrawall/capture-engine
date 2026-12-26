@@ -584,10 +584,15 @@ bool DX12_ScreenshotDevicesAreOneDevice(ID3D12Device* resourceDevice, ID3D12Devi
 // presenter. Called from the FFX proxy-present prework on the game thread, before the overlay composite.
 void DX12_ServiceFSRNoCallbackScreenshotIfPending(IDXGISwapChain* proxy);
 bool DX12_RenderFSRProxyWithCapture(const ce::dx12_ffx_suspend_overlay::RenderRequest& request);
+// The recording's copy of the output a batch composes: allowed in it, and what it needs CE's overlay drawn onto it.
+struct DX12FsrBatchCopy {
+    bool allowed = true;
+    const ce::dx12_ffx_suspend_overlay::OutputRequest* paint = nullptr;
+};
 bool DX12_SubmitFSRBatchWithCapture(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue,
                                   UINT count, ID3D12CommandList* const* lists,
                                   ID3D12CommandList* overlayList, ExecuteCommandListsPtr original,
-                                  ID3D12CommandList* postProcessList = nullptr, bool mayCopy = true);
+                                  ID3D12CommandList* postProcessList = nullptr, DX12FsrBatchCopy copy = {});
 struct DX12FinalOutputCapturePlan {
     FrameCaptureMetadata metadata{};
     int64_t estimatedIntervalUs = 0;

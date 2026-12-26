@@ -274,7 +274,7 @@ bool PublishDX12CapturedFrame(IDXGISwapChain* pSwapChain, SharedMemoryLayout* sh
                              ID3D12CommandQueue* captureQueue, bool hasCurrentBackBufferIdx,
                              UINT currentBackBufferIdx, const FrameCaptureMetadata* metadata,
                              ExecuteCommandListsPtr executeCommandLists, bool embeddedCopy,
-                             DX12CaptureHandoff handoff) {
+                             DX12CaptureHandoff handoff, SharedCaptureD3D12::PaintCopyPtr paintCopy) {
 if (!pSwapChain || !shm || !captureQueue)
     return false;
 // The Present site's own capture of a frame whose clean copy was held for it: that copy is the frame.
@@ -373,7 +373,8 @@ ScopedCEOverlayECLSubmission captureECLGuard("shared capture command list");
 if (!dx12_hook_g_SharedCaptureD3D12.CaptureFrame(captureQueue, pSwapChain, bbIdx, timestampQpc,
                                                  executeCommandLists,
                                                  holdForOwnOverlay ? SharedCaptureD3D12::Handoff::kHeld
-                                                                   : SharedCaptureD3D12::Handoff::kImmediate))
+                                                                   : SharedCaptureD3D12::Handoff::kImmediate,
+                                                 paintCopy))
     return false;
 
 SharedFrameDescriptor desc;
