@@ -2,7 +2,7 @@
    Copyright (c) 2026 aufkrawall
 */
 
-/* Building blocks: cards, telemetry, controls, badges, status dots, banners, toasts, the command palette and the
+/* Building blocks: cards, telemetry, controls, badges, status dots, banners, the command palette and the
    Home page's hero. Everything reads tokens from tokens.css and geometry from layout.css. */
 
 /* Icons. js/icons.js emits 16px, currentColor SVGs; this file only places and sizes them. */
@@ -598,57 +598,6 @@
 .banner__text {
     min-width: 0;
     padding-top: var(--space-2);
-}
-
-/* Toasts: the only element that enters and leaves on its own. */
-
-.toast {
-    padding: var(--space-3) var(--space-4);
-    border-left: 3px solid var(--status-green);
-    border-radius: var(--radius-md);
-    background: var(--elevated);
-    box-shadow: var(--shadow-pop);
-    color: var(--text);
-    font-size: var(--text-body);
-    animation: toast-in var(--motion-base) var(--ease-out);
-}
-
-.toast--actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.toast__text {
-    flex: 1 1 auto;
-}
-
-.toast__actions {
-    display: inline-flex;
-    gap: var(--space-1);
-}
-
-.toast__action {
-    height: 28px;
-    padding: 0 var(--space-2);
-    font-size: var(--text-meta);
-}
-
-.toast--error {
-    border-left-color: var(--status-red);
-}
-
-@keyframes toast-in {
-    from {
-        opacity: 0;
-        transform: translateY(8px) scale(0.98);
-    }
-
-    to {
-        opacity: 1;
-        transform: none;
-    }
 }
 
 /* Command palette, a modal <dialog> so focus handling and Escape come from the platform. */

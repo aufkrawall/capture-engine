@@ -2,6 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 // The FFmpeg re-muxing half of media_segment (see agent_segment_build.h for what it owns).
 #include "frontend/agent/agent_segment_build.h"
+#include "frontend/agent/agent_codec_log.h"
 #include "frontend/agent/agent_segment_audio.h"
 
 #if CE_WEBUI_MEDIA_SEGMENT
@@ -10,7 +11,6 @@
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/dict.h>
-#include <libavutil/log.h>
 #include <libavutil/mathematics.h>
 }
 #endif
@@ -36,20 +36,6 @@ void SliceOf(const SegmentBounds& bounds, int64_t index, int64_t& begin_ms, int6
     if (end_ms <= begin_ms)
         end_ms = begin_ms + 1;  // a range shorter than its own count still names one millisecond per slice
 }
-
-// FFmpeg writes its diagnostics to stderr, and several demuxers name the file they could not read. This process logs
-// through its own DebuggerLog lines and none of them may carry a path, so the level is quieted for one call and put
-// back afterwards. The agent has one session running on one thread, so borrowing the global for a call is safe.
-class QuietAvLog {
-public:
-    QuietAvLog() : previous_(av_log_get_level()) { av_log_set_level(AV_LOG_QUIET); }
-    ~QuietAvLog() { av_log_set_level(previous_); }
-    QuietAvLog(const QuietAvLog&) = delete;
-    QuietAvLog& operator=(const QuietAvLog&) = delete;
-
-private:
-    int previous_ = 0;
-};
 
 struct InputCloser {
     void operator()(AVFormatContext* context) const {
@@ -151,7 +137,7 @@ BuiltSegment BuildMediaSegment(const std::wstring& path, const SegmentBounds& bo
         built.outcome = SegmentBuildOutcome::OpenFailed;
         return built;
     }
-    QuietAvLog quiet;
+    const QuietCodecLog quiet;
     AVFormatContext* raw_input = nullptr;
     const int opened = avformat_open_input(&raw_input, utf8.c_str(), nullptr, nullptr);
     if (opened < 0 || raw_input == nullptr) {

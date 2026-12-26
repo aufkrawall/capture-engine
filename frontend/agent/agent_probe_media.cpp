@@ -8,7 +8,6 @@
 // same way), so without this the probe would reference mangled C++ names the import libraries do not export.
 extern "C" {
 #include <libavformat/avformat.h>
-#include <libavutil/log.h>
 }
 
 #include <cstddef>
@@ -18,6 +17,8 @@ extern "C" {
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "frontend/agent/agent_codec_log.h"
 
 namespace ce::frontend::agent {
 namespace {
@@ -30,21 +31,6 @@ struct DemuxerCloser {
     }
 };
 using Demuxer = std::unique_ptr<AVFormatContext, DemuxerCloser>;
-
-// FFmpeg writes its diagnostics to stderr, and several demuxers name the file they could not read. This process logs
-// through the tray's own [WebUI.Agent] lines and none of its lines may carry a path, so the level is quieted for the
-// duration of one probe and put back afterwards. The agent has no other libavformat user and its session runs on one
-// thread, so borrowing the global for the length of a call is safe here; the destructor restores what the process had.
-class QuietDemuxerLog {
-public:
-    QuietDemuxerLog() : previous_(av_log_get_level()) { av_log_set_level(AV_LOG_QUIET); }
-    ~QuietDemuxerLog() { av_log_set_level(previous_); }
-    QuietDemuxerLog(const QuietDemuxerLog&) = delete;
-    QuietDemuxerLog& operator=(const QuietDemuxerLog&) = delete;
-
-private:
-    int previous_ = 0;
-};
 
 bool HasArguments(const AgentFrame& request, size_t fields, size_t strings) {
     return request.fields.size() >= fields && request.strings.size() >= strings;
@@ -253,7 +239,7 @@ AgentFrame AgentProbeMedia::ProbeMedia(const AgentFrame& request) {
 
     {
         // FFmpeg may name the file in a diagnostic, so nothing it logs may reach a sink of ours.
-        QuietDemuxerLog quiet;
+        const QuietCodecLog quiet;
         AVFormatContext* raw = nullptr;
         const int opened = avformat_open_input(&raw, path.c_str(), nullptr, nullptr);
         // A failed open has already freed the context and cleared the pointer, so the guard owns either the opened

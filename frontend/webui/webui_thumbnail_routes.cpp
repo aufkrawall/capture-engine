@@ -254,7 +254,20 @@ bool WebUiThumbnailRoutes::AskAgent(std::string_view path, uint32_t width, uint3
     if (look_again)
         request.fields.push_back(1);
     request.strings.emplace_back(path);
-    reply = agent->Call(request);
+    // A picture that takes longer than one answer waits for is asked for again. Every question ends the agent's turn,
+    // so whatever else the page wants comes in between, and none of them comes near the time after which the tray gives
+    // the agent up.
+    for (int question = 1;; ++question) {
+        reply = agent->Call(request);
+        if (reply.status != AgentStatus::Refused || AgentRefusalCodeOf(reply) != AgentRefusalCode::StillWorking)
+            break;
+        if (question == thumbnail_api::kMaxQuestions) {
+            WebUiRouter::WriteError(out, 503, thumbnail_api::kNotReadyCode, "The picture of this file is not ready yet.");
+            return false;
+        }
+        // Somebody's Refresh has started the build; the questions after it only collect what it found.
+        request.fields.resize(3);
+    }
     if (AgentStatusIsOk(static_cast<uint16_t>(reply.status)))
         return true;
     const std::string sentence =

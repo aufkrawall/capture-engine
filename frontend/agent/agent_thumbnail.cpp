@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,7 +48,8 @@ AgentThumbnailOptions AgentThumbnailDefaults(AgentRoots roots) {
 
 AgentThumbnail::AgentThumbnail(AgentThumbnailOptions options)
     : options_(std::move(options)),
-      cache_({options_.cache_root, options_.cache_bytes, options_.log}) {}
+      cache_({options_.cache_root, options_.cache_bytes, options_.log}),
+      builder_(options_.shell, options_.decode, options_.encode) {}
 
 void AgentThumbnail::Install(AgentService& service) {
     service.SetHandler(AgentOp::Thumbnail, [this](const AgentFrame& request) { return Thumbnail(request); });
@@ -145,6 +147,23 @@ bool AgentThumbnail::CachedSize(const std::wstring& path, uint32_t& width, uint3
     return ReadImageSize(head, width, height);
 }
 
+void AgentThumbnail::Settle(const ThumbnailBuild& build) {
+    if (build.result == ThumbnailBuildResult::Written) {
+        cache_.Commit(build.path, build.bytes);
+        if (options_.log) {
+            options_.log(0, "thumbnail ok: " + std::to_string(build.width) + "x" + std::to_string(build.height) + " " +
+                                (build.png ? "png" : "jpeg") + " " + std::to_string(build.bytes) + " bytes, from " +
+                                (build.from_shell ? "shell" : "keyframe"));
+        }
+        return;
+    }
+    const bool no_picture = build.result == ThumbnailBuildResult::NoPicture;
+    if (no_picture)
+        cache_.RememberNoPicture(build.key, NowMs());
+    if (options_.log)
+        options_.log(no_picture ? 1 : 2, "op thumbnail: " + build.why);
+}
+
 AgentFrame AgentThumbnail::Thumbnail(const AgentFrame& request) {
     if (!HasArguments(request, 3, 1))
         return Refuse(request, AgentStatus::Refused, "shape",
@@ -183,10 +202,14 @@ AgentFrame AgentThumbnail::Thumbnail(const AgentFrame& request) {
                           why.empty() ? "The thumbnail cache could not be prepared." : why);
         cache_ready_ = true;
     }
+    for (const ThumbnailBuild& finished : builder_.TakeFinished())
+        Settle(finished);
     bool png = false;
     std::wstring path;
     uint64_t bytes = 0;
-    if (cache_.Find(key, path, bytes, png)) {
+    // A picture that is being written stands in the cache under its name already, and is no hit yet.
+    const bool building = builder_.Building(key);
+    if (!building && cache_.Find(key, path, bytes, png)) {
         uint32_t width = 0;
         uint32_t height = 0;
         if (CachedSize(path, width, height)) {
@@ -208,71 +231,37 @@ AgentFrame AgentThumbnail::Thumbnail(const AgentFrame& request) {
     constexpr std::string_view kNoPicture =
         "Windows has no picture of this file and this build could not decode one.";
     const bool look_again = request.fields.size() > 3 && request.fields[3] != 0;
-    if (!look_again && cache_.HasNoPicture(key, NowMs()))
+    if (!building && !look_again && cache_.HasNoPicture(key, NowMs()))
         return Refuse(request, AgentStatus::Refused, "no_picture", kNoPicture);
-    ThumbnailImage image;
-    std::string why;
-    // A producer this build was not given is one that answered nothing: the body then takes the other path instead of
-    // calling an empty std::function.
-    const bool from_shell = options_.shell && options_.shell(answer.canonical, box_width, box_height, image, why);
-    std::string shell_why = why;
-    if (!from_shell) {
-        why.clear();
-        if (!options_.decode || !options_.decode(answer.canonical, box_width, box_height, image, why)) {
-            if (options_.log) {
-                options_.log(
-                    1, "op thumbnail: no picture - shell said \"" + shell_why + "\", decode said \"" + why + "\"");
-            }
-            cache_.RememberNoPicture(key, NowMs());
-            return Refuse(request, AgentStatus::Refused, "no_picture", kNoPicture);
-        }
-    }
-    if (!image.valid()) {
-        if (options_.log) {
-            options_.log(1, "op thumbnail: a producer answered a picture with no pixels (" +
-                                std::to_string(image.width) + "x" + std::to_string(image.height) + ")");
-        }
-        cache_.RememberNoPicture(key, NowMs());
-        return Refuse(request, AgentStatus::Refused, "no_picture", kNoPicture);
-    }
-    // Whatever a producer answered, what is stored fits the box.
-    if (!FitImageIntoBox(image, box_width, box_height, why)) {
-        if (options_.log)
-            options_.log(2, "op thumbnail: scaling failed: " + why);
-        return Refuse(request, AgentStatus::Internal, "scale", "The picture could not be scaled for the page.");
-    }
-    // Only a picture that lets the background through needs PNG - an icon-backed provider, a picture with holes in it.
-    // Everything else is a tenth of the bytes as JPEG. A decoded frame is opaque by construction.
-    const bool write_png = from_shell && ResolveTransparency(image);
-    const std::wstring written_path = cache_.PathFor(key, write_png);
-    if (written_path.empty())
+    const ThumbnailJob job = {key, answer.canonical, cache_.PathFor(key, true), cache_.PathFor(key, false)};
+    if (job.png_path.empty() || job.jpeg_path.empty())
         return Refuse(request, AgentStatus::Internal, "cache", "The thumbnail cache folder could not be named.");
-    uint64_t written = 0;
-    if (!options_.encode || !options_.encode(image, write_png, written_path, written, why)) {
-        if (options_.log)
-            options_.log(2, "op thumbnail: encode failed: " + why);
-        return Refuse(request, AgentStatus::Internal, "encode",
-                      "The picture could not be written to the thumbnail cache.");
+    const std::optional<ThumbnailBuild> build = builder_.Build(job, options_.answer_wait);
+    if (!build) {
+        LogRefusal(request, "still_working", 0);
+        return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, "The picture of this file is not ready yet.",
+                                AgentRefusalCode::StillWorking);
     }
-    if (written == 0 || written > kMaxThumbnailImageBytes) {
-        if (options_.log)
-            options_.log(2, "op thumbnail: the encoder wrote " + std::to_string(written) + " bytes");
-        return Refuse(request, AgentStatus::Internal, "encode",
-                      "The picture could not be written to the thumbnail cache.");
+    Settle(*build);
+    switch (build->result) {
+        case ThumbnailBuildResult::NoPicture:
+            return Refuse(request, AgentStatus::Refused, "no_picture", kNoPicture);
+        case ThumbnailBuildResult::ScaleFailed:
+            return Refuse(request, AgentStatus::Internal, "scale", "The picture could not be scaled for the page.");
+        case ThumbnailBuildResult::EncodeFailed:
+            return Refuse(request, AgentStatus::Internal, "encode",
+                          "The picture could not be written to the thumbnail cache.");
+        case ThumbnailBuildResult::Written:
+            break;
     }
-    cache_.Commit(written_path, written);
     std::string utf8_path;
-    if (!WideToUtf8(written_path, utf8_path))
+    if (!WideToUtf8(build->path, utf8_path))
         return Refuse(request, AgentStatus::Internal, "encode",
                       "The cached picture's path could not be described to the page.");
-    if (options_.log) {
-        options_.log(0, "thumbnail ok: " + std::to_string(image.width) + "x" + std::to_string(image.height) + " " +
-                            (write_png ? "png" : "jpeg") + " " + std::to_string(written) + " bytes, from " +
-                            (from_shell ? "shell" : "keyframe"));
-    }
     return Reply(request,
-                 {static_cast<int64_t>(image.width), static_cast<int64_t>(image.height), static_cast<int64_t>(written)},
-                 {std::move(utf8_path), write_png ? "png" : "jpeg"});
+                 {static_cast<int64_t>(build->width), static_cast<int64_t>(build->height),
+                  static_cast<int64_t>(build->bytes)},
+                 {std::move(utf8_path), build->png ? "png" : "jpeg"});
 }
 
 }  // namespace ce::frontend::agent

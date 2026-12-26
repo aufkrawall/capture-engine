@@ -106,6 +106,7 @@ FRONTEND_TEST_SOURCES = (
     # three producers are injected, so the body's decision tree is driven over doubles; the picture unit behind them
     # links WIC and the shell, and the cache unit is a folder under the test's own temporary directory.
     "frontend/agent/agent_thumbnail.cpp",
+    "frontend/agent/agent_thumbnail_build.cpp",
     "frontend/agent/agent_thumbnail_cache.cpp",
     # The web UI's cache folder names, shared by the agent that writes into them and the routes that read back.
     "frontend/agent/agent_cache_folder.cpp",

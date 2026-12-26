@@ -363,6 +363,40 @@ TEST_F(RouteTest, Answers502WhenTheAgentFails) {
         << "this process's own failure, with the agent's words";
 }
 
+TEST_F(RouteTest, APictureThatIsNotReadyIsAskedForAgain) {
+    // Revert: a recording on a drive that had to spin up kept its icon until somebody pressed Refresh.
+    const std::string bytes = Picture(320, 180, 128);
+    const std::filesystem::path picture = WritePicture(bytes, cache_);
+    int asked = 0;
+    agent_.Answer(AgentOp::Thumbnail, [&](const ce::frontend::agent::AgentFrame& request) {
+        if (++asked < 3)
+            return ce::frontend::agent::MakeAgentRefusal(ce::frontend::agent::HeaderOf(request), AgentStatus::Refused,
+                                                         "not yet", ce::frontend::agent::AgentRefusalCode::StillWorking);
+        ce::frontend::agent::AgentFrame reply;
+        reply.fields = {320, 180, 128};
+        reply.strings = {Wire(picture), "png"};
+        return reply;
+    });
+    const HttpResponse response = Exchange(Request("GET", kThumbnailRoute, Query(base_ / "clip.mkv", "retry=1")));
+    EXPECT_EQ(response.status, 200);
+    EXPECT_EQ(response.body, bytes);
+    ASSERT_EQ(agent_.requests().size(), 3u);
+    EXPECT_EQ(agent_.requests()[0].fields.size(), 4u) << "Refresh looks at the file again";
+    EXPECT_EQ(agent_.requests()[1].fields.size(), 3u) << "and only once";
+    EXPECT_EQ(agent_.requests()[2].fields.size(), 3u);
+}
+
+TEST_F(RouteTest, APictureThatIsNeverReadyEndsWithAnAnswer) {
+    agent_.Answer(AgentOp::Thumbnail, [](const ce::frontend::agent::AgentFrame& request) {
+        return ce::frontend::agent::MakeAgentRefusal(ce::frontend::agent::HeaderOf(request), AgentStatus::Refused,
+                                                     "not yet", ce::frontend::agent::AgentRefusalCode::StillWorking);
+    });
+    const HttpResponse response = Exchange(Request("GET", kThumbnailRoute, Query(base_ / "clip.mkv")));
+    EXPECT_EQ(response.status, 503);
+    EXPECT_EQ(TextOf(ParseBody(response), "error"), "not_ready");
+    EXPECT_EQ(agent_.requests().size(), static_cast<size_t>(ce::frontend::webui::thumbnail_api::kMaxQuestions));
+}
+
 TEST(RouteTestRouter, TheRouterServesThePath) {
     // The route table's own dispatch: this address is not the router's 404, which is what a page reads if it is
     // missing.

@@ -99,11 +99,21 @@ Lifetime: the agent is spawned suspended, put in a kill-on-close job with a `JOB
 limit of 1 GiB, then resumed (`frontend/agent/agent_host_security.cpp` holds the pipe/SDDL/SID, admission and job-limit
 helpers), so a tray crash takes the agent with it and a runaway agent cannot eat the machine. `AgentHost` uses an
 internal `stop_event_` so `Stop()` wakes in-flight overlapped pipe waits immediately, and applies op-aware call
-timeouts when configured timeout >= 5000 ms (`pick_folder` 300 s, `media_segment` 30 s, `discover_games` 15 s).
+timeouts (`AgentCallBudgetMs`: `pick_folder` 300 s, `media_segment` and `discover_games` 30 s, every other op that
+touches a file 15 s because a drive may have to spin up, the rest 5 s; a configured timeout below 5000 ms is a test's
+and is kept). Callers take their turn in the order they came (`agent_call_queue.h`): with a mutex alone, a thread that
+asks again and again overtook the one that waits.
 The agent also exits when the process named by `--parent` ends; an elevated tray's pid cannot be opened from
 medium integrity, so that rule does not fire there and the job plus the broken pipe are what end the process. A
-crash is logged with its exit code, and a restart is attempted at most once per 10 s
-(`AgentHost::RestartLocked`, armed only by an explicit `Start`).
+crash is logged with its exit code, and a lost agent is replaced by the next request, at most twice in any 10 s
+(`AgentHost::RestartLocked`, armed only by an explicit `Start`; the first start does not count).
+
+**One slow file took the agent down (0.1.7169 session, fixed 2026-12-26).** Agent started at 27.9 s, `op thumbnail
+failed: the agent did not answer in time` at 33.2 s, `refused: choose/no_agent` at 35.2 s, agent replaced at 38.4 s: a
+thumbnail took longer than the 5 s a call had, the tray ended the agent, and the restart window counted from the first
+start, so for five seconds every action that needs the agent was refused, adding a game included. The page showed the
+reason in a toast that left after four seconds. Now pictures are built beside the session's thread (last section), the
+restart window stops only a crash loop, and an error toast stays until it is closed (`js/toasts.js`).
 
 When the tray starts it: `frontend/webui/webui_agent_session.{h,cpp}` owns the session's one agent, and
 `WebUiController::EnsureStarted` builds it - `AgentHostOptions::roots` are `ResolveAgentRoots`'s answer over the folders
@@ -691,6 +701,14 @@ What a failure answers, and with which status - the tray maps these two apart, s
 - `Internal` (the tray's 502): `cache` (the folder could not be named, created or turned out to be a link - a cache that
   cannot be created is a refusal this body words, not an exception) and `encode` (the picture could not be written, or
   a path could not be described to the page).
+
+**A build never holds the session up.** How long a picture takes is up to the shell's handlers and the drive, so
+`agent_thumbnail_build.{h,cpp}` runs each on a thread of its own, at most `kMaxThumbnailBuilds` (3) at a time. A request
+waits `kThumbnailAnswerWait` (1 s) and is then refused with `AgentRefusalCode::StillWorking`; the build goes on, and the
+next request for the same picture or any later one collects it. The route asks up to ten times (`kMaxQuestions`) and
+then answers `503 not_ready`; between two questions every other caller gets its turn. Only the producers run on that
+thread: the cache, the log and the sentences stay with the session. The FFmpeg log level is borrowed through one counted
+`QuietCodecLog` (`agent_codec_log.h`), because it belongs to the process.
 
 A file that gave no picture is remembered by the same key for `kNoPictureRetryMs` (ten minutes, at most 1024 files, in
 memory only), so a tile without a picture does not send it through the shell and the decoder on every redraw.
