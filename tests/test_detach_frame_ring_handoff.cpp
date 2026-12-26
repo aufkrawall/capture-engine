@@ -155,7 +155,7 @@ TEST_F(DetachFrameRingHandoffTest, TheFirstUndeclaredFp16FrameIsJudgedByTheGames
 TEST_F(DetachFrameRingHandoffTest, FramesOfUnknownColoursAreHeldBackForTheScreenCapture) {
     session_.sourceDisplay = std::make_unique<SourceDisplay>(
         [](const SourcePresentation&, uint64_t) { return ce::display_color::Mode::kHdr; });
-    session_.autoWgcFallbackArmed = true;
+    session_.injectHandover.Begin(true);
     const uint32_t pid = GetCurrentProcessId();
     live_->SetSourcePid(pid);
     const uint32_t generation = live_->BeginTransportGeneration(pid);
@@ -176,19 +176,48 @@ TEST_F(DetachFrameRingHandoffTest, FramesOfUnknownColoursAreHeldBackForTheScreen
     while (live_->frameRing.readIndex.load(std::memory_order_acquire) != 1u && GetTickCount64() < deadline)
         std::this_thread::yield();
     ASSERT_EQ(live_->frameRing.readIndex.load(std::memory_order_acquire), 1u) << "the held frame is given back";
-    EXPECT_TRUE(session_.injectHeldForColors);
-    EXPECT_FALSE(session_.injectDeliveredFirstFrame);
+    EXPECT_TRUE(session_.injectHandover.Holds());
+    EXPECT_FALSE(session_.injectHandover.GameDelivers());
     EXPECT_EQ(session_.frameQueue.Size(), 0u);
 
     // The media loop found that the screen capture cannot take over.
-    session_.autoWgcFallbackArmed = false;
-    session_.injectHeldForColors = false;
+    session_.injectHandover.StopWaiting();
     Publish(live_->frameRing, 1);
     SetEvent(session_.injectFrameReadyEvent);
     QueuedFrame frame;
     ASSERT_TRUE(session_.frameQueue.Pop(frame, static_cast<int>(ce::test_support::kHangLimitMs)));
     EXPECT_EQ(frame.frameIndex, 1u);
     EXPECT_FALSE(frame.isHDR);
+}
+
+// The game says what it presents after all, as with a new swapchain. Its frames went on being thrown away then, until the
+// screen capture had taken over or failed to.
+TEST_F(DetachFrameRingHandoffTest, AFrameOfKnownColoursEndsTheWaitAndIsRecorded) {
+    session_.sourceDisplay = std::make_unique<SourceDisplay>(
+        [](const SourcePresentation&, uint64_t) { return ce::display_color::Mode::kHdr; });
+    session_.injectHandover.Begin(true);
+    const uint32_t pid = GetCurrentProcessId();
+    live_->SetSourcePid(pid);
+    const uint32_t generation = live_->BeginTransportGeneration(pid);
+    for (int texture = 0; texture < 2; ++texture) {
+        live_->SetSharedHandle(texture, 0x1A4);
+        auto& slot = live_->frameRing.slots[texture];
+        slot.sourcePid = pid;
+        slot.transportGeneration = generation;
+        slot.timestamp = 1 + texture;
+        slot.frameIndex = static_cast<uint32_t>(texture);
+        slot.captureFlags = texture == 0 ? SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED : SHARED_FRAME_CAPTURE_PRESENTED_HDR;
+        slot.geometry.width = 64;
+        slot.geometry.height = 64;
+        Publish(live_->frameRing, static_cast<uint32_t>(texture));
+    }
+    StartIngest();
+
+    QueuedFrame frame;
+    ASSERT_TRUE(session_.frameQueue.Pop(frame, static_cast<int>(ce::test_support::kHangLimitMs)));
+    EXPECT_EQ(frame.frameIndex, 1u) << "the one before was held back";
+    EXPECT_TRUE(session_.injectHandover.GameDelivers());
+    EXPECT_FALSE(session_.injectHandover.ClaimForScreen()) << "the screen capture comes too late now";
 }
 
 // The same stop once the ingest thread has observed every publication: it dropped frames 1 and 2 (no capture size

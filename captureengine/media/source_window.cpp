@@ -16,6 +16,14 @@ HWND WindowOfSource(const SourcePresentation& source) {
     return GetMainWindowForProcess(source.source.pid);
 }
 
+HWND ScreenCaptureWindowOfSource(const SourcePresentation& source) {
+    const HWND presents = WindowOfSource(source);
+    const HWND window = presents ? GetAncestor(presents, GA_ROOT) : nullptr;
+    if (window && IsWindowVisible(window))
+        return window;
+    return source.source ? GetMainWindowForProcess(source.source.pid) : nullptr;
+}
+
 HMONITOR MonitorOfSource(const SourcePresentation& source) {
     const HWND window = WindowOfSource(source);
     return window ? MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) : nullptr;

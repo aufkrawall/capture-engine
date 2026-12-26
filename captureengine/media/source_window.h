@@ -10,5 +10,9 @@
 // The window `source` presents in, or the process's main window where no hook named one that still exists.
 HWND WindowOfSource(const SourcePresentation& source);
 
-// The display that window is on; nullptr without a window.
+// The window a screen capture shows the game with: the top-level one around the window it presents in, or its main window
+// while that one is hidden. nullptr without a visible window.
+HWND ScreenCaptureWindowOfSource(const SourcePresentation& source);
+
+// The display the game presents on; nullptr without a window.
 HMONITOR MonitorOfSource(const SourcePresentation& source);

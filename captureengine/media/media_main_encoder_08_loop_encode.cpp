@@ -188,7 +188,7 @@ void MediaEncoderSession::LoopEncode() {
                     QueuedFrame deferredFrame = std::move(frame);
                     frame = QueuedFrame{};
                     deferredFrame.deferCount++;
-                    if (!MediaState().rejectInjectFrames.load(std::memory_order_acquire) &&
+                    if (!MediaState().injectHandover.ScreenDelivers() &&
                         deferredFrame.deferCount <= ce::capture_policy::kMaxInjectDeferredFrameRetries) {
                         bufferedInjectFrames.push_front(std::move(deferredFrame));
                         ++injectDeferredRequeuedThisWindow;

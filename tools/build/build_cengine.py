@@ -93,6 +93,7 @@ CENGINE_ROLE_HOST_SOURCES = (
     "captureengine/media/media_main_start.cpp",
     "captureengine/media/media_main_start_loop.cpp",
     "captureengine/media/media_main_start_shutdown.cpp",
+    "captureengine/media/media_main_start_handover.cpp",
     "captureengine/media/media_main_start_targets.cpp",
     "captureengine/media/media_main_start_targets_config.cpp",
     "captureengine/media/media_main_threads_inject.cpp",

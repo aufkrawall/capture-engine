@@ -261,7 +261,7 @@ TESTS_ONLY_MEDIA_ROLE_SOURCES = (
     "media_main_encoder_09_loop_health.cpp", "media_main_encoder_10_mux_budget.cpp",
     "media_main_encoder_content_delay.cpp", "media_main_encoder_inject_display_timing.cpp",
     "media_main_priority.cpp", "media_main_recording.cpp", "media_main_start.cpp", "media_main_start_loop.cpp",
-    "media_main_start_shutdown.cpp", "media_main_start_targets.cpp", "media_main_start_targets_config.cpp",
+    "media_main_start_handover.cpp", "media_main_start_shutdown.cpp", "media_main_start_targets.cpp", "media_main_start_targets_config.cpp",
     "media_main_threads_inject.cpp",
     "media_main_threads_wgc.cpp", "media_main_wgc.cpp", "media_main_window.cpp", "media_role_entry.cpp",
     "program_output.cpp", "recording_progress_watch.cpp",

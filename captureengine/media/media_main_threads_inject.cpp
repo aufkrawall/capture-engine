@@ -51,24 +51,32 @@ const char* ParentCheckName(ce::inject_frame_source::ParentCheck check) {
 
 // The first frame decides about the file's colours. A game that had presented nothing when the recording began can turn
 // out to have set its colours before the hook could see it; on an HDR display the composed picture has the right ones.
-bool HoldForUnknownColors(uint32_t captureFlags) {
+// Once one is recorded the file stays with the game; `reported` keeps what such a frame means then to one line.
+InjectHandover::Take OfferToRecording(uint32_t captureFlags, bool& reported) {
     MediaSessionState& media = MediaState();
-    if ((captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED) == 0 ||
-        media.injectDeliveredFirstFrame.load(std::memory_order_acquire) ||
-        (!media.autoWgcFallbackArmed.load(std::memory_order_acquire) &&
-         !media.injectHeldForColors.load(std::memory_order_acquire))) {
-        return false;
+    InjectHandover& handover = media.injectHandover;
+    bool unknown = false;
+    SourcePresentation source;
+    if ((captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED) != 0 && (!reported || handover.Waits())) {
+        source = media.pSharedMem->ReadSourcePresentation();
+        source.color = PresentedColor::Undeclared;  // of this frame
+        unknown = InjectColorsAreUnknown(source.color, media.sourceDisplay->IsHdr(source, GetTickCount64()));
     }
-    SourcePresentation source = media.pSharedMem->ReadSourcePresentation();
-    source.color = PresentedColor::Undeclared;  // of this frame
-    if (!InjectColorsAreUnknown(source.color, media.sourceDisplay->IsHdr(source, GetTickCount64())))
-        return false;
-    if (!media.injectHeldForColors.exchange(true, std::memory_order_acq_rel)) {
+    const bool held = handover.Holds();
+    const InjectHandover::Take take = handover.Offer(unknown);
+    if (take == InjectHandover::Take::kHold && !held) {
         LogWarn("[Inject Thread] The game's first frame has unknown colours on an HDR display; holding inject frames "
                 "back for the screen capture (pid=%u)",
                 source.source.pid);
+    } else if (take == InjectHandover::Take::kRecord && held) {
+        LogInfo("[Inject Thread] The game's colours are known now; its frames are recorded");
+    } else if (take == InjectHandover::Take::kRecord && unknown && !reported) {
+        reported = true;
+        LogWarn("[Inject Thread] The game presents colours nobody knows on an HDR display; its frames are taken for SDR "
+                "(pid=%u)",
+                source.source.pid);
     }
-    return true;
+    return take;
 }
 
 }  // namespace
@@ -107,6 +115,7 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
     // prior recording can still own slots whose encoder GPU reads timed out.
     FrameRingBuffer& ring = MediaState().pSharedMem->frameRing;
     std::shared_ptr<ce::InjectFrameRingLeaseState> injectRingLeaseState;
+    bool unknownColorsReported = false;
     try {
         injectRingLeaseState = std::make_shared<ce::InjectFrameRingLeaseState>(&ring);
     } catch (const std::exception& error) {
@@ -493,11 +502,10 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                         }
                     }
 
-                    if (!dropFrame && validHandles && HoldForUnknownColors(slot.captureFlags))
-                        dropFrame = true;
-
                     if (!dropFrame && validHandles) {
-                        if (MediaState().rejectInjectFrames.load(std::memory_order_acquire)) {
+                        const bool firstFrame = !MediaState().injectHandover.GameDelivers();
+                        if (OfferToRecording(slot.captureFlags, unknownColorsReported) !=
+                            InjectHandover::Take::kRecord) {
                             droppedCount++;
                             dropFrame = true;
                             qf.injectRingLease.Reset();
@@ -521,7 +529,7 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                                     ringWrite, static_cast<uint32_t>(ringWrite - ringAckRead));
                                 s_lastQueuedLineageLogTick = nowTick;
                             }
-                            if (!MediaState().injectDeliveredFirstFrame.exchange(true, std::memory_order_acq_rel)) {
+                            if (firstFrame) {
                                 LogInfo("[Inject Thread] First actual inject frame queued");
                             }
                             pushedCount++;

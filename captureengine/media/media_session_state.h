@@ -25,6 +25,7 @@
 #include "mediaengine/engine/mediaengine_abi.h"
 
 #include "captured_hdr_game.h"
+#include "inject_handover.h"
 #include "inject_source_read.h"
 #include "source_display.h"
 #include "thread_scope.h"
@@ -109,9 +110,7 @@ struct MediaSessionState {
     // Replay-buffer mode flag (set when starting CE_MODE_REPLAY_BUFFER).
     std::atomic<bool> replayBuffer{false};
     std::atomic<bool> autoWgcFallbackArmed{false};
-    // The first frames of the game are held back: their colours are not known, and the first one decides about the
-    // file's. The screen capture takes over, or they are let through when it cannot.
-    std::atomic<bool> injectHeldForColors{false};
+    InjectHandover injectHandover;  // the game's frames, or the screen capture's that stands by for them
     std::string recordingManifestLogPath;
     // Diagnostic recording id (--recording-id) and the log sink this session's threads write to. The
     // process host copies the id from the command line and leaves the sink null (the process log).
@@ -157,8 +156,6 @@ struct MediaSessionState {
     std::atomic<bool> wgcCaptureRunning{false};
     std::atomic<bool> wgcCaptureShutdown{false};
     std::thread wgcCaptureThread;
-    std::atomic<bool> injectDeliveredFirstFrame{false};
-    std::atomic<bool> rejectInjectFrames{false};
     std::atomic<uint32_t> wgcProducerTargetFps{0};
     // What a screen grab shows (captured_hdr_game.h): decided on the loop thread, read by the capture threads.
     CapturedHdrGame capturedHdrGame;
@@ -217,7 +214,6 @@ struct MediaSessionState {
     // Recording loop (media_main_start_loop.cpp).
     bool lastUseEncoderTextures = false;
     uint32_t localReadIdx = 0;
-    bool receivedFirstFrame = false;
     DWORD injectModeStartTime = 0;
     bool sessionInitialized = false;
     bool sharedTexturesCreated = false;
