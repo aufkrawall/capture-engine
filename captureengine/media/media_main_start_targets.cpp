@@ -427,19 +427,20 @@ void MediaProcessSession::queueWgcRetarget(HWND targetWindow, HMONITOR targetMon
 
 void MediaProcessSession::prepareCaptureForRecordingStart() {
     std::string processName = refreshActiveConfig(false);
-    uint32_t sourcePid = MediaState().pSharedMem ? MediaState().pSharedMem->GetSourcePid() : 0;
+    const SourcePresentation source =
+        MediaState().pSharedMem ? MediaState().pSharedMem->ReadSourcePresentation() : SourcePresentation{};
+    uint32_t sourcePid = source.source.pid;
     bool injectWhitelisted = isInjectCaptureTarget(processName, activeConfigProcessPath);
 
     autoWgcHandoff.Reset();
     autoWgcHandoffBaselineFrames = 0;
     autoWgcHandoffDeadlineTick = 0;
     MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);
+    MediaState().injectHeldForColors.store(false, std::memory_order_release);
     WatchSourceDisplay(true);  // before the first inject frame
-    const PresentedColor sourceColor =
-        MediaState().pSharedMem ? MediaState().pSharedMem->SourcePresentedColor() : PresentedColor::NotReported;
     const bool injectColorsUnknown =
-        sourceColor == PresentedColor::Undeclared &&
-        InjectColorsAreUnknown(sourceColor, MediaState().sourceDisplay->IsHdr(sourcePid, sourceColor, GetTickCount64()));
+        source.color == PresentedColor::Undeclared &&
+        InjectColorsAreUnknown(source.color, MediaState().sourceDisplay->IsHdr(source, GetTickCount64()));
 
     std::vector<WhitelistEntry> profileTargets = config.profileWgcTargets;
     profileTargets.insert(profileTargets.end(), config.profileDxgiDupTargets.begin(), config.profileDxgiDupTargets.end());

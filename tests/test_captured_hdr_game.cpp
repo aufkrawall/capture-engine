@@ -7,18 +7,25 @@ namespace {
 
 constexpr uint64_t kHold = CapturedHdrGame::kLeftHdrAfterMs;
 
+using ce::display_color::Mode;
+
 // The display the game is on, as Windows would describe it.
 struct Display {
     bool hdr = false;
+    bool silent = false;  // Windows describes nothing right now
     int looks = 0;
 
     SourceDisplay::Look Look() {
-        return [this](uint32_t, uint64_t) {
+        return [this](const SourcePresentation&, uint64_t) {
             ++looks;
-            return hdr;
+            return silent ? Mode::kUnknown : hdr ? Mode::kHdr : Mode::kSdr;
         };
     }
 };
+
+SourcePresentation Game(uint32_t pid, PresentedColor color) {
+    return {SourceClaim{pid, 1}, pid, color, 0};
+}
 
 }  // namespace
 
@@ -27,46 +34,63 @@ struct Display {
 TEST(SourceDisplayTest, AFrameThatComesBeforeTheNextLookGetsTheTruth) {
     Display display{.hdr = true};
     SourceDisplay source(display.Look());
-    source.Watch(7, PresentedColor::NotReported, 1000, true);
-    EXPECT_TRUE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1005));
+    source.Watch(Game(7, PresentedColor::NotReported), 1000, true);
+    EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1005));
 }
 
 TEST(SourceDisplayTest, AnotherGameDoesNotInheritTheAnswer) {
     Display display{.hdr = true};
     SourceDisplay source(display.Look());
-    source.Watch(7, PresentedColor::UndeclaredScRgb, 1000, true);
+    source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1000, true);
     display.hdr = false;
-    EXPECT_TRUE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1005));
-    EXPECT_FALSE(source.IsHdr(8, PresentedColor::UndeclaredScRgb, 1005));
+    EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1005));
+    EXPECT_FALSE(source.IsHdr(Game(8, PresentedColor::UndeclaredScRgb), 1005));
 }
 
 TEST(SourceDisplayTest, AnAnswerEndsWithTheReportItWasMadeFor) {
     Display display{.hdr = true};
     SourceDisplay source(display.Look());
-    source.Watch(7, PresentedColor::UndeclaredScRgb, 1000, false);
-    source.Watch(7, PresentedColor::Hdr, 1100, false);
+    source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1000, false);
+    source.Watch(Game(7, PresentedColor::Hdr), 1100, false);
     display.hdr = false;  // the window went to another display meanwhile
-    EXPECT_FALSE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1105));
+    EXPECT_FALSE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1105));
 }
 
 TEST(SourceDisplayTest, FramesReuseTheAnswerTheLoopKeepsFresh) {
     Display display{.hdr = true};
     SourceDisplay source(display.Look());
-    source.Watch(7, PresentedColor::UndeclaredScRgb, 1000, false);
+    source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1000, false);
     for (uint64_t ms = 1000; ms < 1100; ms += 4) {
-        source.Watch(7, PresentedColor::UndeclaredScRgb, ms, false);
-        EXPECT_TRUE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, ms));
+        source.Watch(Game(7, PresentedColor::UndeclaredScRgb), ms, false);
+        EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), ms));
     }
     EXPECT_EQ(display.looks, 1);
 
     display.hdr = false;
-    source.Watch(7, PresentedColor::UndeclaredScRgb, 1100, false);
-    EXPECT_FALSE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1100));
+    source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1100, false);
+    EXPECT_FALSE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1100));
     EXPECT_EQ(display.looks, 2);
 
-    source.Watch(7, PresentedColor::Sdr, 1200, false);
-    source.Watch(7, PresentedColor::Hdr, 1300, false);
+    source.Watch(Game(7, PresentedColor::Sdr), 1200, false);
+    source.Watch(Game(7, PresentedColor::Hdr), 1300, false);
     EXPECT_EQ(display.looks, 2) << "a game that says what it presents needs no display";
+}
+
+// During a mode switch Windows describes no display. That used to be remembered as SDR, and with a recording that began
+// then the whole file was.
+TEST(SourceDisplayTest, NoAnswerIsNotTakenForSdr) {
+    Display display{.hdr = false, .silent = true};
+    SourceDisplay source(display.Look());
+    const SourcePresentation game = Game(7, PresentedColor::UndeclaredScRgb);
+    source.Watch(game, 1000, true);
+    EXPECT_TRUE(source.IsHdr(game, 1005)) << "nothing is known yet: highlights cut off cannot be brought back";
+    display.silent = false;
+    EXPECT_FALSE(source.IsHdr(game, 1010)) << "the next frame asks again";
+
+    display.silent = true;
+    source.Watch(game, 1200, true);
+    EXPECT_FALSE(source.IsHdr(game, 1205)) << "what was known last holds";
+    EXPECT_TRUE(source.IsHdr(Game(8, PresentedColor::UndeclaredScRgb), 1206)) << "but not for another game";
 }
 
 TEST(CapturedHdrGameTest, AnHdrGameCountsOnlyWhileItFillsThePicture) {

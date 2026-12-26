@@ -14,6 +14,7 @@
 #include "captured_hdr_game.h"
 #include "display_color.h"
 #include "screenshot_encoding.h"
+#include "source_window.h"
 #include "wgc_capture.h"
 
 // clang-format off
@@ -34,7 +35,6 @@
 #include <vector>
 
 // Captureengine-internal helper defined in media_main_window.cpp (same binary).
-HWND GetMainWindowForProcess(DWORD pid);
 
 namespace {
 
@@ -236,17 +236,8 @@ HMONITOR ResolveDesktopCaptureMonitor() {
     return MonitorFromWindow(GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
 }
 
-// The hook captures the injected source's output, which lives on the source
-// window's display: HDR state and SDR paper white must be queried there.
-HMONITOR ResolveHookSourceMonitor(uint32_t sourcePid) {
-    if (sourcePid == 0)
-        return nullptr;
-    HWND sourceWindow = GetMainWindowForProcess(sourcePid);
-    return sourceWindow ? MonitorFromWindow(sourceWindow, MONITOR_DEFAULTTONEAREST) : nullptr;
-}
-
-bool IsHdrMonitor(HMONITOR monitor) {
-    return ce::display_color::Displays().IsHdr(monitor);
+ce::display_color::Mode DisplayModeOf(HMONITOR monitor) {
+    return ce::display_color::Displays().ModeOf(monitor);
 }
 
 bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreenshot& screenshot,
@@ -275,7 +266,8 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
     MappedViewGuard sharedMemoryView(sharedMemory);
     if (!ValidateSharedMemory(sharedMemory) || sharedMemory->GetVersion() != SHARED_MEMORY_VERSION)
         return false;
-    const uint32_t sourcePid = sharedMemory->GetSourcePid();
+    const SourcePresentation source = sharedMemory->ReadSourcePresentation();
+    const uint32_t sourcePid = source.source.pid;
     if (sourcePid == 0) {
         LogInfo("[Screenshot] No active injected source; selecting desktop capture without a hook wait");
         return false;
@@ -290,7 +282,10 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
         ResetScreenshotRequestState(sharedMemory);
         return false;
     }
-    sourceMonitor = ResolveHookSourceMonitor(sourcePid);
+    // HDR state and SDR white must be those of the display the game shows its picture on.
+    sourceMonitor = MonitorOfSource(source);
+    // A game that ends takes its hook along: the wait ends with it. Not every game lets itself be opened.
+    const HandleGuard sourceProcess(OpenProcess(SYNCHRONIZE, FALSE, sourcePid));
 
     const auto currentStatus = static_cast<ScreenshotRequestStatus>(
         sharedMemory->runtimeState.screenshotStatus.load(std::memory_order_acquire));
@@ -318,20 +313,12 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
         if (!completionEvent.get() || GetLastError() == ERROR_ALREADY_EXISTS)
             continue;
 
-        sharedMemory->runtimeState.screenshotRequestId.store(0, std::memory_order_release);
-        memset(sharedMemory->runtimeState.screenshotPath, 0, sizeof(sharedMemory->runtimeState.screenshotPath));
-        memcpy(sharedMemory->runtimeState.screenshotPath, partPathUtf8.data(), partPathUtf8.size());
-        memset(sharedMemory->runtimeState.screenshotCompletionEventName, 0,
-               sizeof(sharedMemory->runtimeState.screenshotCompletionEventName));
-        memcpy(sharedMemory->runtimeState.screenshotCompletionEventName, eventName, strlen(eventName));
-        sharedMemory->runtimeState.screenshotError.store(ERROR_SUCCESS, std::memory_order_relaxed);
-        sharedMemory->runtimeState.screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None),
-                                                               std::memory_order_relaxed);
-        sharedMemory->runtimeState.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Pending),
-                                                          std::memory_order_release);
-        sharedMemory->runtimeState.screenshotRequestId.store(requestId, std::memory_order_release);
+        if (!sharedMemory->runtimeState.PostScreenshotRequest(requestId, sourcePid, partPathUtf8, eventName))
+            return false;
 
-        const DWORD waitResult = WaitForSingleObject(completionEvent.get(), kHookScreenshotTimeoutMs);
+        const HANDLE waits[] = {completionEvent.get(), sourceProcess.get()};
+        const DWORD waitResult =
+            WaitForMultipleObjects(sourceProcess.get() ? 2 : 1, waits, FALSE, kHookScreenshotTimeoutMs);
         const bool completed =
             waitResult == WAIT_OBJECT_0 &&
             sharedMemory->runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId;
@@ -431,6 +418,7 @@ bool IsCapturableWindow(HWND hwnd) {
 struct ActiveInjectSource {
     uint32_t pid = 0;
     bool isHdr = false;
+    HWND window = nullptr;  // it presents in
 };
 
 ActiveInjectSource QueryActiveInjectSource() {
@@ -457,12 +445,13 @@ ActiveInjectSource QueryActiveInjectSource() {
     MappedViewGuard sharedMemoryView(sharedMemory);
     if (!ValidateSharedMemory(sharedMemory) || sharedMemory->GetVersion() != SHARED_MEMORY_VERSION)
         return {};
-    const uint32_t sourcePid = sharedMemory->GetSourcePid();
-    if (sourcePid == 0 || !IsSourceProcessAlive(sourcePid))
+    const SourcePresentation source = sharedMemory->ReadSourcePresentation();
+    if (!source.source || !IsSourceProcessAlive(source.source.pid))
         return {};
-    const PresentedColor color = sharedMemory->SourcePresentedColor();
-    return {sourcePid, PresentsHdrOn(color, color == PresentedColor::UndeclaredScRgb &&
-                                                IsHdrMonitor(MonitorOfProcess(sourcePid)))};
+    return {source.source.pid,
+            PresentsHdrOn(source.color, source.color == PresentedColor::UndeclaredScRgb &&
+                                            DisplayModeOf(MonitorOfSource(source)) != ce::display_color::Mode::kSdr),
+            WindowOfSource(source)};
 }
 
 bool IsWindowOwnedByPid(HWND hwnd, uint32_t pid) {
@@ -473,12 +462,12 @@ bool IsWindowOwnedByPid(HWND hwnd, uint32_t pid) {
     return windowPid == pid;
 }
 
-HWND ResolveWgcTargetWindow(uint32_t hookedPid) {
+HWND ResolveWgcTargetWindow(const ActiveInjectSource& source) {
     HWND foreground = GetForegroundWindow();
-    if (hookedPid != 0) {
-        if (IsCapturableWindow(foreground) && IsWindowOwnedByPid(foreground, hookedPid))
+    if (source.pid != 0) {
+        if (IsCapturableWindow(foreground) && IsWindowOwnedByPid(foreground, source.pid))
             return foreground;
-        HWND hookedWindow = GetMainWindowForProcess(hookedPid);
+        const HWND hookedWindow = source.window ? GetAncestor(source.window, GA_ROOT) : nullptr;
         if (IsCapturableWindow(hookedWindow))
             return hookedWindow;
     }
@@ -515,13 +504,20 @@ bool TryWgcScreenshot(RawScreenshot& screenshot, HMONITOR& capturedMonitor, HMON
     if (FAILED(createResult) || !deviceGuard || !contextGuard)
         return false;
 
+    // A display that switches HDR while the image is taken hands over a frame in the format of before: the capture is
+    // made anew for what it shows then.
+    constexpr int kAttempts = 3;
     ID3D11Device* device = deviceGuard.get();
     bool captured = false;
-    WGCCapture wgc;
-    const bool initialized = targetWindow    ? wgc.InitForWindow(device, targetWindow)
-                             : targetMonitor ? wgc.InitForMonitor(device, targetMonitor)
-                                             : wgc.Init(device);
-    if (initialized && wgc.StartCapture()) {
+    bool stale = true;
+    for (int attempt = 0; attempt < kAttempts && stale && !captured; ++attempt) {
+        stale = false;
+        WGCCapture wgc;
+        const bool initialized = targetWindow    ? wgc.InitForWindow(device, targetWindow)
+                                 : targetMonitor ? wgc.InitForMonitor(device, targetMonitor)
+                                                 : wgc.Init(device);
+        if (!initialized || !wgc.StartCapture())
+            break;
         HWND identityWindow = nullptr;
         wgc.GetTargetIdentity(&identityWindow, &capturedMonitor);
         if (!capturedMonitor && targetWindow)
@@ -529,12 +525,16 @@ bool TryWgcScreenshot(RawScreenshot& screenshot, HMONITOR& capturedMonitor, HMON
         HANDLE event = wgc.GetFrameArrivedEvent();
         if (event && WaitForSingleObject(event, 2000) == WAIT_OBJECT_0) {
             WGCCapturedFrame frame;
-            if (wgc.GetNextFrame(frame) && frame.texture) {
+            const bool delivered = wgc.GetNextFrame(frame) && frame.texture;
+            stale = wgc.NeedsReset();
+            if (delivered && !stale)
                 captured = CaptureD3D11Texture(frame.texture, frame.isHDR, screenshot);
+            if (frame.texture)
                 frame.texture->Release();
-            }
         }
         wgc.StopCapture();
+        if (stale)
+            LogInfo("[Screenshot] The display changed while the image was taken (attempt %d of %d)", attempt + 1, kAttempts);
     }
     return captured;
 }
@@ -676,7 +676,7 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
 
     if (resolvedMethod != ce::screenshot::ScreenshotCaptureMethod::Auto) {
         const ActiveInjectSource activeSource = QueryActiveInjectSource();
-        const HWND targetWindow = ResolveWgcTargetWindow(activeSource.pid);
+        const HWND targetWindow = ResolveWgcTargetWindow(activeSource);
         const HMONITOR targetMonitor = ResolveWgcTargetMonitor(targetWindow);
         const bool hdrGameFillsMonitor = HdrGameFillsMonitor(activeSource, targetMonitor);
         HMONITOR wgcMonitor = nullptr;
@@ -714,10 +714,8 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
     if (TryHookScreenshot(outputDirectory, screenshot, hookSourceMonitor)) {
         const HMONITOR hookMonitor = hookSourceMonitor ? hookSourceMonitor : desktopMonitor;
         bool colorUnverified = false;
-        DXGI_OUTPUT_DESC1 display{};
-        const bool displayKnown = ce::display_color::Displays().Describe(hookMonitor, display);
-        const bool displayIsHdr = displayKnown && ce::display_color::IsHdr(display.ColorSpace);
-        if (ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(screenshot.header, displayIsHdr)) {
+        const ce::display_color::Mode display = DisplayModeOf(hookMonitor);
+        if (ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(screenshot.header, display)) {
             LogWarn("[Screenshot] The hook could not see the game's colour space (Capture Engine attached after the "
                     "game set it; encoding=%u): retaking from the composed HDR desktop (WGC) instead of saving HDR "
                     "content as SDR. The retake shows what is on screen, overlays included",
@@ -737,10 +735,10 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
                     return {false, PublishedScreenshotPaths(published)};
                 }
             }
-            colorUnverified = !displayKnown || !ce::screenshot::SettleUndeclaredScRgb(screenshot.header, displayIsHdr);
+            colorUnverified = !ce::screenshot::SettleUndeclaredScRgb(screenshot.header, display);
             LogWarn("[Screenshot] WGC retake failed; saving the hook's image (encoding=%u display=%s) - its colours are "
                     "%s",
-                    screenshot.header.colorEncoding, !displayKnown ? "unknown" : displayIsHdr ? "HDR" : "SDR",
+                    screenshot.header.colorEncoding, ce::display_color::ModeName(display),
                     colorUnverified ? "unverified" : "those the display shows");
         }
         // Direct swapchain HDR captures (HDR10 PQ and native scRGB) emit absolute
@@ -760,10 +758,12 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
 
     // A game whose hook did not deliver its screenshot is still on its screen, which need not be the primary one.
     const HMONITOR fallbackMonitor = hookSourceMonitor ? hookSourceMonitor : desktopMonitor;
-    if (IsHdrMonitor(fallbackMonitor)) {
+    // GDI cuts an HDR desktop off at white, so it is used for a display that is known to be SDR.
+    const ce::display_color::Mode fallbackDisplay = DisplayModeOf(fallbackMonitor);
+    if (fallbackDisplay != ce::display_color::Mode::kSdr) {
         const bool showsHdrGame = HdrGameFillsMonitor(QueryActiveInjectSource(), fallbackMonitor);
-        LogInfo("[Screenshot] HDR desktop detected; using WGC readback (hdrGame=%d gameMonitor=%d)",
-                showsHdrGame ? 1 : 0, hookSourceMonitor ? 1 : 0);
+        LogInfo("[Screenshot] Desktop display is %s; using WGC readback (hdrGame=%d gameMonitor=%d)",
+                ce::display_color::ModeName(fallbackDisplay), showsHdrGame ? 1 : 0, hookSourceMonitor ? 1 : 0);
         HMONITOR wgcMonitor = nullptr;
         if (TryWgcScreenshot(screenshot, wgcMonitor, fallbackMonitor)) {
             if (SaveWgcScreenshot(outputDirectory, screenshot, published, outputColorSpace,
@@ -773,10 +773,13 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
             }
         }
         LogPublication("WGC", published);
-        LogError("[Screenshot] HDR WGC capture failed; refusing to publish a clipped SDR fallback");
-        return {false, PublishedScreenshotPaths(published)};
+        if (fallbackDisplay == ce::display_color::Mode::kHdr || published.Any()) {
+            LogError("[Screenshot] HDR WGC capture failed; refusing to publish a clipped SDR fallback");
+            return {false, PublishedScreenshotPaths(published)};
+        }
     }
 
+    const bool colorUnverified = fallbackDisplay == ce::display_color::Mode::kUnknown;
     if (!TakeGdiScreenshot(screenshot, fallbackMonitor) ||
         !SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace)) {
         LogPublication("GDI", published);
@@ -785,5 +788,5 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         return {false, PublishedScreenshotPaths(published)};
     }
     LogPublication("GDI", published);
-    return {true, PublishedScreenshotPaths(published)};
+    return {true, PublishedScreenshotPaths(published), colorUnverified};
 }

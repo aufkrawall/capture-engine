@@ -71,13 +71,8 @@ protected:
         event_.reset(CreateEventA(nullptr, FALSE, FALSE, eventName_.c_str()));
         if (!event_)
             return false;
-        strcpy_s(shared_.runtimeState.screenshotPath, utf8Path.c_str());
-        strcpy_s(shared_.runtimeState.screenshotCompletionEventName, eventName_.c_str());
-        shared_.runtimeState.screenshotRequestId.store(requestId, std::memory_order_release);
         shared_.runtimeState.screenshotCompletedRequestId.store(0, std::memory_order_release);
-        shared_.runtimeState.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Pending),
-                                                    std::memory_order_release);
-        return true;
+        return shared_.runtimeState.PostScreenshotRequest(requestId, GetCurrentProcessId(), utf8Path, eventName_);
     }
 
     struct HandleCloser {

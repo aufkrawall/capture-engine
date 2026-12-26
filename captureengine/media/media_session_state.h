@@ -109,6 +109,9 @@ struct MediaSessionState {
     // Replay-buffer mode flag (set when starting CE_MODE_REPLAY_BUFFER).
     std::atomic<bool> replayBuffer{false};
     std::atomic<bool> autoWgcFallbackArmed{false};
+    // The first frames of the game are held back: their colours are not known, and the first one decides about the
+    // file's. The screen capture takes over, or they are let through when it cannot.
+    std::atomic<bool> injectHeldForColors{false};
     std::string recordingManifestLogPath;
     // Diagnostic recording id (--recording-id) and the log sink this session's threads write to. The
     // process host copies the id from the command line and leaves the sink null (the process log).
@@ -227,6 +230,7 @@ struct MediaSessionState {
     uint64_t staleTransportDrops = 0;
     std::atomic<uint32_t> mismatchCount{0};
     DWORD cursorWindowPid = 0;
+    uint32_t cursorReportedWindow = 0;
     HWND cursorWindow = NULL;
     std::atomic<int64_t> lastWgcTimestamp{0};
     std::atomic<uint64_t> staleEpochDrops{0};

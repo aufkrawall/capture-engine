@@ -14,6 +14,7 @@ public:
     bool IsCurrent() override { return factory_ && factory_->IsCurrent(); }
 
     bool List(std::vector<DXGI_OUTPUT_DESC1>& outputs) override {
+        bool complete = true;
         // A factory lists the displays as they were when it was created.
         factory_.reset();
         const HRESULT created = CreateDXGIFactory1(IID_PPV_ARGS(factory_.addressof()));
@@ -26,9 +27,11 @@ public:
             ComGuard<IDXGIAdapter1> adapter;
             const HRESULT hr = factory_->EnumAdapters1(adapterIndex, adapter.addressof());
             if (hr == DXGI_ERROR_NOT_FOUND)
-                return true;
-            if (FAILED(hr) || !adapter || !ListOutputs(adapter.get(), outputs))
+                return complete;
+            if (FAILED(hr) || !adapter)
                 return false;
+            // The displays of the other adapters are described all the same.
+            complete = ListOutputs(adapter.get(), outputs) && complete;
         }
     }
 
@@ -72,6 +75,18 @@ bool IsHdr(DXGI_COLOR_SPACE_TYPE outputColorSpace) {
     }
 }
 
+const char* ModeName(Mode mode) {
+    switch (mode) {
+        case Mode::kSdr:
+            return "SDR";
+        case Mode::kHdr:
+            return "HDR";
+        case Mode::kUnknown:
+        default:
+            return "unknown";
+    }
+}
+
 Displays::Displays() : Displays(std::make_unique<DxgiOutputs>()) {}
 
 bool Displays::Describe(HMONITOR monitor, DXGI_OUTPUT_DESC1& description, uint64_t nowMs) {
@@ -88,9 +103,11 @@ bool Displays::Describe(HMONITOR monitor, DXGI_OUTPUT_DESC1& description, uint64
     return true;
 }
 
-bool Displays::IsHdr(HMONITOR monitor, uint64_t nowMs) {
+Mode Displays::ModeOf(HMONITOR monitor, uint64_t nowMs) {
     DXGI_OUTPUT_DESC1 description{};
-    return Describe(monitor, description, nowMs) && display_color::IsHdr(description.ColorSpace);
+    if (!Describe(monitor, description, nowMs))
+        return Mode::kUnknown;
+    return display_color::IsHdr(description.ColorSpace) ? Mode::kHdr : Mode::kSdr;
 }
 
 void Displays::AskAgain() {
@@ -103,6 +120,11 @@ void Displays::List(uint64_t nowMs) {
     complete_ = outputs_->List(listed);
     askAgain_ = false;
     listedMs_ = nowMs;
+    if (complete_) {
+        // A monitor handle that is not among them belongs to no display, and later perhaps to another one.
+        known_ = std::move(listed);
+        return;
+    }
     // A display Windows did not describe this time keeps its last answer: a mode switch says nothing about HDR.
     for (const DXGI_OUTPUT_DESC1& output : listed) {
         const auto known = std::ranges::find(known_, output.Monitor, &DXGI_OUTPUT_DESC1::Monitor);

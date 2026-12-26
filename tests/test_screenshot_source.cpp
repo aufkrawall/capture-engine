@@ -62,10 +62,10 @@ TEST(ScreenshotSourceTest, DesktopScreenshotSkipsAnIdleInjectServiceWithoutWaiti
     ASSERT_NE(functionEnd, std::string::npos);
     const std::string body = source.substr(function, functionEnd - function);
 
-    const size_t sourcePid = body.find("sharedMemory->GetSourcePid()");
+    const size_t sourcePid = body.find("sharedMemory->ReadSourcePresentation()");
     const size_t idleCheck = body.find("if (sourcePid == 0)", sourcePid);
-    const size_t requestPublish = body.find("screenshotStatus.store", idleCheck);
-    const size_t wait = body.find("WaitForSingleObject", requestPublish);
+    const size_t requestPublish = body.find("PostScreenshotRequest(requestId, sourcePid,", idleCheck);
+    const size_t wait = body.find("WaitForMultipleObjects", requestPublish);
     ASSERT_NE(sourcePid, std::string::npos);
     ASSERT_NE(idleCheck, std::string::npos);
     ASSERT_NE(requestPublish, std::string::npos);
@@ -88,12 +88,12 @@ TEST(ScreenshotSourceTest, DesktopScreenshotSkipsDeadInjectedSourceWithoutWaitin
     ASSERT_NE(functionEnd, std::string::npos);
     const std::string body = source.substr(function, functionEnd - function);
 
-    const size_t sourcePid = body.find("sharedMemory->GetSourcePid()");
+    const size_t sourcePid = body.find("sharedMemory->ReadSourcePresentation()");
     const size_t idleCheck = body.find("if (sourcePid == 0)", sourcePid);
     const size_t livenessCheck = body.find("IsSourceProcessAlive(sourcePid)", idleCheck);
     const size_t deadSourceReset = body.find("ResetScreenshotRequestState(sharedMemory)", livenessCheck);
-    const size_t requestPublish = body.find("screenshotStatus.store", deadSourceReset);
-    const size_t wait = body.find("WaitForSingleObject", requestPublish);
+    const size_t requestPublish = body.find("PostScreenshotRequest(requestId, sourcePid,", deadSourceReset);
+    const size_t wait = body.find("WaitForMultipleObjects", requestPublish);
     ASSERT_NE(sourcePid, std::string::npos);
     ASSERT_NE(idleCheck, std::string::npos);
     ASSERT_NE(livenessCheck, std::string::npos);
@@ -167,11 +167,11 @@ TEST(ScreenshotSourceTest, ExplicitWgcCaptureMethodBypassesHookAndSupportsMonito
 // bright the frame was, so a dark scene was calibrated as the SDR desktop.
 TEST(ScreenshotSourceTest, TheDesktopFallbackOfAutoAlsoKnowsTheHdrGame) {
     const std::string source = ReadScreenshotSource();
-    const size_t fallback = source.find("HDR desktop detected; using WGC readback");
+    const size_t fallback = source.find("Desktop display is %s; using WGC readback");
     ASSERT_NE(fallback, std::string::npos);
     const size_t asked = source.rfind("HdrGameFillsMonitor(QueryActiveInjectSource(), fallbackMonitor)", fallback);
     ASSERT_NE(asked, std::string::npos) << "before the capture, which takes a moment";
-    EXPECT_GT(asked, source.rfind("if (IsHdrMonitor(fallbackMonitor))", fallback));
+    EXPECT_GT(asked, source.rfind("if (fallbackDisplay != ce::display_color::Mode::kSdr)", fallback));
     // The game may be on another display than the primary one, which was judged and captured instead.
     EXPECT_NE(source.find("fallbackMonitor = hookSourceMonitor ? hookSourceMonitor : desktopMonitor;"),
               std::string::npos);

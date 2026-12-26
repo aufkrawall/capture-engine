@@ -2,9 +2,11 @@
 
 #include <tlhelp32.h>
 
+#include "captured_hdr_game.h"
 #include "common/capture/inject_frame_ring_ingest.h"
 #include "common/capture/inject_frame_source_policy.h"
 #include "common/ipc/inject_transport_snapshot.h"
+#include "source_window.h"
 
 namespace {
 
@@ -45,6 +47,28 @@ const char* ParentCheckName(ce::inject_frame_source::ParentCheck check) {
             return "snapshot-unavailable";
     }
     return "unknown";
+}
+
+// The first frame decides about the file's colours. A game that had presented nothing when the recording began can turn
+// out to have set its colours before the hook could see it; on an HDR display the composed picture has the right ones.
+bool HoldForUnknownColors(uint32_t captureFlags) {
+    MediaSessionState& media = MediaState();
+    if ((captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED) == 0 ||
+        media.injectDeliveredFirstFrame.load(std::memory_order_acquire) ||
+        (!media.autoWgcFallbackArmed.load(std::memory_order_acquire) &&
+         !media.injectHeldForColors.load(std::memory_order_acquire))) {
+        return false;
+    }
+    SourcePresentation source = media.pSharedMem->ReadSourcePresentation();
+    source.color = PresentedColor::Undeclared;  // of this frame
+    if (!InjectColorsAreUnknown(source.color, media.sourceDisplay->IsHdr(source, GetTickCount64())))
+        return false;
+    if (!media.injectHeldForColors.exchange(true, std::memory_order_acq_rel)) {
+        LogWarn("[Inject Thread] The game's first frame has unknown colours on an HDR display; holding inject frames "
+                "back for the screen capture (pid=%u)",
+                source.source.pid);
+    }
+    return true;
 }
 
 }  // namespace
@@ -213,8 +237,8 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
 
                 if (shouldProcess) {
                     // Validate shared memory frame data before using it
-                    uint32_t fw = MediaState().pSharedMem->GetWidth();
-                    uint32_t fh = MediaState().pSharedMem->GetHeight();
+                    const uint32_t fw = slot.geometry.width;
+                    const uint32_t fh = slot.geometry.height;
                     int32_t texIdx = slot.textureIndex;
 
                     bool dropFrame = false;
@@ -389,17 +413,21 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                         dropFrame = true;
                     }
                     qf.sourcePid = (slot.sourcePid != 0) ? slot.sourcePid : sessionSourcePid;
-                    qf.width = MediaState().pSharedMem->GetWidth();
-                    qf.height = MediaState().pSharedMem->GetHeight();
-                    qf.format = MediaState().pSharedMem->GetFormat();
-                    qf.luidLow = MediaState().pSharedMem->GetLuidLowPart();
-                    qf.luidHigh = MediaState().pSharedMem->GetLuidHighPart();
+                    qf.width = slot.geometry.width;
+                    qf.height = slot.geometry.height;
+                    qf.format = slot.geometry.format;
+                    qf.luidLow = slot.geometry.adapterLuidLow;
+                    qf.luidHigh = slot.geometry.adapterLuidHigh;
                     const bool displayDecides =
                         sourceAdmitted && (slot.captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB) != 0;
+                    SourcePresentation presentation;
+                    if (displayDecides) {
+                        presentation = MediaState().pSharedMem->ReadSourcePresentation();
+                        presentation.color = PresentedColor::UndeclaredScRgb;  // of this frame
+                    }
                     qf.isHDR = FramePresentsHdrOn(
                         slot.captureFlags,
-                        displayDecides && MediaState().sourceDisplay->IsHdr(
-                                              sessionSourcePid, PresentedColor::UndeclaredScRgb, GetTickCount64()));
+                        displayDecides && MediaState().sourceDisplay->IsHdr(presentation, GetTickCount64()));
                     if (qf.isShmem) {
                         const auto geometry = MediaState().pShmem
                             ? MediaState().pShmem->ReadGeometry(
@@ -426,10 +454,17 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     // The window belongs to the session source: a split renderer presents
                     // into its client's window and owns none itself.
                     const DWORD cursorWindowPid = sessionSourcePid != 0 ? sessionSourcePid : qf.sourcePid;
-                    if (cursorWindowPid != MediaState().cursorWindowPid || !MediaState().cursorWindow || !IsWindow(MediaState().cursorWindow) ||
-                        !WindowBelongsToProcess(MediaState().cursorWindow, cursorWindowPid)) {
+                    // The hook names the window it presents in, which a game can change while it runs.
+                    const uint32_t reportedWindow =
+                        MediaState().pSharedMem->PresentedColors().WindowOf(qf.sourcePid);
+                    if (cursorWindowPid != MediaState().cursorWindowPid ||
+                        reportedWindow != MediaState().cursorReportedWindow || !MediaState().cursorWindow ||
+                        !IsWindow(MediaState().cursorWindow)) {
                         MediaState().cursorWindowPid = cursorWindowPid;
-                        MediaState().cursorWindow = cursorWindowPid != 0 ? GetMainWindowForProcess(cursorWindowPid) : NULL;
+                        MediaState().cursorReportedWindow = reportedWindow;
+                        MediaState().cursorWindow = WindowOfSource(
+                            SourcePresentation{SourceClaim{cursorWindowPid}, qf.sourcePid, PresentedColor::NotReported,
+                                               reportedWindow});
                     }
                     RECT captureBounds = {0, 0, static_cast<LONG>(qf.width), static_cast<LONG>(qf.height)};
                     RECT clientBounds = {};
@@ -457,6 +492,9 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                             validHandles = false;
                         }
                     }
+
+                    if (!dropFrame && validHandles && HoldForUnknownColors(slot.captureFlags))
+                        dropFrame = true;
 
                     if (!dropFrame && validHandles) {
                         if (MediaState().rejectInjectFrames.load(std::memory_order_acquire)) {

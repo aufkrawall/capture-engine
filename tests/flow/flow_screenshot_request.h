@@ -45,15 +45,11 @@ inline ScreenshotResult TakeScreenshot(FlowGame& game, uint64_t requestId) {
         ADD_FAILURE() << "could not prepare the request";
         return result;
     }
-    state.screenshotRequestId.store(0, std::memory_order_release);
-    std::memset(state.screenshotPath, 0, sizeof(state.screenshotPath));
-    std::memcpy(state.screenshotPath, partPathText.data(), partPathText.size());
-    std::memset(state.screenshotCompletionEventName, 0, sizeof(state.screenshotCompletionEventName));
-    std::memcpy(state.screenshotCompletionEventName, eventName, std::strlen(eventName));
-    state.screenshotError.store(ERROR_SUCCESS, std::memory_order_relaxed);
-    state.screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None), std::memory_order_relaxed);
-    state.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Pending), std::memory_order_release);
-    state.screenshotRequestId.store(requestId, std::memory_order_release);
+    if (!state.PostScreenshotRequest(requestId, GetCurrentProcessId(), partPathText, eventName)) {
+        ADD_FAILURE() << "the request does not fit";
+        CloseHandle(completion);
+        return result;
+    }
 
     bool completed = false;
     for (int frame = 0; frame < kFramesToServeARequest && !completed; ++frame) {

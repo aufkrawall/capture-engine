@@ -724,6 +724,7 @@ void StopRecording() {
     MediaState().injectDeliveredFirstFrame.store(false, std::memory_order_release);
     MediaState().rejectInjectFrames.store(false, std::memory_order_release);
     MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);
+    MediaState().injectHeldForColors.store(false, std::memory_order_release);
 
     const bool encoderJoined = JoinThreadWithTimeout(MediaState().encoderThread, 60000, "encoder");
 

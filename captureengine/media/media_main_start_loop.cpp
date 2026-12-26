@@ -518,6 +518,17 @@ void MediaProcessSession::Loop() {
                 LogInfo("[Media] Inject delivery confirmed before monitor observed ring activity");
             }
 
+            if (MediaState().injectHeldForColors.load(std::memory_order_acquire)) {
+                if (autoWgcHandoff.IsTerminal() || !MediaState().wgcCap) {
+                    MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);
+                    MediaState().injectHeldForColors.store(false, std::memory_order_release);
+                    LogWarn("[Media] The screen capture cannot take over; the game's frames are recorded with the "
+                            "colours their format suggests");
+                } else {
+                    MediaState().receivedFirstFrame = false;  // frames arrive, but none is recorded
+                }
+            }
+
             if (autoWgcHandoff.GetPhase() == ce::capture_handoff::Phase::kStarting) {
                 if (MediaState().receivedFirstFrame) {
                     const auto transition = autoWgcHandoff.OnInjectFrame();
@@ -596,11 +607,15 @@ void MediaProcessSession::Loop() {
                 isAutoCaptureConfig() && MediaState().autoWgcFallbackArmed.load(std::memory_order_acquire) && MediaState().wgcCap) {
                 DWORD elapsed = GetTickCount() - MediaState().injectModeStartTime;
                 const uint32_t activeSourcePid = MediaState().pSharedMem ? MediaState().pSharedMem->GetSourcePid() : 0;
-                if (ce::capture_policy::ShouldTriggerAutoWgcFallback(
+                const bool heldForColors = MediaState().injectHeldForColors.load(std::memory_order_acquire);
+                if (heldForColors ||
+                    ce::capture_policy::ShouldTriggerAutoWgcFallback(
                         MediaState().receivedFirstFrame, isAutoCaptureConfig(),
                         MediaState().autoWgcFallbackArmed.load(std::memory_order_acquire), MediaState().wgcCap != nullptr, elapsed,
                         activeSourcePid)) {
-                    LogInfo("[Media] No frames from inject mode after %lums - starting WGC standby handoff", elapsed);
+                    LogInfo("[Media] %s after %lums - starting WGC standby handoff",
+                            heldForColors ? "Colours of the inject frames unknown" : "No frames from inject mode",
+                            elapsed);
 
                     const auto transition = autoWgcHandoff.Begin();
                     MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);

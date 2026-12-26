@@ -72,6 +72,12 @@ void CaptureRequestedDX12Screenshot(IDXGISwapChain* swapChain, SharedMemoryLayou
                                     ID3D12CommandQueue* queueOverride) {
     if (!shm || requestId == 0 || GetPendingScreenshotRequestId(shm) != requestId)
         return;
+    // The game's picture answers, not a tool window that presents in turn with it.
+    DXGI_SWAP_CHAIN_DESC presented{};
+    if (swapChain && SUCCEEDED(swapChain->GetDesc(&presented)) &&
+        !DXGIShared::ReportPresentedColor(shm, swapChain, presented)) {
+        return;
+    }
 
     ComPtr<ID3D12CommandQueue> queue;
     if (queueOverride) {
@@ -294,8 +300,10 @@ if (shm->throttleCapture.load(std::memory_order_acquire))
     return false;
 
 DXGI_SWAP_CHAIN_DESC swapChainDesc{};
-if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc)))
-    DXGIShared::ReportPresentedColor(shm, pSwapChain, swapChainDesc);
+if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc)) &&
+    !DXGIShared::ReportPresentedColor(shm, pSwapChain, swapChainDesc)) {
+    return false;  // a tool window beside the game's picture
+}
 // Of the picture copied below, whenever it is published.
 const uint32_t presentedColor =
     DXGIShared::PresentedColorFlagOf(*shm, pSwapChain, swapChainDesc.BufferDesc.Format);

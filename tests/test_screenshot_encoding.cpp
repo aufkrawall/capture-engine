@@ -23,6 +23,8 @@ extern "C" {
 #include <string>
 #include <vector>
 
+using ce::display_color::Mode;
+
 namespace {
 
 ScreenshotRawHeaderV2 ValidHeader() {
@@ -239,13 +241,15 @@ TEST(ScreenshotRawHeaderTest, AcceptsTheColourSpaceUnknownFlagOnly) {
 // composed desktop has the true colours; on an SDR one the hook's default stands.
 TEST(ScreenshotRawHeaderTest, OnlyAnUnknownColourSpaceOnAnHdrDisplayIsRetaken) {
     ScreenshotRawHeaderV2 header = ValidHeader();
-    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, /*sourceMonitorIsHdr=*/true))
+    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, Mode::kHdr))
         << "a colour space the hook saw is trusted";
     header.flags = ScreenshotRawHeaderV2::kFlagColorSpaceUnknown;
-    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, true));
-    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, false));
+    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, Mode::kHdr));
+    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, Mode::kSdr));
+    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, Mode::kUnknown))
+        << "a display nobody described may be an HDR one";
     header.pixelFormat = static_cast<uint32_t>(ScreenshotPixelFormat::RGBA16F);
-    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, false)) << "undeclared scRGB";
+    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, Mode::kSdr)) << "undeclared scRGB";
 }
 
 TEST(ScreenshotRawHeaderTest, RejectsInvalidDimensionsFormatsAndRowPitch) {
