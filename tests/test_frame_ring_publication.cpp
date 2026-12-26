@@ -93,26 +93,40 @@ TEST_F(FrameRingPublicationTest, OneProcessWritesAtATime) {
 TEST_F(FrameRingPublicationTest, SourcesThatTakeTurnsLoseNoPlaceInTheRing) {
     constexpr int kTurns = 20000;
     std::atomic<uint32_t> published{0};
+    std::atomic<int> producing{2};
     const auto produce = [&](uint32_t pid) {
         for (int turn = 0; turn < kTurns; ++turn) {
             layout_->BeginSource(pid);
             Frame frame;
             frame.textureIndex = static_cast<int32_t>(pid);
-            if (const auto entry = Publish(*layout_, pid, frame)) {
+            if (Publish(*layout_, pid, frame))
                 published.fetch_add(1);
-                FrameRingBuffer& ring = layout_->frameRing;
-                EXPECT_EQ(ring.slots[entry.index % FRAME_RING_SIZE].textureIndex,
-                          static_cast<int32_t>(ring.slots[entry.index % FRAME_RING_SIZE].sourcePid));
-                ring.readIndex.fetch_add(1);
-            }
         }
+        producing.fetch_sub(1);
     };
     std::thread first([&] { produce(kGame); });
     std::thread second([&] { produce(kOther); });
+    // As media does: a slot is the reader's until it gives the slot back.
+    FrameRingBuffer& ring = layout_->frameRing;
+    uint32_t read = 0;
+    uint32_t mixed = 0;
+    for (;;) {
+        const bool last = producing.load() == 0;
+        if (read != ring.writeIndex.load(std::memory_order_acquire)) {
+            const FrameSlot& slot = Slot(read);
+            mixed += slot.textureIndex != static_cast<int32_t>(slot.sourcePid) ? 1 : 0;
+            ring.readIndex.store(++read, std::memory_order_release);
+        } else if (last) {
+            break;
+        } else {
+            std::this_thread::yield();
+        }
+    }
     first.join();
     second.join();
-    EXPECT_EQ(layout_->frameRing.writeIndex.load(), published.load());
-    EXPECT_EQ(layout_->frameRing.writerPid.load(), 0u);
+    EXPECT_EQ(mixed, 0u) << "a slot was written by two games";
+    EXPECT_EQ(read, published.load());
+    EXPECT_EQ(ring.writerPid.load(), 0u);
 }
 
 // Size, format and adapter used to be read from fields that are those of the textures published last.
@@ -182,6 +196,26 @@ TEST_F(FrameRingPublicationTest, TheNextGameWaitsUntilTheHandlesAreComplete) {
     }
     EXPECT_NE(ce::producer::PublishTransport(*layout_, kOther, {}, &refusal), 0u);
     EXPECT_EQ(refusal, ce::producer::Refusal::kNone);
+}
+
+// The Vulkan layer makes its textures with the swapchain. A game in the background that creates one after the recorded
+// game has ended is not what the user wants recorded: the desktop is.
+TEST_F(FrameRingPublicationTest, PreparingTexturesDoesNotMakeAGameTheSource) {
+    const auto leave = ce::producer::VacantPlace::kLeave;
+    Frame frame;
+    frame.transportGeneration = ce::producer::PublishTransport(*layout_, kGame, {}, nullptr, leave);
+    EXPECT_NE(frame.transportGeneration, 0u);
+    EXPECT_EQ(layout_->GetSourcePid(), 0u);
+    ce::producer::PublishTransport(*layout_, kOther, {}, nullptr, leave);
+    EXPECT_EQ(layout_->GetSourcePid(), 0u);
+
+    // A frame does, and its textures have to be handed over again when another game's are there by then.
+    EXPECT_EQ(Publish(*layout_, kGame, frame).outcome, Outcome::kTransportReplaced);
+    EXPECT_EQ(layout_->GetSourcePid(), kGame);
+    EXPECT_TRUE(layout_->TransportReplacedByAnother(kGame, frame.transportGeneration));
+    EXPECT_EQ(ce::producer::PublishTransport(*layout_, kOther, {}, nullptr, leave), 0u);
+    frame.transportGeneration = ce::producer::PublishTransport(*layout_, kGame, {}, nullptr, leave);
+    EXPECT_TRUE(Publish(*layout_, kGame, frame));
 }
 
 TEST_F(FrameRingPublicationTest, GamesThatTakeTurnsNeverMixTheirHandles) {

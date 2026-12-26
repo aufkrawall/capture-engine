@@ -23,20 +23,26 @@ struct Transport {
 
 enum class Refusal : uint8_t {
     kNone,
-    kNotTheSource,  // SharedMemoryLayout::TakeProduction
+    kNotTheSource,  // SharedMemoryLayout::MayProduceFrames
     kOtherWriter,   // the previous source has not finished
+};
+
+// What a process that may write does about a source that is missing.
+enum class VacantPlace : uint8_t {
+    kTake,   // it has a frame to record, and becomes the source
+    kLeave,  // it only prepares: a game in the background would be recorded where the desktop is meant
 };
 
 // The right to write, held for the lifetime of the object where it is granted. It never waits.
 class Turn {
 public:
-    Turn(SharedMemoryLayout& shm, uint32_t pid) : shm_(shm), pid_(pid) {
+    Turn(SharedMemoryLayout& shm, uint32_t pid, VacantPlace vacant = VacantPlace::kTake) : shm_(shm), pid_(pid) {
         if (!shm.frameRing.TryBeginWrite(pid)) {
             refusal_ = Refusal::kOtherWriter;
             return;
         }
         // Asked with the turn held: a new source finds nothing of the old one behind its own.
-        if (!shm.TakeProduction(pid)) {
+        if (!(vacant == VacantPlace::kTake ? shm.TakeProduction(pid) : shm.MayProduceFrames(pid))) {
             shm.frameRing.EndWrite();
             refusal_ = Refusal::kNotTheSource;
         }
@@ -84,8 +90,8 @@ private:
 // Hands over a complete set of textures. Returns its generation, which every frame made of them carries, or 0 when
 // nothing was written.
 inline uint32_t PublishTransport(SharedMemoryLayout& shm, uint32_t pid, const Transport& transport,
-                                 Refusal* refusal = nullptr) {
-    Turn turn(shm, pid);
+                                 Refusal* refusal = nullptr, VacantPlace vacant = VacantPlace::kTake) {
+    Turn turn(shm, pid, vacant);
     if (refusal)
         *refusal = turn.WhyNot();
     if (!turn)

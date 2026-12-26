@@ -189,7 +189,7 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
 
     if (mem) {
         // Another game's textures, and what it asks media for, are not touched once the session follows that one.
-        const ce::producer::Turn turn(*mem, GetCurrentProcessId());
+        const ce::producer::Turn turn(*mem, GetCurrentProcessId(), ce::producer::VacantPlace::kLeave);
         if (!turn)
             return;  // the capture path comes back here
         mem->useEncoderTextures.store(false, std::memory_order_release);

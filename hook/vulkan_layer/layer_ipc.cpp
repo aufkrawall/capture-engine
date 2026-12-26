@@ -515,8 +515,9 @@ bool LayerIPC_PublishTransport(const HANDLE* textures, uint32_t count, uint32_t 
         transport.geometry = g_PublishedGeometry;
     }
     ce::producer::Refusal refusal{};
-    const uint32_t generation =
-        ce::producer::PublishTransport(*mem, GetCurrentProcessId(), transport, &refusal);
+    // The layer makes its textures with the swapchain, long before anybody records.
+    const uint32_t generation = ce::producer::PublishTransport(*mem, GetCurrentProcessId(), transport, &refusal,
+                                                               ce::producer::VacantPlace::kLeave);
     if (generation == 0) {
         g_TransportRefusals.fetch_add(1, std::memory_order_acq_rel);
         g_TransportWithheld.store(true, std::memory_order_release);

@@ -3,7 +3,10 @@
 #include "captureengine/media/inject_handover.h"
 
 #include <atomic>
+#include <cstddef>
+#include <memory>
 #include <thread>
+#include <vector>
 
 using Take = InjectHandover::Take;
 
@@ -64,25 +67,27 @@ TEST(InjectHandoverTest, FramesAreRecordedOnceTheScreenCaptureCannotFollow) {
 // Both have their first frame at the same moment, each on its thread. Both were recorded, or the game's was thrown away
 // after the loop had counted on it.
 TEST(InjectHandoverTest, OnlyOneOfTwoFirstFramesDecides) {
-    for (int round = 0; round < 2000; ++round) {
-        InjectHandover handover;
-        handover.Begin(true);
-        std::atomic<int> ready{0};
-        const auto together = [&ready] {
-            ready.fetch_add(1);
-            while (ready.load() != 2)
-                std::this_thread::yield();
-        };
-        Take take = Take::kHold;
-        std::thread inject([&] {
-            together();
-            take = handover.Offer(false);
-        });
-        together();
-        const bool screen = handover.ClaimForScreen();
-        inject.join();
-        ASSERT_NE(screen, take == Take::kRecord);
-        ASSERT_EQ(handover.ScreenDelivers(), screen);
-        ASSERT_EQ(handover.GameDelivers(), !screen);
+    // Both go through the same recordings in the same order, so they meet at many of them.
+    constexpr size_t kRecordings = 20000;
+    const auto recordings = std::make_unique<InjectHandover[]>(kRecordings);
+    for (size_t i = 0; i < kRecordings; ++i)
+        recordings[i].Begin(true);
+    std::vector<Take> game(kRecordings, Take::kHold);
+    std::vector<char> screen(kRecordings, 0);
+    std::atomic<bool> started{false};
+    std::thread inject([&] {
+        started.store(true);
+        for (size_t i = 0; i < kRecordings; ++i)
+            game[i] = recordings[i].Offer(false);
+    });
+    while (!started.load())
+        std::this_thread::yield();
+    for (size_t i = 0; i < kRecordings; ++i)
+        screen[i] = recordings[i].ClaimForScreen() ? 1 : 0;
+    inject.join();
+    for (size_t i = 0; i < kRecordings; ++i) {
+        ASSERT_EQ(game[i], screen[i] ? Take::kRefuse : Take::kRecord) << i;
+        ASSERT_EQ(recordings[i].ScreenDelivers(), screen[i] != 0) << i;
+        ASSERT_EQ(recordings[i].GameDelivers(), screen[i] == 0) << i;
     }
 }
