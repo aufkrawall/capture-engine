@@ -165,10 +165,6 @@ inline bool ShouldGrantNoCallbackTopmostOwnership(bool activationComplete, bool 
     return activationComplete && uiBaselineRetired;
 }
 
-inline bool ShouldRenderAppCallbackTopmostOverlay(bool routeArmed) {
-    return routeArmed;
-}
-
 inline bool ShouldRetireWarmFSRRendererForPresentationChange(bool hadPresentation,
                                                              bool hasReplacementPresentation,
                                                              bool presentationIdentityChanged) {
@@ -188,13 +184,11 @@ inline bool ShouldSampleFrameTimingFromFFXPresentCallback(bool runtimeOwnsNative
            !presentInterceptedBelowForeignChain;
 }
 
-inline bool ShouldYieldFFXPresentCallbackToTopmostRoute(
-    bool nativeNoCallbackComposition, bool belowForeignTopmostSubmitProven,
-    bool completedNoCallbackTopmostBatch) {
-    // App-callback FSR yields only after the deep Present route has submitted successfully in this routing epoch.
-    // No-callback FSR needs the stronger learned final-batch completion proof before retiring either baseline.
-    return nativeNoCallbackComposition ? completedNoCallbackTopmostBatch
-                                       : belowForeignTopmostSubmitProven;
+// A present callback that runs while AMD still composes without one leaves the overlay to the final-batch route,
+// once that route proved its completion.
+inline bool ShouldYieldFFXPresentCallbackToTopmostRoute(bool nativeNoCallbackComposition,
+                                                        bool completedNoCallbackTopmostBatch) {
+    return nativeNoCallbackComposition && completedNoCallbackTopmostBatch;
 }
 
 }  // namespace ce::dx12_overlay_policy

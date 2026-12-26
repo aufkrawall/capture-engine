@@ -37,25 +37,6 @@ std::mutex g_NativeFSRSwapchainQueueBindingMutex;
 std::unordered_map<void*, NativeFSRSwapchainQueueBinding> g_NativeFSRSwapchainQueueBindings;
 }  // namespace
 
-static std::atomic<bool> g_BelowForeignChainFSRTopmostSubmitProven{false};
-static std::atomic<bool> g_BelowForeignChainFSRTopmostRouteArmed{false};
-
-bool DX12_ConsumeBelowForeignChainFSRTopmostSubmitProof() {
-    // One successful deep Present submit transfers exactly the next callback output. The following deep Present
-    // replenishes the proof; if Presents cease, the callback resumes on its next entry without a timer/stale latch.
-    return g_BelowForeignChainFSRTopmostSubmitProven.exchange(false, std::memory_order_acq_rel);
-}
-
-void DX12_ResetBelowForeignChainFSRTopmostSubmitProof(const char* reason) {
-    const bool hadProof = g_BelowForeignChainFSRTopmostSubmitProven.exchange(false, std::memory_order_acq_rel);
-    const bool wasArmed = g_BelowForeignChainFSRTopmostRouteArmed.exchange(false, std::memory_order_acq_rel);
-    if (hadProof || wasArmed) {
-        HookLogImportant(
-            "[OVERLAY LAYER] FSR app-callback topmost handoff retired (%s) — callback baseline resumes",
-            reason && reason[0] ? reason : "route unavailable");
-    }
-}
-
 static bool RegisterNativeFSRSwapchainPresentationQueue(void* context, void* swapChain,
                                                         ID3D12CommandQueue* presentationQueue, bool onlyWhenMissing,
                                                         bool recoveredOriginalGameQueue,
@@ -491,101 +472,6 @@ bool DX12_CompositeOverlayOntoSuspendBackbuffer(IDXGISwapChain* proxy, const cha
     if (rendered) {
         // Drawn into this frame's proxy backbuffer: judged by the frame's outputs (dx12_hook_ffx_topmost_batch.cpp).
         NoteDX12OverlayRendered(DX12OverlayRenderRoute::kFFXPresentCallback, /*frameAttributed=*/true);
-    }
-    return rendered;
-}
-
-bool DX12_CompositeOverlayBelowForeignChainForRuntimeOwnedFSR(IDXGISwapChain* presentedSwapChain,
-                                                              ID3D12CommandQueue* submitQueue) {
-    if (!presentedSwapChain || !submitQueue) {
-        DX12_ResetBelowForeignChainFSRTopmostSubmitProof("missing presented swapchain/queue");
-        return false;
-    }
-
-    // The presented swapchain at CE's deep body hook is the swapchain whose backbuffer the foreign
-    // overlay just composited into. Resolve its exact current buffer per present instead of relying
-    // on the normal overlay backend's cached RTV heap: during active FSR FG that heap is preserved
-    // across the FFX swapchain change and can still reference the pre-FG buffers, which is exactly
-    // the stale-target shape the 0.1.5972 device removal was traced to.
-    IDXGISwapChain3* swapChain3 = nullptr;
-    ID3D12Resource* backBuffer = nullptr;
-    if (FAILED(presentedSwapChain->QueryInterface(IID_PPV_ARGS(&swapChain3))) || !swapChain3) {
-        DX12_ResetBelowForeignChainFSRTopmostSubmitProof("presented swapchain lacks IDXGISwapChain3");
-        return false;
-    }
-    swapChain3->GetBuffer(swapChain3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&backBuffer));
-    swapChain3->Release();
-    if (!backBuffer) {
-        DX12_ResetBelowForeignChainFSRTopmostSubmitProof("presented backbuffer unavailable");
-        static std::atomic<int> s_getBufferRefusedLog{0};
-        const int logCount = s_getBufferRefusedLog.fetch_add(1, std::memory_order_relaxed);
-        if (logCount < 10 || (logCount % 300) == 0) {
-            HookLogImportant(
-                "DX12: Below-foreign-chain FSR deep draw REFUSED — GetBuffer failed (sc=%p queue=%p log=%d)",
-                (void*)presentedSwapChain, (void*)submitQueue, logCount + 1);
-        }
-        return false;
-    }
-
-    DXGI_SWAP_CHAIN_DESC desc = {};
-    bool hdr = false;
-    if (SUCCEEDED(presentedSwapChain->GetDesc(&desc))) {
-        // No log prefix: this runs on the steady-state present path and the renderer itself logs
-        // the HDR contract on change.
-        hdr = ResolveSwapchainOutputHDRState(presentedSwapChain, desc.BufferDesc.Format, nullptr);
-    }
-
-    const bool activationProbe = !ce::dx12_overlay_policy::ShouldRenderAppCallbackTopmostOverlay(
-        g_BelowForeignChainFSRTopmostRouteArmed.load(std::memory_order_acquire));
-    ce::dx12_ffx_suspend_overlay::RenderRequest request = {};
-    request.proxySwapChain = presentedSwapChain;
-    request.presentationQueue = submitQueue;
-    request.targetResource = backBuffer;
-    request.targetState = D3D12_RESOURCE_STATE_PRESENT;
-    request.clearTransparent = false;
-    request.renderOverlay = !activationProbe;
-    request.applyPostProcess = !activationProbe;
-    request.routeName = activationProbe ? "below-foreign-chain-fsr-activation-probe"
-                                        : "below-foreign-chain-fsr";
-    request.submitCommandList = &SubmitNativeFSROwnerQueueOverlayCommandList;
-    // Reuse the no-callback final-batch renderer for this exact presentation identity. Its inline GPU marker
-    // is equally valid at the tail of this separate owner-queue submission and avoids both a second complete
-    // renderer initialization on the delayed callback-route flip and a per-output queue Signal.
-    request.inlineCompletionMarker = true;
-    request.hdr = hdr;
-    const bool rendered = ce::dx12_ffx_suspend_overlay::Render(request);
-    backBuffer->Release();
-
-    static std::atomic<int> s_renderedLog{0};
-    static std::atomic<int> s_refusedLog{0};
-    if (rendered) {
-        g_BelowForeignChainFSRTopmostRouteArmed.store(true, std::memory_order_release);
-        g_BelowForeignChainFSRTopmostSubmitProven.store(true, std::memory_order_release);
-        const int logCount = s_renderedLog.fetch_add(1, std::memory_order_relaxed);
-        if (logCount < 5 || (logCount % 300) == 0) {
-            HookLogImportant(
-                "[OVERLAY LAYER] CE %s BELOW the foreign Present chain on the runtime-owned FSR "
-                "swapchain (site=deep-body-below-foreign-chain-runtime-owned-fsr "
-                "source=DX12_CompositeOverlayBelowForeignChainForRuntimeOwnedFSR sc=%p queue=%p log=%d) — "
-                "%s",
-                activationProbe ? "submitted a marker-only activation probe" : "composites",
-                (void*)presentedSwapChain, (void*)submitQueue, logCount + 1,
-                activationProbe
-                    ? "the callback remains the sole visible owner; its draw/FPS ownership transfers on the next output"
-                    : "the foreign overlays drew before CE, so CE's overlay is the topmost layer");
-        }
-        if (!activationProbe) {
-            NoteDX12OverlayRendered(DX12OverlayRenderRoute::kBelowForeignChainRuntimeOwnedFSR);
-        }
-    } else {
-        DX12_ResetBelowForeignChainFSRTopmostSubmitProof("owner-queue renderer refused the deep draw");
-        const int logCount = s_refusedLog.fetch_add(1, std::memory_order_relaxed);
-        if (logCount < 10 || (logCount % 300) == 0) {
-            HookLogImportant(
-                "DX12: Below-foreign-chain FSR deep draw REFUSED by the owner-queue renderer (sc=%p queue=%p "
-                "log=%d) — the FFX present-callback draw resumes on the next output",
-                (void*)presentedSwapChain, (void*)submitQueue, logCount + 1);
-        }
     }
     return rendered;
 }

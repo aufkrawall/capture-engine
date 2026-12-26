@@ -66,15 +66,6 @@ void FrameProcessSession::Run() {
     // and a submission seen after this point is refused rather than copying the frame twice.
     ce::dx12_pre_third_party_capture::NoteActiveSwapChain(pSwapChain, gameQueue);
     thirdPartyFrameState = ce::dx12_pre_third_party_capture::ConsumeFrameCaptureStateForPresent();
-    // This renderer owns an independent backbuffer/queue/completion contract. Run it before InitOverlayBackend: once the
-    // transition cooldown reaches zero, InitOverlayBackend skips normal-backend initialization while runtime-owned FSR
-    // presentation is active (the frame continues only for capture). The route must not depend on anything InitOverlayBackend
-    // or later decides, or the proven topmost owner retires and the callback baseline resumes, changing the
-    // translucent overlay blend and putting foreign overlays above CE again.
-    if (allowOverlayRender && !suspendOverlayRender && !dx12_hook_s_insideECL) {
-        independentFSRTopmostCompositedThisPresent =
-            TryCompositeOverlayBelowForeignChainForRuntimeOwnedFSR();
-    }
     // The post-process pass does not need the overlay. While overlay init is deferred or backing off
     // (startup grace, resume settle, repeated init failures) it keeps correcting frames, but only in
     // states where CE work on the game queue is as safe as in a plain game.

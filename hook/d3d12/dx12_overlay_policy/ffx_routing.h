@@ -701,46 +701,11 @@ inline bool ShouldKeepOverlayLiveAcrossNativeFSRGameSwapchainRecovery(bool strea
            !deviceRemoved;
 }
 
-enum class BelowForeignChainFSRDeepDrawDecision {
-    kUnavailable,
-    kDrawOnSwapchainQueue,
-};
-
-// Native FSR FG + foreign overlay chain layering:
-// AMD's official FFX present callback composites CE's overlay directly into the runtime's output
-// command list with zero extra ExecuteCommandLists calls, zero extra fences, and zero presenter-
-// thread stalls. Submitting an extra command list on AMD's presentation queue (the former Route B)
-// desyncs AMD's QPC-timed presenter pacing and causes on-screen frame pacing stutter / alternating
-// flip intervals (Talos Reawakened).
-// When the official FFX present callback is active and healthy, CE must NOT yield to an extra
-// swapchain-queue submission; the zero-overhead official callback is strictly preferred.
-inline BelowForeignChainFSRDeepDrawDecision DecideBelowForeignChainFSRDeepDraw(
-    bool presentInterceptedBelowForeignChain, bool foreignOverlayLoaded, bool nativeFSRActive,
-    bool runtimeOwnedNativeFGPresentPath, bool nativeFSRInternalNoCallbackComposition,
-    bool ffxPresentCallbackActive, bool ffxPresentCallbackStalled, bool explicitNativeFSROffPending,
-    bool protectedOfficialFFXStartupQuiesced, bool hasSwapchainQueue, bool submitQueueIsSwapchainQueue,
-    bool deviceRemoved, bool shuttingDown) {
-    (void)presentInterceptedBelowForeignChain;
-    (void)foreignOverlayLoaded;
-    (void)nativeFSRActive;
-    (void)runtimeOwnedNativeFGPresentPath;
-    (void)nativeFSRInternalNoCallbackComposition;
-    (void)ffxPresentCallbackActive;
-    (void)ffxPresentCallbackStalled;
-    (void)explicitNativeFSROffPending;
-    (void)protectedOfficialFFXStartupQuiesced;
-    (void)hasSwapchainQueue;
-    (void)submitQueueIsSwapchainQueue;
-    (void)deviceRemoved;
-    (void)shuttingDown;
-    return BelowForeignChainFSRDeepDrawDecision::kUnavailable;
-}
-
-// The below-foreign-chain deep draw renders into the presented FFX swapchain's exact backbuffer, so its
-// renderer state is keyed by that presented swapchain rather than the FFX context's registered game-facing
-// proxy. That state must be retired before an explicit Streamline enable tears the FFX swapchain down:
-// command lists/backbuffer references kept alive across the teardown are the documented E_ACCESSDENIED
-// boundary for the game's swapchain resize/present. Never retire during ordinary FSR/DLSS steady state.
+// The final-output renderer draws into the presented FFX swapchain's exact backbuffer, so its state is keyed by
+// that presented swapchain rather than the FFX context's registered game-facing proxy. That state must be retired
+// before an explicit Streamline enable tears the FFX swapchain down: command lists/backbuffer references kept
+// alive across the teardown are the documented E_ACCESSDENIED boundary for the game's swapchain resize/present.
+// Never retire during ordinary FSR/DLSS steady state.
 inline bool ShouldRetireNativeFSRSuspendOverlayStatesBeforeStreamlineEnable(fg_runtime::RuntimeMode runtimeMode,
                                                                             bool fgRuntimeOwnsSwapchain) {
     return runtimeMode == fg_runtime::RuntimeMode::kFSRFG && fgRuntimeOwnsSwapchain;

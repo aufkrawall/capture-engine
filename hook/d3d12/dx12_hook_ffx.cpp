@@ -329,7 +329,6 @@ bool RenderOverlayViaFFXPresentCallback(const ce::ffx_api::CallbackDescFrameGene
 }
 
 void DX12_OnNativeFSRPresentCallbackRoutingConfigured(bool enabled, bool bridgeActive, bool appCallbackProvided) {
-    DX12_ResetBelowForeignChainFSRTopmostSubmitProof("native FSR callback routing changed");
     DX12_ClearNoCallbackFSRTopmostBatchAfterComposedFrames("native FSR callback routing changed");
     const bool previousInternalNoCallbackComposition =
         dx12_hook_g_NativeFSRInternalNoCallbackComposition.load(std::memory_order_acquire);
@@ -373,7 +372,6 @@ void DX12_OnNativeFSRPresentCallbackRoutingConfigured(bool enabled, bool bridgeA
 }
 
 void DX12_OnNativeFSRFrameGenerationContextsDestroyed() {
-    DX12_ResetBelowForeignChainFSRTopmostSubmitProof("native FSR contexts destroyed");
     ForceClearNativeFSRInternalNoCallbackComposition("native FSR contexts destroyed");
     DX12_UnregisterNativeFSRSwapchainPresentationQueue(nullptr, "all native FSR contexts destroyed");
     // The destroyed contexts are the strong half of the "stronger off signal":
@@ -395,8 +393,6 @@ void DX12_OnNativeFSRFrameGenerationContextsDestroyed() {
 
 void DX12_OnNativeFSRFrameGenerationConfigured(bool enabled, bool retainedPresentCallbackBridge) {
     static std::atomic<int> s_nativeFSROffRuntimeTeardownLogCount{0};
-    DX12_ResetBelowForeignChainFSRTopmostSubmitProof(
-        enabled ? "native FSR epoch enabled" : "native FSR epoch disabled");
     if (enabled) {
         g_RenderWatchdog.SetRuntimePresentationMonitor(true);
         s_nativeFSROffRuntimeTeardownLogCount.store(0, std::memory_order_release);
@@ -633,20 +629,19 @@ uint32_t DX12_RenderOverlayViaFFXPresentCallback(ce::ffx_api::CallbackDescFrameG
         }
     }
     const bool nativeNoCallbackComposition = DX12_IsNativeFSRInternalNoCallbackCompositionActive();
-    const bool belowForeignTopmostSubmitProven = DX12_ConsumeBelowForeignChainFSRTopmostSubmitProof();
     const bool completedNoCallbackTopmostBatch = DX12_IsNoCallbackFSRTopmostBatchActive();
     const bool callbackYieldsToTopmostRoute =
         ce::dx12_overlay_policy::ShouldYieldFFXPresentCallbackToTopmostRoute(
-            nativeNoCallbackComposition, belowForeignTopmostSubmitProven, completedNoCallbackTopmostBatch);
+            nativeNoCallbackComposition, completedNoCallbackTopmostBatch);
     static std::atomic<bool> s_callbackYieldedToTopmostRoute{false};
     if (s_callbackYieldedToTopmostRoute.exchange(callbackYieldsToTopmostRoute, std::memory_order_acq_rel) !=
         callbackYieldsToTopmostRoute) {
         HookLogImportant(
             "[OVERLAY LAYER] FFX present-callback %s the proven topmost Present route "
-            "(noCallback=%d belowForeignSubmitProven=%d finalBatchComplete=%d) — visible draw ownership moves; "
+            "(noCallback=%d finalBatchComplete=%d) — visible draw ownership moves; "
             "frame-time sampling remains independently owned by the displayed-output observer",
             callbackYieldsToTopmostRoute ? "YIELDS TO" : "RESUMES FROM", nativeNoCallbackComposition ? 1 : 0,
-            belowForeignTopmostSubmitProven ? 1 : 0, completedNoCallbackTopmostBatch ? 1 : 0);
+            completedNoCallbackTopmostBatch ? 1 : 0);
     }
 
     const bool probeSuppressesBridgeOverlay =

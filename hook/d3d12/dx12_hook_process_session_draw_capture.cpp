@@ -18,9 +18,9 @@ ProcessFrameFlow FrameProcessSession::PublishPostOverlayCapture() {
         if (fallbackCount <= 5 || (fallbackCount % 3000) == 0) {
             HookLogImportant(
                 "DX12: Overlay-free capture published after the overlay draw chain did not reach it "
-                "(overlayInit=%d syncInit=%d independentFSRTopmost=%d runtimeOwns=%d count=%llu)",
+                "(overlayInit=%d syncInit=%d runtimeOwns=%d count=%llu)",
                 dx12_hook_g_State.overlayInit ? 1 : 0, dx12_hook_g_State.syncInit ? 1 : 0,
-                independentFSRTopmostCompositedThisPresent ? 1 : 0, dx12_hook_g_FGRuntimeOwnsSwapchain ? 1 : 0,
+                dx12_hook_g_FGRuntimeOwnsSwapchain ? 1 : 0,
                 static_cast<unsigned long long>(fallbackCount));
         }
     }

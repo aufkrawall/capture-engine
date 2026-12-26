@@ -21,7 +21,6 @@ using ce::dx12_overlay_policy::PresenterBatch;
 using ce::dx12_overlay_policy::SameFinalECLBatchSignature;
 using ce::dx12_overlay_policy::ShouldAppendTopmostOverlayToFinalECLBatch;
 using ce::dx12_overlay_policy::ShouldGrantNoCallbackTopmostOwnership;
-using ce::dx12_overlay_policy::ShouldRenderAppCallbackTopmostOverlay;
 using ce::dx12_overlay_policy::ShouldRetireWarmFSRRendererForPresentationChange;
 using ce::dx12_overlay_policy::ShouldSampleFrameTimingFromFFXPresentCallback;
 using ce::dx12_overlay_policy::ShouldYieldFFXPresentCallbackToTopmostRoute;
@@ -75,19 +74,15 @@ TEST(FFXTopmostBatchPolicyTest, RefusesInvalidOrUnrepresentableBatch) {
     EXPECT_FALSE(ShouldAppendTopmostOverlayToFinalECLBatch(true, 2, target, 0x1234, 0x9876, 1, 129, 129));
 }
 
-TEST(FFXTopmostBatchPolicyTest, CallbackYieldsOnlyToAProvenLaterTopmostRoute) {
+TEST(FFXTopmostBatchPolicyTest, CallbackYieldsOnlyToTheCompletedNoCallbackRoute) {
     EXPECT_FALSE(ShouldYieldFFXPresentCallbackToTopmostRoute(
-        /*nativeNoCallbackComposition=*/false, /*belowForeignTopmostSubmitProven=*/false,
-        /*completedNoCallbackTopmostBatch=*/false));
-    EXPECT_TRUE(ShouldYieldFFXPresentCallbackToTopmostRoute(
-        /*nativeNoCallbackComposition=*/false, /*belowForeignTopmostSubmitProven=*/true,
-        /*completedNoCallbackTopmostBatch=*/false));
+        /*nativeNoCallbackComposition=*/false, /*completedNoCallbackTopmostBatch=*/false));
     EXPECT_FALSE(ShouldYieldFFXPresentCallbackToTopmostRoute(
-        /*nativeNoCallbackComposition=*/true, /*belowForeignTopmostSubmitProven=*/true,
-        /*completedNoCallbackTopmostBatch=*/false));
+        /*nativeNoCallbackComposition=*/false, /*completedNoCallbackTopmostBatch=*/true));
+    EXPECT_FALSE(ShouldYieldFFXPresentCallbackToTopmostRoute(
+        /*nativeNoCallbackComposition=*/true, /*completedNoCallbackTopmostBatch=*/false));
     EXPECT_TRUE(ShouldYieldFFXPresentCallbackToTopmostRoute(
-        /*nativeNoCallbackComposition=*/true, /*belowForeignTopmostSubmitProven=*/false,
-        /*completedNoCallbackTopmostBatch=*/true));
+        /*nativeNoCallbackComposition=*/true, /*completedNoCallbackTopmostBatch=*/true));
 }
 
 TEST(FFXTopmostBatchPolicyTest, NoCallbackOwnershipRequiresCompletedProbeAndRetiredBaseline) {
@@ -270,11 +265,6 @@ TEST(FFXTopmostBatchPolicyTest, OnlyTheSwapchainsCreatorPresentingBelowTheRuntim
     EXPECT_FALSE(IsNestedSwapchainPresenter(0, 0, false));
 }
 
-TEST(FFXTopmostBatchPolicyTest, AppCallbackTopmostRouteStartsWithNonVisibleProbe) {
-    EXPECT_FALSE(ShouldRenderAppCallbackTopmostOverlay(/*routeArmed=*/false));
-    EXPECT_TRUE(ShouldRenderAppCallbackTopmostOverlay(/*routeArmed=*/true));
-}
-
 TEST(FFXTopmostBatchPolicyTest, TemporaryRoutingChangesKeepWarmRendererResources) {
     EXPECT_FALSE(ShouldRetireWarmFSRRendererForPresentationChange(
         /*hadPresentation=*/true, /*hasReplacementPresentation=*/false,
@@ -368,110 +358,23 @@ TEST(FFXTopmostBatchSourceTest, FallbackAndInlineRenderersCoexistAndHandoffWitho
     EXPECT_EQ(topmostBatch.find("HasPendingInlineRender"), std::string::npos);
 }
 
-TEST(FFXTopmostBatchSourceTest, AppCallbackHandoffProvesRouteBeforeFirstVisibleTopmostDraw) {
-    const std::string ownerQueue = ReadSource("hook/d3d12/dx12_hook_ffx_owner_queue.cpp");
-    ASSERT_FALSE(ownerQueue.empty());
-
-    const size_t probe = ownerQueue.find("const bool activationProbe =");
-    const size_t drawGate = ownerQueue.find("request.renderOverlay = !activationProbe;", probe);
-    const size_t arm = ownerQueue.find(
-        "g_BelowForeignChainFSRTopmostRouteArmed.store(true, std::memory_order_release);", drawGate);
-    const size_t visibleNote = ownerQueue.find("if (!activationProbe) {", arm);
-    ASSERT_NE(probe, std::string::npos);
-    ASSERT_NE(drawGate, std::string::npos);
-    ASSERT_NE(arm, std::string::npos);
-    ASSERT_NE(visibleNote, std::string::npos);
-    EXPECT_LT(probe, drawGate);
-    EXPECT_LT(drawGate, arm);
-    EXPECT_LT(arm, visibleNote);
-}
-
-TEST(FFXTopmostBatchSourceTest, AppCallbackTopmostRouteRunsBeforeNormalBackendEarlyReturns) {
-    const std::string processSession = ReadSource("hook/d3d12/dx12_hook_process_session.cpp");
-    const std::string phase3Source = ReadSource("hook/d3d12/dx12_hook_process_session_stage3_overlay_init.cpp");
-    const std::string phase5 = ReadSource("hook/d3d12/dx12_hook_process_session_stage5_fg_transition.cpp");
-    const std::string drawMain = ReadSource("hook/d3d12/dx12_hook_process_session_draw_main.cpp");
-    ASSERT_FALSE(processSession.empty());
-    ASSERT_FALSE(phase3Source.empty());
-    ASSERT_FALSE(phase5.empty());
-    ASSERT_FALSE(drawMain.empty());
-
-    const size_t phase2 = processSession.find("flow = TrackSwapchainAndSelectQueue();");
-    const size_t independentRoute =
-        processSession.find("TryCompositeOverlayBelowForeignChainForRuntimeOwnedFSR()", phase2);
-    const size_t phase3 = processSession.find("flow = InitOverlayBackend();", independentRoute);
-    ASSERT_NE(phase2, std::string::npos);
-    ASSERT_NE(independentRoute, std::string::npos);
-    ASSERT_NE(phase3, std::string::npos);
-    EXPECT_LT(phase2, independentRoute);
-    EXPECT_LT(independentRoute, phase3)
-        << "normal-backend InitOverlayBackend returns after the FSR cooldown and must not preempt the independent route";
-    const size_t runtimeOwnedSkip =
-        phase3Source.find("ShouldSkipSeparateOverlayGpuWorkForCurrentSwapchain(");
-    const size_t runtimeOwnedFlow = phase3Source.find("return ProcessFrameFlow::", runtimeOwnedSkip);
+TEST(FFXTopmostBatchSourceTest, RuntimeOwnedDeferralSkipsOnlyTheNormalBackendInit) {
+    const std::string source = ReadSource("hook/d3d12/dx12_hook_process_session_stage3_overlay_init.cpp");
+    const size_t runtimeOwnedSkip = source.find("ShouldSkipSeparateOverlayGpuWorkForCurrentSwapchain(");
+    const size_t runtimeOwnedFlow = source.find("return ProcessFrameFlow::", runtimeOwnedSkip);
     ASSERT_NE(runtimeOwnedSkip, std::string::npos);
     ASSERT_NE(runtimeOwnedFlow, std::string::npos);
-    EXPECT_EQ(phase3Source.find("return ProcessFrameFlow::kSkipOverlayInit;", runtimeOwnedSkip), runtimeOwnedFlow)
-        << "InitOverlayBackend's runtime-owned FSR deferral skips only the normal-backend init";
-
-    const size_t drawFrame = phase5.find("ProcessFrameFlow FrameProcessSession::DrawOverlayFrame()");
-    ASSERT_NE(drawFrame, std::string::npos);
-    EXPECT_EQ(phase5.find("TryCompositeOverlayBelowForeignChainForRuntimeOwnedFSR()", drawFrame), std::string::npos);
-    EXPECT_NE(phase5.find("independentFSRTopmostCompositedThisPresent", drawFrame), std::string::npos);
-    const size_t oldNestedSite = drawMain.find("ProcessFrameFlow FrameProcessSession::DrawSkipAndCounters()");
-    const size_t helperDefinition =
-        drawMain.find("bool FrameProcessSession::TryCompositeOverlayBelowForeignChainForRuntimeOwnedFSR()", oldNestedSite);
-    ASSERT_NE(oldNestedSite, std::string::npos);
-    ASSERT_NE(helperDefinition, std::string::npos);
-    const std::string oldNestedBody = drawMain.substr(oldNestedSite, helperDefinition - oldNestedSite);
-    EXPECT_EQ(oldNestedBody.find("TryCompositeOverlayBelowForeignChainForRuntimeOwnedFSR()"), std::string::npos)
-        << "the independent renderer must not be re-nested behind the normal backend skip gate";
+    EXPECT_EQ(source.find("return ProcessFrameFlow::kSkipOverlayInit;", runtimeOwnedSkip), runtimeOwnedFlow);
 }
 
-TEST(FFXTopmostBatchSourceTest, AppCallbackRouteReusesWarmMarkerRendererAndPinsPresentationQueue) {
+TEST(FFXTopmostBatchSourceTest, NoCallbackActivationPrewarmsTheCallbackAdapter) {
     const std::string callbackAdapter = ReadSource("hook/d3d12/dx12_hook_ffx_overlay_adapter.cpp");
-    const std::string ownerQueue = ReadSource("hook/d3d12/dx12_hook_ffx_owner_queue.cpp");
     const std::string topmostBatch = ReadSource("hook/d3d12/dx12_hook_ffx_topmost_batch.cpp");
-    const std::string renderer = ReadSource("hook/d3d12/dx12_ffx_suspend_overlay.cpp");
-    const std::string drawMain = ReadSource("hook/d3d12/dx12_hook_process_session_draw_main.cpp");
-    ASSERT_FALSE(callbackAdapter.empty());
-    ASSERT_FALSE(ownerQueue.empty());
-    ASSERT_FALSE(topmostBatch.empty());
-    ASSERT_FALSE(renderer.empty());
-    ASSERT_FALSE(drawMain.empty());
-
-    const size_t deepComposite = ownerQueue.find(
-        "bool DX12_CompositeOverlayBelowForeignChainForRuntimeOwnedFSR(");
-    ASSERT_NE(deepComposite, std::string::npos);
-    const std::string deepCompositeBody = ownerQueue.substr(deepComposite);
-    const size_t helper =
-        drawMain.find("bool FrameProcessSession::TryCompositeOverlayBelowForeignChainForRuntimeOwnedFSR()");
-    const size_t nextFunction = drawMain.find("ProcessFrameFlow FrameProcessSession::ExecuteDrawTransaction()", helper);
-    ASSERT_NE(helper, std::string::npos);
-    ASSERT_NE(nextFunction, std::string::npos);
-    const std::string helperBody = drawMain.substr(helper, nextFunction - helper);
-
-    EXPECT_NE(deepCompositeBody.find("request.inlineCompletionMarker = true;"), std::string::npos);
-    EXPECT_EQ(deepCompositeBody.find("request.signalFence = &SignalNativeFSROwnerQueueOverlayFence;"),
-              std::string::npos);
     EXPECT_NE(topmostBatch.find("request.embeddedInExistingBatch = true;"), std::string::npos);
-    EXPECT_NE(renderer.find("request.inlineCompletionMarker ? g_InlineProxyStates : g_ProxyStates"),
-              std::string::npos);
-    EXPECT_NE(topmostBatch.find(
-                  "DX12_PrewarmFFXPresentCallbackOverlayAdapter(g_TopmostBatchSwapChain, queue)"),
+    EXPECT_NE(topmostBatch.find("DX12_PrewarmFFXPresentCallbackOverlayAdapter(g_TopmostBatchSwapChain, queue)"),
               std::string::npos);
     EXPECT_NE(callbackAdapter.find("\"no-callback topmost prewarm\", false"), std::string::npos);
     EXPECT_NE(callbackAdapter.find("\"live app-callback\", true"), std::string::npos);
-
-    EXPECT_NE(helperBody.find("presentationQueue = dx12_hook_g_SwapchainQueue;"), std::string::npos);
-    EXPECT_NE(helperBody.find("presentationQueue->AddRef();"), std::string::npos);
-    EXPECT_NE(helperBody.find(
-                  "DX12_CompositeOverlayBelowForeignChainForRuntimeOwnedFSR(pSwapChain, presentationQueue)"),
-              std::string::npos);
-    EXPECT_NE(helperBody.find("presentationQueue->Release();"), std::string::npos);
-    EXPECT_EQ(helperBody.find(
-                  "DX12_CompositeOverlayBelowForeignChainForRuntimeOwnedFSR(pSwapChain, gameQueue)"),
-              std::string::npos);
 }
 
 TEST(FFXTopmostBatchSourceTest, HiddenCallbackHasNoDiagnosticGpuTailAndStillPublishesTiming) {
@@ -538,30 +441,25 @@ TEST(FFXTopmostBatchSourceTest, RoutingEdgesRetainWarmStateAndHotDiagnosticsAreS
 }
 
 // The no-callback route retires for the frames after the change; the frames AMD still composes keep it.
-TEST(FFXTopmostBatchSourceTest, CallbackRoutingChangeRetiresBothTopmostRoutes) {
+TEST(FFXTopmostBatchSourceTest, CallbackRoutingChangeRetiresTheTopmostRouteFirst) {
     const std::string source = ReadSource("hook/d3d12/dx12_hook_ffx.cpp");
     ASSERT_FALSE(source.empty());
 
     const size_t configured = source.find("void DX12_OnNativeFSRPresentCallbackRoutingConfigured(");
-    const size_t appRouteReset = source.find("DX12_ResetBelowForeignChainFSRTopmostSubmitProof(", configured);
     const size_t noCallbackRouteReset =
         source.find("DX12_ClearNoCallbackFSRTopmostBatchAfterComposedFrames(", configured);
     const size_t stateWrite = source.find("dx12_hook_g_FFXPresentCallbackBridgeExpected.store(", configured);
     ASSERT_NE(configured, std::string::npos);
-    ASSERT_NE(appRouteReset, std::string::npos);
     ASSERT_NE(noCallbackRouteReset, std::string::npos);
     ASSERT_NE(stateWrite, std::string::npos);
-    EXPECT_LT(appRouteReset, stateWrite);
     EXPECT_LT(noCallbackRouteReset, stateWrite);
 }
 
 TEST(FFXTopmostBatchSourceTest, CallbackDrawAndFrameTimingUseIndependentExactOwners) {
     const std::string source = ReadSource("hook/d3d12/dx12_hook_ffx.cpp");
     const std::string metrics = ReadSource("hook/d3d12/dx12_hook_ffx_metrics.cpp");
-    const std::string ownerQueue = ReadSource("hook/d3d12/dx12_hook_ffx_owner_queue.cpp");
     ASSERT_FALSE(source.empty());
     ASSERT_FALSE(metrics.empty());
-    ASSERT_FALSE(ownerQueue.empty());
 
     const size_t decision = source.find("const bool callbackYieldsToTopmostRoute =");
     // Matched in two parts so a diagnostic conjunct (the frame-generation cost probe) can sit
@@ -588,18 +486,6 @@ TEST(FFXTopmostBatchSourceTest, CallbackDrawAndFrameTimingUseIndependentExactOwn
     EXPECT_LT(deepPresentObserver, timingDecision);
     EXPECT_LT(timingDecision, timingGate);
     EXPECT_LT(timingGate, timingUpdate);
-
-    // App-callback draw proof is one-shot: every successful deep submit arms exactly the next callback. Frame
-    // timing independently belongs to the deep Present observer whenever it exists, even before topmost draw
-    // ownership transfers, so one output cannot be sampled at both the callback and Present boundaries.
-    EXPECT_NE(source.find("DX12_ConsumeBelowForeignChainFSRTopmostSubmitProof()", decision - 300),
-              std::string::npos);
-    EXPECT_NE(ownerQueue.find(
-                  "g_BelowForeignChainFSRTopmostSubmitProven.exchange(false, std::memory_order_acq_rel)"),
-              std::string::npos);
-    EXPECT_NE(ownerQueue.find(
-                  "g_BelowForeignChainFSRTopmostSubmitProven.store(true, std::memory_order_release)"),
-              std::string::npos);
 }
 
 }  // namespace

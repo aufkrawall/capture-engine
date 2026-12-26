@@ -61,7 +61,6 @@ private:
     bool exactRuntimePresentedSwapchainLifetimeProof = false;
     bool exactPrewarmedPostSLHandoffBackendPreservedThisPresent = false;
     uint64_t streamlineNormalRenderToken = 0;
-    bool independentFSRTopmostCompositedThisPresent = false;
     ce::dx12::FrameRenderAdmission<std::recursive_mutex> renderAdmission;
     bool allowOverlayRender;
     SharedMemoryLayout* observerModeShm;
@@ -179,7 +178,6 @@ private:
     ProcessFrameFlow DrawCooldownAndRoute();
     ProcessFrameFlow DrawMain();
     ProcessFrameFlow DrawSkipAndCounters();
-    bool TryCompositeOverlayBelowForeignChainForRuntimeOwnedFSR();
     struct DrawOperations;
     void LogFrameMetrics();
     void CompleteDrawSubmissionMetrics();
