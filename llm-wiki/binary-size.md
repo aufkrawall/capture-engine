@@ -34,6 +34,10 @@ of the game, render thread or not. Everything else only costs disk and installer
   Large state belongs on the heap, allocated when its feature runs, or zero-filled (`.bss`). Watch for statics whose
   default member initializers are not all zero (`= UINT64_MAX`, `= -1`, `= true`): the whole object, array included,
   then lands in `.data`.
+- The x64 hook reached that TLS ceiling on 2026-12-26 (16608 bytes). The FSR presenter trace's 128 batches (5 KiB) moved to
+  the heap, allocated at a presenter thread's first batch. Largest per-thread variables: `llvm-pdbutil dump --symbols
+  --globals <pdb>`, sort the `S_LTHREAD32`/`S_GTHREAD32` offsets. The check runs after the tests, also with
+  `--skip-package`: read `success=` in `latest_summary.txt`, passed tests alone do not say it.
 - Shader bytecode headers use `inline constexpr` arrays: `static const` gave the D3D11 and D3D12 translation units
   each a copy (about 57 KiB per hook DLL).
 

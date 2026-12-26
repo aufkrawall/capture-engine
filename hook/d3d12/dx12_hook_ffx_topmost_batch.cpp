@@ -8,14 +8,14 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <memory>
+#include <new>
 
 namespace {
 
 constexpr size_t kMaxObservedECLBatches = 128;
 constexpr size_t kCombinedECLBatchCapacity = 129;
 
-// Unpadded (40 bytes on x64): the per-thread trace holds 128 of them, and the hook DLL's thread-local template has a
-// hard ceiling (16 KiB; a 48-byte entry took it to 17184 bytes).
 struct ObservedECLBatch {
     uintptr_t callSite = 0;
     ID3D12CommandQueue* queue = nullptr;
@@ -24,11 +24,9 @@ struct ObservedECLBatch {
     bool relayed = false;
     bool fromNestedPresenter = false;  // callSite is in the nested presenter's image (DX12FFXPresentation)
 };
-static_assert(sizeof(ObservedECLBatch) <= 3 * sizeof(uintptr_t) + 2 * sizeof(uint64_t),
-              "the presenter trace counts against the TLS template ceiling");
+using ObservedECLBatches = std::array<ObservedECLBatch, kMaxObservedECLBatches>;
 
 struct PresenterFrameTrace {
-    std::array<ObservedECLBatch, kMaxObservedECLBatches> batches = {};
     size_t count = 0;
     bool overflow = false;
     bool appendSucceeded = false;
@@ -50,6 +48,9 @@ struct EmbeddedBatchSubmitContext {
 };
 
 thread_local PresenterFrameTrace t_PresenterFrameTrace;
+// The trace's first `count` batches. On the heap from a thread's first batch on: few threads submit while FSR runs without
+// a callback, and what is thread-local costs its size in every thread of the game (llm-wiki/binary-size.md, 16 KiB).
+thread_local std::unique_ptr<ObservedECLBatches> t_ObservedBatches;
 thread_local EmbeddedBatchSubmitContext* t_EmbeddedBatchSubmitContext = nullptr;
 // The runtime's Present call site its last Present found on this thread: a relayed batch there is inside that call.
 thread_local uintptr_t t_LastRuntimePresentSite = 0;
@@ -151,7 +152,10 @@ uintptr_t RecordECLBatch(ID3D12CommandQueue* queue, const void* callSite) {
         AdvanceFFXComposingFrame(t_FFXForwardFrame, /*atFirstSubmission=*/true);
     }
     const auto immediateSite = reinterpret_cast<uintptr_t>(callSite);
-    if (t_PresenterFrameTrace.count == t_PresenterFrameTrace.batches.size()) {
+    if (!t_ObservedBatches) {
+        t_ObservedBatches.reset(new (std::nothrow) ObservedECLBatches());
+    }
+    if (!t_ObservedBatches || t_PresenterFrameTrace.count == kMaxObservedECLBatches) {
         t_PresenterFrameTrace.overflow = true;
         return immediateSite;
     }
@@ -179,7 +183,7 @@ uintptr_t RecordECLBatch(ID3D12CommandQueue* queue, const void* callSite) {
     } else if (t_PresenterFrameTrace.lastCompositionFrame != 0) {
         composingFrame = t_PresenterFrameTrace.lastCompositionFrame;
     }
-    t_PresenterFrameTrace.batches[t_PresenterFrameTrace.count++] = {
+    (*t_ObservedBatches)[t_PresenterFrameTrace.count++] = {
         submitSite, queue, composingFrame, immediateSite, relayed, fromNested};
     return submitSite;
 }
@@ -192,7 +196,7 @@ size_t AttributionBatchIndex() {
     uintptr_t runtimeEnd = 0;
     if (DX12_GetPresentingFFXRuntimeImage(&runtimeBase, &runtimeEnd)) {
         for (size_t i = t_PresenterFrameTrace.count; i-- > 0;) {
-            const auto& batch = t_PresenterFrameTrace.batches[i];
+            const auto& batch = (*t_ObservedBatches)[i];
             if (!batch.relayed && IsInRuntimeImage(batch.callSite, runtimeBase, runtimeEnd)) {
                 return i;
             }
@@ -205,7 +209,7 @@ bool OutputAttributionForBatch(size_t index, DX12FFXOutputAttribution* out) {
     if (!out || t_PresenterFrameTrace.overflow || index >= t_PresenterFrameTrace.count) {
         return false;
     }
-    out->frame = t_PresenterFrameTrace.batches[index].composingFrame;
+    out->frame = (*t_ObservedBatches)[index].composingFrame;
     out->record = g_FFXFrameOwners.Lookup(out->frame);
     out->topmostDrawn = t_PresenterFrameTrace.overlayDrawn;
     return out->frame != 0;
@@ -464,7 +468,7 @@ void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool rou
     if (routeEligible && swapChain && traceUsable) {
         std::array<ce::dx12_overlay_policy::PresenterBatch, kMaxObservedECLBatches> batches = {};
         for (size_t i = 0; i < t_PresenterFrameTrace.count; ++i) {
-            const ObservedECLBatch& batch = t_PresenterFrameTrace.batches[i];
+            const ObservedECLBatch& batch = (*t_ObservedBatches)[i];
             batches[i] = {batch.callSite, reinterpret_cast<uintptr_t>(batch.queue),
                           runtimeImageKnown && IsInRuntimeImage(batch.callSite, runtimeBase, runtimeEnd),
                           batch.relayed, ownerQueue != nullptr && batch.queue == ownerQueue, batch.fromNestedPresenter};
@@ -487,7 +491,7 @@ void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool rou
             uint64_t key = ce::log_meter::FieldKey(
                 swapChain, t_PresenterFrameTrace.count, t_PresenterFrameTrace.overflow, runtimePresentSite, runtimeBase);
             for (size_t i = 0; i < t_PresenterFrameTrace.count; ++i) {
-                const auto& batch = t_PresenterFrameTrace.batches[i];
+                const auto& batch = (*t_ObservedBatches)[i];
                 ce::log_meter::MixFieldBytes(key, batch.callSite);
                 ce::log_meter::MixFieldBytes(key, batch.queue);
                 ce::log_meter::MixFieldBytes(key, batch.relayed);
@@ -515,7 +519,7 @@ void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool rou
                 // missed queue-proxy return address. Never include the full per-output stack in the log.
                 const size_t reported = std::min(t_PresenterFrameTrace.count, size_t{8});
                 for (size_t i = 0; i < reported; ++i) {
-                    const auto& batch = t_PresenterFrameTrace.batches[i];
+                    const auto& batch = (*t_ObservedBatches)[i];
                     char site[MAX_PATH + 32] = {};
                     char submitter[MAX_PATH + 32] = {};
                     DX12_DescribeCodeAddress(batch.callSite, site, sizeof(site));
@@ -598,8 +602,8 @@ void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool rou
                 stableFrames >= 2 ? "STABLE" : "learning", swapChain, anchorQueue,
                 reinterpret_cast<void*>(observed.callSite), observed.ordinal, t_PresenterFrameTrace.count,
                 batchesAfterAnchor,
-                t_PresenterFrameTrace.batches[anchorIndex].fromNestedPresenter ? "nested-presenter"
-                : t_PresenterFrameTrace.batches[anchorIndex].relayed           ? "runtime-via-queue-proxy"
+                (*t_ObservedBatches)[anchorIndex].fromNestedPresenter ? "nested-presenter"
+                : (*t_ObservedBatches)[anchorIndex].relayed           ? "runtime-via-queue-proxy"
                 : runtimeImageKnown                                            ? "runtime-image"
                                                                                : "last-batch",
                 static_cast<unsigned long>(GetCurrentThreadId()), stableFrames,
