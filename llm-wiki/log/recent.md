@@ -1,9 +1,10 @@
 # llm-wiki Log
 
-### 2026-12-26 - The Web UI offered rate controls the chosen encoder does not have
+### 2026-12-26 - The Web UI offered what the chosen encoder refuses: rate controls, 10-bit and HDR
 
-- All nine modes were listed for every encoder; ICQ with NVENC failed the start, and `auto` passed over NVENC for WMF. The lists per encoder
-  are now in the layout and a test holds them against the media engine (`webui-settings-fields.md`). Checked in the browser suite, not in a recording.
+- All nine rate controls were listed for every encoder; ICQ with NVENC failed the start, and `auto` passed over NVENC for WMF. The same held for
+  10-bit and HDR with WMF, with H.264 on AMD and Intel (HDR: any H.264), and with AMF's pre-analysis rate controls. The layout now states the limits and
+  a test holds them against the media engine (`webui-settings-fields.md`). Checked in the browser suite, not in a recording.
 
 ### 2026-12-26 - An outside review with 15 findings: all of them hold, all are fixed
 

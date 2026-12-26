@@ -207,19 +207,20 @@ answer({
 """
 
 # The rate controls the page offers follow the encoder, and so do the rows that wait for one. The lists are the shipped
-# layout's, which tests/test_webui_settings_fields.cpp holds against the media engine.
+# layout's, which tests/test_webui_encoder_limits.cpp holds against the media engine.
 ENCODER_WORDS = r"""
 const layout = JSON.parse(fs.readFileSync(path.join(SCRIPTS, '..', 'layout', 'settings_layout.json'), 'utf8'));
 const ce = load({}, ['store_documents.js', 'value_formats.js', 'encoder_rows.js']);
 const placed = ce.storeDocuments.parseLayout(layout, ['toggle', 'select', 'segmented', 'number', 'choice']).rows;
 const row = placed.get('video.rate_control');
+const defaults = { 'Video.rate_control': 'VBR', 'Video.bit_depth': 'auto', 'Video.color_space': 'auto' };
 let values = {};
 let listed = [];
 const none = function () { return false; };
 ce.devices = { encoders: function () { return listed; } };
 ce.store = {
     scope: function () { return 'global'; },
-    entry: function (key) { return key === 'Video.rate_control' ? { type: 'enum', default: 'VBR' } : null; },
+    entry: function (key) { return defaults[key] ? { type: 'enum', default: defaults[key] } : null; },
     rowFor: function (key) { return placed.get(key.toLowerCase()) || null; },
     value: function (key) { return values[key] || ''; },
     origin: function () { return 'global'; }, diagnosticsFor: function () { return []; },
@@ -239,7 +240,28 @@ function look(encoder, ids, mode) {
         maximum: ce.rowBinding.applies('Video.max_bitrate')
     };
 }
+// What the bit depth and color space rows offer, what they refuse of the stored value and what they advise.
+function format(encoder, ids, mode, depth, color) {
+    values = { 'Video.encoder': encoder, 'Video.rate_control': mode, 'Video.bit_depth': depth, 'Video.color_space': color };
+    listed = machine(ids);
+    return ['video.bit_depth', 'video.color_space'].map(function (key) {
+        const placedRow = placed.get(key);
+        const state = ce.rowBinding.stateOf(placedRow);
+        return [Object.keys(placedRow.value_labels).filter(function (word) { return state.omit.indexOf(word) < 0; }).sort().join(' '),
+            state.diagnostics.length !== 0, state.loadNote !== ''];
+    });
+}
 answer({
+    formats: {
+        nvenc: format('hevc_nvenc', [], 'CQ', '10', 'bt2020'), h264: format('h264_nvenc', [], 'VBR', '10', 'bt2020'),
+        quickSync: format('h264_qsv', [], 'VBR', '10', 'bt709'), windows: format('av1_mf', [], 'VBR', '', ''),
+        safe: format('hevc_mf', [], 'VBR', '8', 'bt709'),
+        amd: format('hevc_amf', [], 'VBR', 'auto', 'auto'), amdQuality: format('hevc_amf', [], 'cq', '10', 'auto'),
+        automatic: format('auto', ['h264_nvenc', 'hevc_nvenc', 'h264_mf'], 'VBR', 'auto', 'auto'),
+        onlyH264: format('auto', ['h264_amf', 'hevc_mf'], 'VBR', 'auto', 'auto'),
+        codec: format('h264_auto', ['h264_amf', 'hevc_amf'], 'VBR', 'auto', 'auto'),
+        noList: format('auto', [], 'CQ', 'auto', 'auto')
+    },
     nvenc: look('hevc_nvenc', []), amf: look('av1_amf', ['av1_nvenc']), qsv: look('h264_qsv', []),
     windows: look('h264_mf', ['av1_nvenc'], 'CBR'), constant: look('hevc_nvenc', [], 'CBR'),
     automatic: look('auto', ['av1_nvenc', 'h264_mf']), laptop: look('auto', ['av1_nvenc', 'hevc_qsv'], 'icq'),
@@ -365,6 +387,7 @@ class PageRulesTest(unittest.TestCase):
 
     def test_the_rate_controls_follow_the_encoder(self) -> None:
         seen = self.run_rules(ENCODER_WORDS)
+        seen.pop("formats")
         common = "VBR CBR CQ CQP"
         offered = {name: look["offered"] for name, look in seen.items()}
         self.assertEqual(offered["nvenc"], common)
@@ -381,6 +404,24 @@ class PageRulesTest(unittest.TestCase):
             "stored": "NVENC cannot use ICQ, so recordings will not start. Choose another one.",
             "laptop": "NVENC cannot use ICQ, so Automatic will not pick it. Choose another one."
         }, "a stored mode the encoder lacks is explained; another spelling of one it has is fine")
+
+    def test_bit_depth_and_hdr_follow_the_encoder(self) -> None:
+        depths, colors = "10 8 auto", "auto bt2020 bt709"
+        no_ten, no_hdr = "8 auto", "auto bt709"
+        # Each row: what is offered, whether the stored value is refused, whether something is advised about it.
+        self.assertEqual(self.run_rules(ENCODER_WORDS)["formats"], {
+            "nvenc": [[depths, False, False], [colors, False, False]],
+            "h264": [[depths, False, False], [no_hdr, True, False]],
+            "quickSync": [[no_ten, True, False], [no_hdr, False, False]],
+            "windows": [[no_ten, False, True], [no_hdr, False, True]],
+            "safe": [[no_ten, False, False], [no_hdr, False, False]],
+            "amd": [[depths, False, False], [colors, False, False]],
+            "amdQuality": [[no_ten, True, False], [no_hdr, False, True]],
+            "automatic": [[depths, False, False], [colors, False, False]],
+            "onlyH264": [[no_ten, False, True], [no_hdr, False, True]],
+            "codec": [[no_ten, False, True], [no_hdr, False, True]],
+            "noList": [[depths, False, False], [colors, False, False]]
+        })
 
     def test_one_untimed_frame_and_one_stall_leave_a_readable_chart(self) -> None:
         seen = self.run_rules(UNTIMED)

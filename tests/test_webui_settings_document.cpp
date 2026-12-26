@@ -133,21 +133,24 @@ TEST(SettingsLayoutDocument, RefusesADocumentItCannotRender) {
         "values":["alac"],"omit":{"alac":{"32":"ALAC writes 24-bit."}}})"), error));
     EXPECT_NE(std::string::npos, error.find("only a select")) << error;
 
-    // The words of each encoder: every family is named, with words the row has, and only a list can leave one out.
-    auto per_encoder = [&](const std::string& widget, const std::string& lists) {
-        return one_row("Audio.bit_depth", widget, labels + R"(,"encoder_values":{)" + lists + "}");
+    // What some encoders cannot do: a rule that could never apply, or a warning without its sentence, is a mistake.
+    auto limited = [&](const std::string& widget, const std::string& rule) {
+        return one_row("Audio.bit_depth", widget, labels + R"(,"encoder_limits":[{)" + rule + "}]");
     };
-    ASSERT_TRUE(layout.Parse(per_encoder("select", R"("nvenc":["16","32"],"amf":["16"],"qsv":["16"],"mf":[])"), error))
-        << error;
-    EXPECT_EQ(4u, layout.FindRow("Audio.bit_depth")->encoder_values.size());
-    EXPECT_FALSE(layout.Parse(per_encoder("select", R"("nvenc":["16"],"amf":["16"],"qsv":["16"])"), error));
-    EXPECT_NE(std::string::npos, error.find("mf: missing")) << error;
-    EXPECT_FALSE(layout.Parse(per_encoder("select", R"("nvenc":["24"],"amf":[],"qsv":[],"mf":[])"), error));
+    ASSERT_TRUE(layout.Parse(limited("segmented", R"("encoders":["mf","h264","av1_amf"],"values":["32"],
+        "while":{"key":"Video.rate_control","values":["CQ"]})"), error)) << error;
+    EXPECT_EQ("Video.rate_control", layout.FindRow("Audio.bit_depth")->encoder_limits.at(0).while_key);
+    ASSERT_TRUE(layout.Parse(limited("select", R"("encoders":["mf"])"), error)) << error;
+    for (const char* unknown : {"x264", "h264_", "_amf", "amf_h264", "h264_amf_"}) {
+        EXPECT_FALSE(layout.Parse(limited("select", R"("encoders":[")" + std::string(unknown) + R"("])"), error));
+        EXPECT_NE(std::string::npos, error.find("unknown encoder")) << unknown << ": " << error;
+    }
+    EXPECT_FALSE(layout.Parse(limited("select", R"("encoders":["mf"],"values":["24"])"), error));
     EXPECT_NE(std::string::npos, error.find("no label for")) << error;
-    EXPECT_FALSE(layout.Parse(per_encoder("select", R"("nvenc":[],"amf":[],"qsv":[],"mf":[],"x264":[])"), error));
-    EXPECT_NE(std::string::npos, error.find("unknown member")) << error;
-    EXPECT_FALSE(layout.Parse(per_encoder("segmented", R"("nvenc":[],"amf":[],"qsv":[],"mf":[])"), error));
-    EXPECT_NE(std::string::npos, error.find("only a select")) << error;
+    EXPECT_FALSE(layout.Parse(limited("select", R"("encoders":["mf"],"advised":["16"])"), error));
+    EXPECT_NE(std::string::npos, error.find("when the word fails")) << error;
+    EXPECT_FALSE(layout.Parse(limited("ladder", R"("encoders":["mf"])"), error));
+    EXPECT_NE(std::string::npos, error.find("select or segmented")) << error;
 }
 
 // The shipped bundle stores the layout content-hashed ("layout/settings_layout.9f3c....json"), so the server finds it

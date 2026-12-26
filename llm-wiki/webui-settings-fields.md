@@ -22,13 +22,19 @@ file's spelling, and a wrong guess failed in silence:
   chosen (it records 24 whatever it is asked for), and a settings file that already holds `32` keeps its value with the
   sentence that says what is written instead. The layout states both under `depends_on.omit`
   (`frontend/webui/webui_layout.cpp`), so the sentence sits beside the word it explains rather than in a second place.
-- The same for a word the encoder lacks: `Video.rate_control` states the modes of each encoder family in the layout's
-  `encoder_values` (NVENC 4, AMF 8, Quick Sync 6). The engine refuses any other mode: with a named encoder the recording
-  does not start, with `auto` the vendor encoder is passed over (`plan` in the probe trail) and WMF records instead.
-  With `auto` and two vendors' cards only the modes both have are offered; without an encoder list all are. A family
-  with an empty list (WMF, which has `[MediaFoundation] rate_control`) does not read the setting: its row is hidden, and
-  a row that waits for it (`Video.max_bitrate`, which WMF does read) no longer does. A new mode in the engine needs the
-  layout too; `EachEncoderIsOfferedTheRateControlsItHas` compares the lists with `BuildEncoderOptionPlan`.
+- The same for what an encoder cannot do: `Video.rate_control`, `bit_depth` and `color_space` state it as `encoder_limits`
+  in the layout. A rule names encoders by family, codec or both (`amf`, `h264`, `h264_amf`), the words they refuse, and
+  optionally a condition (`while`: AMF has no 10-bit or HDR with CQ, QVBR, HQVBR and HQCBR, which need its 8-bit
+  pre-analysis). A rule without a word means the encoder does not read the setting: WMF has `[MediaFoundation]
+  rate_control`, so the general row is hidden, and a row that waits for it (`Video.max_bitrate`, which WMF does read) no
+  longer does. The engine refuses such a word: a named encoder does not start the recording, `auto` passes over the
+  vendor encoder (`plan` in the probe trail) and WMF records instead.
+- `advised` words stay in the list but get an amber note, because they fail only for some sources: `bit_depth=auto`
+  becomes 10-bit on an HDR or 10-bit display, `color_space=auto` becomes HDR in an HDR game.
+- With `encoder=auto` a word is withheld when a vendor's card has no encoder that can do it (two vendors: only what both
+  can do), and nothing is without an encoder list. `tests/test_webui_encoder_limits.cpp` compares every rule with
+  `BuildEncoderOptionPlan`, so a new mode or limit in the engine needs the layout too. Not covered, because only the
+  graphics card knows: 10-bit H.264 with NVENC, which older cards refuse.
 - A row that would change nothing is hidden, not explained: `VideoScaling.quality` and `sharpness` need
   `VideoScaling.enabled` (the schema's `depends_on`) and a size other than `native` (the layout's, with `except`, because
   a size can be any WxH). Both conditions have to hold, and values compare the way the loader reads them
@@ -44,7 +50,7 @@ file's spelling, and a wrong guess failed in silence:
 - `layout/settings_layout.json` picks per row: `format` (list in `webui_layout.cpp`), `unit`, `min`/`max`/`step`,
   `start` (where Custom begins), a `depends_on` of its own for keys the schema describes under another section
   (`Audio.bit_depth` is `SystemAudio.bit_depth` there), whose `omit` withholds a word from the list and carries the
-  sentence a file that already holds it gets, `encoder_values` (rules in `js/encoder_rows.js`), and `value_labels` as a
+  sentence a file that already holds it gets, `encoder_limits` (rules in `js/encoder_rows.js`), and `value_labels` as a
   name from the document's `value_sets`.
 - `load_note` in a row: what the setting costs the graphics card, shown in amber under the row while its value is known and
   none of the note's `off`. For NVENC, multi-pass, temporal AQ, lookahead and B-frames have one, each saying what was measured
@@ -67,8 +73,9 @@ file's spelling, and a wrong guess failed in silence:
 ## Tests
 
 `tests/test_webui_settings_fields.cpp` (layout rules against the schema, the encoder reads what the page writes),
+`tests/test_webui_encoder_limits.cpp` (what each encoder refuses),
 `tools/tests/test_webui_value_formats.py` (the rules under node over the shipped layout; the gate's `webui_rules` step), and
-`test_8n`/`test_8p`/`test_8p3` in `tools/tests/webui_settings_steps.py` (a real browser).
+`test_8n`/`test_8p`/`test_8p3`/`test_8p4` in `tools/tests/webui_settings_steps.py` (a real browser).
 
 ## Open
 

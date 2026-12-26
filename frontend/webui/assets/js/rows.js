@@ -140,11 +140,16 @@
 
         // Moving the selection is what an arrow key does in a radiogroup; the next update repaints aria-checked from
         // the value this reports.
-        function pick(index) {
-            const item = buttons[index];
+        function pick(index, step) {
+            // A word the row withholds is not there to be chosen.
+            let at = index;
+            for (let left = buttons.length; step && left > 0 && buttons[at].button.hidden; left -= 1) {
+                at = (at + step + buttons.length) % buttons.length;
+            }
+            const item = buttons[at];
             if (!item || item.button.disabled) return;
             buttons.forEach(function (other, position) {
-                other.button.tabIndex = position === index ? 0 : -1;
+                other.button.tabIndex = position === at ? 0 : -1;
             });
             item.button.focus();
             options.onChange(item.value);
@@ -159,24 +164,26 @@
                 const key = event.key;
                 if (key === 'ArrowRight' || key === 'ArrowDown') {
                     event.preventDefault();
-                    pick((from + 1) % buttons.length);
+                    pick((from + 1) % buttons.length, 1);
                 } else if (key === 'ArrowLeft' || key === 'ArrowUp') {
                     event.preventDefault();
-                    pick((from - 1 + buttons.length) % buttons.length);
+                    pick((from - 1 + buttons.length) % buttons.length, -1);
                 } else if (key === 'Home') {
                     event.preventDefault();
-                    pick(0);
+                    pick(0, 1);
                 } else if (key === 'End') {
                     event.preventDefault();
-                    pick(buttons.length - 1);
+                    pick(buttons.length - 1, -1);
                 }
             },
-            set: function (text, disabled) {
+            // `omit` lists the words to leave out; the chosen one stays, as in a select.
+            set: function (text, disabled, omit) {
                 const chosen = buttons.map(function (item) {
                     return String(item.value) === String(text);
                 }).indexOf(true);
                 const stop = chosen < 0 ? 0 : chosen;
                 buttons.forEach(function (item, index) {
+                    item.button.hidden = index !== chosen && (omit || []).indexOf(item.value) >= 0;
                     item.button.setAttribute('aria-checked', index === chosen ? 'true' : 'false');
                     item.button.tabIndex = index === stop ? 0 : -1;
                     item.button.disabled = disabled === true;
@@ -200,7 +207,7 @@
             node: group,
             id: '',
             set: function (text, state) {
-                radios.set(text, state.disabled);
+                radios.set(text, state.disabled, state.omit);
             },
             focus: radios.focus
         };
@@ -223,7 +230,7 @@
             node: list,
             id: '',
             set: function (text, state) {
-                radios.set(text, state.disabled);
+                radios.set(text, state.disabled, state.omit);
             },
             focus: radios.focus
         };

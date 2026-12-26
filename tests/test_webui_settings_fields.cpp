@@ -21,7 +21,6 @@
 #include <vector>
 
 #include "source_fragment_reader.h"
-#include "video_encoder_options_test_support.h"
 
 namespace {
 
@@ -199,39 +198,6 @@ TEST_F(SettingsFieldsTest, TheMaximumBitrateIsShownWhereTheEncoderReadsIt) {
     EXPECT_EQ("Video.rate_control", row->depends_on_key);
     EXPECT_TRUE(row->depends_on_values.empty());
     EXPECT_EQ((std::vector<std::string>{"CBR", "CQP", "constqp", "HQCBR", "ICQ"}), row->depends_on_except);
-}
-
-// The page offers exactly the rate controls the media engine takes from each encoder: a mode it refuses fails the
-// recording, and one it takes but the page leaves out could not be chosen.
-TEST_F(SettingsFieldsTest, EachEncoderIsOfferedTheRateControlsItHas) {
-    const LayoutRow* row = layout_.FindRow("Video.rate_control");
-    ASSERT_NE(nullptr, row);
-    ASSERT_EQ(4u, row->encoder_values.size());
-    for (const auto& [family, offered] : row->encoder_values) {
-        for (const char* codec : {"h264_", "hevc_", "av1_"}) {
-            const std::string encoder = codec + family;
-            const VideoConfig base = ce::video::option_test::MakeBaseVideoConfig(encoder);
-            const ce::video::EncoderOptionPlan usual = ce::video::BuildEncoderOptionPlan(base, false, "420", false);
-            for (const auto& label : row->value_labels) {
-                SCOPED_TRACE(encoder + " " + label.first);
-                VideoConfig config = base;
-                config.rateControl = label.first;
-                const ce::video::EncoderOptionPlan plan =
-                    ce::video::BuildEncoderOptionPlan(config, false, "420", false);
-                if (family == "mf") {
-                    // It reads [MediaFoundation] rate_control instead, so this one changes nothing and has no row.
-                    EXPECT_TRUE(offered.empty());
-                    EXPECT_TRUE(plan.errors.empty());
-                    EXPECT_EQ(usual.bitRate, plan.bitRate);
-                    EXPECT_EQ(usual.maxBitRate, plan.maxBitRate);
-                    EXPECT_EQ(usual.generatedOptions.size(), plan.generatedOptions.size());
-                    continue;
-                }
-                const bool listed = std::find(offered.begin(), offered.end(), label.first) != offered.end();
-                EXPECT_EQ(listed, plan.errors.empty()) << (plan.errors.empty() ? "" : plan.errors.front());
-            }
-        }
-    }
 }
 
 // The options that can push an encoder over its limit beside a demanding game say so while they are on, and only then.

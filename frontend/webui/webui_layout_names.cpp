@@ -55,6 +55,15 @@ const char* LayoutWidgetName(LayoutWidget widget) {
     return index < kWidgetCount ? kWidgetNames[index] : nullptr;
 }
 
+bool IsLayoutEncoderName(std::string_view name) {
+    const size_t split = name.find('_');
+    const std::string_view codec = name.substr(0, split);
+    const std::string_view family = split == std::string_view::npos ? name : name.substr(split + 1);
+    const bool codec_known = codec == "h264" || codec == "hevc" || codec == "av1";
+    const bool family_known = family == "nvenc" || family == "amf" || family == "qsv" || family == "mf";
+    return split == std::string_view::npos ? codec_known || family_known : codec_known && family_known;
+}
+
 bool IsPageSource(std::string_view name) {
     for (size_t index = 0; index < kShellPageSourceCount; ++index) {
         if (name == kShellPageSources[index])

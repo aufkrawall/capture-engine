@@ -244,12 +244,12 @@
                   "widget": "select",
                   "label": "Rate control",
                   "help": "Variable and constant bitrate aim at a size, constant quality aims at a look. The list holds the modes the chosen encoder has.",
-                  "encoder_values": {
-                    "nvenc": ["VBR", "CBR", "CQ", "CQP"],
-                    "amf": ["VBR", "CBR", "CQ", "CQP", "QVBR", "HQVBR", "HQCBR", "VBR_LATENCY"],
-                    "qsv": ["VBR", "CBR", "CQ", "CQP", "QVBR", "ICQ"],
-                    "mf": []
-                  },
+                  "encoder_limits": [
+                    {"encoders": ["nvenc"], "values": ["QVBR", "HQVBR", "HQCBR", "VBR_LATENCY", "ICQ"]},
+                    {"encoders": ["amf"], "values": ["ICQ"]},
+                    {"encoders": ["qsv"], "values": ["HQVBR", "HQCBR", "VBR_LATENCY"]},
+                    {"encoders": ["mf"]}
+                  ],
                   "value_labels": {
                     "VBR": "VBR (Variable bitrate)",
                     "CBR": "CBR (Constant bitrate)",
@@ -304,6 +304,30 @@
                   "widget": "segmented",
                   "label": "Bit depth",
                   "help": "Automatic keeps HDR footage at 10-bit and uses 8-bit for ordinary SDR footage.",
+                  "encoder_limits": [
+                    {
+                      "encoders": ["mf", "h264_amf", "h264_qsv"],
+                      "values": ["10"],
+                      "text": "This encoder has no 10-bit mode, so recordings will not start. Choose 8-bit."
+                    },
+                    {
+                      "encoders": ["mf", "h264_amf", "h264_qsv"],
+                      "advised": ["auto"],
+                      "text": "This encoder has no 10-bit mode. On an HDR or 10-bit display, recordings only start with 8-bit."
+                    },
+                    {
+                      "encoders": ["amf"],
+                      "while": {"key": "Video.rate_control", "values": ["CQ", "QVBR", "HQVBR", "HQCBR"]},
+                      "values": ["10"],
+                      "text": "AMF cannot record 10-bit with this rate control, so recordings will not start. Choose 8-bit, or VBR, CBR or CQP as the rate control."
+                    },
+                    {
+                      "encoders": ["amf"],
+                      "while": {"key": "Video.rate_control", "values": ["CQ", "QVBR", "HQVBR", "HQCBR"]},
+                      "advised": ["auto"],
+                      "text": "AMF cannot record 10-bit with this rate control. On an HDR or 10-bit display, recordings only start with 8-bit, or with VBR, CBR or CQP as the rate control."
+                    }
+                  ],
                   "value_labels": {
                     "auto": "Automatic",
                     "8": "8-bit",
@@ -316,6 +340,30 @@
                   "widget": "segmented",
                   "label": "Color space",
                   "help": "Match the source keeps SDR as SDR and HDR as HDR. SDR tone-maps HDR footage to SDR; HDR preserves HDR footage as BT.2020/PQ.",
+                  "encoder_limits": [
+                    {
+                      "encoders": ["mf", "h264"],
+                      "values": ["bt2020"],
+                      "text": "This encoder cannot record HDR, so recordings of HDR games will not start. Choose SDR (BT.709)."
+                    },
+                    {
+                      "encoders": ["mf", "h264"],
+                      "advised": ["auto"],
+                      "text": "This encoder cannot record HDR. Recordings of HDR games only start with SDR (BT.709)."
+                    },
+                    {
+                      "encoders": ["amf"],
+                      "while": {"key": "Video.rate_control", "values": ["CQ", "QVBR", "HQVBR", "HQCBR"]},
+                      "values": ["bt2020"],
+                      "text": "AMF cannot record HDR with this rate control, so recordings of HDR games will not start. Choose SDR (BT.709), or VBR, CBR or CQP as the rate control."
+                    },
+                    {
+                      "encoders": ["amf"],
+                      "while": {"key": "Video.rate_control", "values": ["CQ", "QVBR", "HQVBR", "HQCBR"]},
+                      "advised": ["auto"],
+                      "text": "AMF cannot record HDR with this rate control. Recordings of HDR games only start with SDR (BT.709), or with VBR, CBR or CQP as the rate control."
+                    }
+                  ],
                   "value_labels": {
                     "auto": "Match the source",
                     "bt709": "SDR (BT.709)",

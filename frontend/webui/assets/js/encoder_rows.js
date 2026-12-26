@@ -9,9 +9,10 @@
 // with two GPUs may use either - and the Windows card is left for a machine with no vendor encoder at all. A machine
 // whose encoders could not be listed shows everything: an unknown is never a reason to hide a setting.
 //
-// A row of [Video] that every encoder shares may still have words only some of them know (the layout's encoder_values):
-// Quick Sync has ICQ, NVENC does not, and Windows' encoders have a rate control row of their own and read none of it. The
-// list keeps the words every encoder that may be used has, because a mode the encoder lacks fails the recording.
+// A row of [Video] that every encoder shares may still have words some of them refuse, and a refused word fails the
+// recording. The layout states them as `encoder_limits`: Quick Sync has ICQ and NVENC does not, WMF has no 10-bit mode,
+// AMF has none with some rate controls, and WMF does not read the general rate control at all. The list leaves out what
+// the encoders in use cannot do.
 //
 // Pure rules over the settings key, the encoder setting's text and the device list, so tools/tests runs them in Node.
 
@@ -48,58 +49,99 @@
         return found;
     }
 
-    // The families that may encode with this encoder setting; none when the list that settles it never arrived.
-    function usedFamilies(encoder, encoders) {
-        const named = familyOfEncoder(encoder);
-        return named !== '' ? [named] : activeFamilies(encoders);
+    // The encoders that may be used with this encoder setting, as one list for each vendor whose graphics card may
+    // encode: an automatic choice takes any of the list, but the game decides on which card. Empty when the device list
+    // that settles it never arrived.
+    function encodersInUse(encoder, encoders) {
+        const setting = fold(encoder);
+        if (familyOfEncoder(setting) !== '') return [[setting]];
+        const codec = isCodecAuto(setting) ? setting.slice(0, setting.indexOf('_') + 1) : '';
+        const lists = function (families) {
+            return families.map(function (family) {
+                return CODECS.map(function (entry) { return entry[0] + '_' + family; }).filter(function (id) {
+                    return id.startsWith(codec) && hasEncoder(encoders, id);
+                });
+            }).filter(function (list) { return list.length !== 0; });
+        };
+        const found = lists(activeFamilies(encoders));
+        return found.length !== 0 ? found : lists(['mf']);
     }
 
-    // The words one family has for a row, or null for a row that is the same for every encoder.
-    function wordsOfFamily(row, family) {
-        const words = row && row.encoder_values ? row.encoder_values[family] : null;
-        return Array.isArray(words) ? words : null;
+    // A limit names an encoder by its family, its codec or both.
+    function names(limit, id) {
+        return limit.encoders.some(function (name) {
+            return id === name || id.startsWith(name + '_') || id.endsWith('_' + name);
+        });
+    }
+
+    function limitsOf(row) {
+        return row && Array.isArray(row.encoder_limits) ? row.encoder_limits : [];
     }
 
     // Whether the encoder in use reads the setting at all. `row` is the layout's, where the page has one.
     function applies(key, encoder, encoders, row) {
-        const used = usedFamilies(encoder, encoders);
-        if (used.length === 0) return true;
         const family = familyOfKey(key);
-        if (family !== '') return used.indexOf(family) >= 0;
-        return used.some(function (item) {
-            const words = wordsOfFamily(row, item);
-            return words === null || words.length !== 0;
+        if (family !== '') {
+            const named = familyOfEncoder(encoder);
+            const used = named !== '' ? [named] : activeFamilies(encoders);
+            return used.length === 0 || used.indexOf(family) >= 0;
+        }
+        const unread = limitsOf(row).filter(function (limit) { return !limit.values && !limit.advised; });
+        const lists = encodersInUse(encoder, encoders);
+        return unread.length === 0 || lists.length === 0 || !lists.every(function (list) {
+            return list.every(function (id) {
+                return unread.some(function (limit) { return names(limit, id); });
+            });
         });
     }
 
-    // The families among those in use that do not know a word of the row.
-    function familiesWithout(row, word, used) {
-        return used.filter(function (family) {
-            const words = wordsOfFamily(row, family);
-            return words !== null && words.length !== 0 && words.indexOf(word) < 0;
+    // The limits one word of the row meets, one for each vendor of which no encoder in use can do it. `field` is where
+    // the limit lists the word: "values" for one the encoder refuses, "advised" for one it refuses for some sources.
+    // `holds` answers whether the condition a limit waits for is met (js/row_binding.js).
+    function met(row, field, word, used, holds) {
+        const found = [];
+        encodersInUse(used.setting, used.listed).forEach(function (list) {
+            const limits = list.map(function (id) {
+                return limitsOf(row).filter(function (limit) {
+                    return (limit[field] || []).indexOf(word) >= 0 && names(limit, id) && holds(limit.while);
+                })[0];
+            });
+            if (limits.every(Boolean)) found.push({ limit: limits[0], family: familyOfEncoder(list[0]) });
         });
+        return found;
     }
 
-    // The words of the row that an encoder in use does not have, so the list leaves them out.
-    function withheldWords(row, encoder, encoders) {
-        if (!row || !row.encoder_values) return [];
-        const used = usedFamilies(encoder, encoders);
-        return Object.keys(row.value_labels || {}).filter(function (word) {
-            return familiesWithout(row, word, used).length !== 0;
+    // The word of the row a stored text stands for, '' for a text of its own.
+    function wordOf(row, text) {
+        return Object.keys(row.value_labels || {}).filter(function (word) { return fold(word) === fold(text); })[0] || '';
+    }
+
+    // The words of the row that the encoder in use cannot do. `used` is { setting, listed }: the encoder setting and
+    // the encoders of this machine.
+    function withheldWords(row, used, holds) {
+        return limitsOf(row).length === 0 ? [] : Object.keys(row.value_labels || {}).filter(function (word) {
+            return met(row, 'values', word, used, holds).length !== 0;
         });
     }
 
     // What becomes of a stored word the list leaves out, '' while the encoder has it. The engine refuses such a word
     // (video_encoder_codec.cpp), and an automatic choice passes over the encoder instead (encoder_auto_probe.cpp).
-    function withheldNote(row, text, encoder, encoders) {
-        const word = withheldWords(row, encoder, encoders).filter(function (item) { return fold(item) === fold(text); })[0];
-        if (word === undefined) return '';
-        const names = familiesWithout(row, word, usedFamilies(encoder, encoders)).map(function (family) {
-            return FAMILY_LABELS[family];
-        }).join(' and ');
-        return names + ' cannot use ' + word + (familyOfEncoder(encoder) !== ''
+    function withheldNote(row, text, used, holds) {
+        const word = wordOf(row, text);
+        const found = met(row, 'values', word, used, holds);
+        if (found.length === 0) return '';
+        if (found[0].limit.text) return found[0].limit.text;
+        const families = found.map(function (item) { return FAMILY_LABELS[item.family]; }).join(' and ');
+        return families + ' cannot use ' + word + (familyOfEncoder(used.setting) !== ''
             ? ', so recordings will not start. Choose another one.'
             : ', so Automatic will not pick it. Choose another one.');
+    }
+
+    // What to know about a word that stays in the list although the encoder cannot do what it may turn into: automatic
+    // bit depth becomes 10-bit on an HDR display. '' when there is nothing to say.
+    function advice(row, text, used, holds) {
+        const found = met(row, 'advised', wordOf(row, text), used, holds);
+        return found.length === 0 ? '' : found[0].limit.text;
     }
 
     // The codec an automatic encoder picks, as the media engine ranks them (mediaengine/video/encoder_auto_select.cpp):
@@ -223,6 +265,7 @@
         automaticSummary: automaticSummary,
         formatLabel: formatLabel,
         selectGroups: selectGroups,
+        advice: advice,
         applies: applies,
         withheldNote: withheldNote,
         withheldWords: withheldWords

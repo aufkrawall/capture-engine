@@ -628,6 +628,42 @@ class SettingsPageSteps:
             self.page.evaluate("ce.store.resetAll()")
             self.page.evaluate("location.hash = '#home'")
 
+    def test_8p4_bit_depth_and_hdr_follow_the_encoder(self) -> None:
+        depth, color = '[data-key="Video.bit_depth"]', '[data-key="Video.color_space"]'
+
+        def offered(row: str) -> list[str]:
+            return self.page.evaluate(
+                f"[...document.querySelectorAll('{row} [role=radio]')].filter(b => !b.hidden).map(b => b.textContent)")
+
+        try:
+            self.page.evaluate("location.hash = '#recording'")
+            self.page.wait_for(f"Boolean(document.querySelector('{depth} [role=radio]'))", "the bit depth buttons")
+            self.page.evaluate("ce.store.set('Video.bit_depth', '10')")
+            self.page.evaluate("ce.store.set('Video.color_space', 'auto')")
+            self.page.evaluate("ce.store.set('Video.encoder', 'hevc_nvenc')")
+            self.assertEqual(offered(depth), ["Automatic", "8-bit", "10-bit"])
+            self.assertEqual(offered(color), ["Match the source", "SDR (BT.709)", "HDR (BT.2020)"])
+            self.page.evaluate("ce.store.set('Video.encoder', 'hevc_mf')")
+            self.assertEqual(offered(depth), ["Automatic", "8-bit", "10-bit"], "the chosen value stays readable")
+            self.assertIn("no 10-bit mode", self.page.evaluate(
+                f"document.querySelector('{depth} .setting__note').textContent"))
+            self.assertEqual(offered(color), ["Match the source", "SDR (BT.709)"])
+            self.assertIn("HDR games", self.page.evaluate(
+                f"document.querySelector('{color} .setting__load').textContent"))
+            self.page.evaluate(f"document.querySelector('{depth}').scrollIntoView({{ block: 'center' }})")
+            self.page.screenshot("8p4_bit_depth_and_hdr")
+            # The arrow keys pass over the button that is not there: from the last one back to the first.
+            self.page.evaluate("ce.store.set('Video.bit_depth', '8')")
+            self.assertEqual(offered(depth), ["Automatic", "8-bit"])
+            self.page.evaluate(f"document.querySelector('{depth} [aria-checked=true]').focus()")
+            self.page.evaluate("document.activeElement.dispatchEvent("
+                               "new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))")
+            self.assertEqual(self.page.evaluate("ce.store.value('Video.bit_depth')"), "auto")
+            self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error")
+        finally:
+            self.page.evaluate("ce.store.resetAll()")
+            self.page.evaluate("location.hash = '#home'")
+
     def test_8q_the_bit_depth_list_follows_the_codec(self) -> None:
         """A codec is not offered a depth it cannot write: ALAC stores 16 or 24 bits per sample and records 24 whatever
         it is asked for, so its list leaves 32-bit out, and a settings file that already says 32 keeps its value with

@@ -20,6 +20,7 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **Possible crash with FSR frame generation when a game changes how it hands over its UI:** Capture Engine alternates two overlay textures there but remembered the state of only one, so the other could be used in the wrong one.
 - **Replay clips with sound slightly behind the picture:** AAC, Opus, ALAC and FLAC tracks of saved replays played up to 35 ms late, depending on where the clip started.
 - **The Web UI only offers rate controls the chosen encoder has:** modes such as ICQ (Quick Sync) or HQVBR (AMD) could be picked for any encoder. A recording with NVENC then did not start, and "Automatic" fell back to Windows' own encoder. If a mode you already use does not fit the encoder, a note says so. For Windows' encoders (WMF), which have their own rate control setting, the general one is hidden.
+- **10-bit and HDR are only offered where the encoder can record them:** not with Windows' encoders (WMF), not with AMD's quality-based rate controls, no HDR with H.264, and no 10-bit H.264 on AMD and Intel. Recordings with such a combination did not start. "Automatic" and "Match the source" stay available there, with a note about what to choose for HDR games and 10-bit displays.
 
 ## v0.1.7169
 

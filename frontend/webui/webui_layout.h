@@ -92,6 +92,17 @@ struct OmittedLayoutWord {
     std::string sentence;    // what happens instead, shown under the row
 };
 
+// Words of a row that some encoders refuse. An encoder is named by its family ("amf"), its codec ("h264") or both
+// ("h264_amf"). A rule without a word says that the encoder does not read the setting at all, which hides the row.
+struct EncoderLimit {
+    std::vector<std::string> encoders;
+    std::vector<std::string> values;   // the words the list leaves out
+    std::vector<std::string> advised;  // the words that stay but fail for some sources; `text` says for which
+    std::string while_key;             // the setting that has to have one of `while_values`; empty: always
+    std::vector<std::string> while_values;
+    std::string text;  // what happens and what to choose; empty for the page's own sentence (assets/js/encoder_rows.js)
+};
+
 struct LayoutRow {
     std::string key;     // "Video.fps"
     bool expert = false;  // behind the card's disclosure
@@ -112,10 +123,9 @@ struct LayoutRow {
     // The words this row withholds for one of those values, each with the sentence that says what happens instead
     // (assets/js/rows.js drops them from a select, assets/js/row_binding.js shows the sentence).
     std::vector<OmittedLayoutWord> omitted;
-    // The words each encoder family has, for a select whose words are not the same for all of them; empty for every
-    // other row. Every family is named, and one without a word does not read the setting, which hides the row
-    // (assets/js/encoder_rows.js). tests/test_webui_settings_fields.cpp holds the lists against the media engine.
-    std::vector<std::pair<std::string, std::vector<std::string>>> encoder_values;
+    // What some encoders cannot do with this setting (assets/js/encoder_rows.js).
+    // tests/test_webui_encoder_limits.cpp holds the rules against the media engine.
+    std::vector<EncoderLimit> encoder_limits;
     // The on/off key this number also stands for: 0 switches it off, anything else on. Empty for a row of one key. The
     // layout lists that key as hidden, because this row is where it is edited.
     std::string switch_key;
@@ -131,6 +141,9 @@ struct LayoutRow {
     // The withheld word for that pair of a condition value and a word, or nullptr while the row offers it.
     const OmittedLayoutWord* Omitted(std::string_view gate_value, std::string_view value) const;
 };
+
+// True for the ways an EncoderLimit names an encoder: "amf", "h264" or "h264_amf".
+bool IsLayoutEncoderName(std::string_view name);
 
 // The card source names a document may carry. True for every one of them, so the loader and the page cannot drift.
 // Not every accepted name comes from the registry: assets/js/card_sources.js registers the two preview panes and the

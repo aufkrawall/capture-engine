@@ -117,10 +117,13 @@
         const note = omit.length === 0 ? '' : ce.valueFormats.omitNote(placed, value, gateValue);
         if (note !== '') messages.push(note);
         // The same for a word the encoder in use does not have.
-        if (ce.encoderRows && placed.encoder_values) {
+        let advice = '';
+        if (ce.encoderRows) {
             const used = encoderInUse();
-            omit = omit.concat(ce.encoderRows.withheldWords(placed, used.setting, used.listed));
-            const refused = ce.encoderRows.withheldNote(placed, value, used.setting, used.listed);
+            const stored = String(value || '').trim() === '' && entry ? entry.default : value;
+            omit = omit.concat(ce.encoderRows.withheldWords(placed, used, holds));
+            advice = ce.encoderRows.advice(placed, stored, used, holds);
+            const refused = ce.encoderRows.withheldNote(placed, stored, used, holds);
             if (refused !== '') messages.push(refused);
         }
         const absent = deviceProblem(row.key, value);
@@ -135,7 +138,7 @@
             canReset: ce.store.canReset(row.key),
             showConfigKey: isTrue(ce.store.value('UI.show_config_keys')),
             omit: omit,
-            loadNote: loadNote(placed, entry, value),
+            loadNote: loadNote(placed, entry, value) || advice,
             diagnostics: messages
         };
     }

@@ -279,27 +279,35 @@ bool ParseDependsOn(const JsonValue& value, const std::string& path, LayoutRow& 
     return true;
 }
 
-// The words of a select each encoder family has. A family that is left out, or a word the row has no label for, would
-// make the page hide or offer something by accident, so both are mistakes in the document.
-bool ParseEncoderValues(const JsonValue& value, const std::string& path, LayoutRow& row, std::string& error) {
-    if (!CheckMembers(value, {"nvenc", "amf", "qsv", "mf"}, path, error))
+// One rule about the words of a row that some encoders refuse (EncoderLimit). An unknown encoder or a word the row has
+// no label for would be a rule that never applies, so both are mistakes in the document.
+bool ParseEncoderLimit(const JsonValue& value, const std::string& path, LayoutRow& row, std::string& error) {
+    EncoderLimit limit;
+    if (!CheckMembers(value, {"encoders", "values", "advised", "while", "text"}, path, error) ||
+        !ParseStoredValues(value, "encoders", path, limit.encoders, error) ||
+        (value.Member("values") != nullptr && !ParseStoredValues(value, "values", path, limit.values, error)) ||
+        (value.Member("advised") != nullptr && !ParseStoredValues(value, "advised", path, limit.advised, error)) ||
+        (value.Member("text") != nullptr && !RequiredString(value, "text", path, kMaxHelpBytes, limit.text, error)))
         return false;
-    if (row.widget != LayoutWidget::kSelect)
-        return Fail(error, path, "only a select row has words for each encoder");
-    for (const char* family : {"nvenc", "amf", "qsv", "mf"}) {
-        const JsonValue* words = nullptr;
-        if (!RequiredArray(value, family, path, words, error))
+    if (!std::all_of(limit.encoders.begin(), limit.encoders.end(), IsLayoutEncoderName))
+        return Fail(error, Where(path, "encoders"), "names an unknown encoder");
+    if (const JsonValue* condition = value.Member("while")) {
+        const std::string at = Where(path, "while");
+        if (!CheckMembers(*condition, {"key", "values"}, at, error) ||
+            !RequiredString(*condition, "key", at, 128, limit.while_key, error) ||
+            !ParseStoredValues(*condition, "values", at, limit.while_values, error))
             return false;
-        std::vector<std::string> accepted;
-        for (const JsonValue& word : words->items) {
-            const bool labelled = std::any_of(row.value_labels.begin(), row.value_labels.end(),
-                                              [&word](const auto& label) { return label.first == word.text; });
-            if (word.kind != JsonKind::String || !labelled)
-                return Fail(error, Where(path, family), "names " + Quote(word.text) + ", which the row has no label for");
-            accepted.push_back(word.text);
-        }
-        row.encoder_values.emplace_back(family, std::move(accepted));
     }
+    if (!limit.advised.empty() && limit.text.empty())
+        return Fail(error, Where(path, "advised"), "needs a \"text\" that says when the word fails");
+    for (const auto* words : {&limit.values, &limit.advised}) {
+        for (const std::string& word : *words) {
+            if (std::none_of(row.value_labels.begin(), row.value_labels.end(),
+                             [&word](const auto& label) { return label.first == word; }))
+                return Fail(error, path, "names " + Quote(word) + ", which the row has no label for");
+        }
+    }
+    row.encoder_limits.push_back(std::move(limit));
     return true;
 }
 
@@ -320,7 +328,7 @@ bool ParseRow(const JsonValue& value, std::string_view path, const ValueSets& se
               std::string& error) {
     if (!CheckMembers(value,
                       {"key", "tier", "widget", "label", "help", "format", "unit", "min", "max", "step", "start",
-                       "value_labels", "switch_key", "depends_on", "load_note", "encoder_values"},
+                       "value_labels", "switch_key", "depends_on", "load_note", "encoder_limits"},
                       path, error))
         return false;
     if (!RequiredString(value, "key", path, 128, row.key, error))
@@ -446,9 +454,18 @@ bool ParseRow(const JsonValue& value, std::string_view path, const ValueSets& se
             return Fail(error, Where(path, "depends_on"),
                         "withholds " + Quote(withheld.value) + ", which the row has no label for");
     }
-    const JsonValue* encoder_values = value.Member("encoder_values");
-    return encoder_values == nullptr ||
-           ParseEncoderValues(*encoder_values, Where(path, "encoder_values"), row, error);
+    if (value.Member("encoder_limits") == nullptr)
+        return true;
+    if (!is_select && row.widget != LayoutWidget::kSegmented)
+        return Fail(error, Where(path, "encoder_limits"), "only a select or segmented row can leave a word out");
+    const JsonValue* limits = nullptr;
+    if (!RequiredArray(value, "encoder_limits", path, limits, error))
+        return false;
+    for (size_t index = 0; index < limits->items.size(); ++index) {
+        if (!ParseEncoderLimit(limits->items[index], Indexed(Where(path, "encoder_limits"), index), row, error))
+            return false;
+    }
+    return true;
 }
 
 bool ParseCard(const JsonValue& value, std::string_view path, const ValueSets& sets, LayoutCard& card,
