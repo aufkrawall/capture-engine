@@ -263,8 +263,9 @@ from then on. Rules:
   in it. As separate fields a new window was read with the colour of the old one, and a late write of an ended process could
   land in the entry of the next.
 - In the Vulkan layer only the speaking swapchain is recorded, photographed, handed over and reported
-  (`LayerIPC_PresentShowsGame`, once per Present; `LayerIPC_ShowsGame` between Presents). A window of the same size waits
-  like a smaller one there, since Vulkan has one handle for each swapchain; DXGI shows one under several addresses, so the
+  (`LayerIPC_PresentShowsGame`, once per Present; `LayerIPC_ShowsGame` between Presents). While a Vulkan window is visible,
+  a different window of equal or smaller size cannot take over by presenting faster. A replacement in the same window
+  can still lower the resolution. DXGI shows one swapchain under several addresses, so the
   same size speaks at once. A destroyed or replaced swapchain ends its claim (`SpeakingSwapchain::Ended`).
 - DXGI and the Vulkan layer watch the same process (DXVK, NVIDIA's DXGI transport), so an entry has one half for each
   (`PresentedColorObserver`) and `SettlePresentedColor` joins them: the Vulkan swapchain decides while there is one, since
@@ -334,7 +335,8 @@ from then on. Rules:
   frames of one device went out with the textures and fence of the other. Another device of the same process replaces a
   transport just like another game does.
 - Media's own textures (`EncoderTextures`, ABI 91) are asked for by one named producer (`Want`, `GiveUp`) and used by one
-  transport generation (`Use`, `EndUse`). Media looks for a frame's fence there only if the frame has that generation. A
+  transport generation (`Use`, `EndUse`). The generation publishes its fence alongside its handles even for encoder
+  textures. A device preparing or retiring imports cannot redirect a pending frame to an older fence. A
   device that goes takes back its own request and use by compare-exchange. With two plain flags and a question before it
   ("are the textures in place mine?") it could take those of the game that had published in between.
 - Each slot carries the session attachment from the producer's turn (ABI 92, former tail padding). A renderer stamps

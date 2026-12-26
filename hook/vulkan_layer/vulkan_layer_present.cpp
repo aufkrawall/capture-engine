@@ -93,7 +93,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
 
     const uint64_t swapchainPixels = sd ? static_cast<uint64_t>(sd->extent.width) * sd->extent.height : 0;
     const bool showsGame =
-        runtimeEligible && LayerIPC_PresentShowsGame(LayerLogHandle(sd->swapchain), swapchainPixels);
+        runtimeEligible && LayerIPC_PresentShowsGame(LayerLogHandle(sd->swapchain), swapchainPixels, sd->window);
     if (runtimeEligible)
         LayerIPC_ClaimPresentation();
     if (showsGame) {

@@ -17,7 +17,7 @@ struct Transport {
     std::array<uint64_t, SHARED_TEXTURE_SLOT_COUNT> textures{};  // handles; 0: none
     uint64_t fence = 0;
     FrameGeometry geometry;
-    // The textures are media's own (EncoderTextures), which the producer imported. Media looks for the fence there then.
+    // The textures are media's own (EncoderTextures), which the producer imported.
     bool encoderTextures = false;
     // Which producer wants to render into such textures, now or from now on (EncoderTextures::Producer); 0: it does not.
     uint64_t wantsEncoderTextures = 0;
@@ -78,10 +78,11 @@ public:
     void WriteTransport(const Transport& transport) {
         for (int slot = 0; slot < SHARED_TEXTURE_SLOT_COUNT; ++slot)
             shm_.SetSharedHandle(slot, transport.textures[static_cast<size_t>(slot)]);
+        // Every generation has one fence beside its handles. The encoder also keeps its own
+        // copy for direct imports, whose lifetime can end while a frame is still in the ring.
+        shm_.SetFenceShareHandle(transport.fence);
         if (transport.encoderTextures)
             shm_.encoderTextures.SetFenceHandle(transport.fence);
-        else
-            shm_.SetFenceShareHandle(transport.fence);
         shm_.encoderTextures.Use(transport.encoderTextures ? static_cast<uint32_t>(shm_.GetTransportGeneration()) : 0);
         shm_.SetWidth(transport.geometry.width);
         shm_.SetHeight(transport.geometry.height);

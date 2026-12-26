@@ -6,6 +6,8 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Vulkan and DXVK capture** — A smaller or equally sized tool window can no longer take over recording or screenshots just by rendering faster. Changing Vulkan devices keeps each frame paired with its own synchronization fence.
+
 - **Automatic screen capture** — When Windows is switching HDR modes, fallback waits for the display mode before choosing the recording format. Opening another hooked game after handover preserves the recorded game's HDR calibration.
 
 - **HDR after switching games or replacing a swapchain** — Late frames from a previous attachment and discarded textures can no longer change how the next game frames are recorded. Restart already hooked games after updating.

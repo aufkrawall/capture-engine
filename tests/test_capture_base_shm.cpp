@@ -197,21 +197,27 @@ TEST(CaptureBaseShmTest, TransportSnapshotRejectsAGenerationChangeBetweenItsRead
     EXPECT_TRUE(ce::IsInjectTransportSnapshotConsistent(0x100000005ull, 0x100000005ull, 5u));
 }
 
-TEST(CaptureBaseShmTest, TransportSnapshotReadsTheEncoderTextureFenceWhenAdopted) {
+TEST(CaptureBaseShmTest, AnotherDevicePreparingOrRetiringImportsCannotRedirectAnExistingFence) {
     SharedMemoryLayout shm{};
     InitShm(shm);
-    const uint32_t generation = shm.BeginTransportGeneration(kProducerPid);
-    shm.SetSharedHandle(2, 0x300);
-    shm.SetFenceShareHandle(0x400);
-    shm.encoderTextures.SetFenceHandle(0x500);
-
-    const ce::InjectTransportSnapshot layerFence = ce::ReadInjectTransportSnapshot(shm, 2, generation);
-    shm.encoderTextures.Use(generation);
-    const ce::InjectTransportSnapshot encoderFence = ce::ReadInjectTransportSnapshot(shm, 2, generation);
-    EXPECT_TRUE(layerFence.consistent);
-    EXPECT_EQ(layerFence.sharedHandle, 0x300u);
-    EXPECT_EQ(layerFence.fenceHandle, 0x400u);
-    EXPECT_EQ(encoderFence.fenceHandle, 0x500u);
+    ce::producer::Transport transport;
+    transport.fence = 0x400;
+    ASSERT_NE(ce::producer::PublishTransport(shm, kProducerPid, transport), 0u);
+    transport.encoderTextures = true;
+    transport.fence = 0x500;
+    transport.textures[2] = 0x300;
+    const uint32_t generation = ce::producer::PublishTransport(shm, kProducerPid, transport);
+    ASSERT_TRUE(shm.encoderTextures.IsUsedBy(generation));
+    shm.encoderTextures.Want(EncoderTextures::Producer(kProducerPid, 2));
+    EXPECT_EQ(ce::ReadInjectTransportSnapshot(shm, 2, generation).fenceHandle, 0x500u);
+    ASSERT_TRUE(shm.encoderTextures.EndUse(generation));
+    const auto frame = ce::ReadInjectTransportSnapshot(shm, 2, generation);
+    EXPECT_TRUE(frame.consistent);
+    EXPECT_EQ(frame.sharedHandle, 0x300u);
+    EXPECT_EQ(frame.fenceHandle, 0x500u);
+    transport.fence = 0x600;
+    ASSERT_NE(ce::producer::PublishTransport(shm, kProducerPid, transport), 0u);
+    EXPECT_FALSE(ce::ReadInjectTransportSnapshot(shm, 2, generation).consistent);
 }
 
 // Doom Eternal (native Vulkan) resized 4K -> 1440p mid-recording. Media had
@@ -263,7 +269,7 @@ TEST(CaptureBaseShmTest, LateEncoderTextureAdoptionPublishesTheProducerFence) {
         ce::ReadInjectTransportSnapshot(shm, 0, adoptedGeneration);
     EXPECT_TRUE(snapshot.consistent);
     EXPECT_EQ(snapshot.fenceHandle, 0x2210u);
-    EXPECT_EQ(shm.GetFenceShareHandle(), 0x2200u);
+    EXPECT_EQ(shm.GetFenceShareHandle(), 0x2210u);
 }
 
 TEST(CaptureBaseShmTest, LateStaleEncoderTextureOfferIsWithdrawnBeforeAdoption) {
@@ -368,7 +374,7 @@ TEST(CaptureBaseShmTest, FencePublishFollowsEncoderTextureAdoption) {
     const ce::InjectTransportSnapshot snapshot =
         ce::ReadInjectTransportSnapshot(shm, 0, generation);
     EXPECT_EQ(snapshot.fenceHandle, 0x600u);
-    EXPECT_EQ(shm.GetFenceShareHandle(), 0x400u);
+    EXPECT_EQ(shm.GetFenceShareHandle(), 0x600u);
 }
 
 // The generation must begin before a capture re-initialization closes the old

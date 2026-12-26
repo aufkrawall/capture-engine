@@ -524,9 +524,10 @@ void LayerIPC_ClaimPresentation() {
         ReclaimPresentationOwnership(*mem, GetCurrentProcessId());
 }
 
-bool LayerIPC_PresentShowsGame(uint64_t swapchain, uint64_t pixels) {
+bool LayerIPC_PresentShowsGame(uint64_t swapchain, uint64_t pixels, void* window) {
     static std::atomic<uint64_t> s_present{0};
-    return g_speaker.Speaks(swapchain, pixels, [] { return ++s_present; });
+    return g_speaker.Speaks(swapchain, pixels, [] { return ++s_present; }, reinterpret_cast<uintptr_t>(window),
+                            [](uintptr_t hwnd) { return IsWindowVisible(reinterpret_cast<HWND>(hwnd)) != FALSE; });
 }
 
 bool LayerIPC_ShowsGame(uint64_t swapchain) {

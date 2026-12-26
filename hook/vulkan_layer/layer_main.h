@@ -69,7 +69,7 @@ void LayerIPC_SetLUID(int32_t low, int32_t high);
 void LayerIPC_ClaimPresentation();
 // Once with each present: whether this swapchain is the one that shows the game (speaking_swapchain.h). Only that one is
 // recorded, photographed and reported; a tool window beside it is not.
-bool LayerIPC_PresentShowsGame(uint64_t swapchain, uint64_t pixels);
+bool LayerIPC_PresentShowsGame(uint64_t swapchain, uint64_t pixels, void* window);
 // The same between two presents: false while another swapchain shows the game.
 bool LayerIPC_ShowsGame(uint64_t swapchain);
 // Every present of that swapchain that reached the screen: tells the host what this process presents and in which window.

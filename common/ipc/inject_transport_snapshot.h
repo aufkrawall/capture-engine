@@ -83,18 +83,14 @@ inline bool ShouldBeginInjectTransportGeneration(bool captureInitialized, bool s
 }
 
 // Reads the texture/fence handles for one inject frame under the transport
-// generation protocol (see SharedMemoryLayout::BeginTransportGeneration). A
-// generation made of media's own textures has its fence beside them.
-// encoderTextures.ready only says that media created them, which it does at
-// every recording start - even for producers that never adopt them.
+// generation protocol (see SharedMemoryLayout::BeginTransportGeneration). The
+// import handshake may change independently and cannot select a frame's fence.
 inline InjectTransportSnapshot ReadInjectTransportSnapshot(const SharedMemoryLayout& sharedMem, int textureIndex,
                                                            uint32_t frameGeneration) {
     InjectTransportSnapshot snapshot;
     const uint64_t generationBefore = sharedMem.GetTransportGeneration();
     snapshot.sharedHandle = sharedMem.GetSharedHandle(textureIndex);
-    snapshot.fenceHandle = sharedMem.encoderTextures.IsUsedBy(frameGeneration)
-                               ? sharedMem.encoderTextures.GetFenceHandle()
-                               : sharedMem.GetFenceShareHandle();
+    snapshot.fenceHandle = sharedMem.GetFenceShareHandle();
     const uint64_t generationAfter = sharedMem.GetTransportGeneration();
     snapshot.generation = generationAfter;
     snapshot.consistent = IsInjectTransportSnapshotConsistent(generationBefore, generationAfter, frameGeneration);

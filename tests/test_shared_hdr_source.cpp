@@ -453,6 +453,28 @@ TEST(SpeakingSwapchainTest, SmallerOnesThatTakeTurnsDoNotSilenceEachOther) {
 }
 
 // Vulkan names a swapchain once, so a second one of the same size is another window: the two were recorded in turn.
+TEST(SpeakingSwapchainTest, FasterVulkanToolCannotConsumeTheGamesScreenshotOrChangeItsColour) {
+    ce::SpeakingSwapchain speaker(ce::SpeakingSwapchain::SameSize::kWaits);
+    uint64_t present = 0;
+    const auto show = [&](uint64_t chain, uint64_t pixels, uintptr_t window) {
+        return speaker.Speaks(chain, pixels, [&] { return ++present; }, window, [](uintptr_t) { return true; });
+    };
+    ASSERT_TRUE(show(1, 2000, 10));
+    for (int i = 0; i < 10; ++i) {
+        EXPECT_FALSE(show(2, 1000, 20));
+        EXPECT_FALSE(show(3, 2000, 30));
+    }
+    EXPECT_TRUE(speaker.MaySpeak(1));
+    EXPECT_FALSE(speaker.MaySpeak(2));
+    EXPECT_FALSE(show(4, 500, 10));
+    EXPECT_TRUE(show(4, 500, 10)) << "same window, lower resolution";
+    const auto hidden = [](uintptr_t window) { return window != 10; };
+    EXPECT_FALSE(speaker.Speaks(6, 300, [&] { return ++present; }, 60, hidden));
+    EXPECT_TRUE(speaker.Speaks(6, 300, [&] { return ++present; }, 60, hidden));
+    speaker.Ended(6);
+    EXPECT_TRUE(show(5, 400, 50));
+}
+
 TEST(SpeakingSwapchainTest, AWindowOfTheSameSizeWaitsWhereASwapchainHasOneName) {
     ce::SpeakingSwapchain speaker(ce::SpeakingSwapchain::SameSize::kWaits);
     uint64_t present = 0;

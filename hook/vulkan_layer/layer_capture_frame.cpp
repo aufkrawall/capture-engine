@@ -201,7 +201,8 @@ void InitializeCapture(SwapchainData& sd) {
         const ce::producer::Turn turn(*mem, GetCurrentProcessId(), ce::producer::VacantPlace::kLeave);
         if (!turn)
             return;  // the capture path comes back here
-        mem->encoderTextures.Use(0);
+        // Preparing device B must not retire device A's imports. Only a published transport
+        // changes the active generation, even if this initialization fails halfway through.
         if (allowDxvkEncoderTextures) {
             // Old leases and GPU copies have drained. Publish the new request before
             // withdrawing the old export so media creates textures for this swapchain.
@@ -471,11 +472,7 @@ void InitializeCapture(SwapchainData& sd) {
     }
     mem = g_IPCClient.GetSharedMem();
     if (mem) {
-        // Media reads the fence from the slot EncoderTextures::IsUsedBy selects. Keying
-        // this on encoderTextures.ready instead published a resize's new fence
-        // where media never looked (it creates its textures at recording start),
-        // so it kept waiting on the retired fence and deferred every frame once
-        // the new values passed the old fence's last one.
+        // The generation publishes its fence with its handles for both transport types.
         if (usingEncoderTextures) {
             {
                 std::lock_guard<std::mutex> texLock(layer_capture_g_InteropMutex);
@@ -489,9 +486,9 @@ void InitializeCapture(SwapchainData& sd) {
                                     false);
         }
         LayerLog(
-            "Vulkan Layer: Capture fence handle %p (slot=%s usingEncoderTextures=%d "
+            "Vulkan Layer: Capture fence handle %p (usingEncoderTextures=%d "
             "encoderTexturesReady=%d)",
-            fenceToPublish, usingEncoderTextures ? "encoderTextures" : "shared", usingEncoderTextures ? 1 : 0,
+            fenceToPublish, usingEncoderTextures ? 1 : 0,
             mem->encoderTextures.ready.load(std::memory_order_acquire) ? 1 : 0);
     }
 

@@ -23,7 +23,8 @@ public:
     // is no Present: `presentOf()` says which one of the swapchain this is, with a number that only that Present has.
     // It is asked only where that decides, and never while this holds its lock.
     template <typename PresentOf>
-    bool Speaks(uint64_t swapchain, uint64_t pixels, PresentOf&& presentOf) {
+    bool Speaks(uint64_t swapchain, uint64_t pixels, PresentOf&& presentOf, uintptr_t window = 0,
+                bool (*visible)(uintptr_t) = nullptr) {
         if (current_.load(std::memory_order_acquire) == swapchain &&
             pixels_.load(std::memory_order_relaxed) == pixels) {
             if (challenged_.load(std::memory_order_relaxed))
@@ -31,14 +32,28 @@ public:
             return true;
         }
         const uint64_t present = presentOf();
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
         const uint64_t current = current_.load(std::memory_order_relaxed);
         const uint64_t currentPixels = pixels_.load(std::memory_order_relaxed);
+        // WSI knows when a swapchain ends. A faster tool window can present arbitrarily often
+        // between game frames. Only a replacement in the same window may infer a resize that way.
+        if (visible && current && current != swapchain && (!window || window != window_)) {
+            const uintptr_t previous = window_;
+            lock.unlock();
+            const bool canReplace = (!window || visible(window)) &&
+                                    (pixels > currentPixels || (previous && !visible(previous)));
+            if (!canReplace)
+                return false;
+            lock.lock();
+            if (current_.load(std::memory_order_relaxed) != current || window_ != previous)
+                return false;
+        }
         if (current != 0 && current != swapchain &&
             (pixels < currentPixels || (pixels == currentPixels && sameSize_ == SameSize::kWaits)) &&
             !PresentedTwice(swapchain, present)) {
             return false;
         }
+        window_ = window;
         pixels_.store(pixels, std::memory_order_relaxed);
         challenged_.store(false, std::memory_order_relaxed);
         current_.store(swapchain, std::memory_order_release);
@@ -83,6 +98,7 @@ private:
     std::atomic<uint64_t> pixels_{0};        // of the current one
     std::atomic<bool> challenged_{false};    // a smaller one has presented since the current one did
     std::mutex mutex_;
+    uintptr_t window_ = 0;
     std::array<Challenger, 4> challengers_{};
     size_t nextChallenger_ = 0;
 };
