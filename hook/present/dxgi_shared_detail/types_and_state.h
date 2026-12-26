@@ -22,6 +22,8 @@ using PostSLStartupActivationServiceFn = bool (*)(const char* source, bool clear
 
 // API/present types and the shared DXGI swapchain state declarations.
 
+struct SharedMemoryLayout;
+
 namespace DXGIShared {
 
 enum class APIType {
@@ -230,6 +232,10 @@ ce::presentation_color::ColorSpaceKnowledge QuerySwapChainColorSpaceKnowledge(ID
 // ambiguous image from the composed desktop instead.
 ce::presentation_color::PresentationContract ResolveSwapChainPresentationContract(IDXGISwapChain* swapChain,
                                                                                   DXGI_FORMAT format);
+// Tells the host what this process presents (SharedMemoryLayout::PresentedColors). Every site that presents, captures
+// or draws on a swapchain reports through here, so they cannot disagree.
+void ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
+                          const DXGI_SWAP_CHAIN_DESC& desc);
 PerformanceMetrics* GetPerformanceMetrics();
 uint32_t GetLatestSourceFrameIndex();
 void SetLatestSourceFrameIndex(uint32_t frameIndex);

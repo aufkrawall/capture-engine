@@ -390,9 +390,7 @@ void DrawDX11Overlay(IDXGISwapChain* pSwapChain) {
     g_OverlayAdapter.SetHDR(isHDR, (int)desc.BufferDesc.Format);
 
     // Propagate HDR state to media engine via shared memory
-    if (SharedMemoryLayout* sharedMemory = GetHookSharedMemory()) {
-        sharedMemory->SetPresentsHDR(GetCurrentProcessId(), isHDR);
-    }
+    DXGIShared::ReportPresentedColor(GetHookSharedMemory(), pSwapChain, desc);
 
     g_OverlayAdapter.SetMetrics(DXGIShared::GetPerformanceMetrics());
     g_OverlayAdapter.SetIPCClient(g_IPC);

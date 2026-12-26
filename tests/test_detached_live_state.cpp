@@ -84,7 +84,7 @@ TEST(DetachedLiveStateTest, TheCopyCarriesWhatTheFinishingSessionStillReads) {
     live->SetWidth(3840);
     live->SetHeight(2160);
     live->SetFormat(28);  // DXGI_FORMAT_R8G8B8A8_UNORM
-    live->SetPresentsHDR(12345, true);
+    live->PresentedColors().Report(12345, PresentedColor::Hdr);
     live->runtimeState.capturePhase.store(Phase(CapturePipelinePhase::kDrain));
     live->runtimeState.liveFramesEncoded.store(77);
     live->runtimeState.encoderOverloadFlags.store(0x5);

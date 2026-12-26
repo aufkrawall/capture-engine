@@ -181,6 +181,7 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
             return ProcessFrameFlow::kReturn;
     }
 
+    DXGIShared::ReportPresentedColor(GetHookSharedMemory(), pSwapChain, frameDesc);
     {
         DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         bool hasTrackedColorSpace = false;
@@ -200,8 +201,6 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
                                           recordedColorSpace;
             UpdateLastKnownSwapchainHDRStateCache(frameDesc.BufferDesc.Format, isHdr, recordedColorSpace, true);
             g_OverlayAdapter.SetHDR(isHdr, static_cast<int>(frameDesc.BufferDesc.Format));
-            if (SharedMemoryLayout* sharedMemory = GetHookSharedMemory())
-                sharedMemory->SetPresentsHDR(GetCurrentProcessId(), isHdr);
             if (stateChanged) {
                 HookLogImportant("DX12: Presentation color state changed format=%d tracked=%d colorSpace=%d "
                                  "encoding=%s hdr=%d",

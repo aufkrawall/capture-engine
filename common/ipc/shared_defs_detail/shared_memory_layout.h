@@ -15,6 +15,7 @@
 #endif
 
 #include "frame_ring.h"
+#include "presented_color_reports.h"
 
 // SharedMemoryLayout: the top-level mapped region every process agrees on.
 
@@ -279,11 +280,11 @@ private:
     std::atomic<uint32_t> width_{0};
     std::atomic<uint32_t> height_{0};
     std::atomic<uint32_t> format_{0};  // DXGI_FORMAT
-    std::atomic<uint32_t> hdrSourcePid_{0};
     std::atomic<int32_t> luidLowPart_{0};
     std::atomic<int32_t> luidHighPart_{0};
     std::atomic<uint32_t> luidSourcePid_{0};
     std::atomic<uint32_t> sourcePid_{0};
+    PresentedColorReports presentedColors_;
 
 public:
     // Atomic accessors for shared texture handles
@@ -367,25 +368,41 @@ public:
         format_.store(val, std::memory_order_release);
     }
 
-    // The process that presents HDR right now; 0: none does. It names the process because this layout outlives games,
-    // and two of them can run at once: a game never inherits the answer of another one, also when nothing in it
-    // reports a colour space (Direct3D 9, OpenGL, DirectDraw).
-    uint32_t GetHdrSourcePid() const {
-        return hdrSourcePid_.load(std::memory_order_acquire);
+    // What each hooked process presents, reported by itself (presented_color_reports.h).
+    PresentedColorReports& PresentedColors() {
+        return presentedColors_;
     }
-    // What `pid` presents, reported by itself. SDR only takes back its own report, and HDR does not displace that of
-    // the session's source: a game in the background goes on presenting.
-    void SetPresentsHDR(uint32_t pid, bool hdr) {
-        uint32_t holder = GetHdrSourcePid();
-        if (hdr ? holder != pid && !SpeaksForSource(holder) : holder == pid)
-            hdrSourcePid_.compare_exchange_strong(holder, hdr ? pid : 0u, std::memory_order_acq_rel);
+    const PresentedColorReports& PresentedColors() const {
+        return presentedColors_;
     }
     bool PresentsHDR(uint32_t pid) const {
-        return pid != 0 && GetHdrSourcePid() == pid;
+        return presentedColors_.Of(pid) == PresentedColor::Hdr;
     }
-    // Whether the game of this session does, by itself or through its split renderer.
+    // What the game of this session presents, by itself or through its split renderer, which then has the last word.
+    PresentedColor SourcePresentedColor() const {
+        const uint32_t source = GetSourcePid();
+        const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
+        if (source != 0 && ce::vulkan_layer_claim::ClientPid(claim) == source) {
+            const PresentedColor renderer = presentedColors_.Of(ce::vulkan_layer_claim::RendererPid(claim));
+            if (renderer != PresentedColor::NotReported)
+                return renderer;
+        }
+        return presentedColors_.Of(source);
+    }
     bool SourcePresentsHDR() const {
-        return SpeaksForSource(GetHdrSourcePid());
+        return SourcePresentedColor() == PresentedColor::Hdr;
+    }
+    // SharedFrameCaptureFlags of a frame `pid` publishes now: the frame keeps what it was presented as, however late
+    // it is read.
+    uint32_t PresentedColorCaptureFlag(uint32_t pid) const {
+        switch (presentedColors_.Of(pid)) {
+            case PresentedColor::Hdr:
+                return SHARED_FRAME_CAPTURE_PRESENTED_HDR;
+            case PresentedColor::UndeclaredScRgb:
+                return SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB;
+            default:
+                return SHARED_FRAME_CAPTURE_NONE;
+        }
     }
 
     int32_t GetLuidLowPart() const {
@@ -415,6 +432,11 @@ public:
     void SetSourcePid(uint32_t val) {
         sourcePid_.store(val, std::memory_order_release);
     }
+    // Makes `pid` the source when there is none: its game ended or went dormant while this one kept running.
+    bool ClaimVacantSource(uint32_t pid) {
+        uint32_t vacant = 0;
+        return pid != 0 && sourcePid_.compare_exchange_strong(vacant, pid, std::memory_order_acq_rel);
+    }
     // Whether `pid` is the session's source, or the renderer that presents for it (Portal RTX: NvRemixBridge.exe).
     bool SpeaksForSource(uint32_t pid) const {
         const uint32_t source = GetSourcePid();
@@ -424,6 +446,13 @@ public:
             return true;
         const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
         return ce::vulkan_layer_claim::ClientPid(claim) == source && ce::vulkan_layer_claim::RendererPid(claim) == pid;
+    }
+
+    // Whether another process has published its textures over those `pid` published as `generation`, although `pid` is
+    // the source (again): the game that did has ended, and its handles are what media would open.
+    bool TransportReplacedByAnother(uint32_t pid, uint32_t generation) const {
+        return generation != 0 && static_cast<uint32_t>(GetTransportGeneration()) != generation &&
+               GetLuidSourcePid() != pid && SpeaksForSource(pid);
     }
 
     CaptureState runtimeState;

@@ -25,6 +25,9 @@ enum SharedFrameCaptureFlags : uint32_t {
     SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT = 1u << 0,
     SHARED_FRAME_CAPTURE_DISPLAY_TIMING_WATERMARK = 1u << 1,
     SHARED_FRAME_CAPTURE_DISPLAY_TIMING_RESOLVED = 1u << 2,
+    // What the process presented when it published the frame (PresentedColor::Hdr, PresentedColor::UndeclaredScRgb).
+    SHARED_FRAME_CAPTURE_PRESENTED_HDR = 1u << 3,
+    SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB = 1u << 4,
 };
 
 struct FrameCaptureMetadata {

@@ -204,7 +204,7 @@ bool PublishFrameToRing(SharedMemoryLayout* shm, const SharedFrameDescriptor& de
     slot.frameIndex = desc.frameNumber;
     slot.textureIndex = desc.textureIndex;
     slot.sourcePid = GetCurrentProcessId();
-    slot.captureFlags = metadata ? metadata->captureFlags : SHARED_FRAME_CAPTURE_NONE;
+    slot.captureFlags = (metadata ? metadata->captureFlags : 0u) | shm->PresentedColorCaptureFlag(GetCurrentProcessId());
     slot.displayTimingGeneration = metadata ? metadata->displayTimingGeneration : 0;
     slot.transportGeneration = transportGeneration;
     std::atomic_thread_fence(std::memory_order_release);
@@ -302,12 +302,8 @@ if (shm->throttleCapture.load(std::memory_order_acquire))
     return false;
 
 DXGI_SWAP_CHAIN_DESC swapChainDesc{};
-auto presentationEncoding = ce::presentation_color::Encoding::Unsupported;
-if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc))) {
-    presentationEncoding =
-        DXGIShared::ResolveSwapChainPresentationEncoding(pSwapChain, swapChainDesc.BufferDesc.Format);
-}
-shm->SetPresentsHDR(GetCurrentProcessId(), ce::presentation_color::IsHDR(presentationEncoding));
+if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc)))
+    DXGIShared::ReportPresentedColor(shm, pSwapChain, swapChainDesc);
 
 std::unique_lock<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex, std::try_to_lock);
 if (!capLock.owns_lock()) {

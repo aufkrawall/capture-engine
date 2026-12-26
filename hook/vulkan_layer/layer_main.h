@@ -75,13 +75,11 @@ uint32_t LayerIPC_GetWriteIndex();
 void LayerIPC_IncrementWriteIndex(uint64_t timestamp);
 void LayerIPC_Log(const char* fmt, ...);
 void LayerIPC_SetLUID(int32_t low, int32_t high);
-// Tells the host whether this process presents HDR. The layer learns it once per swapchain, unlike the DXGI hooks,
-// which report it with every Present.
-void LayerIPC_SetPresentsHDR(bool hdr);
-// The same answer again, for a host that has just connected.
-void LayerIPC_RepeatPresentsHDR();
-// Every present: repeats it when another game's report has taken its place, or had it when this one was made.
-void LayerIPC_KeepPresentsHDR();
+// Every present, before anything of it is captured or handed to a new host: tells the host what this process presents
+// (speaking_swapchain.h, vulkan_presented_color.h).
+void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, PresentedColor presents);
+// Another game had published its textures over this one's, which is the session's source again.
+bool LayerIPC_TransportReplacedByAnother();
 
 // SHMEM mode functions (for Vulkan CPU staging)
 void* LayerIPC_GetShmemBuffer();

@@ -36,7 +36,7 @@ inline void CopyForDetachedSession(const SharedMemoryLayout& live, SharedMemoryL
     detached.SetWidth(live.GetWidth());
     detached.SetHeight(live.GetHeight());
     detached.SetFormat(live.GetFormat());
-    detached.SetPresentsHDR(live.GetHdrSourcePid(), true);
+    detached.PresentedColors().CopyFrom(live.PresentedColors());
     detached.SetLuidLowPart(live.GetLuidLowPart());
     detached.SetLuidHighPart(live.GetLuidHighPart());
     detached.SetLuidSourcePid(live.GetLuidSourcePid());

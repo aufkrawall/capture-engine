@@ -24,8 +24,6 @@ void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
         "vkFormat=%d)",
         device, imageCount, extent.width, extent.height, format);
     const auto presentationEncoding = ce::presentation_color::ResolveVulkan(format, colorSpace);
-    // Before anything that can fail: a screen grab of this game needs the answer as well.
-    LayerIPC_SetPresentsHDR(ce::presentation_color::IsHDR(presentationEncoding));
 
     std::unique_lock<std::mutex> lock(layer_capture_g_CaptureMutex, std::try_to_lock);
     if (!lock.owns_lock()) {
@@ -547,7 +545,6 @@ ce::vulkan_capture_transport::HostRepublish RepublishCaptureTransportForHost(VkD
         return decision;
     }
 
-    LayerIPC_RepeatPresentsHDR();
     LayerIPC_SetTextures(handles->data(), static_cast<uint32_t>(handles->size()), state->captureWidth,
                          state->captureHeight, VkFormatToDXGI(static_cast<VkFormat>(state->captureFormat)));
     // A replacement media process does not own any texture allocation that an
