@@ -586,7 +586,7 @@ TEST(DXGISharedSourceTest, FFXOwnerQueueRendererRetainsTargetsAndNeverCpuWaits) 
     EXPECT_NE(text.find("ComPtr<ID3D12Resource> inFlightTarget"), std::string::npos);
     EXPECT_NE(text.find("slot.inFlightTarget = targetResource"), std::string::npos);
     EXPECT_NE(text.find("slots[slotIndex].fenceValue > completed"), std::string::npos);
-    EXPECT_NE(text.find("overlay.SetDX12NextUploadSlot(static_cast<int>(slotIndex))"), std::string::npos);
+    EXPECT_NE(text.find("adapter.SetDX12NextUploadSlot(static_cast<int>(slotIndex))"), std::string::npos);
     EXPECT_EQ(text.find("WaitForSingleObject"), std::string::npos);
     EXPECT_EQ(text.find("CreateCommandQueue"), std::string::npos);
 }

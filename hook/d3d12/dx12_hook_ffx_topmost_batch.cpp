@@ -1,4 +1,5 @@
 #include "dx12_ffx_presentation.h"
+#include "dx12_hook_fsr_layer_order.h"
 #include "dx12_hook_internal.h"
 #include "hook/sharpen/gamma_external_submission.h"
 #include "hook/sharpen/sharpen_request.h"
@@ -44,6 +45,7 @@ struct EmbeddedBatchSubmitContext {
     ID3D12CommandQueue* queue = nullptr;
     UINT commandListCount = 0;
     ID3D12CommandList* const* commandLists = nullptr;
+    bool mayCopy = true;  // the recording's copy joins this batch, not the Present's
     bool submitted = false;
 };
 
@@ -232,7 +234,8 @@ bool SubmitOverlayInsideObservedBatch(ID3D12CommandQueue* queue, ID3D12CommandLi
     }
 
     if (!DX12_SubmitFSRBatchWithCapture(g_TopmostBatchSwapChain, queue, context->commandListCount,
-                                      context->commandLists, overlayCommandList, context->original, postProcessList))
+                                      context->commandLists, overlayCommandList, context->original, postProcessList,
+                                      context->mayCopy))
         return false;
     context->submitted = true;
     return true;
@@ -331,8 +334,7 @@ bool DX12_TryAppendNoCallbackFSRTopmostOverlayToECL(
         hdr = ResolveSwapchainOutputHDRState(g_TopmostBatchSwapChain, desc.BufferDesc.Format, nullptr);
     }
 
-    EmbeddedBatchSubmitContext submitContext = {
-        original, queue, commandListCount, commandLists, false};
+    EmbeddedBatchSubmitContext submitContext = {original, queue, commandListCount, commandLists};
     t_EmbeddedBatchSubmitContext = &submitContext;
     auto submitContextGuard = ce::make_scope_guard([]() { t_EmbeddedBatchSubmitContext = nullptr; });
 
@@ -361,11 +363,21 @@ bool DX12_TryAppendNoCallbackFSRTopmostOverlayToECL(
     request.presentationQueue = queue;
     request.targetState = D3D12_RESOURCE_STATE_PRESENT;
     request.renderOverlay = renderOverlay;
-    if (renderOverlay)
-        request.graphOutput = NextGraphOutput();
     request.applyPostProcess = renderOverlay;
-    request.routeName = renderOverlay ? "no-callback-fsr-topmost-same-batch"
-                                      : "no-callback-fsr-topmost-activation-probe";
+    const bool frameAttributed = frameOwner.owner != ce::dx12_overlay_policy::FFXFrameOverlayOwner::kUnknown;
+    if (renderOverlay) {
+        request.graphOutput = NextGraphOutput();
+        // While overlays draw in the Present chain, this batch only finishes the picture and carries the route's
+        // marker; the overlay follows them (dx12_hook_fsr_layer_order.h).
+        const DX12FsrOverlayPlacement placement = DX12_PlaceFsrFinalBatchOverlay(
+            {g_TopmostBatchSwapChain, queue, hdr, frameAttributed, request.graphOutput});
+        request.overlayAtPresent = placement.atPresent;
+        request.renderOverlay = !placement.atPresent;
+        submitContext.mayCopy = !placement.copyAtPresent;
+    }
+    request.routeName = request.renderOverlay      ? "no-callback-fsr-topmost-same-batch"
+                        : request.overlayAtPresent ? "no-callback-fsr-topmost-at-present"
+                                                   : "no-callback-fsr-topmost-activation-probe";
     request.submitPreparedCommandLists = &SubmitOverlayInsideObservedBatch;
     const auto* captureShm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
     const auto captureConfig = GetActiveDX12OverlayConfig(g_IPC ? g_IPC->GetSharedMem() : nullptr);
@@ -397,23 +409,29 @@ bool DX12_TryAppendNoCallbackFSRTopmostOverlayToECL(
     }
 
     t_PresenterFrameTrace.appendSucceeded = true;
-    t_PresenterFrameTrace.overlayDrawn = renderOverlay;
+    t_PresenterFrameTrace.overlayDrawn = request.renderOverlay;
     const uint64_t submitCount = g_TopmostBatchSubmitCount.fetch_add(1, std::memory_order_relaxed) + 1;
     if (submitCount <= 10 || (submitCount % 300) == 0) {
         HookLogImportant(
             "[OVERLAY LAYER] CE appended a %s to the stable final foreign/runtime ECL batch under no-callback FSR "
             "(sc=%p queue=%p callSite=%p ordinal=%u lists=%u submit=%llu) — same ExecuteCommandLists call, "
             "inline GPU completion marker, no queue Signal%s",
-            renderOverlay ? "topmost overlay" : "marker-only activation probe",
+            request.renderOverlay      ? "topmost overlay"
+            : request.overlayAtPresent ? "marker"
+                                       : "marker-only activation probe",
             g_TopmostBatchSwapChain, queue, callSite, currentOrdinal, commandListCount,
             static_cast<unsigned long long>(submitCount),
-            renderOverlay ? "; CE is topmost across injected overlays/effects" : "; UI baseline remains sole owner");
+            request.renderOverlay      ? "; CE is the last layer unless the Present chain draws"
+            : request.overlayAtPresent ? "; the overlay follows the Present chain's overlays"
+                                       : "; UI baseline remains sole owner");
     }
-    if (renderOverlay) {
-        NoteDX12OverlayRendered(DX12OverlayRenderRoute::kBelowForeignChainRuntimeOwnedFSR,
-                                frameOwner.owner != ce::dx12_overlay_policy::FFXFrameOverlayOwner::kUnknown);
-    }
+    if (request.renderOverlay)
+        NoteDX12OverlayRendered(DX12OverlayRenderRoute::kBelowForeignChainRuntimeOwnedFSR, frameAttributed);
     return true;
+}
+
+void DX12_NoteNoCallbackFSRTopmostDrawnAtPresent() {
+    t_PresenterFrameTrace.overlayDrawn = true;
 }
 
 void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool routeEligible,
@@ -536,8 +554,8 @@ void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool rou
             "[OVERLAY LAYER] No-callback FSR: %zu submission(s) now follow the runtime's last batch on its presenter "
             "(sc=%p callSite=%p) — %s",
             batchesAfterAnchor, swapChain, reinterpret_cast<void*>(observed.callSite),
-            batchesAfterAnchor != 0 ? "Present-chain overlays draw above CE while they draw"
-                                    : "CE is the last layer again");
+            batchesAfterAnchor != 0 ? "Present-chain overlays draw; CE's overlay moves behind them, to the Present"
+                                    : "nothing draws after the runtime any more");
     }
     const ce::dx12_overlay_policy::FinalECLBatchSignature previousSignature =
         presentationChanged ? ce::dx12_overlay_policy::FinalECLBatchSignature{} : g_LastObservedSignature;

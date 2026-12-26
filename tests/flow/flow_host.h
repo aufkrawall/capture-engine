@@ -75,6 +75,7 @@ enum class OverlayStandIn {
 struct PresentChainOverlay {
     OverlayStandIn overlay = OverlayStandIn::kReShade;
     uint32_t drawPresents = 0;  // 0: draws at every Present (ReShade's effects); N: at the first N only (a toast)
+    bool coversPanel = false;   // its UI lies over the part of the image CE's panel is in, not a 16 px corner
 };
 
 // The default back buffer. WARP runs every pass of every output on the CPU, and CE's display-gamma pass, the overlay

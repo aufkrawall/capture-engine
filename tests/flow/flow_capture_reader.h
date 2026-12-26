@@ -6,6 +6,7 @@
 #include <climits>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <set>
 #include <vector>
 
@@ -128,6 +129,8 @@ public:
                     foreignTouched = foreignTouched || inForeign;
                     overlayOutsideForeign = overlayOutsideForeign || !inForeign;
                 }
+            if (onImage)
+                onImage(pixels, stride, static_cast<UINT>(desc.Width), desc.Height);
             readback->Unmap(0, nullptr);
             ++frames;
             const unsigned red = background & 255;
@@ -149,6 +152,8 @@ public:
     // The pixels a scenario's stand-in overlay draws into (empty: none). Frames are also judged per side of it, so a
     // recording carrying CE's overlay and one carrying the stand-in's tell apart.
     D3D12_RECT foreignRegion{};
+    // Each consumed image, R8G8B8A8, before its slot is given back: pixels, row stride in pixels, width, height.
+    std::function<void(const uint32_t*, size_t, UINT, UINT)> onImage;
     // Every pixel any consumed frame changed against its background, for failure messages.
     D3D12_RECT changedBounds{LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN};
 

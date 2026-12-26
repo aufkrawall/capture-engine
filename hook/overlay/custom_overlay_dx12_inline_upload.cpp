@@ -88,6 +88,19 @@ void DX12Backend::MarkInlineUploadComplete(ID3D12GraphicsCommandList2* list, int
     list->WriteBufferImmediate(1, &marker, &mode);
 }
 
+void DX12Backend::AbandonDraw(const DX12DrawRecord& draw) {
+    if (draw.backend != this)
+        return;
+    // The marker the GPU would have written. A slot taken again since then carries a newer guard and is left alone.
+    if (draw.inlineSlot >= 0 && inlineCompletions &&
+        inlineSlots.Guard(static_cast<std::size_t>(draw.inlineSlot)) == draw.inlineGuard) {
+        inlineCompletions[draw.inlineSlot] = draw.inlineGuard;
+    }
+    // The copy never ran, so the texture still waits for it in its initial copy-destination state.
+    if (draw.uploadedFont)
+        fontUploaded.store(false, std::memory_order_release);
+}
+
 bool DX12Backend::HasInlineUploadsInFlight() const {
     if (!inlineCompletions)
         return false;

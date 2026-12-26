@@ -510,6 +510,10 @@ void NoteDX12FFXCallbackOverlayOutput(void* output) {
     t_ffxCallbackOutput.Stage(reinterpret_cast<uintptr_t>(output));
 }
 
+void NoteDX12FFXCallbackOverlayDrawnAtPresent(void* output) {
+    t_ffxCallbackOutput.CoverPresent(reinterpret_cast<uintptr_t>(output));
+}
+
 bool DX12PresentAlreadyCoveredByFFXCallback(ID3D12Resource* output, IDXGISwapChain* swapchain) {
     if (!t_ffxCallbackOutput.Covers(reinterpret_cast<uintptr_t>(output))) {
         return false;

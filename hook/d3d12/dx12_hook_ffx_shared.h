@@ -94,10 +94,14 @@ D3D12_RESOURCE_STATES GetDX12StateFromFFXResourceState(uint32_t state);
 bool DX12_ResolveRuntimeOwnedOverlayTargetHDRState(DXGI_FORMAT format);
 void TransitionResourceIfNeeded(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
 void CopyFFXPresentSourceToOutput(ID3D12GraphicsCommandList* cmdList, const ce::ffx_api::CallbackDescFrameGenerationPresent* desc);
-bool RenderOverlayViaFFXPresentCallback(const ce::ffx_api::CallbackDescFrameGenerationPresent* desc);
+// kAtPresent: recorded, and submitted at the output's Present (dx12_hook_fsr_layer_order.h).
+enum class FFXCallbackOverlay { kNone, kDrawn, kAtPresent };
+FFXCallbackOverlay RenderOverlayViaFFXPresentCallback(const ce::ffx_api::CallbackDescFrameGenerationPresent* desc);
 FFXPresentCallbackBridgeState DX12_ResolveFFXPresentCallbackBridge(void* bridgeKey);
 bool DX12_EnsureOverlayAdapterReadyForFFXPresentCallback(
     const ce::ffx_api::CallbackDescFrameGenerationPresent* desc);
+// The callback's initialized adapter, set up for a draw. Under dx12_hook_g_OverlayMutex.
+OverlayAdapter& DX12_PrepareFFXCallbackOverlayForDraw();
 bool DX12_PrewarmFFXPresentCallbackOverlayAdapter(IDXGISwapChain* presentedSwapChain,
                                                    ID3D12CommandQueue* presentationQueue);
 uint32_t DX12_RenderOverlayViaFFXPresentCallback(ce::ffx_api::CallbackDescFrameGenerationPresent* desc, void* userCtx);

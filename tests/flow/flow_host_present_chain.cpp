@@ -16,13 +16,14 @@ namespace {
 using ce::flow::ComPtr;
 using ce::flow::OverlayStandIn;
 
-using WrapSwapchain = IDXGISwapChain4* (*)(IDXGISwapChain4*, ID3D12CommandQueue*, uint32_t);
+using WrapSwapchain = IDXGISwapChain4* (*)(IDXGISwapChain4*, ID3D12CommandQueue*, uint32_t, bool);
 using WrapQueue = ID3D12CommandQueue* (*)(ID3D12CommandQueue*);
 using HookFactoryCreateSwapChainForHwnd = bool (*)(IDXGIFactory2*);
 
 struct LoadedOverlay {
     WrapSwapchain wrapSwapchain = nullptr;
     uint32_t drawPresents = 0;
+    bool coversPanel = false;
 };
 
 // Set before any swapchain exists; read later on the runtime's presenter thread. One scenario runs per process.
@@ -56,7 +57,7 @@ ComPtr<IDXGISwapChain4> WrapInPresentChain(IDXGISwapChain4* swapchain, ID3D12Com
     ComPtr<IDXGISwapChain4> current = swapchain;
     for (auto overlay = g_overlays.rbegin(); overlay != g_overlays.rend(); ++overlay) {
         ComPtr<IDXGISwapChain4> next;
-        next.Attach(overlay->wrapSwapchain(current.Get(), queue, overlay->drawPresents));
+        next.Attach(overlay->wrapSwapchain(current.Get(), queue, overlay->drawPresents, overlay->coversPanel));
         if (!next)
             return nullptr;
         current = next;
@@ -112,6 +113,7 @@ bool FlowGame::LoadPresentChainOverlays(const std::vector<PresentChainOverlay>& 
         LoadedOverlay loaded;
         loaded.wrapSwapchain = reinterpret_cast<WrapSwapchain>(GetProcAddress(module, "CEFakeOverlay_WrapSwapchain"));
         loaded.drawPresents = overlay.drawPresents;
+        loaded.coversPanel = overlay.coversPanel;
         if (!loaded.wrapSwapchain)
             return Fail("resolving CEFakeOverlay_WrapSwapchain", E_NOINTERFACE);
         if (overlay.overlay == OverlayStandIn::kReShade) {

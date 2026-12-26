@@ -52,7 +52,7 @@ void STDMETHODCALLTYPE SubmitEmbeddedCopy(ID3D12CommandQueue* queue, UINT count,
 bool DX12_SubmitFSRBatchWithCapture(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue,
                                   UINT count, ID3D12CommandList* const* lists,
                                   ID3D12CommandList* overlayList, ExecuteCommandListsPtr original,
-                                  ID3D12CommandList* postProcessList) {
+                                  ID3D12CommandList* postProcessList, bool mayCopy) {
     if (!queue || !original || !overlayList || (count != 0 && !lists) || count > kBatchCapacity - 3 || t_batch)
         return false;
     CaptureBatch batch;
@@ -66,7 +66,7 @@ bool DX12_SubmitFSRBatchWithCapture(IDXGISwapChain* swapChain, ID3D12CommandQueu
         batch.lists[batch.count++] = postProcessList;
 
     auto* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-    if (shm && g_IPC->IsRecording() && shm->runtimeState.IsInjectVideoCaptureRequested() &&
+    if (mayCopy && shm && g_IPC->IsRecording() && shm->runtimeState.IsInjectVideoCaptureRequested() &&
         !ShouldSkipCaptureForTargetCadence()) {
         const auto config = GetActiveDX12OverlayConfig(shm);
         batch.includeOverlay = config.showOverlay && config.captureIncludeOverlay;

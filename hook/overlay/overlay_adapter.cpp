@@ -496,6 +496,23 @@ bool OverlayAdapter::PrimeDX12Resources(void* cmdList) {
     return false;
 }
 
+CustomOverlay::DX12DrawRecord OverlayAdapter::LastDX12Draw() const {
+#ifndef VK_LAYER_CE_OVERLAY
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (textureDX12Backend)
+        return textureDX12Backend->LastDraw();
+#endif
+    return {};
+}
+
+void OverlayAdapter::AbandonDX12Draw([[maybe_unused]] const CustomOverlay::DX12DrawRecord& draw) {
+#ifndef VK_LAYER_CE_OVERLAY
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (textureDX12Backend)
+        textureDX12Backend->AbandonDraw(draw);
+#endif
+}
+
 bool OverlayAdapter::HasPendingDX12Resources() const {
 #ifndef VK_LAYER_CE_OVERLAY
     std::lock_guard<std::mutex> lock(stateMutex);

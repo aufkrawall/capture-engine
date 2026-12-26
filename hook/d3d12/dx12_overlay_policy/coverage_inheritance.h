@@ -36,6 +36,8 @@ public:
     void Stage(uintptr_t output) { pendingOutput_ = output; }
     void BeginPresent() { currentOutput_ = std::exchange(pendingOutput_, 0); }
     void EndPresent() { currentOutput_ = 0; }
+    // The overlay left to this Present (fsr_layer_order.h) was drawn on its output now.
+    void CoverPresent(uintptr_t output) { currentOutput_ = output; }
     bool Covers(uintptr_t output) const { return output != 0 && output == currentOutput_; }
 
 private:

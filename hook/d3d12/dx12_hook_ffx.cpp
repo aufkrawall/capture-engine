@@ -3,6 +3,7 @@
 #include "hook/runtime/hook_clock.h"
 #include "hook/pacing/pacing_trace.h"
 #include "dx12_hook_ffx_shared.h"
+#include "dx12_hook_fsr_layer_order.h"
 
 #include "hook/fg/fg_cost_probe.h"
 #include "hook/overlay/overlay_gpu_timing.h"
@@ -218,23 +219,26 @@ void CopyFFXPresentSourceToOutput(ID3D12GraphicsCommandList* cmdList,
     TransitionResourceIfNeeded(cmdList, source, D3D12_RESOURCE_STATE_COPY_SOURCE, sourceState);
 }
 
-bool RenderOverlayViaFFXPresentCallback(const ce::ffx_api::CallbackDescFrameGenerationPresent* desc) {
+FFXCallbackOverlay RenderOverlayViaFFXPresentCallback(const ce::ffx_api::CallbackDescFrameGenerationPresent* desc) {
     if (!ShouldBridgeOverlayViaFFXPresentCallback(desc)) {
-        return false;
+        return FFXCallbackOverlay::kNone;
     }
 
     if (!DX12_EnsureOverlayAdapterReadyForFFXPresentCallback(desc)) {
-        return false;
+        return FFXCallbackOverlay::kNone;
     }
 
     auto* cmdList = static_cast<ID3D12GraphicsCommandList*>(desc->commandList);
     auto* outputResource = static_cast<ID3D12Resource*>(desc->outputSwapChainBuffer.resource);
     auto* dx12Device = static_cast<ID3D12Device*>(desc->device);
     if (!cmdList || !outputResource || !dx12Device) {
-        return false;
+        return FFXCallbackOverlay::kNone;
     }
 
     const GraphOutputContext graphOutput = NextGraphOutput();
+    // Drawn on the presented buffer, so it covers whatever this composition reads.
+    if (DX12_PlaceFsrCallbackOverlay(outputResource, graphOutput).atPresent)
+        return FFXCallbackOverlay::kAtPresent;
     auto renderOverlayToResource = [&](ID3D12Resource* targetResource, D3D12_RESOURCE_STATES targetState,
                                        const char* targetName) -> bool {
         if (!targetResource) {
@@ -258,14 +262,9 @@ bool RenderOverlayViaFFXPresentCallback(const ce::ffx_api::CallbackDescFrameGene
 
         TransitionResourceIfNeeded(cmdList, targetResource, targetState, D3D12_RESOURCE_STATE_RENDER_TARGET);
 
-        dx12_hook_g_FFXPresentOverlayAdapter.SetIPCClient(g_IPC);
-        if (auto* perf = DXGIShared::GetPerformanceMetrics()) {
-            dx12_hook_g_FFXPresentOverlayAdapter.SetMetrics(perf);
-        }
-        dx12_hook_g_FFXPresentOverlayAdapter.SetGraphicsAPI(Dx12OverlayApiLabel().c_str());
-        dx12_hook_g_FFXPresentOverlayAdapter.SetDX12RenderTarget(cmdList, reinterpret_cast<void*>(rtvHandle.ptr));
-        dx12_hook_g_FFXPresentOverlayAdapter.RenderOverlay(static_cast<int>(targetDesc.Width),
-                                                           static_cast<int>(targetDesc.Height), graphOutput);
+        OverlayAdapter& adapter = DX12_PrepareFFXCallbackOverlayForDraw();
+        adapter.SetDX12RenderTarget(cmdList, reinterpret_cast<void*>(rtvHandle.ptr));
+        adapter.RenderOverlay(static_cast<int>(targetDesc.Width), static_cast<int>(targetDesc.Height), graphOutput);
 
         TransitionResourceIfNeeded(cmdList, targetResource, D3D12_RESOURCE_STATE_RENDER_TARGET, targetState);
 
@@ -286,7 +285,7 @@ bool RenderOverlayViaFFXPresentCallback(const ce::ffx_api::CallbackDescFrameGene
     if (renderedOutput)
         ce::dx12_pre_third_party_capture::NoteOwnOverlayOnNextPresentedFrame();
     if (!renderedOutput) {
-        return false;
+        return FFXCallbackOverlay::kNone;
     }
 
     const bool fsrApiActive = g_FGCompat.IsFSRFGApiActive();
@@ -325,7 +324,7 @@ bool RenderOverlayViaFFXPresentCallback(const ce::ffx_api::CallbackDescFrameGene
         }
     }
 
-    return true;
+    return FFXCallbackOverlay::kDrawn;
 }
 
 void DX12_OnNativeFSRPresentCallbackRoutingConfigured(bool enabled, bool bridgeActive, bool appCallbackProvided) {
@@ -676,11 +675,14 @@ uint32_t DX12_RenderOverlayViaFFXPresentCallback(ce::ffx_api::CallbackDescFrameG
                     : ce::post_process_route::PassResult::Failed);
     }
     ce::sharpen::CollectRuntimePostProcess(!ce::sharpen::Requested(postProcessRequest));
-    bool overlayDrawn = false;
-    if (!callbackYieldsToTopmostRoute && !probeSuppressesBridgeOverlay && RenderOverlayViaFFXPresentCallback(desc)) {
+    const FFXCallbackOverlay overlay = !callbackYieldsToTopmostRoute && !probeSuppressesBridgeOverlay
+                                           ? RenderOverlayViaFFXPresentCallback(desc)
+                                           : FFXCallbackOverlay::kNone;
+    const bool overlayDrawn = overlay == FFXCallbackOverlay::kDrawn;
+    const bool overlayAtPresent = overlay == FFXCallbackOverlay::kAtPresent;
+    if (overlayDrawn) {
         NoteDX12OverlayRendered(DX12OverlayRenderRoute::kFFXPresentCallback);
         NoteDX12FFXCallbackOverlayOutput(desc->outputSwapChainBuffer.resource);
-        overlayDrawn = true;
     }
     // A hidden/yielded callback has no CE GPU work to breadcrumb. Keeping MARKER_OUT writes here
     // would still modify AMD's list and make an in-process visibility comparison inconclusive.
@@ -690,18 +692,21 @@ uint32_t DX12_RenderOverlayViaFFXPresentCallback(ce::ffx_api::CallbackDescFrameG
     }
     static thread_local int lastWorkState = -1;
     const int workState = (overlayDrawn ? 1 : 0) | (shouldComposeCurrentToOutput ? 2 : 0);
+    const int loggedState = workState | (overlayAtPresent ? 4 : 0);
     ce::pacing_trace::Record(ce::pacing_trace::Kind::Work, desc->frameID, desc->commandList,
         workState, 0, 0, desc->isGeneratedFrame ? 1u : 0u);
-    if (lastWorkState != workState) {
-        HookLogImportant("[FSRCallbackWork] overlay=%d selfCompose=%d ceGpuCommands=%d frameId=%llu generated=%d",
-                         overlayDrawn ? 1 : 0, shouldComposeCurrentToOutput ? 1 : 0, workState != 0 ? 1 : 0,
-                         static_cast<unsigned long long>(desc->frameID), desc->isGeneratedFrame ? 1 : 0);
-        lastWorkState = workState;
+    if (lastWorkState != loggedState) {
+        HookLogImportant("[FSRCallbackWork] overlay=%d atPresent=%d selfCompose=%d ceGpuCommands=%d frameId=%llu "
+                         "generated=%d",
+                         overlayDrawn ? 1 : 0, overlayAtPresent ? 1 : 0, shouldComposeCurrentToOutput ? 1 : 0,
+                         workState != 0 ? 1 : 0, static_cast<unsigned long long>(desc->frameID),
+                         desc->isGeneratedFrame ? 1 : 0);
+        lastWorkState = loggedState;
     }
     HookUpdatePreferredOverlayFGPublicationState(g_FGCompat.IsFGActive(), g_FGCompat.GetRuntimeMode(),
                                                  "DX12_RenderOverlayViaFFXPresentCallback");
     if (auto* perf = DXGIShared::GetPerformanceMetrics()) {
-        perf->NotifyOverlayCallbackDraw(desc->isGeneratedFrame, overlayDrawn);
+        perf->NotifyOverlayCallbackDraw(desc->isGeneratedFrame, overlayDrawn || overlayAtPresent);
         DX12_UpdateFFXPresentCallbackFrameTiming(perf, ffxRuntimeOwnsNativeFSRPresentation,
                                                  callbackYieldsToTopmostRoute);
         const ce::fg_session::FGActionPlan plan = ce::fg_session::GetLatestFGActionPlan();

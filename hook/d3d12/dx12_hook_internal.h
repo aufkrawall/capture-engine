@@ -469,6 +469,8 @@ void LogOverlayCoverageSummary(const char* edge);
 // swapchain); two such draws in one present window are no double draw.
 void NoteDX12OverlayRendered(DX12OverlayRenderRoute route, bool frameAttributed = false);
 void NoteDX12FFXCallbackOverlayOutput(void* output);
+// The callback's overlay was left to this thread's current Present and drawn on `output` there.
+void NoteDX12FFXCallbackOverlayDrawnAtPresent(void* output);
 bool DX12PresentAlreadyCoveredByFFXCallback(ID3D12Resource* output, IDXGISwapChain* swapchain);
 void RequestFGDetectionHeuristicReset(ID3D12CommandQueue* authoritativeBaseline = nullptr);
 void ShutdownDescFreeBackend(const char* reason, bool shutdownMode = false);
@@ -585,7 +587,7 @@ bool DX12_RenderFSRProxyWithCapture(const ce::dx12_ffx_suspend_overlay::RenderRe
 bool DX12_SubmitFSRBatchWithCapture(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue,
                                   UINT count, ID3D12CommandList* const* lists,
                                   ID3D12CommandList* overlayList, ExecuteCommandListsPtr original,
-                                  ID3D12CommandList* postProcessList = nullptr);
+                                  ID3D12CommandList* postProcessList = nullptr, bool mayCopy = true);
 struct DX12FinalOutputCapturePlan {
     FrameCaptureMetadata metadata{};
     int64_t estimatedIntervalUs = 0;

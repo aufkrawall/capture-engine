@@ -13,6 +13,8 @@ std::unordered_map<void*, std::unique_ptr<RendererState>> g_ProxyStates;
 // maps prevents a still-needed baseline render from retiring the inline-marker state before its first marker
 // can prove completion on the next proxy Present.
 std::unordered_map<void*, std::unique_ptr<RendererState>> g_InlineProxyStates;
+// Lists the present callback's own adapter draws into when its overlay waits for the Present.
+std::unique_ptr<RendererState> g_CallbackOutputState;
 std::vector<std::unique_ptr<RendererState>> g_RetiredStates;
 std::atomic<bool> g_ShuttingDown{false};
 
@@ -39,6 +41,32 @@ void RetireState(std::unique_ptr<RendererState>& state, const char* reason) {
     HookLogImportant("DX12: Retaining in-flight FSR-suspend overlay resources across %s",
                      reason ? reason : "renderer change");
     g_RetiredStates.emplace_back(std::move(state));
+}
+
+bool IsDrawableTarget(const D3D12_RESOURCE_DESC& desc) {
+    return desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.Width != 0 && desc.Height != 0 &&
+           desc.SampleDesc.Count == 1 && (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) != 0;
+}
+
+// The renderer that prepared an output, also after it was retired. Under g_StateMutex.
+RendererState* FindRenderer(const void* renderer) {
+    if (!renderer) {
+        return nullptr;
+    }
+    if (g_CallbackOutputState.get() == renderer) {
+        return g_CallbackOutputState.get();
+    }
+    for (const auto& [swapChain, state] : g_InlineProxyStates) {
+        if (state.get() == renderer) {
+            return state.get();
+        }
+    }
+    for (const auto& state : g_RetiredStates) {
+        if (state.get() == renderer) {
+            return state.get();
+        }
+    }
+    return nullptr;
 }
 
 }  // namespace
@@ -79,8 +107,7 @@ RenderOutcome RenderWithOutcome(const RenderRequest& request) {
     }
 
     const D3D12_RESOURCE_DESC desc = targetResource->GetDesc();
-    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Width == 0 || desc.Height == 0 ||
-        desc.SampleDesc.Count != 1 || (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) == 0) {
+    if (!IsDrawableTarget(desc)) {
         return RenderOutcome::kFailed;
     }
     const DXGI_FORMAT rtvFormat = ResolveRtvFormat(desc.Format);
@@ -157,12 +184,7 @@ RenderOutcome RenderWithOutcome(const RenderRequest& request) {
     }
     state->SetValidatedTargetDevice(backBufferDevice.Get());
 
-    const auto result =
-        state->Render(targetResource.Get(), backBufferIndex, request.targetState, request.clearTransparent,
-                      request.renderOverlay, request.applyPostProcess, request.routeName, request.submitCommandList,
-                      request.signalFence, request.embeddedInExistingBatch, request.reservedSlot,
-                      request.submitPreparedCommandLists, request.separatePostProcess, request.precedingCommandList,
-                      request.graphOutput);
+    const auto result = state->Render(request, targetResource.Get(), backBufferIndex);
     if (result == RendererState::RenderResult::kRenderedCompletionUnknown) {
         RetireState(state, "completion Signal failure");
         return RenderOutcome::kRendered;
@@ -173,6 +195,87 @@ RenderOutcome RenderWithOutcome(const RenderRequest& request) {
     if (result == RendererState::RenderResult::kBackBufferStillInFlight)
         return RenderOutcome::kBusy;
     return result == RendererState::RenderResult::kRendered ? RenderOutcome::kRendered : RenderOutcome::kFailed;
+}
+
+bool EnsureOutputLists(ID3D12CommandQueue* queue, ID3D12Resource* target, OverlayAdapter* overlay) {
+    if (!queue || !target || !overlay || g_ShuttingDown.load(std::memory_order_acquire)) {
+        return false;
+    }
+    const D3D12_RESOURCE_DESC desc = target->GetDesc();
+    const DXGI_FORMAT format = ResolveRtvFormat(desc.Format);
+    std::lock_guard<std::recursive_mutex> lock(g_StateMutex);
+    if (g_ShuttingDown.load(std::memory_order_acquire)) {
+        return false;
+    }
+    if (g_CallbackOutputState && g_CallbackOutputState->MatchesOutput(queue, format, overlay)) {
+        return true;
+    }
+    PruneRetiredStates();
+    RetireState(g_CallbackOutputState, "callback output queue/format change");
+    ComPtr<ID3D12Device> targetDevice;
+    ComPtr<ID3D12Device> queueDevice;
+    if (!IsDrawableTarget(desc) || FAILED(target->GetDevice(IID_PPV_ARGS(&targetDevice))) ||
+        FAILED(queue->GetDevice(IID_PPV_ARGS(&queueDevice))) ||
+        !ce::dx12_device_identity::IsOneDevice(
+            ce::dx12_device_identity::Compare(targetDevice.Get(), queueDevice.Get()))) {
+        return false;
+    }
+    auto lists = std::make_unique<RendererState>();
+    if (!lists->Initialize(nullptr, queueDevice.Get(), queue, format, /*newHdr=*/false,
+                           /*newInlineCompletionMarker=*/true, overlay)) {
+        return false;
+    }
+    g_CallbackOutputState = std::move(lists);
+    return true;
+}
+
+bool PrepareOutput(const OutputRequest& request, PreparedOutput* prepared) {
+    if (!prepared || !request.queue || !request.target || (request.swapChain != nullptr) == (request.overlay != nullptr) ||
+        g_ShuttingDown.load(std::memory_order_acquire)) {
+        return false;
+    }
+    const D3D12_RESOURCE_DESC desc = request.target->GetDesc();
+    std::lock_guard<std::recursive_mutex> lock(g_StateMutex);
+    RendererState* state = g_CallbackOutputState.get();
+    if (request.swapChain) {
+        const auto known = g_InlineProxyStates.find(request.swapChain);
+        state = known != g_InlineProxyStates.end() ? known->second.get() : nullptr;
+    }
+    if (!state || !IsDrawableTarget(desc) || g_ShuttingDown.load(std::memory_order_acquire) ||
+        !state->MatchesOutput(request.queue, ResolveRtvFormat(desc.Format), request.overlay)) {
+        return false;
+    }
+    if (request.swapChain) {
+        state->UpdateHdr(request.hdr);
+    }
+    return state->Prepare(request.target, desc, request.graphOutput, prepared);
+}
+
+bool SubmitPreparedOutput(const PreparedOutput& prepared, SubmitCommandListCallback submit) {
+    if (!submit || g_ShuttingDown.load(std::memory_order_acquire)) {
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> lock(g_StateMutex);
+    RendererState* const state = FindRenderer(prepared.renderer);
+    if (!state) {
+        return false;
+    }
+    if (!state->SubmitPrepared(prepared, submit)) {
+        state->DiscardPrepared(prepared);
+        return false;
+    }
+    return true;
+}
+
+void DiscardPreparedOutput(const PreparedOutput& prepared) {
+    if (g_ShuttingDown.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::lock_guard<std::recursive_mutex> lock(g_StateMutex);
+    if (RendererState* const state = FindRenderer(prepared.renderer)) {
+        state->DiscardPrepared(prepared);
+        PruneRetiredStates();
+    }
 }
 
 bool HasCompletedInlineRender(void* proxySwapChain) {
@@ -223,6 +326,8 @@ void RetireAllForNativeFSRTeardown(const char* reason) {
     {
         std::lock_guard<std::recursive_mutex> lock(g_StateMutex);
         PruneRetiredStates();
+        // They pin no swapchain, only the presentation queue; the next FSR session has its own.
+        RetireState(g_CallbackOutputState, retireReason);
         keys.reserve(g_ProxyStates.size() + g_InlineProxyStates.size());
         for (const auto* states : {&g_ProxyStates, &g_InlineProxyStates}) {
             // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order) - teardown retires every state independently
@@ -266,6 +371,7 @@ void Shutdown(const char* reason) {
         }
         states->clear();
     }
+    RetireState(g_CallbackOutputState, reason ? reason : "shutdown");
 
     size_t abandoned = 0;
     for (auto& state : g_RetiredStates) {

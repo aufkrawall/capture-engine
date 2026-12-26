@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <mutex>
+#include "dx12_draw_record.h"
 #include "graph_scroll_policy.h"
 #include "common/overlay/recording_indicator_policy.h"
 #include "common/logging/log_meter.h"
@@ -119,6 +120,9 @@ public:
     void SetMirrorRenderTargets(const CustomOverlay::MirrorTargets& targets);
     bool PrimeDX12Resources(void* cmdList);
     bool HasPendingDX12Resources() const;
+    // The newest RenderOverlay's draw, and its undoing when the caller drops the command list it went into.
+    CustomOverlay::DX12DrawRecord LastDX12Draw() const;
+    void AbandonDX12Draw(const CustomOverlay::DX12DrawRecord& draw);
 
     // Render the overlay (called after BeginFrame in hook's render path)
     void RenderOverlay(int viewportWidth, int viewportHeight, GraphOutputContext graphOutput = {});

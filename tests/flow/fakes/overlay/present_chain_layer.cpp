@@ -39,8 +39,9 @@ void Transition(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, D3D12
 class OverlayLayerSwapChain final : public ForwardingSwapChain {
 public:
     // drawPresents: 0 draws at every Present (ReShade's effects); N draws at the first N, then nothing (a toast).
-    OverlayLayerSwapChain(IDXGISwapChain4* below, ID3D12CommandQueue* queue, uint32_t drawPresents)
-        : ForwardingSwapChain(below), queue_(queue), drawPresents_(drawPresents) {
+    // coversPanel: its UI is a window over the left of the image, where CE's panel is, instead of a corner.
+    OverlayLayerSwapChain(IDXGISwapChain4* below, ID3D12CommandQueue* queue, uint32_t drawPresents, bool coversPanel)
+        : ForwardingSwapChain(below), queue_(queue), drawPresents_(drawPresents), coversPanel_(coversPanel) {
         queue_->GetDevice(IID_PPV_ARGS(&device_));
         device_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator_));
         device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator_.Get(), nullptr, IID_PPV_ARGS(&list_));
@@ -90,9 +91,12 @@ private:
         Transition(list_.Get(), image.Get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
         const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvHeap_->GetCPUDescriptorHandleForHeapStart();
         device_->CreateRenderTargetView(image.Get(), nullptr, rtv);
+        const D3D12_RESOURCE_DESC desc = image->GetDesc();
         const D3D12_RECT corner = {0, 0, 16, 16};
-        const float color[4] = {1.0f, 0.0f, 1.0f, 1.0f};
-        list_->ClearRenderTargetView(rtv, color, 1, &corner);
+        const D3D12_RECT window = {0, 0, static_cast<LONG>(desc.Width * 3 / 4), static_cast<LONG>(desc.Height * 19 / 20)};
+        const float cornerColor[4] = {1.0f, 0.0f, 1.0f, 1.0f};
+        const float windowColor[4] = {0.0f, 0.0f, 0.8f, 1.0f};
+        list_->ClearRenderTargetView(rtv, coversPanel_ ? windowColor : cornerColor, 1, coversPanel_ ? &window : &corner);
         Transition(list_.Get(), image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
         list_->Close();
         ID3D12CommandList* lists[] = {list_.Get()};
@@ -121,6 +125,7 @@ private:
     HANDLE event_ = nullptr;
     UINT64 fenceValue_ = 0;
     const uint32_t drawPresents_;
+    const bool coversPanel_;
     uint32_t presents_ = 0;
     uint32_t drawn_ = 0;
 };
@@ -178,10 +183,11 @@ extern "C" __declspec(dllexport) bool CEFakeOverlay_HookFactoryCreateSwapChainFo
 // The layer over `below`, presenting through it; returns a new reference.
 extern "C" __declspec(dllexport) IDXGISwapChain4* CEFakeOverlay_WrapSwapchain(IDXGISwapChain4* below,
                                                                              ID3D12CommandQueue* queue,
-                                                                             uint32_t drawPresents) {
+                                                                             uint32_t drawPresents,
+                                                                             bool coversPanel) {
     if (!below || !queue)
         return nullptr;
-    return new OverlayLayerSwapChain(below, queue, drawPresents);
+    return new OverlayLayerSwapChain(below, queue, drawPresents, coversPanel);
 }
 
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID /*reserved*/) {

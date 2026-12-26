@@ -462,11 +462,11 @@ TEST(FFXTopmostBatchSourceTest, CallbackDrawAndFrameTimingUseIndependentExactOwn
     ASSERT_FALSE(metrics.empty());
 
     const size_t decision = source.find("const bool callbackYieldsToTopmostRoute =");
-    // Matched in two parts so a diagnostic conjunct (the frame-generation cost probe) can sit
-    // between them: what this pins is that the draw is gated on the yield decision and precedes
-    // the timing update, not the exact spelling of the condition.
-    const size_t drawGate = source.find("if (!callbackYieldsToTopmostRoute &&", decision);
-    const size_t draw = source.find("RenderOverlayViaFFXPresentCallback(desc))", drawGate);
+    // What this pins is that the draw is gated on the yield decision (and the frame-generation cost probe) and
+    // precedes the timing update.
+    const size_t drawGate =
+        source.find("overlay = !callbackYieldsToTopmostRoute && !probeSuppressesBridgeOverlay", decision);
+    const size_t draw = source.find("? RenderOverlayViaFFXPresentCallback(desc)", drawGate);
     const size_t timingCall = source.find("DX12_UpdateFFXPresentCallbackFrameTiming(", draw);
     const size_t deepPresentObserver = metrics.find("DXGIShared::IsPresentInterceptedBelowForeignChain()");
     const size_t timingDecision = metrics.find("ShouldSampleFrameTimingFromFFXPresentCallback(", deepPresentObserver);
