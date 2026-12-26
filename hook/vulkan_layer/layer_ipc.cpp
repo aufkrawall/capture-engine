@@ -620,17 +620,17 @@ void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, void* wi
     if (!s_speaker.Speaks(swapchain, pixels, [] { return ++s_present; }))
         return;
     PresentedColorReports& reports = mem->PresentedColors();
-    reports.ReportWindow(pid, HandleToULong(window), pixels, PresentedColorObserver::kVulkan);
-    const PresentedColor before = reports.Of(pid, PresentedColorObserver::kVulkan);
+    const PresentedColor before = reports.Of(pid, PresentedColorObserver::kVulkan).color;
+    const bool taken =
+        reports.Report(pid, {presents, HandleToULong(window), pixels}, PresentedColorObserver::kVulkan);
     if (presents == before)
         return;
-    const bool taken = reports.Report(pid, presents, PresentedColorObserver::kVulkan);
     static ce::log_meter::ChangeGate s_gate;
     if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapchain, presents, before, taken))) {
         LayerLog("Layer IPC: Presented color %s reported (was %s, dxgi=%s swapchain=0x%llx window=%p taken=%d "
                  "profileSourcePid=%u)%s",
                  PresentedColorName(presents), PresentedColorName(before),
-                 PresentedColorName(reports.Of(pid, PresentedColorObserver::kDxgi)),
+                 PresentedColorName(reports.Of(pid, PresentedColorObserver::kDxgi).color),
                  static_cast<unsigned long long>(swapchain), window, taken ? 1 : 0, mem->GetSourcePid(),
                  ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }

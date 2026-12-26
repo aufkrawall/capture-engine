@@ -47,8 +47,7 @@ class SourceRetirementTest : public ::testing::Test {
 protected:
     void PublishAsSource(uint32_t pid) {
         layout_->BeginSource(pid);
-        layout_->PresentedColors().Report(pid, PresentedColor::Hdr);
-        layout_->PresentedColors().ReportWindow(pid, pid + 1);
+        layout_->PresentedColors().Report(pid, {PresentedColor::Hdr, pid + 1});
         layout_->PublishAdapter(pid, static_cast<int32_t>(pid), 0);
     }
     void RequestScreenshotOf(uint32_t pid) {
@@ -199,7 +198,7 @@ TEST_F(SourceRetirementTest, AScreenshotOfAnEndedGameIsNotAnsweredByTheNextWithI
 
 TEST_F(SourceRetirementTest, WhatEndedProcessesLeftBehindGoesAlsoWhenTheyWereNotTheSource) {
     PublishAsSource(kNextGame);
-    layout_->PresentedColors().Report(kGame, PresentedColor::Hdr);
+    layout_->PresentedColors().Report(kGame, {PresentedColor::Hdr});
     layout_->runtimeState.PublishVulkanLayerClaim(kGame, kGame);
     ASSERT_TRUE(layout_->frameRing.TryBeginWrite(kGame)) << "it was terminated while it wrote";
 

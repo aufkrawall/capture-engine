@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 
 #include "common/ipc/shared_defs.h"
 #include "hook/present/known_presentation.h"
@@ -22,7 +24,7 @@ constexpr uint32_t kOther = 200;
 class SharedHdrSourceTest : public ::testing::Test {
 protected:
     void Report(uint32_t pid, PresentedColor color) {
-        EXPECT_TRUE(layout_->PresentedColors().Report(pid, color));
+        EXPECT_TRUE(layout_->PresentedColors().Report(pid, {color}));
     }
 
     const std::unique_ptr<SharedMemoryLayout> layout_ = std::make_unique<SharedMemoryLayout>();
@@ -137,20 +139,20 @@ TEST_F(SharedHdrSourceTest, WithoutASourceNobodyPresentsForIt) {
     EXPECT_FALSE(layout_->PresentsHDR(0));
     Report(kGame, PresentedColor::Hdr);
     EXPECT_FALSE(layout_->SourcePresentsHDR());
-    EXPECT_FALSE(layout_->PresentedColors().Report(0, PresentedColor::Hdr));
+    EXPECT_FALSE(layout_->PresentedColors().Report(0, {PresentedColor::Hdr}));
 }
 
 TEST_F(SharedHdrSourceTest, AFullTableRefusesInsteadOfForgettingAnotherGame) {
     for (uint32_t pid = 1; pid <= PresentedColorReports::kProcesses; ++pid)
         Report(pid, PresentedColor::Hdr);
-    EXPECT_FALSE(layout_->PresentedColors().Report(kGame, PresentedColor::Hdr));
+    EXPECT_FALSE(layout_->PresentedColors().Report(kGame, {PresentedColor::Hdr}));
     EXPECT_EQ(layout_->PresentedColors().Of(kGame), PresentedColor::NotReported);
     for (uint32_t pid = 1; pid <= PresentedColorReports::kProcesses; ++pid)
         EXPECT_TRUE(layout_->PresentsHDR(pid));
 
     const std::set<uint32_t> running{2, 3};
     layout_->PresentedColors().RetireEnded([&](uint32_t pid) { return running.count(pid) != 0; });
-    EXPECT_TRUE(layout_->PresentedColors().Report(kGame, PresentedColor::Hdr));
+    EXPECT_TRUE(layout_->PresentedColors().Report(kGame, {PresentedColor::Hdr}));
     EXPECT_FALSE(layout_->PresentsHDR(1));
     EXPECT_TRUE(layout_->PresentsHDR(2));
 }
@@ -222,7 +224,7 @@ TEST_F(SharedHdrSourceTest, AFrameIsLabelledByItsOwnSwapchain) {
 // The driver presents a Vulkan game through DXGI: CE attached too late to see HDR10 set there, and the layer knows it.
 TEST_F(SharedHdrSourceTest, VulkanAnswersWhatDxgiLeavesOpen) {
     Report(kGame, PresentedColor::Undeclared);
-    ASSERT_TRUE(layout_->PresentedColors().Report(kGame, PresentedColor::Hdr, PresentedColorObserver::kVulkan));
+    ASSERT_TRUE(layout_->PresentedColors().Report(kGame, {PresentedColor::Hdr}, PresentedColorObserver::kVulkan));
     EXPECT_EQ(layout_->PresentedColors().Of(kGame), PresentedColor::Hdr);
     EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Undeclared, PresentedColorObserver::kDxgi, 0),
               SHARED_FRAME_CAPTURE_PRESENTED_HDR);
@@ -241,10 +243,10 @@ TEST_F(SharedHdrSourceTest, TheOrderOfTheTwoReportsDoesNotMatter) {
     for (const PresentedColor dxgi : kColors) {
         for (const PresentedColor vulkan : kColors) {
             auto& reports = layout_->PresentedColors();
-            ASSERT_TRUE(reports.Report(kGame, dxgi, PresentedColorObserver::kDxgi));
-            ASSERT_TRUE(reports.Report(kGame, vulkan, PresentedColorObserver::kVulkan));
-            ASSERT_TRUE(reports.Report(kOther, vulkan, PresentedColorObserver::kVulkan));
-            ASSERT_TRUE(reports.Report(kOther, dxgi, PresentedColorObserver::kDxgi));
+            ASSERT_TRUE(reports.Report(kGame, {dxgi}, PresentedColorObserver::kDxgi));
+            ASSERT_TRUE(reports.Report(kGame, {vulkan}, PresentedColorObserver::kVulkan));
+            ASSERT_TRUE(reports.Report(kOther, {vulkan}, PresentedColorObserver::kVulkan));
+            ASSERT_TRUE(reports.Report(kOther, {dxgi}, PresentedColorObserver::kDxgi));
             EXPECT_EQ(reports.Of(kGame), reports.Of(kOther));
             EXPECT_EQ(reports.Of(kGame), SettlePresentedColor(dxgi, vulkan));
         }
@@ -265,10 +267,8 @@ TEST_F(SharedHdrSourceTest, TwoWindowsAreTwoPictures) {
     auto& reports = layout_->PresentedColors();
     const auto dxgi = PresentedColorObserver::kDxgi;
     const auto vulkan = PresentedColorObserver::kVulkan;
-    ASSERT_TRUE(reports.ReportWindow(kGame, kPicture, kLarge, dxgi));
-    ASSERT_TRUE(reports.Report(kGame, PresentedColor::Undeclared, dxgi));
-    ASSERT_TRUE(reports.ReportWindow(kGame, kTool, kSmall, vulkan));
-    ASSERT_TRUE(reports.Report(kGame, PresentedColor::Sdr, vulkan));
+    ASSERT_TRUE(reports.Report(kGame, {PresentedColor::Undeclared, kPicture, kLarge}, dxgi));
+    ASSERT_TRUE(reports.Report(kGame, {PresentedColor::Sdr, kTool, kSmall}, vulkan));
     EXPECT_EQ(reports.Of(kGame), PresentedColor::Undeclared);
     EXPECT_EQ(reports.WindowOf(kGame), kPicture);
     EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Undeclared, dxgi, kPicture),
@@ -276,32 +276,69 @@ TEST_F(SharedHdrSourceTest, TwoWindowsAreTwoPictures) {
         << "the tool's colours are not the game's";
 
     // The other way round: a Vulkan game with a Direct3D tool.
-    ASSERT_TRUE(reports.ReportWindow(kOther, kTool, kSmall, dxgi));
-    ASSERT_TRUE(reports.Report(kOther, PresentedColor::UndeclaredScRgb, dxgi));
-    ASSERT_TRUE(reports.ReportWindow(kOther, kPicture, kLarge, vulkan));
-    ASSERT_TRUE(reports.Report(kOther, PresentedColor::Hdr, vulkan));
+    ASSERT_TRUE(reports.Report(kOther, {PresentedColor::UndeclaredScRgb, kTool, kSmall}, dxgi));
+    ASSERT_TRUE(reports.Report(kOther, {PresentedColor::Hdr, kPicture, kLarge}, vulkan));
     EXPECT_EQ(reports.Of(kOther), PresentedColor::Hdr);
     EXPECT_EQ(reports.WindowOf(kOther), kPicture);
     EXPECT_EQ(layout_->FrameColorCaptureFlag(kOther, PresentedColor::Hdr, vulkan, kPicture),
               SHARED_FRAME_CAPTURE_PRESENTED_HDR);
 
     // One window: the same picture, seen twice. The translated game declared nothing about its FP16 pixels.
-    ASSERT_TRUE(reports.ReportWindow(kOther, kPicture, kLarge, dxgi));
+    ASSERT_TRUE(reports.Report(kOther, {PresentedColor::UndeclaredScRgb, kPicture, kLarge}, dxgi));
     EXPECT_EQ(reports.Of(kOther), PresentedColor::UndeclaredScRgb);
     EXPECT_EQ(layout_->FrameColorCaptureFlag(kOther, PresentedColor::Hdr, vulkan, kPicture),
               SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB);
 
     reports.Withdraw(kOther);
-    EXPECT_EQ(reports.WindowOf(kOther, dxgi), 0u);
-    EXPECT_EQ(reports.WindowOf(kOther, vulkan), 0u);
+    EXPECT_EQ(reports.Of(kOther, dxgi).window, 0u);
+    EXPECT_EQ(reports.Of(kOther, vulkan).window, 0u);
+}
+
+// Window, size and colour went out one after the other: for a moment the new window had the colours of the old one.
+TEST_F(SharedHdrSourceTest, ASwapchainIsReportedAsAWhole) {
+    const PresentedSwapchain first{PresentedColor::Hdr, 0x10, 3840ull * 2160};
+    const PresentedSwapchain second{PresentedColor::Sdr, 0x20, 1280ull * 720};
+    auto& reports = layout_->PresentedColors();
+    ASSERT_TRUE(reports.Report(kGame, first));
+    std::atomic<bool> done{false};
+    std::thread game([&] {
+        for (int present = 0; present < 50000; ++present)
+            reports.Report(kGame, present % 2 == 0 ? second : first);
+        done.store(true);
+    });
+    int mixed = 0;
+    while (!done.load()) {
+        const PresentedSwapchain seen = reports.PictureOf(kGame);
+        const PresentedSwapchain& whole = seen.window == first.window ? first : second;
+        mixed += seen.window != whole.window || seen.color != whole.color || (seen.pixels > 1u << 22) != (&whole == &first);
+    }
+    game.join();
+    EXPECT_EQ(mixed, 0);
+}
+
+// An entry is handed on when a process ends. What the one before wrote last must not speak for the next.
+TEST_F(SharedHdrSourceTest, AnEntryThatChangesHandsStartsEmpty) {
+    auto& reports = layout_->PresentedColors();
+    for (uint32_t pid = 1; pid <= 600; ++pid) {  // more often than the owner's mark can count
+        ASSERT_TRUE(reports.Report(pid, {PresentedColor::Sdr, pid}, PresentedColorObserver::kDxgi));
+        ASSERT_EQ(reports.Of(pid, PresentedColorObserver::kVulkan).color, PresentedColor::NotReported) << pid;
+        ASSERT_TRUE(reports.Report(pid, {PresentedColor::Hdr, pid}, PresentedColorObserver::kVulkan));
+        ASSERT_EQ(reports.PictureOf(pid).color, PresentedColor::Hdr);
+        ASSERT_EQ(reports.WindowOf(pid), pid);
+        if (pid % 2 == 0)
+            reports.Withdraw(pid);
+        else
+            reports.RetireEnded([](uint32_t) { return false; });
+        ASSERT_EQ(reports.Of(pid), PresentedColor::NotReported);
+        ASSERT_EQ(reports.WindowOf(pid), 0u);
+    }
 }
 
 // Every reader takes the source, its renderer, colour and window from one moment.
 TEST_F(SharedHdrSourceTest, OneReadingSaysWhoPresentsWhatAndWhere) {
     EXPECT_FALSE(layout_->ReadSourcePresentation().source);
     const SourceClaim claim = layout_->BeginSource(kGame);
-    Report(kGame, PresentedColor::Sdr);
-    ASSERT_TRUE(layout_->PresentedColors().ReportWindow(kGame, 0x1234));
+    ASSERT_TRUE(layout_->PresentedColors().Report(kGame, {PresentedColor::Sdr, 0x1234}));
     SourcePresentation now = layout_->ReadSourcePresentation();
     EXPECT_EQ(now.source, claim);
     EXPECT_EQ(now.rendererPid, kGame);
@@ -309,8 +346,7 @@ TEST_F(SharedHdrSourceTest, OneReadingSaysWhoPresentsWhatAndWhere) {
     EXPECT_EQ(now.window, 0x1234u);
 
     layout_->runtimeState.vulkanLayerClaim.store(ce::vulkan_layer_claim::Make(kOther, kGame));
-    Report(kOther, PresentedColor::Hdr);
-    ASSERT_TRUE(layout_->PresentedColors().ReportWindow(kOther, 0x5678));
+    ASSERT_TRUE(layout_->PresentedColors().Report(kOther, {PresentedColor::Hdr, 0x5678}));
     now = layout_->ReadSourcePresentation();
     EXPECT_EQ(now.source, claim);
     EXPECT_EQ(now.rendererPid, kOther);

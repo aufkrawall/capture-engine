@@ -177,21 +177,23 @@ static constexpr uint32_t SHARED_MEMORY_MAGIC = 0xCECAB001;
 //             window, a screenshot request names its game, and each ring slot carries its frame's geometry.
 // Version 90: the source can be held for the recording made of it, a bit of its attachment, and colour reports name the
 //             window and size of each observer's swapchain. It grows `sizeof`.
-static constexpr uint32_t SHARED_MEMORY_VERSION = 90;
+// Version 91: the colour, window and size a process reports are one value, each ring slot names the display its frame was
+//             presented on, and media's textures are asked for and used by one named producer and generation.
+static constexpr uint32_t SHARED_MEMORY_VERSION = 91;
 
 // IPC Constants - base names, actual names are generated with process ID for
 // uniqueness. The embedded number must be bumped together with
 // SHARED_MEMORY_VERSION above: it is what stops a hook or Vulkan layer built
 // against an older layout from ever opening this mapping (ABI 34). Forgetting it
 // is caught by SharedDefsTest.NameGeneratorsIncludeExpectedPidFormatting.
-static constexpr const wchar_t* SHARED_MEM_BASE_NAME = CE_SESSION_NAMESPACE L"SM_90_";
+static constexpr const wchar_t* SHARED_MEM_BASE_NAME = CE_SESSION_NAMESPACE L"SM_91_";
 // Discovery shared memory - fixed name, contains inject process PID for fast
 // lookup. The product literal stays the first spelling in this header: the
 // Vulkan layer probe (testapp/run_vulkan_layer_participation.py) reads it there.
 #if !defined(CE_UNIT_TESTS) && !defined(CE_FLOW_TEST)
-static constexpr const wchar_t* SHARED_MEM_DISCOVERY = L"Local\\CE_Disc_90";
+static constexpr const wchar_t* SHARED_MEM_DISCOVERY = L"Local\\CE_Disc_91";
 #else
-static constexpr const wchar_t* SHARED_MEM_DISCOVERY = CE_SESSION_NAMESPACE L"Disc_90";
+static constexpr const wchar_t* SHARED_MEM_DISCOVERY = CE_SESSION_NAMESPACE L"Disc_91";
 #endif
 static constexpr uint32_t IPC_BUFFER_SIZE = 4096;
 

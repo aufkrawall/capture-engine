@@ -127,13 +127,13 @@ bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swap
     const DXGI_FORMAT format = desc.BufferDesc.Format;
     const uint32_t pid = GetCurrentProcessId();
     PresentedColorReports& reports = sharedMemory->PresentedColors();
-    reports.ReportWindow(pid, HandleToULong(desc.OutputWindow), pixels, PresentedColorObserver::kDxgi);
     const PresentedColor color =
         ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format));
-    const PresentedColor before = reports.Of(pid, PresentedColorObserver::kDxgi);
+    const PresentedColor before = reports.Of(pid, PresentedColorObserver::kDxgi).color;
+    const bool taken =
+        reports.Report(pid, {color, HandleToULong(desc.OutputWindow), pixels}, PresentedColorObserver::kDxgi);
     if (color == before)
         return true;
-    const bool taken = reports.Report(pid, color, PresentedColorObserver::kDxgi);
     static ce::log_meter::ChangeGate s_gate;
     if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapChain, format, color, before, taken))) {
         HookLogImportant("DXGI: Presented color %s reported (was %s, sc=%p format=%d window=%p taken=%d)%s",

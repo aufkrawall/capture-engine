@@ -376,7 +376,7 @@ public:
                 presentedColors_.Of(ce::vulkan_layer_claim::RendererPid(claim)) != PresentedColor::NotReported) {
                 now.rendererPid = ce::vulkan_layer_claim::RendererPid(claim);
             }
-            const PresentedColorReports::Picture picture = presentedColors_.PictureOf(now.rendererPid);
+            const PresentedSwapchain picture = presentedColors_.PictureOf(now.rendererPid);
             now.color = picture.color;
             now.window = picture.window;
             if (GetSource() == now.source)

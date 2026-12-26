@@ -16,7 +16,7 @@ class Dx12FramePublicationTest : public ::testing::Test {
 protected:
     // What PublishDX12CapturedFrame keeps of a copy made while the game presents `color`.
     CopiedFrame Copy(uint32_t frameNumber, PresentedColor color) {
-        EXPECT_TRUE(layout_->PresentedColors().Report(GetCurrentProcessId(), color));
+        EXPECT_TRUE(layout_->PresentedColors().Report(GetCurrentProcessId(), {color}));
         CopiedFrame frame;
         frame.desc.frameNumber = frameNumber;
         frame.desc.textureIndex = 1;

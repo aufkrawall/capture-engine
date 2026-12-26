@@ -180,7 +180,7 @@ TEST(CaptureBaseShmTest, ACopyPublishedLaterKeepsTheColourItWasPresentedWith) {
     MockCapture capture;
     SharedMemoryLayout shm{};
     InitShm(shm);
-    ASSERT_TRUE(shm.PresentedColors().Report(GetCurrentProcessId(), PresentedColor::Sdr));
+    ASSERT_TRUE(shm.PresentedColors().Report(GetCurrentProcessId(), {PresentedColor::Sdr}));
 
     ASSERT_TRUE(capture.SignalFrameReady(&shm, 0, 1000, 1, nullptr,
                                          PresentedColorCaptureFlagOf(PresentedColor::Hdr)));
