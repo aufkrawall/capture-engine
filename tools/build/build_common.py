@@ -349,6 +349,7 @@ HOOK_TEST_LINKED_SOURCES = (
     "hook/ngx/ngx_drs_override.cpp",
     "hook/ngx/ngx_ota_runtime.cpp",
     "hook/ngx/nv_lod_spread_override.cpp",
+    "hook/runtime/attach_report.cpp",
     "hook/runtime/freeze_watchdog.cpp",
     "hook/runtime/freeze_watchdog_dump.cpp",
     "hook/runtime/hook_common.cpp",

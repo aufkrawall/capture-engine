@@ -55,3 +55,11 @@ asks for the GDI surface, and otherwise the game's next `CreateSurface` leads to
 - `DDraw: Export hooks active; bootstrap=late attach (...)` with every fact that went into the choice.
 - `DDraw: Late attach (...): DirectDraw calls are hooked; so are the surfaces | the surfaces follow ...`.
 - `DDraw: Overlay way -> opaque panel | blending | off ...` with the measured times.
+
+For any game, not only DirectDraw (`hook/runtime/attach_report.cpp`):
+
+- `[GraphicsAPI] loaded at attach: ddraw=game d3d9=game d3d12=windows`: which graphics libraries were there before CE made
+  anything of its own, and whether each came with Windows or with the game. `D3D12Core` means a Direct3D 12 device was asked for.
+- `[ChildInject] The game started <file name> (pid=N), which is no target of its own`: a second process that may do the
+  drawing. File name only, each once, twelve at most.
+- Home in the Web UI shows a hint once an injected game has reported no graphics API for 20 seconds.

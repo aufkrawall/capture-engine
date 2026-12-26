@@ -1,5 +1,18 @@
 # llm-wiki Log
 
+### 2026-12-26 - Tester report: Gothic II with a path-tracing mod (32-bit game, wrapper DLLs, RTSS running)
+
+- Session on 0.1.7169, RX 9070 XT, 240 Hz VRR. Five things, all changed in code, **no hardware run yet**:
+- The Web UI showed a red error for a few seconds and could not add games: one slow thumbnail blocked the desktop-user agent until it was
+  given up. Thumbnails are built in the background now, and errors stay until they are closed.
+- No overlay until the game was restarted: CE waited for a `DirectDrawCreateEx` the running game had made already (`directdraw-late-attach.md`).
+- No frame time graph: the display reported nothing for the game's process, and the graph showed display times only. It falls back to Present
+  times after two seconds, and the sensors look for a child process that does the presenting (`display-timing-split-renderer.md`).
+- Half the frame rate with FSR 4 frame generation: the hook sees the game's own frames only. The rate of the separate renderer gives the factor.
+- **Inferred, not proven:** that this mod draws in a second process. The evidence is a 32-bit game with no FSR module and no DXGI swapchain of
+  its own. The next session's `[ChildInject] The game started ...` and `[DisplayTiming] PID ... presents nothing itself` lines decide it, and
+  only then is attaching the overlay to that process worth building.
+
 ### 2026-12-26 - Review of the HDR branch: five findings, all hold, all fixed
 
 - Reviewed at `05bcab362` (PR 24), checked against the source one by one. Rules are in `recording-output-paths.md` and `screenshots.md`; what went wrong:

@@ -1,5 +1,6 @@
 #include "main_internal.h"
 
+#include "attach_report.h"
 #include "child_inject_policy.h"
 #include "hook/ngx/ngx_ota_runtime.h"
 #include "hook/overrides/published_graphics_config.h"
@@ -526,6 +527,9 @@ BOOL WINAPI HookedCreateProcessA(LPCSTR lpApp, LPSTR lpCmd,
   if (result && lpPI && shouldInject) {
     HookLog("[ChildInject] CreateProcessA: Whitelisted child: %s", exePath);
     InjectIntoChild(lpPI->hProcess, lpPI->hThread, !(dwFlags & CREATE_SUSPENDED));
+  } else if (result && lpPI) {
+    ce::attach_report::NoteChildLaunch(AcpPathToUtf8(std::string(ce::child_inject_policy::ProgramFileName(lpApp, lpCmd))),
+                                       lpPI->dwProcessId);
   }
   SetLastError(error);
   return result;
@@ -595,6 +599,9 @@ BOOL WINAPI HookedCreateProcessW(LPCWSTR lpApp, LPWSTR lpCmd,
   if (result && lpPI && shouldInject) {
     HookLog("[ChildInject] CreateProcessW: Whitelisted child: %s", exePath);
     InjectIntoChild(lpPI->hProcess, lpPI->hThread, !(dwFlags & CREATE_SUSPENDED));
+  } else if (result && lpPI) {
+    ce::attach_report::NoteChildLaunch(ce::child_inject_policy::ProgramFileName(applicationPath, commandLine),
+                                       lpPI->dwProcessId);
   }
   SetLastError(error);
   return result;
