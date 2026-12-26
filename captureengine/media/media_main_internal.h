@@ -97,6 +97,7 @@ class ScopedMmcssTask;
 #include "capture_cadence_diagnostics.h"
 
 #include "encoder_loop_stage_cost.h"
+#include "handover_target.h"
 
 #include "captureengine/app/mediaengine_loader.h"
 
@@ -446,8 +447,11 @@ private:
     uint32_t autoWgcHandoffBaselineFrames = 0;
     uint64_t autoWgcHandoffDeadlineTick = 0;
     static constexpr uint64_t kAutoWgcHandoffReadyTimeoutMs = 2000;
-    // The game had no window when the recording began: when the loop last looked for one, and since when frames of the
-    // game are held back.
+    // How long frames of the game are held back in all, also for one whose window keeps changing.
+    static constexpr uint64_t kHoldInjectFramesAtMostMs = 5 * kAutoWgcHandoffReadyTimeoutMs;
+    // While nothing is recorded: what the screen capture that stands by would show, when the loop last looked whether
+    // that is still the game, and since when frames of the game are held back.
+    HandoverTarget injectFallbackTarget;
     uint64_t injectFallbackLookTick = 0;
     uint64_t injectHeldSinceTick = 0;
 

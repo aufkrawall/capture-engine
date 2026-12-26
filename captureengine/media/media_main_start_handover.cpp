@@ -2,6 +2,11 @@
 
 #include "source_window.h"
 
+HandoverTarget::Desktop HandoverTarget::Desktop::Windows() {
+    return {ScreenCaptureWindowOfSource, [](HWND window) { return MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST); },
+            [](HWND window) { return IsWindow(window) != FALSE; }};
+}
+
 // The screen capture that stands by for a game while nothing of the recording is written yet (inject_handover.h): it
 // takes over from a hook that delivers nothing, and from one whose first frames have colours nobody knows.
 
@@ -33,6 +38,7 @@ MediaProcessSession::InjectFallback MediaProcessSession::armInjectFallback(const
     }
 
     const HMONITOR fallbackMonitor = MonitorFromWindow(fallbackWindow, MONITOR_DEFAULTTONEAREST);
+    injectFallbackTarget = {source.source, fallbackWindow, fallbackMonitor};
     const bool prefersMonitor = IsWindowFullscreenLike(fallbackWindow) && config.autoFullscreenPrefersDxgiDup;
     bool fallbackReady =
         prefersMonitor && primeDxgiDupForWindowMonitor(fallbackWindow, config.captureMonitor, "inject startup fallback");
@@ -68,20 +74,33 @@ void MediaProcessSession::followInjectHandover() {
         handover.StopWaiting();
     };
 
-    // The game had no window when the recording began.
-    if (autoWgcHandoff.GetPhase() == Phase::kIdle && handover.Waits() &&
-        !media.autoWgcFallbackArmed.load(std::memory_order_acquire)) {
-        if (handover.Holds() && injectHeldSinceTick == 0)
-            injectHeldSinceTick = now;
-        if (now - injectFallbackLookTick >= 100) {
-            injectFallbackLookTick = now;
+    if (handover.Holds() && injectHeldSinceTick == 0)
+        injectHeldSinceTick = now;
+    const uint64_t heldMs = injectHeldSinceTick != 0 ? now - injectHeldSinceTick : 0;
+    const bool looks = now - injectFallbackLookTick >= 100;
+    // The capture that stands by, or has started to, would show something else than the game: it is prepared anew.
+    const auto fallbackIsOfTheGame = [&] {
+        const SourcePresentation source = media.pSharedMem->ReadSourcePresentation();
+        if (injectFallbackTarget.IsCurrent(source, HandoverTarget::Desktop::Windows()))
+            return true;
+        LogInfo("[Media] The screen capture that stands by is not of the game any more (was pid=%u hwnd=0x%p, now pid=%u "
+                "hwnd=0x%X)",
+                injectFallbackTarget.source.pid, injectFallbackTarget.window, source.source.pid, source.window);
+        media.autoWgcFallbackArmed.store(false, std::memory_order_release);
+        injectFallbackLookTick = 0;
+        return false;
+    };
+
+    if (autoWgcHandoff.GetPhase() == Phase::kIdle && handover.Waits() && looks) {
+        injectFallbackLookTick = now;
+        // Another game has taken the place, or this one had no window when the recording began.
+        if (!media.autoWgcFallbackArmed.load(std::memory_order_acquire) || !fallbackIsOfTheGame()) {
             const InjectFallback fallback = armInjectFallback(media.pSharedMem->ReadSourcePresentation(), false);
             SetPreferredScreenGrab(false);
             if (fallback == InjectFallback::kReady) {
                 media.autoWgcFallbackArmed.store(true, std::memory_order_release);
                 media.injectModeStartTime = GetTickCount();  // a game that has just opened its window gets its time
-            } else if (fallback == InjectFallback::kUnavailable ||
-                       (injectHeldSinceTick != 0 && now - injectHeldSinceTick >= kAutoWgcHandoffReadyTimeoutMs)) {
+            } else if (fallback == InjectFallback::kUnavailable || heldMs >= kAutoWgcHandoffReadyTimeoutMs) {
                 keepInject();
             }
         }
@@ -102,8 +121,23 @@ void MediaProcessSession::followInjectHandover() {
                                                           : observedFrames > autoWgcHandoffBaselineFrames);
         }
 
-        // The claim fails when the game's first frame was earlier.
-        if (wgcReady && handover.ClaimForScreen()) {
+        if (!handover.GameDelivers() && (looks || wgcReady || wgcFailed || now >= autoWgcHandoffDeadlineTick) &&
+            !fallbackIsOfTheGame()) {
+            StopWgcCapturePipeline();
+            media.retainStandbyWgcFrameForHandoff.store(false, std::memory_order_release);
+            ClearStandbyWgcHandoffFrame();
+            autoWgcHandoff.Reset();
+            if (heldMs >= kHoldInjectFramesAtMostMs)
+                keepInject();
+            return;
+        }
+        if (looks)
+            injectFallbackLookTick = now;
+
+        // No other game may attach between the look and the claim. The claim fails when the game's first frame was
+        // earlier.
+        const SourceClaim& game = injectFallbackTarget.source;
+        if (wgcReady && (!game || media.pSharedMem->HoldSource(game)) && handover.ClaimForScreen()) {
             const auto transition = autoWgcHandoff.OnWgcFirstFrame();
             if (transition.action == ce::capture_handoff::Action::kCommitWgcStopInject) {
                 // Every cached/queued frame of the game is invalid from the claim on,
@@ -166,6 +200,8 @@ void MediaProcessSession::followInjectHandover() {
                                                                             media.pSharedMem->GetSourcePid())) {
         return;
     }
+    if (!fallbackIsOfTheGame())
+        return;
     LogInfo("[Media] %s after %lums - starting WGC standby handoff",
             heldForColors ? "Colours of the inject frames unknown" : "No frames from inject mode", elapsed);
 

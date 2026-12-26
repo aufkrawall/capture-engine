@@ -522,6 +522,7 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
         SourcePresentation target = source;
         target.source.pid = sourcePid;
         const InjectFallback fallback = armInjectFallback(target, true);
+        injectFallbackTarget.source = source.source;  // what the session follows, also where a profile names the process
         const bool fallbackReady = fallback == InjectFallback::kReady;
         if (fallbackReady && injectColorsUnknown) {
             LogWarn("[Media] %s set its colours before Capture Engine could see it, on an HDR display: recording the "
@@ -533,7 +534,8 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
         // Without a window there may be one by the time the game shows something.
         MediaState().injectHandover.Begin(fallback != InjectFallback::kUnavailable);
         MediaState().autoWgcFallbackArmed.store(fallbackReady, std::memory_order_release);
-        injectFallbackLookTick = injectHeldSinceTick = 0;
+        injectFallbackLookTick = GetTickCount64();
+        injectHeldSinceTick = 0;
         SetPreferredScreenGrab(false);
         LogInfo("[Media] Injection whitelist matched %s; auto mode will use inject capture (WGC fallback=%s)",
                 processName.c_str(),

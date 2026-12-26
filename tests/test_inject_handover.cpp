@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "captureengine/media/handover_target.h"
 #include "captureengine/media/inject_handover.h"
 
 #include <atomic>
@@ -90,4 +91,46 @@ TEST(InjectHandoverTest, OnlyOneOfTwoFirstFramesDecides) {
         ASSERT_EQ(recordings[i].ScreenDelivers(), screen[i] != 0) << i;
         ASSERT_EQ(recordings[i].GameDelivers(), screen[i] == 0) << i;
     }
+}
+
+// The screen capture was prepared for the game of the recording's start. Another one that attached before anything was
+// recorded had its frames held back, and the recording was made of the first one's window.
+TEST(HandoverTargetTest, AScreenCaptureStandsByForOneWindowOfOneGame) {
+    const auto handle = [](uintptr_t value) { return reinterpret_cast<HWND>(value); };
+    const auto monitor = [](uintptr_t value) { return reinterpret_cast<HMONITOR>(value); };
+    HWND shown = handle(0x10);
+    HWND closed = nullptr;
+    HMONITOR display = monitor(1);
+    const HandoverTarget::Desktop desktop{[&](const SourcePresentation&) { return shown; },
+                                          [&](HWND) { return display; }, [&](HWND window) { return window != closed; }};
+    SourcePresentation now;
+    now.source = {100, 1};
+    const HandoverTarget target{now.source, shown, display};
+    EXPECT_TRUE(target.IsCurrent(now, desktop));
+
+    shown = nullptr;
+    EXPECT_TRUE(target.IsCurrent(now, desktop)) << "nobody names a better one";
+    shown = handle(0x20);
+    EXPECT_FALSE(target.IsCurrent(now, desktop)) << "the splash screen has gone, the game's window is there";
+    shown = nullptr;
+    closed = handle(0x10);
+    EXPECT_FALSE(target.IsCurrent(now, desktop));
+    closed = nullptr;
+    shown = handle(0x10);
+    display = monitor(2);
+    EXPECT_FALSE(target.IsCurrent(now, desktop)) << "moved to another display";
+    display = monitor(1);
+
+    now.source = {200, 2};
+    EXPECT_FALSE(target.IsCurrent(now, desktop)) << "another game";
+    now.source = {100, 3};
+    EXPECT_FALSE(target.IsCurrent(now, desktop)) << "a later process with the same id";
+
+    // A recording can start before anything is hooked, of the window in front.
+    const HandoverTarget unhooked{{}, handle(0x10), monitor(1)};
+    now.source = {};
+    shown = nullptr;
+    EXPECT_TRUE(unhooked.IsCurrent(now, desktop));
+    now.source = {100, 1};
+    EXPECT_FALSE(unhooked.IsCurrent(now, desktop));
 }
