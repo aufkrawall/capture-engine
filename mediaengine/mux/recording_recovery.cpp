@@ -5,6 +5,7 @@
 #include "mediaengine/engine/mediaengine.h"
 #include "mediaengine/mux/matroska_timing.h"
 #include "mediaengine/mux/resilient_output_sink.h"
+#include "mediaengine/mux/staging_reader.h"
 
 #include <windows.h>
 
@@ -27,13 +28,9 @@ namespace {
 
 constexpr int64_t kNoEnd = std::numeric_limits<int64_t>::max();
 
-struct InputCloser {
-    void operator()(AVFormatContext* context) const {
-        if (context)
-            avformat_close_input(&context);
-    }
-};
-using InputContext = std::unique_ptr<AVFormatContext, InputCloser>;
+// The staging file of a recording that ended before its first packet holds a container header and nothing else. A
+// bigger file without a readable packet holds something, even if FFmpeg cannot tell what.
+constexpr LONGLONG kHeaderOnlyMaxBytes = 1024 * 1024;
 
 struct PacketDeleter {
     void operator()(AVPacket* packet) const { av_packet_free(&packet); }
@@ -139,20 +136,6 @@ void DropUnfinishedFragmentIndex(const std::filesystem::path& staging, const vol
     CloseHandle(file);
 }
 
-InputContext OpenInput(const std::string& path, const volatile long* cancel) {
-    AVFormatContext* raw = avformat_alloc_context();
-    if (!raw)
-        return InputContext();
-    raw->interrupt_callback.callback = &InterruptRequested;
-    raw->interrupt_callback.opaque = const_cast<long*>(cancel);
-    if (avformat_open_input(&raw, path.c_str(), nullptr, nullptr) < 0)  // frees `raw` on failure
-        return InputContext();
-    InputContext input(raw);
-    if (avformat_find_stream_info(input.get(), nullptr) < 0)
-        return InputContext();
-    return input;
-}
-
 int64_t PacketStart(const AVPacket* packet) {
     return packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
 }
@@ -185,6 +168,23 @@ bool IsPcm(const AVCodecParameters* parameters) {
     }
 }
 
+// Whether the reader got to the end of what can be read, rather than being stopped by the storage or a cancel.
+bool ReadEverything(const StagingReader& reader, std::string* detail) {
+    switch (reader.ReachedEnd()) {
+        case StagingReader::End::kEndOfData:
+        case StagingReader::End::kDamaged:
+            return true;
+        case StagingReader::End::kCanceled:
+            *detail = "canceled";
+            return false;
+        case StagingReader::End::kReadFailed:
+        case StagingReader::End::kNotReached:
+            break;
+    }
+    *detail = reader.FailureDetail();
+    return false;
+}
+
 struct StreamPlan {
     bool video = false;
     uint64_t packets = 0;
@@ -193,27 +193,29 @@ struct StreamPlan {
     bool videoPrefixClosed = false;
 };
 
-enum class PlanResult { kPlanned, kNoMedia, kCanceled };
+enum class PlanResult {
+    kPlanned,
+    kNoPackets,  // the file was read to its end and holds no packet
+    kUnusable,   // there are packets, but no common end can be made of them
+    kFailed,     // the file could not be read to its end, or the run was canceled
+};
 
 // Pass 1: where each track ends, then the common end every track is cut to.
-PlanResult PlanCut(AVFormatContext* input, std::vector<StreamPlan>& plans, int64_t* commonEndUs, std::string* detail,
-                   const volatile long* cancel) {
+PlanResult PlanCut(StagingReader& reader, std::vector<StreamPlan>& plans, int64_t* commonEndUs, std::string* detail) {
+    AVFormatContext* const input = reader.Format();
     plans.assign(input->nb_streams, StreamPlan{});
     for (unsigned i = 0; i < input->nb_streams; ++i)
         plans[i].video = input->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO;
     Packet packet(av_packet_alloc());
     if (!packet) {
         *detail = "out of memory";
-        return PlanResult::kCanceled;
+        return PlanResult::kFailed;
     }
+    bool sawPacket = false;
     // Every packet's end, video in decode order, so the video prefix is found without a second read.
     std::vector<std::vector<int64_t>> videoEnds(input->nb_streams);
-    while (av_read_frame(input, packet.get()) >= 0) {
-        if (Canceled(cancel)) {
-            av_packet_unref(packet.get());
-            *detail = "canceled";
-            return PlanResult::kCanceled;
-        }
+    while (reader.Next(packet.get())) {
+        sawPacket = true;
         const unsigned index = static_cast<unsigned>(packet->stream_index);
         if (index < input->nb_streams) {
             const AVStream* stream = input->streams[index];
@@ -229,18 +231,16 @@ PlanResult PlanCut(AVFormatContext* input, std::vector<StreamPlan>& plans, int64
         }
         av_packet_unref(packet.get());
     }
+    if (!ReadEverything(reader, detail))
+        return PlanResult::kFailed;
     int64_t commonEnd = kNoEnd;
     for (const StreamPlan& plan : plans) {
         if (plan.packets > 0)
             commonEnd = std::min(commonEnd, plan.endUs);
     }
-    if (Canceled(cancel)) {
-        *detail = "canceled";
-        return PlanResult::kCanceled;
-    }
     if (commonEnd == kNoEnd) {
-        *detail = "no media packets";
-        return PlanResult::kNoMedia;
+        *detail = sawPacket ? "no packet with a time" : "no media packets";
+        return sawPacket ? PlanResult::kUnusable : PlanResult::kNoPackets;
     }
     // Video ends on a complete frame: the decode-order prefix whose frames all end by the common end. The audio is
     // then cut to that frame boundary, so every track ends at the same instant.
@@ -256,7 +256,7 @@ PlanResult PlanCut(AVFormatContext* input, std::vector<StreamPlan>& plans, int64
         }
         if (prefixEnd == AV_NOPTS_VALUE) {
             *detail = "no complete video frame before the common end";
-            return PlanResult::kNoMedia;
+            return PlanResult::kUnusable;
         }
         plan.videoPrefixEndUs = prefixEnd;
         commonEnd = std::min(commonEnd, prefixEnd);
@@ -294,11 +294,17 @@ void TrimAudioTail(AVPacket* packet, const AVStream* stream, int64_t endUs) {
     AV_WL32(side + 4, static_cast<uint32_t>(std::min<int64_t>(excess, std::numeric_limits<uint32_t>::max())));
 }
 
+// Pass 2: copies every track up to the common end. True only when the whole plan is in the output file.
 bool Remux(const std::filesystem::path& staging, const std::string& outputPath, const std::vector<StreamPlan>& plans,
-           int64_t commonEndUs, std::string* detail, const volatile long* cancel) {
-    InputContext input = OpenInput(Utf8(staging), cancel);
-    if (!input) {
-        *detail = "reopen failed";
+           int64_t commonEndUs, std::string* detail, const volatile long* cancel, const StagingReadFn& read) {
+    StagingReader reader(cancel, read);
+    if (reader.Open(staging) != StagingReader::OpenResult::kOpened) {
+        *detail = "reopen failed: " + reader.FailureDetail();
+        return false;
+    }
+    AVFormatContext* const input = reader.Format();
+    if (input->nb_streams != plans.size()) {
+        *detail = "the second read found other tracks";
         return false;
     }
     AVFormatContext* output = nullptr;
@@ -344,21 +350,18 @@ bool Remux(const std::filesystem::path& staging, const std::string& outputPath, 
         return false;
     }
     std::vector<bool> videoClosed(input->nb_streams, false);
+    std::vector<uint64_t> packetsRead(input->nb_streams, 0);
     Packet packet(av_packet_alloc());
     if (!packet)
         return false;
     int writeErrors = 0;
-    while (av_read_frame(input.get(), packet.get()) >= 0) {
-        if (Canceled(cancel)) {
-            av_packet_unref(packet.get());
-            *detail = "canceled";
-            return false;
-        }
+    while (reader.Next(packet.get())) {
         const unsigned index = static_cast<unsigned>(packet->stream_index);
         if (index >= input->nb_streams || PacketStart(packet.get()) == AV_NOPTS_VALUE) {
             av_packet_unref(packet.get());
             continue;
         }
+        ++packetsRead[index];
         const AVStream* stream = input->streams[index];
         const int64_t startUs = ToUs(PacketStart(packet.get()), stream->time_base);
         const int64_t endUs = ToUs(PacketEnd(packet.get(), stream), stream->time_base);
@@ -385,6 +388,15 @@ bool Remux(const std::filesystem::path& staging, const std::string& outputPath, 
             ++writeErrors;
         av_packet_unref(packet.get());
     }
+    if (!ReadEverything(reader, detail))
+        return false;
+    for (unsigned i = 0; i < input->nb_streams; ++i) {
+        if (packetsRead[i] != plans[i].packets) {
+            *detail = "the second read of track " + std::to_string(i) + " found " + std::to_string(packetsRead[i]) +
+                      " of " + std::to_string(plans[i].packets) + " packets";
+            return false;
+        }
+    }
     if (av_write_trailer(output) < 0 || writeErrors > 0) {
         *detail = writeErrors > 0 ? "packet write errors" : "trailer";
         return false;
@@ -394,6 +406,47 @@ bool Remux(const std::filesystem::path& staging, const std::string& outputPath, 
         return false;
     }
     return true;
+}
+
+// The original is deleted once the repaired file exists, so that has to be on the disk and not only in the cache.
+bool FlushToDisk(const std::filesystem::path& path, std::string* detail) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, ce::capture_output::ReservedCaptureOutput::kWriterShareMode,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const bool flushed = file != INVALID_HANDLE_VALUE && FlushFileBuffers(file);
+    if (!flushed)
+        *detail = "flush output: error " + std::to_string(GetLastError());
+    if (file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+    return flushed;
+}
+
+// Moves a file nothing (more) can be recovered from out of the way, under a name that says so. User data is never
+// deleted. Empty when the file could not be moved.
+std::filesystem::path KeepUnderIncompleteName(const std::filesystem::path& staging, const std::wstring& extension) {
+    ce::capture_output::ReservedCaptureOutput name = ce::capture_output::ReservedCaptureOutput::Reserve(
+        staging.parent_path(), L"capture_incomplete", extension);
+    if (!name)
+        return {};
+    const std::filesystem::path target = name.Path();
+    name.CleanupOwnedFile();
+    return MoveFileExW(staging.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH) ? target : std::filesystem::path();
+}
+
+void KeepIncomplete(const std::filesystem::path& staging, const std::wstring& extension, LONGLONG bytes,
+                    const std::string& reason, RecoveryReport* report) {
+    report->output = KeepUnderIncompleteName(staging, extension);
+    report->outcome = report->output.empty() ? RecoveryOutcome::kFailed : RecoveryOutcome::kKeptIncomplete;
+    report->detail = reason;
+    DLL_Log("[RecordingRecovery] staging=%s bytes=%lld outcome=%s reason=%s", Leaf(staging).c_str(),
+            static_cast<long long>(bytes), RecoveryOutcomeName(report->outcome), reason.c_str());
+}
+
+RecoveryReport Failed(const std::filesystem::path& staging, const std::string& reason, RecoveryReport report) {
+    report.outcome = RecoveryOutcome::kFailed;
+    report.detail = reason;
+    DLL_Log("[RecordingRecovery] staging=%s outcome=failed reason=%s; nothing was deleted, the next start tries again",
+            Leaf(staging).c_str(), reason.c_str());
+    return report;
 }
 
 }  // namespace
@@ -417,7 +470,7 @@ const char* RecoveryOutcomeName(RecoveryOutcome outcome) {
 }
 
 RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging, const volatile long* cancel,
-                                           const std::filesystem::path& spoolDirectory) {
+                                           const std::filesystem::path& spoolDirectory, const StagingReadFn& read) {
     RecoveryReport report;
     const bool hasSpool = ce::mux::HasSpoolForStaging(staging, spoolDirectory);
     // An exclusive open fails while the writer still holds its reservation (reserved_capture_output.h).
@@ -436,44 +489,67 @@ RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
             report.detail = "storage path offline";
             return report;
         }
-        if (!hasSpool || !ce::mux::CanReplaySpoolWithoutExistingTarget(staging, spoolDirectory)) {
-            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
-                ce::mux::RemoveSpoolForStaging(staging, spoolDirectory);
-                report.outcome = RecoveryOutcome::kMissing;
-            } else {
-                report.detail = "open error " + std::to_string(error);
-            }
+        const ce::mux::SpoolContent spool =
+            hasSpool ? ce::mux::InspectSpool(staging, spoolDirectory) : ce::mux::SpoolContent::kNothing;
+        if (spool != ce::mux::SpoolContent::kWholeFile) {
+            if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+                return Failed(staging, "open error " + std::to_string(error), report);
+            if (spool == ce::mux::SpoolContent::kUnreadable)
+                return Failed(staging, "the file is gone and its spool cannot be read", report);
+            // What a spool holds beyond the beginning of a file that no longer exists is of no use.
+            ce::mux::RemoveSpoolForStaging(staging, spoolDirectory);
+            report.outcome = RecoveryOutcome::kMissing;
             return report;
         }
     } else {
-        GetFileSizeEx(probe, &size);
+        const bool sized = GetFileSizeEx(probe, &size) && size.QuadPart >= 0;
+        const DWORD error = sized ? ERROR_SUCCESS : GetLastError();
         CloseHandle(probe);
+        if (!sized)
+            return Failed(staging, "size query error " + std::to_string(error), report);
     }
 
     bool replayedFinalizedSpool = false;
     if (hasSpool) {
         const ce::mux::SpoolReplayResult replay =
             ce::mux::ReplaySpoolForStaging(staging, spoolDirectory, cancel);
-        if (replay.outcome == ce::mux::SpoolReplayOutcome::kTargetBusy) {
-            report.outcome = RecoveryOutcome::kWriterAlive;
-            return report;
-        }
-        if (replay.outcome == ce::mux::SpoolReplayOutcome::kTargetUnreachable ||
-            replay.outcome == ce::mux::SpoolReplayOutcome::kCanceled) {
-            report.detail = replay.detail;
-            return report;
-        }
-        if (replay.outcome == ce::mux::SpoolReplayOutcome::kReplayed) {
-            size.QuadPart = static_cast<LONGLONG>(replay.finalFileSize);
-            replayedFinalizedSpool = replay.finalized;
-            DLL_Log("[RecordingRecovery] staging=%s replayed_spool_bytes=%llu records=%llu finalized=%d",
-                    Leaf(staging).c_str(), static_cast<unsigned long long>(replay.replayedBytes),
-                    static_cast<unsigned long long>(replay.replayedRecords), replay.finalized ? 1 : 0);
+        switch (replay.outcome) {
+            case ce::mux::SpoolReplayOutcome::kTargetBusy:
+                report.outcome = RecoveryOutcome::kWriterAlive;
+                return report;
+            case ce::mux::SpoolReplayOutcome::kTargetUnreachable:
+            case ce::mux::SpoolReplayOutcome::kSpoolUnreadable:
+            case ce::mux::SpoolReplayOutcome::kCanceled:
+                return Failed(staging, "spool replay: " + replay.detail, report);
+            case ce::mux::SpoolReplayOutcome::kCorruptSpool: {
+                // The complete records in front of the damage are in the staging file now, so its size from before the
+                // replay says nothing. The spool stays: whatever follows the damage exists nowhere else.
+                std::error_code sizeEc;
+                const uintmax_t restored = std::filesystem::file_size(staging, sizeEc);
+                DLL_Log("[RecordingRecovery] WARN: staging=%s its spool is damaged (%s) after %llu records with %llu "
+                        "bytes; the staging file holds %llu bytes, the spool is kept",
+                        Leaf(staging).c_str(), replay.detail.c_str(),
+                        static_cast<unsigned long long>(replay.replayedRecords),
+                        static_cast<unsigned long long>(replay.replayedBytes),
+                        sizeEc ? 0ull : static_cast<unsigned long long>(restored));
+                if (sizeEc || restored == 0)
+                    return Failed(staging, "damaged spool: " + replay.detail, report);
+                size.QuadPart = static_cast<LONGLONG>(restored);
+                break;
+            }
+            case ce::mux::SpoolReplayOutcome::kReplayed:
+                size.QuadPart = static_cast<LONGLONG>(replay.finalFileSize);
+                replayedFinalizedSpool = replay.finalized;
+                DLL_Log("[RecordingRecovery] staging=%s replayed_spool_bytes=%llu records=%llu finalized=%d",
+                        Leaf(staging).c_str(), static_cast<unsigned long long>(replay.replayedBytes),
+                        static_cast<unsigned long long>(replay.replayedRecords), replay.finalized ? 1 : 0);
+                break;
+            case ce::mux::SpoolReplayOutcome::kNoSpool:
+                break;
         }
     }
 
     if (size.QuadPart == 0) {
-        ce::mux::RemoveSpoolForStaging(staging, spoolDirectory);
         DeleteFileW(staging.c_str());
         report.outcome = RecoveryOutcome::kDiscardedEmpty;
         report.detail = "empty";
@@ -488,43 +564,39 @@ RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
         return report;
     }
     DropUnfinishedFragmentIndex(staging, cancel);
-    InputContext input = OpenInput(Utf8(staging), cancel);
-    if (!input) {
-        if (Canceled(cancel)) {
+    StagingReader reader(cancel, read);
+    switch (reader.Open(staging)) {
+        case StagingReader::OpenResult::kOpened:
+            break;
+        case StagingReader::OpenResult::kCanceled:
             report.detail = "canceled";
             return report;
-        }
-        // Bytes without a readable header: keep them under a name that says so, never delete user data.
-        ce::capture_output::ReservedCaptureOutput name =
-            ce::capture_output::ReservedCaptureOutput::Reserve(directory, L"capture_incomplete", extension);
-        if (name) {
-            const std::filesystem::path target = name.Path();
-            name.CleanupOwnedFile();
-            if (MoveFileExW(staging.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH)) {
-                report.outcome = RecoveryOutcome::kKeptIncomplete;
-                report.output = target;
-            }
-        }
-        report.detail = "unreadable header";
-        DLL_Log("[RecordingRecovery] staging=%s bytes=%lld outcome=%s", Leaf(staging).c_str(),
-                static_cast<long long>(size.QuadPart), RecoveryOutcomeName(report.outcome));
-        return report;
+        case StagingReader::OpenResult::kReadFailed:
+            return Failed(staging, reader.FailureDetail(), report);
+        case StagingReader::OpenResult::kUnreadable:
+            // Bytes without a readable header.
+            reader.Close();
+            KeepIncomplete(staging, extension, size.QuadPart, "unreadable header", &report);
+            return report;
     }
-    report.streams = input->nb_streams;
+    report.streams = reader.Format()->nb_streams;
     std::vector<StreamPlan> plans;
     int64_t commonEndUs = 0;
     std::string planDetail;
-    const PlanResult planned = PlanCut(input.get(), plans, &commonEndUs, &planDetail, cancel);
+    const PlanResult planned = PlanCut(reader, plans, &commonEndUs, &planDetail);
+    const bool damaged = reader.ReachedEnd() == StagingReader::End::kDamaged;
     const bool hasDurationAndIndex =
-        replayedFinalizedSpool && input->duration > 0 &&
-        av_seek_frame(input.get(), -1, 0, AVSEEK_FLAG_BACKWARD) >= 0;
-    input.reset();
-    if (planned == PlanResult::kCanceled) {
-        report.detail = planDetail;
-        DLL_Log("[RecordingRecovery] staging=%s outcome=failed reason=%s", Leaf(staging).c_str(), planDetail.c_str());
+        replayedFinalizedSpool && !damaged && planned == PlanResult::kPlanned && reader.Format()->duration > 0 &&
+        av_seek_frame(reader.Format(), -1, 0, AVSEEK_FLAG_BACKWARD) >= 0;
+    reader.Close();
+    if (planned == PlanResult::kFailed)
+        return Failed(staging, planDetail, report);
+    if (planned == PlanResult::kUnusable ||
+        (planned == PlanResult::kNoPackets && (damaged || size.QuadPart > kHeaderOnlyMaxBytes))) {
+        KeepIncomplete(staging, extension, size.QuadPart, planDetail, &report);
         return report;
     }
-    if (planned == PlanResult::kNoMedia) {
+    if (planned == PlanResult::kNoPackets) {
         DeleteFileW(staging.c_str());
         report.outcome = RecoveryOutcome::kDiscardedEmpty;
         report.detail = planDetail;
@@ -558,24 +630,28 @@ RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
 
     ce::capture_output::ReservedCaptureOutput output =
         ce::capture_output::ReservedCaptureOutput::Reserve(directory, L"capture_recovered", extension);
-    if (!output || !output.ReleaseToWriter()) {
-        report.detail = "cannot reserve the recovered file";
-        DLL_Log("[RecordingRecovery] staging=%s outcome=failed reason=%s", Leaf(staging).c_str(), report.detail.c_str());
-        return report;
-    }
+    if (!output || !output.ReleaseToWriter())
+        return Failed(staging, "cannot reserve the recovered file", report);
     std::string remuxDetail;
-    if (!Remux(staging, output.Utf8Path(), plans, commonEndUs, &remuxDetail, cancel)) {
+    if (!Remux(staging, output.Utf8Path(), plans, commonEndUs, &remuxDetail, cancel, read) ||
+        !FlushToDisk(output.Path(), &remuxDetail)) {
         output.CleanupOwnedFile();
-        report.detail = remuxDetail;
-        DLL_Log("[RecordingRecovery] staging=%s outcome=failed reason=%s", Leaf(staging).c_str(), remuxDetail.c_str());
-        return report;
+        return Failed(staging, remuxDetail, report);
     }
     output.Publish();
     report.output = output.Path();
     report.outcome = RecoveryOutcome::kRecovered;
-    if (!DeleteFileW(staging.c_str()))
+    if (damaged) {
+        // Only what lies in front of the damage was repaired. The rest is still in the original.
+        const std::filesystem::path kept = KeepUnderIncompleteName(staging, extension);
+        report.detail = "damaged";
+        DLL_Log("[RecordingRecovery] WARN: staging=%s is damaged behind %lld ms; the original is kept as %s",
+                Leaf(staging).c_str(), static_cast<long long>(commonEndUs / 1000),
+                Leaf(kept.empty() ? staging : kept).c_str());
+    } else if (!DeleteFileW(staging.c_str())) {
         DLL_Log("[RecordingRecovery] WARN: repaired, but the staging file could not be removed (error=%lu)",
                 GetLastError());
+    }
     DLL_Log("[RecordingRecovery] staging=%s bytes=%lld outcome=recovered output=%s streams=%u end_ms=%lld "
             "longest_tail_ms=%lld",
             Leaf(staging).c_str(), static_cast<long long>(size.QuadPart), Leaf(report.output).c_str(), report.streams,

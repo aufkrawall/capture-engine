@@ -26,8 +26,15 @@ std::filesystem::path SpoolPathForStaging(const std::filesystem::path& stagingPa
                                           const std::filesystem::path& spoolDirectory = {});
 
 bool HasSpoolForStaging(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory = {});
-bool CanReplaySpoolWithoutExistingTarget(const std::filesystem::path& stagingPath,
-                                         const std::filesystem::path& spoolDirectory = {});
+
+// What a spool can do for a staging file that no longer exists.
+enum class SpoolContent {
+    kNothing,     // there is none, or its writer ended before the first record
+    kWholeFile,   // it holds the file from its first byte
+    kTail,        // it holds what follows a beginning that was only in the staging file
+    kUnreadable,  // it is there but cannot be read (now), which says nothing about what it holds
+};
+SpoolContent InspectSpool(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory = {});
 void RemoveSpoolForStaging(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory = {});
 
 enum class SpoolReplayOutcome {
@@ -35,7 +42,8 @@ enum class SpoolReplayOutcome {
     kReplayed,
     kTargetBusy,
     kTargetUnreachable,
-    kCorruptSpool,
+    kSpoolUnreadable,  // the spool's own storage failed; a later replay may succeed
+    kCorruptSpool,     // damaged; the complete records in front of the damage were applied to the target
     kCanceled,
 };
 

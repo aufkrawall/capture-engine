@@ -78,6 +78,7 @@ TEST_F(RecordingRecoveryTest, AnInterruptedMkvIsRepairedWithAnIndexAndEqualTrack
     }
     const RecoveryReport report = ce::media::RecoverInterruptedRecording(staging);
     ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+    EXPECT_EQ(report.detail, "") << "a recording that was cut off is not a damaged one";
     EXPECT_FALSE(std::filesystem::exists(staging)) << "the repaired staging file is removed";
     ASSERT_TRUE(std::filesystem::exists(report.output));
     EXPECT_EQ(report.output.filename().wstring().rfind(L"capture_recovered_", 0), 0u);
@@ -105,6 +106,7 @@ TEST_F(RecordingRecoveryTest, AnInterruptedAudioOnlyMkaEndsEveryTrackTogether) {
     }
     const RecoveryReport report = ce::media::RecoverInterruptedRecording(staging);
     ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+    EXPECT_EQ(report.detail, "") << "a recording that was cut off is not a damaged one";
     int64_t durationUs = 0;
     bool seekable = false;
     const std::vector<TrackEnd> ends = TrackEnds(report.output, &durationUs, &seekable);
@@ -122,6 +124,7 @@ TEST_F(RecordingRecoveryTest, AnInterruptedFragmentedMp4BecomesARegularMp4WithEq
     }
     const RecoveryReport report = ce::media::RecoverInterruptedRecording(staging);
     ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+    EXPECT_EQ(report.detail, "") << "a recording that was cut off is not a damaged one";
     EXPECT_EQ(report.output.extension(), L".mp4");
     int64_t durationUs = 0;
     bool seekable = false;
@@ -326,6 +329,7 @@ TEST_F(RecordingRecoveryTest, UnreachableTargetAtCloseKeepsFinalizedSpoolAndReco
 
     const RecoveryReport report = ce::media::RecoverInterruptedRecording(staging, nullptr, spoolDir);
     ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+    EXPECT_EQ(report.detail, "") << "a recording that was cut off is not a damaged one";
     EXPECT_FALSE(std::filesystem::exists(staging));
     EXPECT_FALSE(ce::mux::HasSpoolForStaging(staging, spoolDir));
     ASSERT_TRUE(std::filesystem::exists(report.output));

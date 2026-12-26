@@ -8,9 +8,12 @@
 //   - video keeps its decode-order prefix of complete frames that end by the common end (B-frames stay decodable);
 //   - audio ends exactly there: PCM packets are cut to the sample, other codecs get an end trim
 //     (AV_PKT_DATA_SKIP_SAMPLES -> Matroska DiscardPadding or the MP4 edit list), as finalize does for AAC/Opus.
+// The original is deleted only after everything that can be read of it is in a finished file on the disk. A storage
+// failure on the way there is no end of the recording: nothing is deleted, and the next start tries again.
 // Never on a live file: a writer still holding its reservation makes the staging file unopenable exclusively.
 
 #include "mediaengine/engine/mediaengine_abi.h"
+#include "mediaengine/mux/staging_reader.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -26,13 +29,15 @@ struct RecoveryReport {
     uint32_t streams = 0;
     int64_t endUs = 0;          // the common end every track was cut to
     int64_t longestTailUs = 0;  // the most any track lost to the cut
-    std::string detail;         // short reason for kFailed / kKeptIncomplete / kDiscardedEmpty
+    std::string detail;         // short reason for kFailed / kKeptIncomplete / kDiscardedEmpty; "damaged" when
+                                // kRecovered could not read the whole file and the original was kept as well
 };
 
 // `cancel` (optional, nonzero = stop) is polled while reading and writing; a canceled run is kFailed and leaves the
-// staging file untouched.
+// staging file untouched. `read` replaces the access to the staging file (tests let it fail).
 RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
                                            const volatile long* cancel = nullptr,
-                                           const std::filesystem::path& spoolDirectory = {});
+                                           const std::filesystem::path& spoolDirectory = {},
+                                           const StagingReadFn& read = {});
 
 }  // namespace ce::media

@@ -97,24 +97,25 @@ bool WriteAll(HANDLE handle, const void* data, size_t size) {
     return true;
 }
 
-bool ReadExact(HANDLE handle, void* data, size_t size, size_t* bytesReadOut = nullptr) {
+enum class ReadResult {
+    kComplete,
+    kEndOfFile,  // the file ends in front of the requested bytes
+    kFailed,     // the storage failed: says nothing about what the file holds
+};
+
+ReadResult ReadExact(HANDLE handle, void* data, size_t size) {
     auto* cursor = static_cast<uint8_t*>(data);
     size_t totalRead = 0;
     while (totalRead < size) {
         const DWORD chunk = static_cast<DWORD>(std::min<size_t>(size - totalRead, 16u * 1024u * 1024u));
         DWORD got = 0;
-        if (!ReadFile(handle, cursor + totalRead, chunk, &got, nullptr)) {
-            if (bytesReadOut)
-                *bytesReadOut = totalRead;
-            return false;
-        }
+        if (!ReadFile(handle, cursor + totalRead, chunk, &got, nullptr))
+            return ReadResult::kFailed;
         if (got == 0)
-            break;
+            return ReadResult::kEndOfFile;
         totalRead += got;
     }
-    if (bytesReadOut)
-        *bytesReadOut = totalRead;
-    return totalRead == size;
+    return ReadResult::kComplete;
 }
 
 bool SeekHandle(HANDLE handle, uint64_t offset, DWORD moveMethod = FILE_BEGIN, uint64_t* newPosOut = nullptr) {
@@ -150,7 +151,7 @@ SpoolReplayResult ReplaySpoolInternal(const std::filesystem::path& stagingPath, 
         if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
             result.outcome = SpoolReplayOutcome::kNoSpool;
         } else {
-            result.outcome = SpoolReplayOutcome::kCorruptSpool;
+            result.outcome = SpoolReplayOutcome::kSpoolUnreadable;
             result.detail = "spool open error " + std::to_string(err);
         }
         return result;
@@ -163,9 +164,16 @@ SpoolReplayResult ReplaySpoolInternal(const std::filesystem::path& stagingPath, 
         }
     } spoolGuard{spool};
 
+    const auto unreadable = [&result](const char* what) {
+        const DWORD error = GetLastError();
+        result.outcome = SpoolReplayOutcome::kSpoolUnreadable;
+        result.detail = std::string(what) + " error " + std::to_string(error);
+        return result;
+    };
     LARGE_INTEGER spoolFileSizeLi{};
-    if (!GetFileSizeEx(spool, &spoolFileSizeLi) ||
-        spoolFileSizeLi.QuadPart < static_cast<LONGLONG>(sizeof(SpoolFileHeader))) {
+    if (!GetFileSizeEx(spool, &spoolFileSizeLi))
+        return unreadable("spool size query");
+    if (spoolFileSizeLi.QuadPart < static_cast<LONGLONG>(sizeof(SpoolFileHeader))) {
         result.outcome = SpoolReplayOutcome::kCorruptSpool;
         result.detail = "truncated spool header";
         return result;
@@ -173,7 +181,10 @@ SpoolReplayResult ReplaySpoolInternal(const std::filesystem::path& stagingPath, 
     const uint64_t spoolFileSize = static_cast<uint64_t>(spoolFileSizeLi.QuadPart);
 
     SpoolFileHeader header{};
-    if (!ReadExact(spool, &header, sizeof(header)) || header.magic != kSpoolFileMagic ||
+    const ReadResult headerRead = ReadExact(spool, &header, sizeof(header));
+    if (headerRead == ReadResult::kFailed)
+        return unreadable("spool header read");
+    if (headerRead != ReadResult::kComplete || header.magic != kSpoolFileMagic ||
         header.version != kSpoolFileVersion) {
         result.outcome = SpoolReplayOutcome::kCorruptSpool;
         result.detail = "invalid spool header";
@@ -244,7 +255,10 @@ SpoolReplayResult ReplaySpoolInternal(const std::filesystem::path& stagingPath, 
             }
             break;  // unfinalized tail record in crash spool
         }
-        if (!ReadExact(spool, &record, sizeof(record)) || record.magic != kSpoolRecordMagic) {
+        const ReadResult recordRead = ReadExact(spool, &record, sizeof(record));
+        if (recordRead == ReadResult::kFailed)
+            return unreadable("spool record read");
+        if (recordRead != ReadResult::kComplete || record.magic != kSpoolRecordMagic) {
             result.outcome = SpoolReplayOutcome::kCorruptSpool;
             result.detail = "record header read or magic failed";
             return result;
@@ -279,7 +293,10 @@ SpoolReplayResult ReplaySpoolInternal(const std::filesystem::path& stagingPath, 
             if (onProgress)
                 onProgress();
             const size_t chunk = std::min<size_t>(remaining, copyBuf.size());
-            if (!ReadExact(spool, copyBuf.data(), chunk)) {
+            const ReadResult payloadRead = ReadExact(spool, copyBuf.data(), chunk);
+            if (payloadRead == ReadResult::kFailed)
+                return unreadable("spool payload read");
+            if (payloadRead != ReadResult::kComplete) {
                 result.outcome = SpoolReplayOutcome::kCorruptSpool;
                 result.detail = "spool payload read failed";
                 return result;
@@ -376,21 +393,26 @@ bool HasSpoolForStaging(const std::filesystem::path& stagingPath, const std::fil
     return std::filesystem::is_regular_file(spoolPath, ec);
 }
 
-bool CanReplaySpoolWithoutExistingTarget(const std::filesystem::path& stagingPath,
-                                         const std::filesystem::path& spoolDirectory) {
+SpoolContent InspectSpool(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory) {
     const std::filesystem::path spoolPath = SpoolPathForStaging(stagingPath, spoolDirectory);
     if (spoolPath.empty())
-        return false;
+        return SpoolContent::kNothing;
     HANDLE spool = CreateFileW(spoolPath.c_str(), GENERIC_READ,
                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (spool == INVALID_HANDLE_VALUE)
-        return false;
+    if (spool == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? SpoolContent::kNothing
+                                                                              : SpoolContent::kUnreadable;
+    }
     SpoolFileHeader header{};
-    const bool ok = ReadExact(spool, &header, sizeof(header)) && header.magic == kSpoolFileMagic &&
-                    header.version == kSpoolFileVersion && header.baseFileSize == 0;
+    const ReadResult read = ReadExact(spool, &header, sizeof(header));
     CloseHandle(spool);
-    return ok;
+    if (read == ReadResult::kEndOfFile)
+        return SpoolContent::kNothing;  // the writer ended before its first record
+    if (read != ReadResult::kComplete || header.magic != kSpoolFileMagic || header.version != kSpoolFileVersion)
+        return SpoolContent::kUnreadable;
+    return header.baseFileSize == 0 ? SpoolContent::kWholeFile : SpoolContent::kTail;
 }
 
 void RemoveSpoolForStaging(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory) {

@@ -451,6 +451,8 @@ TEST_F(Mp4ModeTest, AnInterruptedFileIsRepairedWhereverItWasCutOff) {
                 continue;
             }
             ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+            EXPECT_EQ(report.detail, "") << "a recording that was cut off is not a damaged one";
+            EXPECT_FALSE(std::filesystem::exists(staging));
             EXPECT_EQ(report.streams, 3u);
             EXPECT_GE(report.endUs, previousEndUs) << "a longer file never keeps less";
             previousEndUs = report.endUs;

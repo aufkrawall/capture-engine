@@ -4,6 +4,11 @@
 
 Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7169).
 
+### Fixed
+
+- **Repairing an interrupted recording never deletes what it could not read:** if the drive or network share failed while a recording was being repaired after a crash, the part read until then could be taken for the whole recording and the original was deleted. The repair now notices this, keeps the original and tries again at the next start. A recording that is damaged in the middle is repaired up to the damage, and the original stays beside it as `capture_incomplete_…`.
+- **Recordings that were finished on the local drive because a network share was gone:** if the local copy was damaged, everything in front of the damage was restored and then deleted as an empty file. It is kept and repaired now.
+
 ## v0.1.7169
 
 Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7168).
