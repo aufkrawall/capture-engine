@@ -40,62 +40,6 @@ int64_t WGCCapture::Impl::NormalizeSourceFrameQpc(int64_t sourceFrameQpc,  bool*
 
 }
 
-bool WGCCapture::Impl::QueryOutputDesc1ForMonitor(HMONITOR monitor,  DXGI_OUTPUT_DESC1& desc1) {
-
-
-        if (!monitor) {
-            return false;
-        }
-
-        IDXGIFactory1* factory = nullptr;
-        HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
-        if (FAILED(hr) || !factory) {
-            LogWarn("[WGC] CreateDXGIFactory1 failed while probing output format: 0x%lX", (unsigned long)hr);
-            return false;
-        }
-
-        bool found = false;
-        for (UINT adapterIndex = 0; !found; ++adapterIndex) {
-            IDXGIAdapter1* adapter = nullptr;
-            hr = factory->EnumAdapters1(adapterIndex, &adapter);
-            if (hr == DXGI_ERROR_NOT_FOUND) {
-                break;
-            }
-            if (FAILED(hr) || !adapter) {
-                continue;
-            }
-
-            for (UINT outputIndex = 0; !found; ++outputIndex) {
-                IDXGIOutput* output = nullptr;
-                hr = adapter->EnumOutputs(outputIndex, &output);
-                if (hr == DXGI_ERROR_NOT_FOUND) {
-                    break;
-                }
-                if (FAILED(hr) || !output) {
-                    continue;
-                }
-
-                DXGI_OUTPUT_DESC outputDesc = {};
-                if (SUCCEEDED(output->GetDesc(&outputDesc)) && outputDesc.Monitor == monitor) {
-                    IDXGIOutput6* output6 = nullptr;
-                    hr = output->QueryInterface(IID_PPV_ARGS(&output6));
-                    if (SUCCEEDED(hr) && output6) {
-                        found = SUCCEEDED(output6->GetDesc1(&desc1));
-                        output6->Release();
-                    }
-                }
-
-                output->Release();
-            }
-
-            adapter->Release();
-        }
-
-        factory->Release();
-        return found;
-
-}
-
 void WGCCapture::Impl::UpdateCaptureFormatSelection() {
 
 
@@ -108,7 +52,7 @@ void WGCCapture::Impl::UpdateCaptureFormatSelection() {
 
         DXGI_OUTPUT_DESC1 desc1 = {};
         const HMONITOR monitor = ResolveTargetMonitor();
-        if (!QueryOutputDesc1ForMonitor(monitor, desc1)) {
+        if (!displays_.Describe(monitor, desc1)) {
             if (requireHighPrecisionCapture_) {
                 useHighPrecisionCapture_ = true;
                 capturePixelFormat_ = winrt::DirectXPixelFormat::R10G10B10A2UIntNormalized;
@@ -122,7 +66,7 @@ void WGCCapture::Impl::UpdateCaptureFormatSelection() {
 
         outputBitsPerColor_ = desc1.BitsPerColor;
         outputColorSpace_ = desc1.ColorSpace;
-        captureIsHDR_ = IsHdrOutputColorSpace(desc1.ColorSpace);
+        captureIsHDR_ = ce::display_color::IsHdr(desc1.ColorSpace);
         if (captureIsHDR_) {
             useHighPrecisionCapture_ = true;
             capturePixelFormat_ = winrt::DirectXPixelFormat::R16G16B16A16Float;

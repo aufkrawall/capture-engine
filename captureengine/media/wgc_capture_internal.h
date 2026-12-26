@@ -2,6 +2,7 @@
 
 class WGCCapture;
 
+#include "display_color.h"
 #include "wgc_capture.h"
 
 #include <avrt.h>
@@ -267,7 +268,6 @@ private:
 };
 void EnsureWgcCallbackThreadQoS();
 int64_t HundredNanosecondsToQpcTicks(int64_t value100ns, int64_t qpcFreq);
-bool IsHdrOutputColorSpace(DXGI_COLOR_SPACE_TYPE colorSpace);
 
 static const GUID IID_IGraphicsCaptureSession5Abi = {
     0x67C0EA62, 0x1F85, 0x5061, {0x92, 0x5A, 0x23, 0x9B, 0xE0, 0xAC, 0x09, 0xCB}};
@@ -582,16 +582,18 @@ public:
     std::atomic<ULONGLONG> lastHDRCheckTick_{0};
     std::atomic<bool> hdrRecheckPending_{false};
     // Set when a delivered source texture contradicts the capture HDR contract:
-    // the confirmation probe then bypasses the periodic-recheck throttle.
+    // Windows is then asked again although it reported no display change.
     std::atomic<bool> hdrRecheckUrgent_{false};
+    std::atomic<ULONGLONG> hdrResetRequestedTick_{0};
+    ce::display_color::Displays displays_;
     void FlagResetNeeded(const char* reason);
     bool NeedsReset() const;
     std::string ConsumeResetReason();
     void PerformHDRRecheck();
 
-    // Periodically re-check HDR state (handles mid-capture HDR toggle in Windows settings)
-    // but keep the DXGI probe off the WinRT callback hot path.
-    void RequestHDRRecheckIfDue();
+    // Every delivered frame asks for a look at the display (HDR switched in Windows), which keeps the DXGI probe off
+    // the WinRT callback hot path.
+    void RequestHDRRecheck();
     void RequestHDRRecheckUrgent(DXGI_FORMAT deliveredFormat);
     void MaybePerformDeferredHDRRecheck();
     const char* DescribeCaptureFormat() const;
@@ -654,7 +656,6 @@ public:
     HMONITOR ResolveTargetMonitor() const;
     bool GetCaptureOrigin(int32_t& left, int32_t& top) const;
     const char* ResolveWindowCaptureOrigin(int32_t& left, int32_t& top) const;
-    bool QueryOutputDesc1ForMonitor(HMONITOR monitor, DXGI_OUTPUT_DESC1& desc1);
     void UpdateCaptureFormatSelection();
     bool EnsureTexturePool(uint32_t width, uint32_t height, DXGI_FORMAT sourceFormat = DXGI_FORMAT_B8G8R8A8_UNORM);
     bool ShouldAdmitFrameToPool(int64_t sourceFrameQpc, int64_t rawSourceFrameQpc, uint32_t poolSize,

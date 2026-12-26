@@ -29,7 +29,9 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **DirectX 12 games that change to a picture Capture Engine knows nothing about no longer stay HDR:** what an earlier output of the game had shown was kept for recordings and screenshots.
 - **The overlay has the right colours in games that use HDR without saying so:** some games output a format that Windows itself treats as HDR on an HDR display. The overlay was too bright there.
 - **Switching HDR no longer ends a recording:** turning HDR on or off in the game or in Windows, or a game changing between 8-bit and 10-bit output, stopped the running recording. It now goes on in the colours it started with: SDR pictures appear in an HDR recording at the brightness Windows shows them, and HDR pictures are tone mapped in an SDR recording.
+- **Turning HDR on or off in Windows reaches a running screen recording at once:** it took up to two seconds, in which the picture had the wrong colours. If Windows could not say for a moment whether the display shows HDR, it counted as SDR.
 - **Games whose HDR Capture Engine could not see are recorded with the right colours:** if it was started after an HDR game, automatic capture now records what the screen shows instead of taking the game's HDR picture for SDR. Games that leave it to the display whether they are HDR are recorded as what the display shows.
+- **Automatic screenshots photograph the display the game is on:** when a game did not deliver its picture, the primary display was photographed, and it also decided whether the screenshot was HDR.
 
 ## v0.1.7169
 

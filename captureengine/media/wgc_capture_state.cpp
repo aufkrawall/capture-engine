@@ -2,6 +2,10 @@
 
 #include "common/platform/gpu_thread_priority.h"
 
+namespace {
+constexpr ULONGLONG kHdrRecheckIntervalMs = 2000;
+}
+
 #if HAS_WGC
 
 void WGCCapture::Impl::FlagResetNeeded(const char* reason) {
@@ -49,17 +53,18 @@ std::string WGCCapture::Impl::ConsumeResetReason() {
 
 void WGCCapture::Impl::PerformHDRRecheck() {
 
-        const ULONGLONG now = GetTickCount64();
-        lastHDRCheckTick_.store(now, std::memory_order_relaxed);
-
         const HMONITOR monitor = ResolveTargetMonitor();
         if (!monitor)
             return;
 
         DXGI_OUTPUT_DESC1 desc1 = {};
-        if (QueryOutputDesc1ForMonitor(monitor, desc1)) {
-            bool newHDR = ::IsHdrOutputColorSpace(desc1.ColorSpace);
-            if (newHDR != captureIsHDR_) {
+        if (displays_.Describe(monitor, desc1)) {
+            const bool newHDR = ce::display_color::IsHdr(desc1.ColorSpace);
+            const ULONGLONG now = GetTickCount64();
+            // The recreation takes a few frames, and is asked for again if it fails.
+            const ULONGLONG requested = hdrResetRequestedTick_.load(std::memory_order_relaxed);
+            if (newHDR != captureIsHDR_ && (requested == 0 || now - requested >= kHdrRecheckIntervalMs)) {
+                hdrResetRequestedTick_.store(now, std::memory_order_relaxed);
                 // The WGC frame-pool pixel format is immutable. Merely changing
                 // the metadata flag would mislabel frames and apply the wrong
                 // color conversion; recreate the source/pool on the new mode.
@@ -76,13 +81,7 @@ void WGCCapture::Impl::PerformHDRRecheck() {
 
 #if HAS_WGC
 
-void WGCCapture::Impl::RequestHDRRecheckIfDue() {
-
-        const ULONGLONG now = GetTickCount64();
-        const ULONGLONG lastCheckTick = lastHDRCheckTick_.load(std::memory_order_relaxed);
-        if (now - lastCheckTick < 2000) {
-            return;
-        }
+void WGCCapture::Impl::RequestHDRRecheck() {
 
         hdrRecheckPending_.store(true, std::memory_order_relaxed);
 
@@ -119,10 +118,11 @@ void WGCCapture::Impl::MaybePerformDeferredHDRRecheck() {
             return;
         }
 
+        // A display change is noticed at once. The interval covers one that DXGI does not report.
         const ULONGLONG now = GetTickCount64();
-        const ULONGLONG lastCheckTick = lastHDRCheckTick_.load(std::memory_order_relaxed);
-        if (!urgent && now - lastCheckTick < 2000) {
-            return;
+        if (urgent || now - lastHDRCheckTick_.load(std::memory_order_relaxed) >= kHdrRecheckIntervalMs) {
+            lastHDRCheckTick_.store(now, std::memory_order_relaxed);
+            displays_.AskAgain();
         }
 
         PerformHDRRecheck();

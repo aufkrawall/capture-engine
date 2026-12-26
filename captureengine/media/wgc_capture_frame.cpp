@@ -80,7 +80,7 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
             }
         }
         RecordDeliveredFrameEvent();
-        RequestHDRRecheckIfDue();
+        RequestHDRRecheck();
 
         int32_t captureLeft = 0;
         int32_t captureTop = 0;
