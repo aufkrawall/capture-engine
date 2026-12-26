@@ -263,6 +263,7 @@ struct AudioTrackPlan {
     int64_t clipEndSamples = 0;
     int64_t targetSamples = 0;
     int64_t sourcePriming = 0;   // the source stream's own initial_padding, in samples
+    int64_t cutStartSamples = 0; // where the clip starts in the packets' own timeline: time 0 of the written track
     int frontSkipSamples = 0;    // leading decoded samples the container must drop
     int64_t tailSkipSamples = 0; // trailing decoded samples the last packet carries too many
     size_t firstPacket = 0;      // index into the track's own timing list

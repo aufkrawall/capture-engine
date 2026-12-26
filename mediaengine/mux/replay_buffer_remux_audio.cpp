@@ -16,12 +16,13 @@
 //   * PCM: exact byte slices. block_align bytes per sample, so leading and trailing samples are cut from the
 //     payloads themselves; no container metadata is involved and the result is bit-exact.
 //   * Compressed: container-level priming for the head and a discard for the tail.
-//       - `initial_padding` (Matroska CodecDelay, MP4/MOV edit-list media_time) drops `frontSkipSamples` decoded
-//         samples from the head of the track. The first written packet's pts is 0, so the first *audible* sample of
-//         the track is the clip start. For AAC/Opus one preroll packet precedes the straddling one and its samples
-//         are simply part of that front skip, which is what gives the decoder the history the first kept frame
-//         needs (no start pop/click). The MP4 family derives that media time from the first packet's dts instead, so
-//         the writer starts the track at `-frontSkipSamples` there.
+//       - The head drops `frontSkipSamples` decoded samples. Every packet of the track counts from the clip start, so
+//         the first one starts at `-frontSkipSamples` and the first *audible* sample sits at 0, for each container:
+//         Matroska gets the skip as `initial_padding` (CodecDelay), which its muxer adds to every timestamp and its
+//         demuxer takes off again; the MP4 family derives its edit list's media time from the first packet's dts. A
+//         track that started at 0 instead played late by the whole skip, up to two codec frames. For AAC/Opus one
+//         preroll packet precedes the straddling one and its samples are simply part of that front skip, which is
+//         what gives the decoder the history the first kept frame needs (no start pop/click).
 //       - `AV_PKT_DATA_SKIP_SAMPLES` end skip on the last packet (Matroska DiscardPadding) plus
 //         `trailing_padding` (the second MP4/MOV edit-list entry) drops `tailSkipSamples` samples from the tail.
 //     Both skips stay smaller than one codec frame, which is what the containers can express: an end discard of a
@@ -100,6 +101,7 @@ bool PlanAudioTrack(const StreamDescriptor& stream, const std::vector<AudioPacke
     const int64_t headPriming = gridStart > 0 ? 0 : std::max<int64_t>(0, plan->sourcePriming + gridStart);
     const int64_t cutStart = plan->clipStartSamples + headPriming;
     const int64_t cutEnd = plan->clipEndSamples + headPriming;
+    plan->cutStartSamples = cutStart;
 
     // The packet that contains the clip start. Packets are contiguous, so the search is a scan of the track.
     size_t first = timings.size();
@@ -184,7 +186,6 @@ void ApplyAudioPlan(const StreamDescriptor& stream, const AudioTrackPlan& plan,
     if (!actions || timings.empty() || plan.streamIndex < 0)
         return;
     const int blockAlign = stream.codecpar ? stream.codecpar->block_align : 0;
-    const int64_t firstSamples = timings[plan.firstPacket].samples;
     for (size_t index = 0; index < timings.size(); ++index) {
         const AudioPacketTiming& timing = timings[index];
         if (timing.globalIndex >= actions->size())
@@ -218,9 +219,8 @@ void ApplyAudioPlan(const StreamDescriptor& stream, const AudioTrackPlan& plan,
             continue;
         }
         action.kind = PacketActionKind::kWrite;
-        action.pts = timing.samples - firstSamples;
-        const int64_t dtsSamples = timing.dts == AV_NOPTS_VALUE ? timing.samples : timing.dts;
-        action.dts = std::max<int64_t>(0, dtsSamples - firstSamples);
+        action.pts = timing.samples - plan.cutStartSamples;
+        action.dts = (timing.dts == AV_NOPTS_VALUE ? timing.samples : timing.dts) - plan.cutStartSamples;
         action.duration = std::max<int64_t>(timing.durationSamples, 0);
         if (index == plan.lastPacket && plan.tailSkipSamples > 0)
             action.tailSkipSamples = plan.tailSkipSamples;

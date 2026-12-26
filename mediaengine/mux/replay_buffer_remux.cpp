@@ -209,7 +209,6 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
     }
 
     std::vector<int> outStreamFor(snapshot->impl->streams.size(), -1);
-    std::vector<bool> audioStarted(snapshot->impl->streams.size(), false);
     for (size_t index = 0; index < snapshot->impl->streams.size(); ++index) {
         const replay_detail::StreamDescriptor& descriptor = snapshot->impl->streams[index];
         if (!descriptor.codecpar || (!descriptor.video && !descriptor.audio))
@@ -241,8 +240,8 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
         stream->avg_frame_rate = AVRational{0, 1};
         // PCM is cut by exact byte slices and needs no container priming - setting it would discard samples a second
         // time. Only the compressed codecs of a Matroska clip carry the trim as priming (CodecDelay) plus a trailing
-        // discard (DiscardPadding); the MP4 family states the head trim through its edit list instead (see the packet
-        // write below) and has no field either of these would reach.
+        // discard (DiscardPadding); the MP4 family states the head trim through its edit list instead, which its muxer
+        // takes from the first packet's timestamp, and has no field either of these would reach.
         const bool pcmTrack = replay_detail::IsPcmCodec(descriptor.codecpar);
         const replay_detail::AudioTrackPlan* plan = replay_detail::FindAudioPlan(audioPlans, descriptor.index);
         if (pcmTrack || editListPriming || !plan) {
@@ -328,19 +327,6 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
         packet->pts = action.pts;
         packet->dts = action.dts;
         packet->duration = action.duration;
-        // An MP4-family track states its head trim as the edit list's media time, which its muxer takes from the first
-        // packet's dts: starting that packet at -frontSkipSamples is the same cut Matroska writes as CodecDelay.
-        if (editListPriming && descriptor.audio && !audioStarted[static_cast<size_t>(view.streamIndex)]) {
-            const replay_detail::AudioTrackPlan* audioPlan =
-                replay_detail::FindAudioPlan(audioPlans, view.streamIndex);
-            if (audioPlan) {
-                audioStarted[static_cast<size_t>(view.streamIndex)] = true;
-                if (!audioPlan->pcm && audioPlan->frontSkipSamples > 0) {
-                    packet->pts -= audioPlan->frontSkipSamples;
-                    packet->dts -= audioPlan->frontSkipSamples;
-                }
-            }
-        }
         // The plan's timestamps are in the units it reasoned about: the source time base for video, decoded samples
         // for audio. avformat_write_header() may have replaced the stream's time base since (the MP4 muxer picks a
         // timescale divisible by the frame rate, Matroska switches to its microsecond precision), and the muxer reads

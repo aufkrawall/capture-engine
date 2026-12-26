@@ -291,6 +291,8 @@ std::vector<AVPacket*> Interleave(const Recording& recording) {
 
 struct AudioProbe {
     int64_t samples = 0;
+    // The first decoded frame whose timestamp is not where the samples before it end, as "sample N is stamped M".
+    std::string misplaced;
     std::string failure;
 };
 
@@ -325,7 +327,10 @@ bool ProbeAudio(const fs::path& path, int ordinal, AudioProbe* probe) {
         avformat_close_input(&input);
         return false;
     }
-    auto drain = [&probe, &context]() {
+    // With the stream's time base the decoder stamps a frame it cut the priming from with the time of what is left.
+    const AVRational timeBase = input->streams[selected]->time_base;
+    context->pkt_timebase = timeBase;
+    auto drain = [&probe, &context, timeBase]() {
         FramePtr frame(av_frame_alloc());
         if (!frame)
             return false;
@@ -335,6 +340,15 @@ bool ProbeAudio(const fs::path& path, int ordinal, AudioProbe* probe) {
                 return true;
             if (received < 0)
                 return false;
+            // Sample N of a track belongs N samples after the clip start. Two samples cover the containers' rounding.
+            const int64_t stamped = frame->pts == AV_NOPTS_VALUE
+                                        ? AV_NOPTS_VALUE
+                                        : av_rescale_q(frame->pts, timeBase, AVRational{1, frame->sample_rate});
+            if (probe->misplaced.empty() &&
+                (stamped == AV_NOPTS_VALUE || std::llabs(stamped - probe->samples) > 2)) {
+                probe->misplaced =
+                    "sample " + std::to_string(probe->samples) + " is stamped " + std::to_string(stamped);
+            }
             probe->samples += frame->nb_samples;
             av_frame_unref(frame.get());
         }
@@ -560,6 +574,7 @@ void ExpectExactReplayClip(const std::vector<const char*>& codecs, const char* c
         EXPECT_EQ(probe.samples, expectedSamples)
             << container << "/" << codecs[index] << ": " << probe.samples << " decoded samples for a "
             << result.durationUs << " us clip (expected " << expectedSamples << ")";
+        EXPECT_EQ(probe.misplaced, "") << "every sample plays when it was heard";
         sampleCounts.push_back(probe.samples);
     }
     ASSERT_FALSE(sampleCounts.empty());
@@ -598,6 +613,14 @@ TEST(ReplayBufferMuxTest, Mp4ClipDecodesAacAlacFlacAndOpusToTheSameExactLength) 
 
 TEST(ReplayBufferMuxTest, MovClipDecodesAacAlacAndPcmToTheSameExactLength) {
     ExpectExactReplayClip({"aac", "alac", "pcm"}, "mov", false);
+}
+
+TEST(ReplayBufferMuxTest, Mp4ClipStartsAtAKeyframeInTheMiddleOfTheBuffer) {
+    ExpectExactReplayClip({"aac", "alac", "flac", "opus"}, "mp4", false, 6.0, 3);
+}
+
+TEST(ReplayBufferMuxTest, MovClipStartsAtAKeyframeInTheMiddleOfTheBuffer) {
+    ExpectExactReplayClip({"aac", "alac", "pcm"}, "mov", false, 6.0, 3);
 }
 
 TEST(ReplayBufferMuxTest, DiskModeClipIsSavedFromPinnedChunks) {
