@@ -107,27 +107,27 @@ ce::presentation_color::PresentationContract ResolveSwapChainPresentationContrac
 }
 
 uint32_t PresentedColorFlagOf(const SharedMemoryLayout& sharedMemory, IDXGISwapChain* swapChain, DXGI_FORMAT format) {
+    DXGI_SWAP_CHAIN_DESC desc{};
+    const HWND window = swapChain && SUCCEEDED(swapChain->GetDesc(&desc)) ? desc.OutputWindow : nullptr;
     return sharedMemory.FrameColorCaptureFlag(
         GetCurrentProcessId(),
         ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format)),
-        PresentedColorObserver::kDxgi);
+        PresentedColorObserver::kDxgi, HandleToULong(window));
 }
 
 bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
                           const DXGI_SWAP_CHAIN_DESC& desc) {
     static ce::SpeakingSwapchain s_speaker;
+    const uint64_t pixels = static_cast<uint64_t>(desc.BufferDesc.Width) * desc.BufferDesc.Height;
     if (!sharedMemory || !swapChain ||
-        !s_speaker.Speaks(reinterpret_cast<uintptr_t>(swapChain),
-                          static_cast<uint64_t>(desc.BufferDesc.Width) * desc.BufferDesc.Height,
+        !s_speaker.Speaks(reinterpret_cast<uintptr_t>(swapChain), pixels,
                           [swapChain] { return PresentOf(swapChain); })) {
         return false;
     }
     const DXGI_FORMAT format = desc.BufferDesc.Format;
     const uint32_t pid = GetCurrentProcessId();
     PresentedColorReports& reports = sharedMemory->PresentedColors();
-    const uint32_t window = HandleToULong(desc.OutputWindow);
-    if (window != 0 && window != reports.WindowOf(pid))
-        reports.ReportWindow(pid, window);
+    reports.ReportWindow(pid, HandleToULong(desc.OutputWindow), pixels, PresentedColorObserver::kDxgi);
     const PresentedColor color =
         ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format));
     const PresentedColor before = reports.Of(pid, PresentedColorObserver::kDxgi);

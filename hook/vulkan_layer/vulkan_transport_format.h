@@ -3,9 +3,8 @@
 // The formats of the shared textures that presented Vulkan images are copied into.
 
 #include <dxgiformat.h>
-#include <vulkan/vulkan.h>
 
-#include <cstdint>
+#include "vulkan_layer.h"
 
 namespace ce::vulkan_transport {
 

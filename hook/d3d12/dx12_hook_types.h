@@ -21,6 +21,7 @@
 
 #include "hook/d3d12/dx12_overlay_policy/upload_slot_guard.h"
 #include "hook/d3d12/dx12_overlay_policy/protected_ffx_startup.h"
+#include "hook/present/known_presentation.h"
 #include "hook/present/presentation_change.h"
 
 // Type definitions moved out of dx12_hook_internal.h so every unit stays <= 800 lines.
@@ -573,9 +574,7 @@ extern std::atomic<IDXGISwapChain*> dx12_hook_g_LastSwapchainQueueCaptureSwapcha
 extern std::atomic<IDXGISwapChain*> dx12_hook_g_LastProvenOriginalQueueSwapchain;
 extern std::atomic<IDXGISwapChain*> dx12_hook_g_LastSuccessfulNormalOverlaySwapchain;
 extern IDXGISwapChain* dx12_hook_g_PendingSwapChainCleanup;
-extern std::atomic<bool> dx12_hook_g_LastKnownSwapchainHDRStateValid;
-extern std::atomic<bool> dx12_hook_g_LastKnownSwapchainIsHDR;
-extern std::atomic<int> dx12_hook_g_LastKnownSwapchainColorSpace;
+extern ce::presentation_color::KnownPresentation dx12_hook_g_KnownPresentation;
 extern std::mutex dx12_hook_g_StreamlineStartupActivationSwapchainMutex;
 extern IDXGISwapChain* dx12_hook_g_StreamlineStartupActivationSwapchain;
 extern std::atomic<DWORD> dx12_hook_g_GamePresentThreadId;

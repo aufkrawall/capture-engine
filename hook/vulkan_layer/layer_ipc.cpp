@@ -604,6 +604,11 @@ static void ReclaimPresentationOwnership(SharedMemoryLayout& mem, uint32_t pid) 
     }
 }
 
+void LayerIPC_ClaimPresentation() {
+    if (auto* mem = g_IPCClient.GetSharedMem())
+        ReclaimPresentationOwnership(*mem, GetCurrentProcessId());
+}
+
 void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, void* window, PresentedColor presents) {
     static ce::SpeakingSwapchain s_speaker;
     static std::atomic<uint64_t> s_present{0};  // the layer reports once per present
@@ -611,13 +616,10 @@ void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, void* wi
     if (!mem)
         return;
     const uint32_t pid = GetCurrentProcessId();
-    ReclaimPresentationOwnership(*mem, pid);
     if (!s_speaker.Speaks(swapchain, pixels, [] { return ++s_present; }))
         return;
     PresentedColorReports& reports = mem->PresentedColors();
-    const uint32_t windowId = HandleToULong(window);
-    if (windowId != 0 && windowId != reports.WindowOf(pid))
-        reports.ReportWindow(pid, windowId);
+    reports.ReportWindow(pid, HandleToULong(window), pixels, PresentedColorObserver::kVulkan);
     const PresentedColor before = reports.Of(pid, PresentedColorObserver::kVulkan);
     if (presents == before)
         return;
@@ -648,7 +650,7 @@ uint32_t LayerIPC_ReplacingTransport() {
 }
 
 void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_t timestampQpc,
-                               PresentedColor color, const FrameCaptureMetadata* metadata) {
+                               PresentedColor color, void* window, const FrameCaptureMetadata* metadata) {
     auto* mem = g_IPCClient.GetSharedMem();
     if (!mem || g_TransportWithheld.load(std::memory_order_acquire))
         return;
@@ -667,7 +669,7 @@ void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_
         frame.geometry = g_PublishedGeometry;
     }
     frame.presentedColor =
-        mem->FrameColorCaptureFlag(GetCurrentProcessId(), color, PresentedColorObserver::kVulkan);
+        mem->FrameColorCaptureFlag(GetCurrentProcessId(), color, PresentedColorObserver::kVulkan, HandleToULong(window));
     frame.metadata = metadata;
     const ce::frame_ring::Publication published = ce::frame_ring::Publish(*mem, GetCurrentProcessId(), frame);
     if (!published) {

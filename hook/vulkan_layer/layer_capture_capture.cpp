@@ -495,7 +495,9 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
     const PresentedColor color = ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(
         static_cast<VkFormat>(state.captureFormat), state.colorSpace));
     // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-    LayerIPC_SignalFrameReady(slotIndex, encoderFenceValue, sourceQpc.QuadPart, color, metadata);
+    const SwapchainData* shown = VulkanLayerState::Get().GetSwapchainData(state.swapchain);
+    LayerIPC_SignalFrameReady(slotIndex, encoderFenceValue, sourceQpc.QuadPart, color, shown ? shown->window : nullptr,
+                              metadata);
     return true;
 }
 

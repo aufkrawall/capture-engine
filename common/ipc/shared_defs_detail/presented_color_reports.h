@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-// What the hooked games present and in which window, one entry per process: this layout outlives games, and two of them
+// What the hooked games present, in which window and how large, one entry per process: this layout outlives games, and two of them
 // can run at once. A game reports for itself, so it neither inherits the answer of the one before nor loses its own to
 // another one.
 
@@ -56,7 +56,7 @@ enum class PresentedColorObserver : uint32_t {
     kVulkan = 1,  // what its Vulkan swapchain was created with
 };
 
-// What the process presents, given both answers. A Vulkan swapchain is what reaches the display and its colour space is
+// What a swapchain presents that both of them saw. A Vulkan swapchain is what reaches the display and its colour space is
 // never in doubt, so it decides while there is one. DXGI adds one thing: FP16 pixels the game declared nothing about,
 // which the translation passes on as if it had.
 inline PresentedColor SettlePresentedColor(PresentedColor dxgi, PresentedColor vulkan) {
@@ -149,10 +149,39 @@ class PresentedColorReports {
 public:
     static constexpr size_t kProcesses = PerProcessValues::kProcesses;
 
-    PresentedColor Of(uint32_t pid) const {
+    struct Picture {
+        PresentedColor color = PresentedColor::NotReported;
+        uint32_t window = 0;
+    };
+    // The game's picture. Both observers see the same one where a game is translated to Vulkan or a driver presents
+    // Vulkan through DXGI. In two windows they see two, and the larger one is the game's.
+    Picture PictureOf(uint32_t pid) const {
         const uint32_t colors = colors_.Of(pid);
-        return SettlePresentedColor(ColorOf(colors, PresentedColorObserver::kDxgi),
-                                    ColorOf(colors, PresentedColorObserver::kVulkan));
+        const Picture dxgi{ColorOf(colors, PresentedColorObserver::kDxgi), WindowOf(pid, PresentedColorObserver::kDxgi)};
+        const Picture vulkan{ColorOf(colors, PresentedColorObserver::kVulkan),
+                             WindowOf(pid, PresentedColorObserver::kVulkan)};
+        if (dxgi.color == PresentedColor::NotReported || vulkan.color == PresentedColor::NotReported)
+            return dxgi.color != PresentedColor::NotReported ? dxgi : vulkan;
+        if (CanBeSameWindow(dxgi.window, vulkan.window))
+            return {SettlePresentedColor(dxgi.color, vulkan.color), vulkan.window != 0 ? vulkan.window : dxgi.window};
+        return PixelsOf(pid, PresentedColorObserver::kDxgi) > PixelsOf(pid, PresentedColorObserver::kVulkan) ? dxgi
+                                                                                                             : vulkan;
+    }
+    PresentedColor Of(uint32_t pid) const {
+        return PictureOf(pid).color;
+    }
+    // What a frame shows whose own swapchain in `window` presents `color`, as `observer` sees it. The other observer adds
+    // to that only what it saw of the same swapchain.
+    PresentedColor FrameColor(uint32_t pid, PresentedColor color, PresentedColorObserver observer,
+                              uint32_t window) const {
+        const bool isVulkan = observer == PresentedColorObserver::kVulkan;
+        const auto other = isVulkan ? PresentedColorObserver::kDxgi : PresentedColorObserver::kVulkan;
+        if (!CanBeSameWindow(window, WindowOf(pid, other)))
+            return color;
+        if (isVulkan)
+            return SettlePresentedColor(Of(pid, other), color);
+        // DXGI knows what the game declared to it. Only what it left open is asked of the Vulkan swapchain behind it.
+        return color == PresentedColor::Undeclared ? SettlePresentedColor(color, Of(pid, other)) : color;
     }
     // What one observer reported alone.
     PresentedColor Of(uint32_t pid, PresentedColorObserver observer) const {
@@ -166,18 +195,26 @@ public:
         });
     }
 
-    // The window the process presents in. Handles of windows have 32 significant bits, in 64-bit processes as well.
-    bool ReportWindow(uint32_t pid, uint32_t window) {
-        return windows_.Update(pid, [window](uint32_t) { return window; });
+    // The window the swapchain is in and the size of its picture. Handles of windows have 32 significant bits, in 64-bit
+    // processes as well.
+    bool ReportWindow(uint32_t pid, uint32_t window, uint64_t pixels = 0,
+                      PresentedColorObserver observer = PresentedColorObserver::kDxgi) {
+        const uint32_t size = pixels < UINT32_MAX ? static_cast<uint32_t>(pixels) : UINT32_MAX;
+        return pixels_[IndexOf(observer)].Update(pid, [size](uint32_t) { return size; }) &&
+               windows_[IndexOf(observer)].Update(pid, [window](uint32_t) { return window; });
     }
+    // The window the process presents in.
     uint32_t WindowOf(uint32_t pid) const {
-        return windows_.Of(pid);
+        return PictureOf(pid).window;
+    }
+    uint32_t WindowOf(uint32_t pid, PresentedColorObserver observer) const {
+        return windows_[IndexOf(observer)].Of(pid);
     }
 
     // The process ended or its hook stopped speaking for it.
     void Withdraw(uint32_t pid) {
         colors_.Withdraw(pid);
-        windows_.Withdraw(pid);
+        ForWindows([pid](PerProcessValues& values) { values.Withdraw(pid); });
     }
     // One observer sees no swapchain of the process any more.
     void Withdraw(uint32_t pid, PresentedColorObserver observer) {
@@ -188,26 +225,48 @@ public:
     template <typename IsAlive>
     void RetireEnded(IsAlive&& isAlive) {
         colors_.RetireEnded(isAlive);
-        windows_.RetireEnded(isAlive);
+        ForWindows([&isAlive](PerProcessValues& values) { values.RetireEnded(isAlive); });
     }
 
     void CopyFrom(const PresentedColorReports& other) {
         colors_.CopyFrom(other.colors_);
-        windows_.CopyFrom(other.windows_);
+        for (size_t i = 0; i < kObservers; ++i) {
+            windows_[i].CopyFrom(other.windows_[i]);
+            pixels_[i].CopyFrom(other.pixels_[i]);
+        }
     }
 
 private:
     static constexpr uint32_t kColorMask = 0xFF;
+    static constexpr size_t kObservers = 2;
 
+    static size_t IndexOf(PresentedColorObserver observer) {
+        return static_cast<size_t>(observer);
+    }
     static uint32_t ShiftOf(PresentedColorObserver observer) {
         return static_cast<uint32_t>(observer) * 8;
+    }
+    // A swapchain for composition names no window.
+    static bool CanBeSameWindow(uint32_t one, uint32_t other) {
+        return one == 0 || other == 0 || one == other;
+    }
+    uint32_t PixelsOf(uint32_t pid, PresentedColorObserver observer) const {
+        return pixels_[IndexOf(observer)].Of(pid);
+    }
+    template <typename Do>
+    void ForWindows(Do&& act) {
+        for (size_t i = 0; i < kObservers; ++i) {
+            act(windows_[i]);
+            act(pixels_[i]);
+        }
     }
     static PresentedColor ColorOf(uint32_t colors, PresentedColorObserver observer) {
         return static_cast<PresentedColor>((colors >> ShiftOf(observer)) & kColorMask);
     }
 
     PerProcessValues colors_;  // one byte for each PresentedColorObserver
-    PerProcessValues windows_;
+    PerProcessValues windows_[kObservers];
+    PerProcessValues pixels_[kObservers];
 };
 
 #pragma pack(pop)

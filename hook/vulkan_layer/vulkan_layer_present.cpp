@@ -92,9 +92,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     }
 
     if (runtimeEligible) {
-        LayerIPC_ReportPresentedColor(
-            LayerLogHandle(sd->swapchain), static_cast<uint64_t>(sd->extent.width) * sd->extent.height, sd->window,
-            ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(sd->format, sd->colorSpace)));
+        LayerIPC_ClaimPresentation();
         if (sd->replacedTransport.HandoverDue(LayerIPC_ReplacingTransport()))
             sd->captureHostGeneration.store(0, std::memory_order_release);  // hands it over below, as to a new host
         const uint64_t hostGeneration = g_LayerHostGeneration.load(std::memory_order_acquire);
@@ -588,6 +586,12 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     perfMetrics.presentCallUs = static_cast<int32_t>(presentCallEndUs - presentCallStartUs);
     NoteVulkanQueueDepthPresentResult(sd, queueDepthTag, res);
     NoteFlipMeteringPresentResult(sd, flipMetering, res);
+    if (runtimeEligible &&
+        ce::vulkan_present::Presented(res, pPresentInfo->pResults ? &pPresentInfo->pResults[mainSwapchain] : nullptr)) {
+        LayerIPC_ReportPresentedColor(
+            LayerLogHandle(sd->swapchain), static_cast<uint64_t>(sd->extent.width) * sd->extent.height, sd->window,
+            ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(sd->format, sd->colorSpace)));
+    }
     if (res != VK_SUCCESS && pPresentInfo && pPresentInfo->swapchainCount != 0 && pPresentInfo->pSwapchains)
         LogSwapchainInvalidationResult("vkQueuePresentKHR", res, pPresentInfo->pSwapchains[mainSwapchain]);
     if (paceAtPresent) {

@@ -67,9 +67,9 @@ bool LayerIPC_PublishTransport(const HANDLE* textures, uint32_t count, uint32_t 
                                HANDLE fence, bool mediasOwn);
 // Whether the textures in shared memory are this process's.
 bool LayerIPC_OwnsTransport();
-// `color`: what the swapchain the frame was copied from presents.
+// `color` and `window`: what the swapchain the frame was copied from presents, and where.
 void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_t timestampQpc,
-                               PresentedColor color, const FrameCaptureMetadata* metadata = nullptr);
+                               PresentedColor color, void* window, const FrameCaptureMetadata* metadata = nullptr);
 void LayerIPC_UpdateFrameTiming(uint64_t frameCount, float fps, float avgFps);
 bool LayerIPC_ShouldShowOverlay();
 bool LayerIPC_IsCaptureRequested();
@@ -77,16 +77,15 @@ void LayerIPC_SetCaptureActive(bool active);
 void LayerIPC_SetOverlayActive(bool active);
 void LayerIPC_Log(const char* fmt, ...);
 void LayerIPC_SetLUID(int32_t low, int32_t high);
-// Every present, before anything of it is captured or handed to a new host: tells the host what this process presents
-// and in which window (speaking_swapchain.h).
+// Every present, before anything of it is captured or handed to a new host: takes the layer's place back when another
+// game had it.
+void LayerIPC_ClaimPresentation();
+// Every present that reached the screen: tells the host what this process presents and in which window
+// (speaking_swapchain.h). One that failed, as with a swapchain that is out of date, showed nothing.
 void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, void* window, PresentedColor presents);
 // What is in the place of this process's transport although it is the session's source (again): the generation of
 // another game's, or a number for the last time this one's was refused. 0: its own is there.
 uint32_t LayerIPC_ReplacingTransport();
-
-// SHMEM mode functions (for Vulkan CPU staging)
-// void LayerIPC_SignalFrameReady(int32_t textureIndex); // Replaced by overload
-// above
 
 // Logging
 void LayerLog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));

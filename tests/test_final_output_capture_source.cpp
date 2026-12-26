@@ -34,7 +34,7 @@ TEST(FinalOutputCaptureSourceTest, VulkanCaptureNeverWaitsAndCarriesFinalOutputT
     EXPECT_NE(captureBody.find("std::try_to_lock"), std::string::npos);
     EXPECT_NE(captureBody.find("injectProducerCaptureLockDrops"), std::string::npos);
     EXPECT_NE(captureBody.find("metadata->timestampQpc"), std::string::npos);
-    EXPECT_NE(captureBody.find("sourceQpc.QuadPart, color, metadata"), std::string::npos);
+    EXPECT_NE(captureBody.find("LayerIPC_SignalFrameReady(slotIndex, encoderFenceValue, sourceQpc.QuadPart, color,"), std::string::npos);
 
     const std::string publishBody =
         FunctionBody(ipcSource, "void LayerIPC_SignalFrameReady(", "void LayerIPC_Log(");

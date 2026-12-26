@@ -518,9 +518,7 @@ void DX12Hook::Shutdown() {
     dx12_hook_g_LastSwapchainQueueCaptureSwapchain.store(nullptr, std::memory_order_release);
     dx12_hook_g_LastProvenOriginalQueueSwapchain.store(nullptr, std::memory_order_release);
     dx12_hook_g_LastSuccessfulNormalOverlaySwapchain.store(nullptr, std::memory_order_release);
-    dx12_hook_g_LastKnownSwapchainHDRStateValid.store(false, std::memory_order_release);
-    dx12_hook_g_LastKnownSwapchainIsHDR.store(false, std::memory_order_release);
-    dx12_hook_g_LastKnownSwapchainColorSpace.store(-1, std::memory_order_release);
+    dx12_hook_g_KnownPresentation.Forget();
     if (dx12_hook_g_SharedCaptureD3D12.IsActive()) {
         std::lock_guard<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex);
         dx12_hook_g_SharedCaptureD3D12.Reset();

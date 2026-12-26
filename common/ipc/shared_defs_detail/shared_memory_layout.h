@@ -376,8 +376,9 @@ public:
                 presentedColors_.Of(ce::vulkan_layer_claim::RendererPid(claim)) != PresentedColor::NotReported) {
                 now.rendererPid = ce::vulkan_layer_claim::RendererPid(claim);
             }
-            now.color = presentedColors_.Of(now.rendererPid);
-            now.window = presentedColors_.WindowOf(now.rendererPid);
+            const PresentedColorReports::Picture picture = presentedColors_.PictureOf(now.rendererPid);
+            now.color = picture.color;
+            now.window = picture.window;
             if (GetSource() == now.source)
                 return now;
         }
@@ -388,16 +389,12 @@ public:
     bool SourcePresentsHDR() const {
         return SourcePresentedColor() == PresentedColor::Hdr;
     }
-    // SharedFrameCaptureFlags of a frame whose own swapchain presents `color`, as `observer` sees it. What the process
+    // SharedFrameCaptureFlags of a frame whose own swapchain in `window` presents `color`, as `observer` sees it. What the process
     // presents (SourcePresentedColor) can be another swapchain's, a tool window's or the one before; a frame is only
     // labelled with it where its own swapchain leaves the question open.
-    uint32_t FrameColorCaptureFlag(uint32_t pid, PresentedColor color, PresentedColorObserver observer) const {
-        if (observer == PresentedColorObserver::kVulkan)
-            return PresentedColorCaptureFlagOf(
-                SettlePresentedColor(presentedColors_.Of(pid, PresentedColorObserver::kDxgi), color));
-        const PresentedColor vulkan = presentedColors_.Of(pid, PresentedColorObserver::kVulkan);
-        return PresentedColorCaptureFlagOf(
-            color == PresentedColor::Undeclared ? SettlePresentedColor(color, vulkan) : color);
+    uint32_t FrameColorCaptureFlag(uint32_t pid, PresentedColor color, PresentedColorObserver observer,
+                                   uint32_t window) const {
+        return PresentedColorCaptureFlagOf(presentedColors_.FrameColor(pid, color, observer, window));
     }
 
     int32_t GetLuidLowPart() const {

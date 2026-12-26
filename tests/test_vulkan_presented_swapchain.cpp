@@ -56,6 +56,17 @@ TEST(VulkanTransportCopyTest, OnlyTheReversedTenBitFormatIsConverted) {
     EXPECT_TRUE(ce::vulkan_transport::CanConvert(&instance, VK_NULL_HANDLE, VK_FORMAT_A2R10G10B10_UNORM_PACK32));
 }
 
+TEST(VulkanPresentedSwapchainTest, APresentThatFailedShowedNothing) {
+    using ce::vulkan_present::Presented;
+    EXPECT_TRUE(Presented(VK_SUCCESS, nullptr));
+    EXPECT_TRUE(Presented(VK_SUBOPTIMAL_KHR, nullptr));
+    EXPECT_FALSE(Presented(VK_ERROR_OUT_OF_DATE_KHR, nullptr));
+    const VkResult shown = VK_SUCCESS;
+    const VkResult lost = VK_ERROR_SURFACE_LOST_KHR;
+    EXPECT_TRUE(Presented(VK_ERROR_OUT_OF_DATE_KHR, &shown)) << "it was another swapchain of the present that failed";
+    EXPECT_FALSE(Presented(VK_ERROR_SURFACE_LOST_KHR, &lost));
+}
+
 // Media opens the texture with the format it is told. The converted images went out as "unknown".
 TEST(VulkanTransportFormatTest, EveryFormatThatIsCopiedHasADxgiName) {
     using ce::vulkan_transport::DxgiFormat;

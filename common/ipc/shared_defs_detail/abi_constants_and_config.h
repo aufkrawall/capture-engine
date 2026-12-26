@@ -175,7 +175,8 @@ static constexpr uint32_t SHARED_MEMORY_MAGIC = 0xCECAB001;
 // Version 88: the transport generation names the process that began it. The layout is unchanged.
 // Version 89: the source is one attachment of a process, colour reports keep what DXGI and Vulkan saw apart and name the
 //             window, a screenshot request names its game, and each ring slot carries its frame's geometry.
-// Version 90: the source can be held for the recording made of it, a bit of its attachment.
+// Version 90: the source can be held for the recording made of it, a bit of its attachment, and colour reports name the
+//             window and size of each observer's swapchain. It grows `sizeof`.
 static constexpr uint32_t SHARED_MEMORY_VERSION = 90;
 
 // IPC Constants - base names, actual names are generated with process ID for

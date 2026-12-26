@@ -660,15 +660,9 @@ if (allowOverlayRender && !suspendOverlayRender && !dx12_hook_g_State.overlayIni
                 s_consecutiveInitFails = 0;
                 s_nextRetryFrame = 0;
 
-                int outputColorSpace = -1;
-                bool presentationContractSupported = false;
-                const bool isActualHDR =
-                    ResolveSwapchainOutputHDRState(static_cast<IDXGISwapChain*>(validationSwapchain), desc.BufferDesc.Format,
-                                                   "DX12: Swapchain color contract", &outputColorSpace,
-                                                   &presentationContractSupported);
-                UpdateLastKnownSwapchainHDRStateCache(desc.BufferDesc.Format, isActualHDR, outputColorSpace,
-                                                      presentationContractSupported);
-                g_OverlayAdapter.SetHDR(isActualHDR, (int)desc.BufferDesc.Format);
+                ResolveSwapchainOutputHDRState(static_cast<IDXGISwapChain*>(validationSwapchain), desc.BufferDesc.Format,
+                                               "DX12: Swapchain color contract");
+                g_OverlayAdapter.SetHDR(NotePresentation(validationSwapchain, desc).hdr, (int)desc.BufferDesc.Format);
 
                 // Propagate HDR state to media engine via shared memory
                 DXGIShared::ReportPresentedColor(GetHookSharedMemory(), validationSwapchain, desc);
