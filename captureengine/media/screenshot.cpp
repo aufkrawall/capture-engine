@@ -208,7 +208,8 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
         if (!completionEvent.get() || GetLastError() == ERROR_ALREADY_EXISTS)
             continue;
 
-        if (!sharedMemory->runtimeState.PostScreenshotRequest(requestId, sourcePid, partPathUtf8, eventName))
+        if (!sharedMemory->runtimeState.PostScreenshotRequest(requestId, sourcePid, partPathUtf8, eventName,
+                                                              source.source.attachment))
             return false;
 
         const HANDLE waits[] = {completionEvent.get(), sourceProcess.get()};

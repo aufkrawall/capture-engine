@@ -367,12 +367,32 @@ public:
     bool PresentsHDR(uint32_t pid) const {
         return presentedColors_.Of(pid) == PresentedColor::Hdr;
     }
+    // What `pid` presents right now, by itself or through its split Vulkan renderer, independent of session ownership.
+    SourcePresentation ReadProcessPresentation(uint32_t pid) const {
+        if (pid == 0)
+            return {};
+        for (;;) {
+            SourcePresentation now;
+            now.source = {pid, 0};
+            now.rendererPid = pid;
+            const uint64_t claim = runtimeState.VulkanRendererClaimForClient(pid);
+            if (claim != 0 && ce::vulkan_layer_claim::ClientPid(claim) == pid &&
+                presentedColors_.Of(ce::vulkan_layer_claim::RendererPid(claim)) != PresentedColor::NotReported) {
+                now.rendererPid = ce::vulkan_layer_claim::RendererPid(claim);
+            }
+            const PresentedSwapchain picture = presentedColors_.PictureOf(now.rendererPid);
+            now.color = picture.color;
+            now.window = picture.window;
+            if (runtimeState.VulkanRendererClaimForClient(pid) == claim)
+                return now;
+        }
+    }
     // What the game of this session presents, by itself or through its split renderer, which then has the last word.
     SourcePresentation ReadSourcePresentation() const {
         for (;;) {
             SourcePresentation now{GetSource()};
             now.rendererPid = now.source.pid;
-            const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
+            const uint64_t claim = runtimeState.VulkanRendererClaimForClient(now.source.pid);
             if (now.source && ce::vulkan_layer_claim::ClientPid(claim) == now.source.pid &&
                 presentedColors_.Of(ce::vulkan_layer_claim::RendererPid(claim)) != PresentedColor::NotReported) {
                 now.rendererPid = ce::vulkan_layer_claim::RendererPid(claim);
@@ -380,7 +400,7 @@ public:
             const PresentedSwapchain picture = presentedColors_.PictureOf(now.rendererPid);
             now.color = picture.color;
             now.window = picture.window;
-            if (GetSource() == now.source)
+            if (GetSource() == now.source && runtimeState.VulkanRendererClaimForClient(now.source.pid) == claim)
                 return now;
         }
     }
@@ -393,9 +413,25 @@ public:
     // SharedFrameCaptureFlags of a frame whose own swapchain in `window` presents `color`, as `observer` sees it. What the process
     // presents (SourcePresentedColor) can be another swapchain's, a tool window's or the one before; a frame is only
     // labelled with it where its own swapchain leaves the question open.
-    uint32_t FrameColorCaptureFlag(uint32_t pid, PresentedColor color, PresentedColorObserver observer,
-                                   uint32_t window) const {
-        return PresentedColorCaptureFlagOf(presentedColors_.FrameColor(pid, color, observer, window));
+    uint32_t FrameColorCaptureFlag(uint32_t pid, PresentedColor color, PresentedColorObserver observer, uint32_t window,
+                                   uint64_t pixels = 0) const {
+        return PresentedColorCaptureFlagOf(presentedColors_.FrameColor(pid, color, observer, window, pixels));
+    }
+    uint64_t ScreenshotRequestFor(uint32_t pid) const {
+        const SourceClaim source = GetSource();
+        const uint32_t target = runtimeState.screenshotTargetPid.load(std::memory_order_acquire);
+        const uint32_t targetAttachment = runtimeState.screenshotTargetAttachment.load(std::memory_order_acquire);
+        if (targetAttachment != 0 && (source.pid != target || source.attachment != targetAttachment))
+            return 0;
+        return runtimeState.ScreenshotRequestFor(pid, source.attachment);
+    }
+    bool ClaimScreenshotRequest(uint32_t pid, uint64_t requestId) {
+        const SourceClaim source = GetSource();
+        const uint32_t target = runtimeState.screenshotTargetPid.load(std::memory_order_acquire);
+        const uint32_t targetAttachment = runtimeState.screenshotTargetAttachment.load(std::memory_order_acquire);
+        if (targetAttachment != 0 && (source.pid != target || source.attachment != targetAttachment))
+            return false;
+        return runtimeState.ClaimScreenshotRequest(pid, requestId, source.attachment);
     }
 
     int32_t GetLuidLowPart() const {
@@ -489,10 +525,7 @@ public:
     bool SpeaksFor(uint32_t pid, uint32_t source) const {
         if (pid == 0 || source == 0)
             return false;
-        if (pid == source)
-            return true;
-        const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
-        return ce::vulkan_layer_claim::ClientPid(claim) == source && ce::vulkan_layer_claim::RendererPid(claim) == pid;
+        return pid == source || runtimeState.IsVulkanRendererForClient(pid, source);
     }
 
     // Whether frames of `pid` are the session's, so it may write to the frame ring and publish its textures and adapter.
@@ -503,9 +536,7 @@ public:
     // Whether `pid` is a child process that presents for a hooked game. It never becomes the source itself: the game's
     // name and settings are its parent's.
     bool IsSplitRenderer(uint32_t pid) const {
-        const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
-        return pid != 0 && ce::vulkan_layer_claim::RendererPid(claim) == pid &&
-               ce::vulkan_layer_claim::ClientPid(claim) != pid;
+        return runtimeState.IsVulkanSplitRenderer(pid);
     }
     // MayProduceFrames for a process that has a frame to write now: without a source it becomes the source, so of two
     // games in the background only the first one is recorded.

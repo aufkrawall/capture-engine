@@ -305,6 +305,7 @@ private:
         int64_t timestamp = 0;
         int frameNum = 0;
         FrameColorStamp color;
+        uint32_t sourceAttachment = 0;
     };
     // Guarded by captureMutex. CaptureFrame refuses while a copy is held: its slot is not published yet, and a
     // later copy must not reach the ring ahead of it.
@@ -315,7 +316,8 @@ private:
 
     // The copy's completion query, its fence signal (or flush) and its ring entry. `color` is that of the
     // moment it was copied.
-    bool PublishCopiedSlot(int slot, int64_t timestamp, int frameNum, const FrameColorStamp& color);
+    bool PublishCopiedSlot(int slot, int64_t timestamp, int frameNum, const FrameColorStamp& color,
+                           uint32_t sourceAttachment = 0);
     void ReleaseSlotRenderTargets();
 };
 

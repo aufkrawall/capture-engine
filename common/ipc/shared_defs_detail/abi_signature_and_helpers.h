@@ -49,10 +49,12 @@ constexpr uint32_t ComputeSharedMemoryAbiSignature() {
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, mediaEndedRecording));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, screenGrabTargetSequence));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, screenshotTargetPid));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, screenshotTargetAttachment));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, inheritedRendererClaim));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, vulkanLayerClaim));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, vulkanOverlayClaim));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, vulkanPresentPublication));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, vulkanRendererClaims));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, recordingAudioWarnings));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, gpuSchedulingStuck));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, replaySaveSeq));

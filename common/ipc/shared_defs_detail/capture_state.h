@@ -206,6 +206,7 @@ struct alignas(8) CaptureState {
     // The game the request is for. Only it, or the renderer that presents for it, may answer: another hooked game sees
     // the request as well.
     std::atomic<uint32_t> screenshotTargetPid{0};
+    std::atomic<uint32_t> screenshotTargetAttachment{0};
     std::atomic<uint32_t> screenshotError{0};
     std::atomic<uint32_t> screenshotPayloadKind{static_cast<uint32_t>(ScreenshotPayloadKind::None)};
     char screenshotPath[512]{};
@@ -245,6 +246,8 @@ struct alignas(8) CaptureState {
     std::atomic<uint64_t> vulkanOverlayClaim{0};
     std::atomic<uint64_t> vulkanPresentThreadPublication{0};
     std::atomic<uint64_t> vulkanPresentPublication{0};
+    static constexpr size_t kVulkanRendererClaims = 16;
+    std::atomic<uint64_t> vulkanRendererClaims[kVulkanRendererClaims]{};
 
     // Transient overlay notification (host -> hook overlay)
     // notificationExpiry: GetTickCount64() value after which notification disappears (0 = none)
@@ -330,9 +333,92 @@ struct alignas(8) CaptureState {
         return (runtimeFlags.load(std::memory_order_acquire) & flag) != 0;
     }
 
+    void RecordVulkanRendererClaim(uint32_t rendererPid, uint32_t clientPid) {
+        if (rendererPid == 0 || clientPid == 0)
+            return;
+        const uint64_t value = ce::vulkan_layer_claim::Make(rendererPid, clientPid);
+        for (auto& slot : vulkanRendererClaims) {
+            uint64_t current = slot.load(std::memory_order_acquire);
+            while (ce::vulkan_layer_claim::RendererPid(current) == rendererPid) {
+                if (current == value || slot.compare_exchange_weak(current, value, std::memory_order_acq_rel))
+                    return;
+            }
+        }
+        for (auto& slot : vulkanRendererClaims) {
+            uint64_t empty = 0;
+            if (slot.compare_exchange_strong(empty, value, std::memory_order_acq_rel))
+                return;
+        }
+    }
+
+    void EraseVulkanRendererClaim(uint32_t rendererPid) {
+        if (rendererPid == 0)
+            return;
+        for (auto& slot : vulkanRendererClaims) {
+            uint64_t current = slot.load(std::memory_order_acquire);
+            while (current != 0 && ce::vulkan_layer_claim::RendererPid(current) == rendererPid) {
+                if (slot.compare_exchange_weak(current, 0, std::memory_order_acq_rel))
+                    break;
+            }
+        }
+    }
+
+    uint64_t VulkanRendererClaimForClient(uint32_t clientPid) const {
+        if (clientPid == 0)
+            return 0;
+        const uint64_t active = vulkanLayerClaim.load(std::memory_order_acquire);
+        if (ce::vulkan_layer_claim::ClientPid(active) == clientPid &&
+            ce::vulkan_layer_claim::RendererPid(active) != clientPid) {
+            return active;
+        }
+        uint64_t selfClaim = ce::vulkan_layer_claim::ClientPid(active) == clientPid ? active : 0;
+        for (const auto& slot : vulkanRendererClaims) {
+            const uint64_t claim = slot.load(std::memory_order_acquire);
+            if (claim != 0 && ce::vulkan_layer_claim::ClientPid(claim) == clientPid) {
+                if (ce::vulkan_layer_claim::RendererPid(claim) != clientPid)
+                    return claim;
+                if (selfClaim == 0)
+                    selfClaim = claim;
+            }
+        }
+        return selfClaim;
+    }
+
+    bool IsVulkanRendererForClient(uint32_t rendererPid, uint32_t clientPid) const {
+        if (rendererPid == 0 || clientPid == 0)
+            return false;
+        const uint64_t expected = ce::vulkan_layer_claim::Make(rendererPid, clientPid);
+        if (vulkanLayerClaim.load(std::memory_order_acquire) == expected)
+            return true;
+        for (const auto& slot : vulkanRendererClaims) {
+            if (slot.load(std::memory_order_acquire) == expected)
+                return true;
+        }
+        return false;
+    }
+
+    bool IsVulkanSplitRenderer(uint32_t rendererPid) const {
+        if (rendererPid == 0)
+            return false;
+        const uint64_t active = vulkanLayerClaim.load(std::memory_order_acquire);
+        if (ce::vulkan_layer_claim::RendererPid(active) == rendererPid &&
+            ce::vulkan_layer_claim::ClientPid(active) != rendererPid) {
+            return true;
+        }
+        for (const auto& slot : vulkanRendererClaims) {
+            const uint64_t claim = slot.load(std::memory_order_acquire);
+            if (ce::vulkan_layer_claim::RendererPid(claim) == rendererPid &&
+                ce::vulkan_layer_claim::ClientPid(claim) != rendererPid) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     uint64_t PublishVulkanLayerClaim(uint32_t rendererPid, uint32_t clientPid) {
         if (rendererPid == 0 || clientPid == 0)
             return 0;
+        RecordVulkanRendererClaim(rendererPid, clientPid);
         return vulkanLayerClaim.exchange(ce::vulkan_layer_claim::Make(rendererPid, clientPid),
                                          std::memory_order_acq_rel);
     }
@@ -415,6 +501,7 @@ struct alignas(8) CaptureState {
     }
 
     bool ReleaseVulkanLayerClaim(uint32_t rendererPid) {
+        EraseVulkanRendererClaim(rendererPid);
         uint64_t claim = vulkanLayerClaim.load(std::memory_order_acquire);
         while (claim != 0 && ce::vulkan_layer_claim::RendererPid(claim) == rendererPid) {
             uint64_t overlayClaim = claim;
@@ -437,6 +524,15 @@ struct alignas(8) CaptureState {
             ce::vulkan_layer_claim::RendererPid(vulkanLayerClaim.load(std::memory_order_acquire));
         if (layerRenderer != 0 && !isAlive(layerRenderer))
             ReleaseVulkanLayerClaim(layerRenderer);
+        for (auto& slot : vulkanRendererClaims) {
+            uint64_t claim = slot.load(std::memory_order_acquire);
+            if (claim == 0)
+                continue;
+            const uint32_t renderer = ce::vulkan_layer_claim::RendererPid(claim);
+            const uint32_t client = ce::vulkan_layer_claim::ClientPid(claim);
+            if ((renderer != 0 && !isAlive(renderer)) || (client != 0 && !isAlive(client)))
+                slot.compare_exchange_strong(claim, 0, std::memory_order_acq_rel);
+        }
         uint64_t inherited = inheritedRendererClaim.load(std::memory_order_acquire);
         const uint32_t inheritedRenderer = ce::inherited_renderer::RendererPid(inherited);
         if (inheritedRenderer != 0 && !isAlive(inheritedRenderer))
@@ -447,6 +543,7 @@ struct alignas(8) CaptureState {
     // only. The place is free, or somebody else has it although `clientPid` is the session's source.
     bool ReclaimVulkanLayer(uint32_t rendererPid, uint32_t clientPid, uint32_t sourcePid) {
         const uint64_t own = ce::vulkan_layer_claim::Make(rendererPid, clientPid);
+        RecordVulkanRendererClaim(rendererPid, clientPid);
         uint64_t claim = vulkanLayerClaim.load(std::memory_order_acquire);
         return claim != own && rendererPid != 0 && clientPid != 0 && (claim == 0 || clientPid == sourcePid) &&
                vulkanLayerClaim.compare_exchange_strong(claim, own, std::memory_order_acq_rel);
@@ -455,7 +552,7 @@ struct alignas(8) CaptureState {
     // Asks the hook of `targetPid` for a screenshot. One request at a time: the caller has seen the last one end. The id
     // goes out last, with all it stands for in place. False when a text does not fit.
     bool PostScreenshotRequest(uint64_t requestId, uint32_t targetPid, std::string_view path,
-                               std::string_view completionEvent) {
+                               std::string_view completionEvent, uint32_t targetAttachment = 0) {
         if (requestId == 0 || targetPid == 0 || path.size() >= sizeof(screenshotPath) ||
             completionEvent.size() >= sizeof(screenshotCompletionEventName)) {
             return false;
@@ -466,6 +563,7 @@ struct alignas(8) CaptureState {
         memset(screenshotCompletionEventName, 0, sizeof(screenshotCompletionEventName));
         memcpy(screenshotCompletionEventName, completionEvent.data(), completionEvent.size());
         screenshotTargetPid.store(targetPid, std::memory_order_relaxed);
+        screenshotTargetAttachment.store(targetAttachment, std::memory_order_relaxed);
         screenshotError.store(0, std::memory_order_relaxed);
         screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None), std::memory_order_relaxed);
         screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Pending), std::memory_order_release);
@@ -473,27 +571,29 @@ struct alignas(8) CaptureState {
         return true;
     }
 
-    // The request `pid` is to answer now; 0: none, or it is another game's.
-    uint64_t ScreenshotRequestFor(uint32_t pid) const {
+    // The request `pid` is to answer now; 0: none, or it is another game's. When `targetAttachment` is non-zero and
+    // `currentSourceAttachment` is provided, rejects a process whose attachment changed (e.g. PID reuse).
+    uint64_t ScreenshotRequestFor(uint32_t pid, uint32_t currentSourceAttachment = 0) const {
         const uint64_t request = screenshotRequestId.load(std::memory_order_acquire);
         const uint32_t target = screenshotTargetPid.load(std::memory_order_acquire);
+        const uint32_t targetAttachment = screenshotTargetAttachment.load(std::memory_order_acquire);
         if (request == 0 || pid == 0 || target == 0 ||
             screenshotCompletedRequestId.load(std::memory_order_acquire) == request ||
             screenshotStatus.load(std::memory_order_acquire) !=
                 static_cast<uint32_t>(ScreenshotRequestStatus::Pending)) {
             return 0;
         }
-        const uint64_t claim = vulkanLayerClaim.load(std::memory_order_acquire);
-        const bool rendersForTarget = ce::vulkan_layer_claim::ClientPid(claim) == target &&
-                                      ce::vulkan_layer_claim::RendererPid(claim) == pid;
-        return pid == target || rendersForTarget ? request : 0;
+        if (targetAttachment != 0 && currentSourceAttachment != 0 && targetAttachment != currentSourceAttachment) {
+            return 0;
+        }
+        return pid == target || IsVulkanRendererForClient(pid, target) ? request : 0;
     }
 
     // `pid` starts to answer `requestId`: the only one, and not one that has replaced it since.
-    bool ClaimScreenshotRequest(uint32_t pid, uint64_t requestId) {
+    bool ClaimScreenshotRequest(uint32_t pid, uint64_t requestId, uint32_t currentSourceAttachment = 0) {
         uint32_t pending = static_cast<uint32_t>(ScreenshotRequestStatus::Pending);
         constexpr auto kWriting = static_cast<uint32_t>(ScreenshotRequestStatus::Writing);
-        if (requestId == 0 || ScreenshotRequestFor(pid) != requestId ||
+        if (requestId == 0 || ScreenshotRequestFor(pid, currentSourceAttachment) != requestId ||
             !screenshotStatus.compare_exchange_strong(pending, kWriting, std::memory_order_acq_rel)) {
             return false;
         }

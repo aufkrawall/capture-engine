@@ -354,6 +354,61 @@ TEST_F(SharedHdrSourceTest, OneReadingSaysWhoPresentsWhatAndWhere) {
     EXPECT_EQ(now.window, 0x5678u);
 }
 
+TEST_F(SharedHdrSourceTest, ASplitRendererSurvivesAnotherVulkanGame) {
+    constexpr uint32_t kGameA = 100;
+    constexpr uint32_t kRendererA = 101;
+    constexpr uint32_t kGameB = 200;
+    constexpr uint32_t kRendererB = 201;
+
+    const SourceClaim claimA = layout_->BeginSource(kGameA);
+    layout_->runtimeState.PublishVulkanLayerClaim(kRendererA, kGameA);
+    ASSERT_TRUE(layout_->PresentedColors().Report(kRendererA, {PresentedColor::Hdr, 0x1111, 3840ull * 2160},
+                                                  PresentedColorObserver::kVulkan));
+
+    // A second Vulkan game takes the global claim, then becomes the session source.
+    layout_->runtimeState.PublishVulkanLayerClaim(kRendererB, kGameB);
+    ASSERT_TRUE(layout_->PresentedColors().Report(kRendererB, {PresentedColor::Sdr, 0x2222, 1920ull * 1080},
+                                                  PresentedColorObserver::kVulkan));
+    layout_->BeginSource(kGameB);
+
+    // Game A's split renderer association stays intact for independent target calibration and frame production.
+    const SourcePresentation gameA = layout_->ReadProcessPresentation(kGameA);
+    EXPECT_EQ(gameA.rendererPid, kRendererA);
+    EXPECT_EQ(gameA.color, PresentedColor::Hdr);
+    EXPECT_EQ(gameA.window, 0x1111u);
+    EXPECT_TRUE(layout_->SpeaksFor(kRendererA, kGameA));
+    EXPECT_TRUE(layout_->IsSplitRenderer(kRendererA));
+    EXPECT_EQ(layout_->ReadSourcePresentation().color, PresentedColor::Sdr);
+
+    // Retiring Game A clears its per-app renderer claim without disturbing Game B's.
+    layout_->runtimeState.RetireEndedRenderers([](uint32_t pid) { return pid != kGameA; });
+    EXPECT_FALSE(layout_->SpeaksFor(kRendererA, kGameA));
+    EXPECT_TRUE(layout_->SpeaksFor(kRendererB, kGameB));
+    (void)claimA;
+}
+
+TEST_F(SharedHdrSourceTest, UnknownWindowReportsMatchOnlyWhenSizesAgree) {
+    constexpr uint32_t kPicture = 0x10;
+    constexpr uint64_t kLarge = 3840ull * 2160;
+    constexpr uint64_t kSmall = 400ull * 300;
+    auto& reports = layout_->PresentedColors();
+    const auto dxgi = PresentedColorObserver::kDxgi;
+    const auto vulkan = PresentedColorObserver::kVulkan;
+
+    // A small windowless composition swapchain must not merge with a 4K Vulkan main window.
+    ASSERT_TRUE(reports.Report(kGame, {PresentedColor::Sdr, 0, kSmall}, dxgi));
+    ASSERT_TRUE(reports.Report(kGame, {PresentedColor::Hdr, kPicture, kLarge}, vulkan));
+    EXPECT_EQ(reports.PictureOf(kGame).color, PresentedColor::Hdr);
+    EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Hdr, vulkan, kPicture, kLarge),
+              SHARED_FRAME_CAPTURE_PRESENTED_HDR);
+
+    // A matching-size windowless swapchain can still be the same presentation.
+    ASSERT_TRUE(reports.Report(kGame, {PresentedColor::UndeclaredScRgb, 0, kLarge}, dxgi));
+    EXPECT_EQ(reports.PictureOf(kGame).color, PresentedColor::UndeclaredScRgb);
+    EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Hdr, vulkan, kPicture, kLarge),
+              SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB);
+}
+
 // A Vulkan game keeps running while another one starts and ends. It never created a swapchain again, so it had lost the
 // layer's place for good and with it its overlay, its colour as a split renderer and its recordings.
 TEST_F(SharedHdrSourceTest, ALiveVulkanRendererTakesItsPlaceBack) {

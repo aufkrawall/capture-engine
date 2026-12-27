@@ -350,8 +350,8 @@ public:
     // Signal frame ready to IPC ring buffer. `color`: what the frame was presented as; an API without
     // HDR leaves it out.
     bool SignalFrameReady(SharedMemoryLayout* sharedMem, int textureIndex, int64_t timestamp, uint64_t gpuFenceValue,
-                          bool* transitionedFromEmpty = nullptr,
-                          const FrameColorStamp& color = {}) {
+                          bool* transitionedFromEmpty = nullptr, const FrameColorStamp& color = {},
+                          uint32_t expectedAttachment = 0) {
         if (transitionedFromEmpty)
             *transitionedFromEmpty = false;
         if (!sharedMem)
@@ -371,6 +371,7 @@ public:
         frame.transportGeneration = publishedTransportGeneration.load(std::memory_order_acquire);
         frame.geometry = {width, height, format, luidLow, luidHigh};
         frame.color = color;
+        frame.expectedAttachment = expectedAttachment;
         const ce::frame_ring::Publication published = ce::frame_ring::Publish(*sharedMem, pid, frame);
         if (transitionedFromEmpty)
             *transitionedFromEmpty = published && published.wasEmpty;

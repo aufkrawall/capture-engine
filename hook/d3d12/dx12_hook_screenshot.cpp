@@ -303,6 +303,9 @@ if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc)) &&
 // Of the picture copied below, whenever it is published.
 const FrameColorStamp frameColor =
     DXGIShared::FrameColorOf(*shm, pSwapChain, swapChainDesc.BufferDesc.Format);
+const SourceClaim sourceAtCopy = shm->GetSource();
+const uint32_t sourceAttachment =
+    shm->SpeaksFor(GetCurrentProcessId(), sourceAtCopy.pid) ? sourceAtCopy.attachment : 0u;
 
 std::unique_lock<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex, std::try_to_lock);
 if (!capLock.owns_lock()) {
@@ -399,7 +402,7 @@ const int64_t sourceTimestampQpc = timestampQpc > 0 ? static_cast<int64_t>(desc.
                                                     : g_SharedFpsLimiter.StampPreLimiterCapture(
                                                           static_cast<int64_t>(desc.presentTime));
 const CopiedFrame frame{desc, g_TransportGeneration, frameColor, bbIdx,
-                        captureDevice ? captureDevice->GetAdapterLuid() : LUID{}};
+                        captureDevice ? captureDevice->GetAdapterLuid() : LUID{}, sourceAttachment};
 if (embeddedCopy && !metadata && !held) {
     // Copied in the runtime's composition batch, ahead of its pacing wait: published by the Present that shows it.
     // One still waiting here met no Present on its thread; it keeps the time it was copied.

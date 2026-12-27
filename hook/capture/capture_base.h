@@ -19,11 +19,12 @@ public:
 
     // Signal frame ready - accepts IPCClient for backward compatibility
     bool SignalFrameReady(IPCClient* ipc, int textureIndex, int64_t timestamp, uint64_t gpuFenceValue,
-                          const FrameColorStamp& color = {}) {
+                          const FrameColorStamp& color = {}, uint32_t expectedAttachment = 0) {
         if (ipc && ipc->GetSharedMem()) {
             bool transitionedFromEmpty = false;
             const bool published = CaptureBase::SignalFrameReady(ipc->GetSharedMem(), textureIndex, timestamp,
-                                                                 gpuFenceValue, &transitionedFromEmpty, color);
+                                                                 gpuFenceValue, &transitionedFromEmpty, color,
+                                                                 expectedAttachment);
             if (published && transitionedFromEmpty) {
                 ipc->SignalInjectFrameReady();
             }

@@ -88,8 +88,9 @@ void PublishCaptureFrame(const VulkanCaptureState& state, int32_t textureIndex, 
     const SwapchainData* shown = VulkanLayerState::Get().GetSwapchainData(state.swapchain);
     const PresentedColor color = ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(
         static_cast<VkFormat>(state.captureFormat), state.colorSpace));
+    const uint64_t pixels = static_cast<uint64_t>(state.captureWidth) * state.captureHeight;
     frame.color = ce::presentation_color::StampFrameColor(*mem, color, PresentedColorObserver::kVulkan,
-                                                          shown ? shown->window : nullptr);
+                                                          shown ? shown->window : nullptr, pixels);
     frame.metadata = metadata;
     const ce::frame_ring::Publication published = ce::frame_ring::Publish(*mem, GetCurrentProcessId(), frame);
     if (!published) {

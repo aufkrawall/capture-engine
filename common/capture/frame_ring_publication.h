@@ -23,6 +23,8 @@ struct Frame {
     const FrameCaptureMetadata* metadata = nullptr;  // borrowed; its time stamp is not read
     // The producer's own number for the frame. 0: its place in the ring.
     uint32_t frameNumber = 0;
+    // When non-zero, refuse publication if the source's attachment generation changed between copy and publish.
+    uint32_t expectedAttachment = 0;
 };
 
 enum class Outcome : uint8_t {
@@ -72,6 +74,10 @@ inline Publication Publish(SharedMemoryLayout& shm, uint32_t pid, const Frame& f
         if (otherWriter)
             shm.runtimeState.injectProducerCaptureLockDrops.fetch_add(1, std::memory_order_relaxed);
         result.outcome = otherWriter ? Outcome::kOtherWriter : Outcome::kNotTheSource;
+        return result;
+    }
+    if (frame.expectedAttachment != 0 && turn.Attachment() != frame.expectedAttachment) {
+        result.outcome = Outcome::kNotTheSource;
         return result;
     }
     const bool pixelsInSharedMemory = frame.textureIndex >= 100;

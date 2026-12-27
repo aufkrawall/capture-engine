@@ -147,10 +147,12 @@ ce::presentation_color::PresentationContract ResolveSwapChainPresentationContrac
 
 FrameColorStamp FrameColorOf(const SharedMemoryLayout& sharedMemory, IDXGISwapChain* swapChain, DXGI_FORMAT format) {
     DXGI_SWAP_CHAIN_DESC desc{};
-    const HWND window = swapChain && SUCCEEDED(swapChain->GetDesc(&desc)) ? desc.OutputWindow : nullptr;
+    const bool haveDesc = swapChain && SUCCEEDED(swapChain->GetDesc(&desc));
+    const HWND window = haveDesc ? desc.OutputWindow : nullptr;
+    const uint64_t pixels = haveDesc ? static_cast<uint64_t>(desc.BufferDesc.Width) * desc.BufferDesc.Height : 0;
     return ce::presentation_color::StampFrameColor(
         sharedMemory, ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format)),
-        PresentedColorObserver::kDxgi, window);
+        PresentedColorObserver::kDxgi, window, pixels);
 }
 
 static void PublishPicture(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,

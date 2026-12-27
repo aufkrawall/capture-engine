@@ -50,6 +50,8 @@ inline void CopyForDetachedSession(const SharedMemoryLayout& live, SharedMemoryL
     const CaptureState& state = live.runtimeState;
     CaptureState& own = detached.runtimeState;
     Copy(state.vulkanLayerClaim, own.vulkanLayerClaim);
+    for (size_t i = 0; i < CaptureState::kVulkanRendererClaims; ++i)
+        Copy(state.vulkanRendererClaims[i], own.vulkanRendererClaims[i]);
     Copy(state.capturePhase, own.capturePhase);
     Copy(state.liveFramesEncoded, own.liveFramesEncoded);
     Copy(state.drainFramesEncoded, own.drainFramesEncoded);
