@@ -169,6 +169,18 @@ evidence.dlssgPluginCreatedChain = evidence.authoritativeStreamlineRuntimeCreato
                                  ce::streamline_lifecycle::IsDlssgCreatingSwapchain();
 evidence.callerFromStreamlineFGModule = callerFromStreamlineFGModule;
 evidence.streamlineFrameGenerationInStack = streamlineFrameGenerationInStack;
+if (ce::dx12_overlay_policy::IsGameSwapchainCreatePassedOnByStreamline(
+        evidence.authoritativeStreamlineRuntimeCreator, evidence.dlssgPluginCreatedChain,
+        ce::fg_presenter::IsDLSSGUnloaded(), evidence.authoritativeFFXRuntimeCreator)) {
+    // Horizon Zero Dawn Remastered drops its chain after DLSS FG off, unloads DLSS-G and creates the next one on a new
+    // queue. Taken for a Streamline handoff, that chain had no lasting proof of its queue and lost the overlay after
+    // its first output (session dlssfgdisappear).
+    HookLogImportant("DX12: swapchain create through %s with DLSS-G unloaded is the game's own",
+                     callerModulePath && *callerModulePath ? callerModulePath : "Streamline");
+    evidence.authoritativeStreamlineRuntimeCreator = false;
+    evidence.callerFromStreamlineFGModule = false;
+    evidence.streamlineFrameGenerationInStack = false;
+}
 if (callerModulePath && *callerModulePath) {
     strncpy_s(evidence.callerModulePath, sizeof(evidence.callerModulePath), callerModulePath, _TRUNCATE);
 }

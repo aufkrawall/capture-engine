@@ -422,6 +422,7 @@ private:
     UINT width_ = 0;
     UINT height_ = 0;
     SwapchainKind kind_ = SwapchainKind::kNative;
+    bool streamlinePassthrough_ = false;  // kStreamline chain created while DLSS-G was unloaded
     HRESULT (*createSwapchainThrough_)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*,
                                        IDXGISwapChain1**) = nullptr;  // GameOptions::createSwapchainThrough
     FSRUiResource fsrUi_ = FSRUiResource::kNone;

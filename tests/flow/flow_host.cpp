@@ -411,6 +411,10 @@ bool FlowGame::CreateSwapchain(SwapchainKind kind) {
             if (FAILED(hr))
                 return Fail("Streamline CreateDXGIFactory1", hr);
         }
+        // With DLSS-G unloaded the interposer passes the create on: no plugin counts that chain's presents.
+        const auto dlssgEnabled = reinterpret_cast<bool (*)()>(
+            GetProcAddress(GetModuleHandleW(L"sl.interposer.dll"), "flowInterposerDLSSGEnabled"));
+        streamlinePassthrough_ = dlssgEnabled && !dlssgEnabled();
         hr = streamlineFactory_->CreateSwapChainForHwnd(queue_.Get(), window_, &desc, nullptr, nullptr, &swapchain1);
     } else {
         hr = createSwapchainThrough_
@@ -580,7 +584,7 @@ bool FlowGame::RenderFrame(PresentMethod method) {
         MarkStreamlinePresent(true);
     DXGI_PRESENT_PARAMETERS parameters{};
     hr = method == PresentMethod::kPresent1 ? swapchain_->Present1(0, 0, &parameters) : swapchain_->Present(0, 0);
-    if (kind_ == SwapchainKind::kNative)
+    if (kind_ == SwapchainKind::kNative || (kind_ == SwapchainKind::kStreamline && streamlinePassthrough_))
         CEFlowGame_CountPhysicalPresent();
     presentedSdr_ = presentedSdr_ || colorSpace_ == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     if (kind_ == SwapchainKind::kStreamline)

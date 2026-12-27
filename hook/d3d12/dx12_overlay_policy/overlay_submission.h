@@ -393,6 +393,13 @@ inline bool ShouldSkipGlobalCreateSwapchainForHwndSideEffectsAfterInlineForward(
     return inlineHookHandledForwardedCall;
 }
 
+// Streamline's interposer sits on the stack of every create the game makes through its factory. With DLSS-G unloaded in
+// Streamline and its plugin not on that stack, the interposer only passed the create on: the swapchain is the game's.
+inline bool IsGameSwapchainCreatePassedOnByStreamline(bool streamlineOnCreateStack, bool dlssgPluginOnCreateStack,
+                                                      bool dlssgUnloaded, bool authoritativeFFXRuntimeCreator) {
+    return streamlineOnCreateStack && !dlssgPluginOnCreateStack && dlssgUnloaded && !authoritativeFFXRuntimeCreator;
+}
+
 inline bool ShouldTreatSwapchainQueueAsAuthoritativeStreamlineRuntime(bool authoritativeStreamlineRuntimeCreator,
                                                                       bool hasOriginalGameQueue,
                                                                       bool queueMatchesOriginalGameQueue) {

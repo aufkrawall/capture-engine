@@ -713,6 +713,8 @@ stale tokens, resize, actual output pixels and the D3D12 debug layer. Hardware v
 Clearing the handoff flag also removed `HookHasSafePostFSRBootstrapPathImpl`'s handoff evidence, so a later
 GetState-only DLSS-G enable on the admitted chain stayed suppressed (`FlowFGPresenterOwnership.GetStateOnly...`);
 `fg_presenter::HasSubmittedStreamlineNormalRender()` now stands for that handoff until FG activation retires it.
+A create through the interposer while DLSS-G is unloaded is no handoff but the game's own chain (2026-12-27, HZD Remastered:
+`IsGameSwapchainCreatePassedOnByStreamline`); it takes the normal return after an explicit DLSS OFF.
 
 ### First Streamline passthrough after FSR teardown (2026-11-09)
 

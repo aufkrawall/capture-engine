@@ -15,6 +15,7 @@
 namespace {
 
 using ce::flow::CurrentTestName;
+using ce::flow::ExpectEveryPresentCoveredOnce;
 using ce::flow::ExpectNoDebugLayerErrors;
 using ce::flow::FlowGame;
 using ce::flow::GameOptions;
@@ -119,6 +120,40 @@ TEST(FlowDLSSUnloadOrder, AChainDestroyedWithoutTheDestroyHookStillReleasesTheHe
     ASSERT_NE(unload, std::string::npos) << game.LogDirectory();
     // Only the first chain was the plugin's: the replacement was created past it.
     EXPECT_EQ(Count(text, "[SL UNLOAD ORDER] tracked plugin-created D3D12"), 1u) << game.LogDirectory();
+    ExpectNoDebugLayerErrors();
+}
+
+// Horizon Zero Dawn Remastered (session dlssfgdisappear): DLSS FG off in the menu, then the game drops its chain, unloads
+// DLSS-G and creates the next chain through Streamline's factory on a new queue. Streamline only passes that create on:
+// the chain is the game's. CE took it for a Streamline handoff, drew its first output and none after it.
+TEST(FlowDLSSUnloadOrder, TheGamesChainAfterTheUnloadKeepsTheOverlay) {
+    FlowGame game(CurrentTestName());
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(StreamlineGameOptions())) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        SCOPED_TRACE(cycle);
+        ASSERT_TRUE(game.SetDLSSFrameGeneration(true)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+        EXPECT_EQ(game.PublishedFG().multiplier, 2) << "logs: " << game.LogDirectory();
+        ASSERT_TRUE(game.SetDLSSFrameGeneration(false)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+
+        ASSERT_TRUE(game.UnloadDLSSG()) << game.Error();
+        ASSERT_TRUE(game.ReplaceStreamlineSwapchainOnNewQueue()) << game.Error();
+        for (int frame = 0; frame < 120; ++frame) {
+            const auto before = game.Coverage();
+            ASSERT_TRUE(game.RenderFrame()) << game.Error();
+            ASSERT_EQ(game.Coverage().draws - before.draws, 1u)
+                << "frame " << frame << " of the game's chain; logs: " << game.LogDirectory();
+        }
+        EXPECT_LT(game.PublishedFG().multiplier, 2);
+
+        // DLSS FG on again: Streamline's own chain takes over from the game's.
+        ASSERT_TRUE(game.LoadDLSSG()) << game.Error();
+        ASSERT_TRUE(game.ReplaceStreamlineSwapchainOnNewQueue()) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(30)) << game.Error();
+    }
+    ExpectEveryPresentCoveredOnce(game);
     ExpectNoDebugLayerErrors();
 }
 

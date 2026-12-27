@@ -55,6 +55,15 @@ TEST(DXGISharedTest, WrappedStreamlineCreateSwapchainTrafficOverridesOverlayClas
                                                                                              true, false));
 }
 
+// Session dlssfgdisappear: with DLSS-G unloaded, Streamline's interposer only passes the game's swapchain create on.
+TEST(DXGISharedTest, AnInterposerCreateIsTheGamesOnlyWithDLSSGUnloadedAndOffTheStack) {
+    using ce::dx12_overlay_policy::IsGameSwapchainCreatePassedOnByStreamline;
+    EXPECT_TRUE(IsGameSwapchainCreatePassedOnByStreamline(true, false, true, false));
+    EXPECT_FALSE(IsGameSwapchainCreatePassedOnByStreamline(false, false, true, false));
+    EXPECT_FALSE(IsGameSwapchainCreatePassedOnByStreamline(true, true, true, false));
+    EXPECT_FALSE(IsGameSwapchainCreatePassedOnByStreamline(true, false, false, false));
+    EXPECT_FALSE(IsGameSwapchainCreatePassedOnByStreamline(true, false, true, true)) << "FidelityFX owns its chain";
+}
 TEST(DXGISharedTest, OriginalQueueValidatesNormalReturnWithStreamlineStack) {
     EXPECT_TRUE(ce::dx12_overlay_policy::ShouldTreatOriginalQueueCreateWithStreamlineStackAsNormalReturn(
         false, false, true, false, true, true));
