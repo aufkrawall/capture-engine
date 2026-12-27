@@ -157,7 +157,7 @@ TEST(InjectFrameSourcePolicyTest, MediaInjectThreadAdmitsVerifiedSplitRenderers)
     // mapped through the session source's client area.
     EXPECT_NE(source.find("const DWORD cursorWindowPid = sessionSourcePid != 0 ? sessionSourcePid : qf.sourcePid;"),
               std::string::npos);
-    EXPECT_NE(source.find("GetMainWindowForProcess(cursorWindowPid)"), std::string::npos);
+    EXPECT_NE(source.find("SourceClaim{cursorWindowPid}, qf.sourcePid"), std::string::npos);
 
     // The verification re-proves the layer's direct-child topology.
     EXPECT_NE(source.find("entry.th32ParentProcessID == clientPid"), std::string::npos);

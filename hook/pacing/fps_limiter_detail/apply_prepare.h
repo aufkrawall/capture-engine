@@ -95,7 +95,7 @@ inline bool FpsLimiter::PrepareApplyFrame(ce::fps_limiter_policy::PresentSite si
                           : frame.externalNativeGameActive ? "api-native-sleep"
                                                            : "pending";
 
-    frame.injectVideoCaptureRequested = shm->runtimeState.IsInjectVideoCaptureRequested();
+    frame.injectVideoCaptureRequested = shm->InjectVideoWantedFrom(GetCurrentProcessId());
     frame.injectFinalOutputAvailable = ResolveInjectFinalOutputForSite(site);
     const auto targetSelection = ce::fps_limiter_policy::ResolveLimiterTargetSelection(
         frame.captureRequested, frame.captureSyncEnabled, frame.captureFps, frame.captureSyncMultiplier, frame.useVFR,

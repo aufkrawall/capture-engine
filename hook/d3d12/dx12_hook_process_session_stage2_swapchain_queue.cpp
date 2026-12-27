@@ -180,7 +180,7 @@ if (processLogicalSwapchainReplacement) {
             }
             SharedMemoryLayout* swapchainShm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
             const bool keepSharedCaptureForRebind =
-                swapchainShm && g_IPC->IsRecording() && swapchainShm->runtimeState.IsInjectVideoCaptureRequested();
+                swapchainShm && g_IPC->IsRecording() && swapchainShm->InjectVideoWantedFrom(GetCurrentProcessId());
             if (!keepSharedCaptureForRebind) {
                 std::lock_guard<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex);
                 dx12_hook_g_SharedCaptureD3D12.Reset();

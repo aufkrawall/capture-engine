@@ -56,10 +56,10 @@ RendererState* FindRenderer(const void* renderer) {
     if (g_CallbackOutputState.get() == renderer) {
         return g_CallbackOutputState.get();
     }
-    for (const auto& [swapChain, state] : g_InlineProxyStates) {
-        if (state.get() == renderer) {
-            return state.get();
-        }
+    const auto found = std::find_if(g_InlineProxyStates.begin(), g_InlineProxyStates.end(),
+                                    [renderer](const auto& entry) { return entry.second.get() == renderer; });
+    if (found != g_InlineProxyStates.end()) {
+        return found->second.get();
     }
     for (const auto& state : g_RetiredStates) {
         if (state.get() == renderer) {

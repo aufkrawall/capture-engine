@@ -107,7 +107,9 @@ bool HandleIsOpen(int64_t value) {
 class AgentFileOpsTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        base_ = ce::test_support::RunningTestFolder("agent_file_ops");
+        // Leave room under MAX_PATH for the 100-character stems in the full-page test, also
+        // below build/stages/sanitize/tmp in a nested worktree. The PID and test hash stay.
+        base_ = ce::test_support::RunningTestFolder("afo");
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
         ASSERT_TRUE(std::filesystem::create_directories(base_));
@@ -331,6 +333,8 @@ TEST_F(AgentFileOpsTest, ListFolderHandsOutAFullPageThatFitsOneFrame) {
     const std::filesystem::path many = out_ / "many";
     ASSERT_TRUE(std::filesystem::create_directories(many));
     const std::string stem(100, 'n');  // long names, inside MAX_PATH below the temporary folder
+    const auto longest = many / (stem + std::to_string(kMaxFolderPageEntries) + ".mp4");
+    ASSERT_LT(longest.native().size(), static_cast<size_t>(MAX_PATH));
     for (int64_t index = 0; index <= kMaxFolderPageEntries; ++index)
         ASSERT_TRUE(WriteBytes(many / (stem + std::to_string(index) + ".mp4"), "x"));
     const auto ops = MakeOps();

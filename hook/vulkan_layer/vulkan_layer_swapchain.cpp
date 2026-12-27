@@ -440,6 +440,9 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateSwapchainKHR(VkDevice device,
             LogPresentationPathIfChanged("vkCreateSwapchainKHR", *sd, true);
         const bool isTinySwapchain = (sd->extent.width < 320 || sd->extent.height < 180);
         const bool activateNow = g_LayerState.whitelisted.load(std::memory_order_acquire);
+        // A window beside the game's would take the textures of a running recording away. If it takes the game's place
+        // later, its present hands its own over.
+        const bool showsGame = LayerIPC_ShowsGame(LayerLogHandle(*pSwapchain));
         if (activateNow && isTinySwapchain) {
             LayerLog(
                 "Vulkan Layer: [Info] Skipping overlay/capture init for tiny "
@@ -453,10 +456,11 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateSwapchainKHR(VkDevice device,
             LayerLog(
                 "Vulkan Layer: InitializeOverlay returned, registering "
                 "swapchain");
-            InitializeCapture(device, *pSwapchain, sd->format, sd->colorSpace, sd->extent, count);
+            if (showsGame)
+                InitializeCapture(*sd);
         }
         sd->runtimeInitialized.store(activateNow, std::memory_order_release);
-        if (activateNow) {
+        if (activateNow && showsGame) {
             sd->captureHostGeneration.store(g_LayerHostGeneration.load(std::memory_order_acquire),
                                             std::memory_order_release);
         }

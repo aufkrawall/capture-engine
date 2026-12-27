@@ -117,7 +117,7 @@ bool VideoEncoder::ResolveFrameInput(HANDLE sharedHandle, HANDLE fenceHandle, ui
         AdoptSourceProcess(sourcePid);
         // Check if layer told us to use our own encoder textures directly
         // (DXVK zero-copy path: layer imported our KMT handles into Vulkan)
-        if (pSharedMem && pSharedMem->useEncoderTextures.load(std::memory_order_acquire)) {
+        if (pSharedMem && pSharedMem->encoderTextures.InUse()) {
             // The exported slot whose KMT handle the producer sent, opened on this device.
             int matchIdx = -1;
             bgraTex = exportedTextureViews.Acquire(instance.encoderTextures, d3d11Device, sharedHandle, &matchIdx);

@@ -1,24 +1,36 @@
 #include <gtest/gtest.h>
 
 #include "captureengine/media/captured_hdr_game.h"
+#include "captureengine/media/recorded_frame_color.h"
 #include "captureengine/media/source_display.h"
 
 namespace {
 
 constexpr uint64_t kHold = CapturedHdrGame::kLeftHdrAfterMs;
 
+using ce::display_color::Mode;
+
 // The display the game is on, as Windows would describe it.
 struct Display {
     bool hdr = false;
+    bool silent = false;  // Windows describes nothing right now
     int looks = 0;
 
-    SourceDisplay::Look Look() {
-        return [this](uint32_t, uint64_t) {
-            ++looks;
-            return hdr;
-        };
+    // Each window is on a display of its own; `hdr` is what the one asked about shows.
+    SourceDisplay::Desktop Desktop() {
+        return {[](const SourcePresentation& source) {
+                    return reinterpret_cast<HMONITOR>(static_cast<uintptr_t>(source.window));
+                },
+                [this](HMONITOR, uint64_t) {
+                    ++looks;
+                    return silent ? Mode::kUnknown : hdr ? Mode::kHdr : Mode::kSdr;
+                }};
     }
 };
+
+SourcePresentation Game(uint32_t pid, PresentedColor color, uint32_t window = 0) {
+    return {SourceClaim{pid, 1}, pid, color, window != 0 ? window : pid};
+}
 
 }  // namespace
 
@@ -26,47 +38,101 @@ struct Display {
 // later, and a frame that came first was taken for SDR, which decided about the whole file.
 TEST(SourceDisplayTest, AFrameThatComesBeforeTheNextLookGetsTheTruth) {
     Display display{.hdr = true};
-    SourceDisplay source(display.Look());
-    source.Watch(7, PresentedColor::NotReported, 1000, true);
-    EXPECT_TRUE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1005));
+    SourceDisplay source(display.Desktop());
+    source.Watch(Game(7, PresentedColor::NotReported), 1000, true);
+    EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1005));
 }
 
 TEST(SourceDisplayTest, AnotherGameDoesNotInheritTheAnswer) {
     Display display{.hdr = true};
-    SourceDisplay source(display.Look());
-    source.Watch(7, PresentedColor::UndeclaredScRgb, 1000, true);
+    SourceDisplay source(display.Desktop());
+    source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1000, true);
     display.hdr = false;
-    EXPECT_TRUE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1005));
-    EXPECT_FALSE(source.IsHdr(8, PresentedColor::UndeclaredScRgb, 1005));
+    EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1005));
+    EXPECT_FALSE(source.IsHdr(Game(8, PresentedColor::UndeclaredScRgb), 1005));
+}
+
+// The answer used to be kept for the process: a game that moved to the other display went on being judged by the first
+// one until the loop looked again, and one with two windows by either.
+TEST(SourceDisplayTest, AnotherDisplayIsAskedAboutAtOnce) {
+    Display display{.hdr = true};
+    SourceDisplay source(display.Desktop());
+    source.Watch(Game(7, PresentedColor::UndeclaredScRgb, 1), 1000, true);
+    display.hdr = false;
+    EXPECT_FALSE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb, 2), 1001));
+    display.hdr = true;
+    source.Watch(Game(7, PresentedColor::UndeclaredScRgb, 1), 1002, false);
+    EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb, 1), 1002));
+
+    display.silent = true;
+    EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb, 3), 1003)) << "nothing is known of that one";
+}
+
+// The last frames a game presents before its window goes to the SDR monitor are looked at when the window is there.
+TEST(SourceDisplayTest, AFrameIsJudgedByTheDisplayItWasPresentedOn) {
+    const auto monitor = [](uintptr_t number) { return reinterpret_cast<HMONITOR>(number); };
+    uintptr_t gone = 0;
+    SourceDisplay source(SourceDisplay::Desktop{
+        [&](const SourcePresentation& shown) { return monitor(shown.window); },
+        [&](HMONITOR asked, uint64_t) {
+            return asked == monitor(gone) ? Mode::kUnknown : asked == monitor(1) ? Mode::kHdr : Mode::kSdr;
+        }});
+    const SourcePresentation moved = Game(7, PresentedColor::UndeclaredScRgb, 2);
+    source.Watch(moved, 1000, true);
+    EXPECT_TRUE(source.IsHdr(moved, 1001, monitor(1)));
+    EXPECT_FALSE(source.IsHdr(moved, 1001, monitor(2)));
+    EXPECT_FALSE(source.IsHdr(moved, 1001)) << "the frame before changed nothing for the others";
+    const SourcePresentation back = Game(7, PresentedColor::UndeclaredScRgb, 1);
+    source.Watch(back, 1002, true);
+    EXPECT_FALSE(source.IsHdr(back, 1003, monitor(2)));
+    gone = 2;
+    EXPECT_TRUE(source.IsHdr(back, 1004, monitor(2))) << "nobody knows that display any more: the one it is on now";
 }
 
 TEST(SourceDisplayTest, AnAnswerEndsWithTheReportItWasMadeFor) {
     Display display{.hdr = true};
-    SourceDisplay source(display.Look());
-    source.Watch(7, PresentedColor::UndeclaredScRgb, 1000, false);
-    source.Watch(7, PresentedColor::Hdr, 1100, false);
+    SourceDisplay source(display.Desktop());
+    source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1000, false);
+    source.Watch(Game(7, PresentedColor::Hdr), 1100, false);
     display.hdr = false;  // the window went to another display meanwhile
-    EXPECT_FALSE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1105));
+    EXPECT_FALSE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1105));
 }
 
 TEST(SourceDisplayTest, FramesReuseTheAnswerTheLoopKeepsFresh) {
     Display display{.hdr = true};
-    SourceDisplay source(display.Look());
-    source.Watch(7, PresentedColor::UndeclaredScRgb, 1000, false);
+    SourceDisplay source(display.Desktop());
+    source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1000, false);
     for (uint64_t ms = 1000; ms < 1100; ms += 4) {
-        source.Watch(7, PresentedColor::UndeclaredScRgb, ms, false);
-        EXPECT_TRUE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, ms));
+        source.Watch(Game(7, PresentedColor::UndeclaredScRgb), ms, false);
+        EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), ms));
     }
     EXPECT_EQ(display.looks, 1);
 
     display.hdr = false;
-    source.Watch(7, PresentedColor::UndeclaredScRgb, 1100, false);
-    EXPECT_FALSE(source.IsHdr(7, PresentedColor::UndeclaredScRgb, 1100));
+    source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1100, false);
+    EXPECT_FALSE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1100));
     EXPECT_EQ(display.looks, 2);
 
-    source.Watch(7, PresentedColor::Sdr, 1200, false);
-    source.Watch(7, PresentedColor::Hdr, 1300, false);
+    source.Watch(Game(7, PresentedColor::Sdr), 1200, false);
+    source.Watch(Game(7, PresentedColor::Hdr), 1300, false);
     EXPECT_EQ(display.looks, 2) << "a game that says what it presents needs no display";
+}
+
+// During a mode switch Windows describes no display. That used to be remembered as SDR, and with a recording that began
+// then the whole file was.
+TEST(SourceDisplayTest, NoAnswerIsNotTakenForSdr) {
+    Display display{.hdr = false, .silent = true};
+    SourceDisplay source(display.Desktop());
+    const SourcePresentation game = Game(7, PresentedColor::UndeclaredScRgb);
+    source.Watch(game, 1000, true);
+    EXPECT_TRUE(source.IsHdr(game, 1005)) << "nothing is known yet: highlights cut off cannot be brought back";
+    display.silent = false;
+    EXPECT_FALSE(source.IsHdr(game, 1010)) << "the next frame asks again";
+
+    display.silent = true;
+    source.Watch(game, 1200, true);
+    EXPECT_FALSE(source.IsHdr(game, 1205)) << "what was known last holds";
+    EXPECT_TRUE(source.IsHdr(Game(8, PresentedColor::UndeclaredScRgb), 1206)) << "but not for another display";
 }
 
 TEST(CapturedHdrGameTest, AnHdrGameCountsOnlyWhileItFillsThePicture) {
@@ -140,4 +206,25 @@ TEST(CapturedHdrGameTest, OnlyALayeredWindowThatLetsSomethingThroughIsSeeThrough
     EXPECT_TRUE(IsSeeThroughWindow(clickThrough)) << "an overlay that passes clicks on";
     for (const HWND created : {plain, layered, clickThrough})
         DestroyWindow(created);
+}
+
+// An HDR10 game that made a new swapchain, whose colour space was set unseen, was recorded as SDR from there on.
+TEST(RecordedFrameColorTest, UnknownColoursAreThoseOfTheFramesBefore) {
+    constexpr SourceClaim kGame{7, 1};
+    RecordedFrameColor color;
+    EXPECT_FALSE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true).hdr) << "nothing is known";
+    EXPECT_TRUE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_HDR, false).hdr);
+    for (int frame = 0; frame < 3; ++frame) {
+        const auto verdict = color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true);
+        EXPECT_TRUE(verdict.hdr);
+        EXPECT_TRUE(verdict.unknown);
+    }
+    EXPECT_FALSE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, false).hdr) << "an SDR display";
+    EXPECT_FALSE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true).hdr) << "SDR before";
+
+    ASSERT_TRUE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB, true).hdr);
+    EXPECT_TRUE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true).hdr);
+    EXPECT_FALSE(color.Judge({8, 2}, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true).hdr) << "another game";
+    EXPECT_FALSE(color.Judge(kGame, SHARED_FRAME_CAPTURE_NONE, true).hdr);
+    EXPECT_FALSE(color.Judge(kGame, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED, true).hdr) << "it had left HDR";
 }

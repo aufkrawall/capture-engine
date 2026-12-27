@@ -181,36 +181,6 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
             return ProcessFrameFlow::kReturn;
     }
 
-    DXGIShared::ReportPresentedColor(GetHookSharedMemory(), pSwapChain, frameDesc);
-    {
-        DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-        bool hasTrackedColorSpace = false;
-        const auto encoding = DXGIShared::ResolveSwapChainPresentationEncoding(
-            pSwapChain, frameDesc.BufferDesc.Format, &colorSpace, &hasTrackedColorSpace);
-        // A 10-bit chain whose colour space CE could not see keeps the state known before it.
-        const bool reliableState = encoding != ce::presentation_color::Encoding::Unsupported &&
-                                   (encoding == ce::presentation_color::Encoding::LinearScRgb ||
-                                    !DXGIShared::ResolveSwapChainPresentationContract(
-                                         pSwapChain, frameDesc.BufferDesc.Format).colorSpaceUnknown);
-        if (reliableState) {
-            const bool isHdr = ce::presentation_color::IsHDR(encoding);
-            const int recordedColorSpace = hasTrackedColorSpace ? static_cast<int>(colorSpace) : -1;
-            const bool previousValid = dx12_hook_g_LastKnownSwapchainHDRStateValid.load(std::memory_order_acquire);
-            const bool stateChanged = !previousValid ||
-                                      dx12_hook_g_LastKnownSwapchainIsHDR.load(std::memory_order_acquire) != isHdr ||
-                                      dx12_hook_g_LastKnownSwapchainColorSpace.load(std::memory_order_acquire) !=
-                                          recordedColorSpace;
-            UpdateLastKnownSwapchainHDRStateCache(frameDesc.BufferDesc.Format, isHdr, recordedColorSpace, true);
-            g_OverlayAdapter.SetHDR(isHdr, static_cast<int>(frameDesc.BufferDesc.Format));
-            if (stateChanged) {
-                HookLogImportant("DX12: Presentation color state changed format=%d tracked=%d colorSpace=%d "
-                                 "encoding=%s hdr=%d",
-                                 static_cast<int>(frameDesc.BufferDesc.Format), hasTrackedColorSpace ? 1 : 0,
-                                 recordedColorSpace, ce::presentation_color::Describe(encoding), isHdr ? 1 : 0);
-            }
-        }
-    }
-
     hasOutputWindow = frameDesc.OutputWindow != nullptr;
     outputWindowVisible = hasOutputWindow && IsWindowVisible(frameDesc.OutputWindow) != FALSE;
     if (ce::dx12_overlay_policy::ShouldSkipDX12PresentProcessingForInvisibleWindowSwapchain(hasOutputWindow,
@@ -225,6 +195,14 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
                 logCount + 1);
         }
             return ProcessFrameFlow::kReturn;
+    }
+
+    // Only the swapchain that speaks for the game, and none that shows nothing: the overlay's brightness and FSR's
+    // screenshots follow this state.
+    SharedMemoryLayout* const hostMemory = GetHookSharedMemory();
+    if (!hostMemory || DXGIShared::ReportPresentedColor(hostMemory, pSwapChain, frameDesc)) {
+        g_OverlayAdapter.SetHDR(NotePresentation(pSwapChain, frameDesc).hdr,
+                                static_cast<int>(frameDesc.BufferDesc.Format));
     }
 
     // Track HWND → swapchain mapping for FG-switch recovery

@@ -45,7 +45,7 @@ private:
         ce::flow::fake::OutputPixelProbe& probe = RuntimeOutputProbe();
         probe.SetHistoryPoint(kHudPointX, kHudPointY);
         probe.SetHistoryRegion(kPanelRegion[0], kPanelRegion[1], kPanelRegion[2], kPanelRegion[3]);
-        enable_ = [&probe](bool enabled) { probe.Enable(enabled); };
+        enable_ = [](bool enabled) { RuntimeOutputProbe().Enable(enabled); };
         read_ = [&probe](uint64_t ordinal, OutputPanelObservation* out) { return probe.ReadObservation(ordinal, out); };
     }
     void AttachToNestedPresenter() {
@@ -66,7 +66,7 @@ private:
     }
 
     FlowGame& game_;
-    std::function<void(bool)> enable_;
+    void (*enable_)(bool) = nullptr;
     std::function<uint64_t(uint64_t, OutputPanelObservation*)> read_;
     uint64_t cursor_ = 0;
 };

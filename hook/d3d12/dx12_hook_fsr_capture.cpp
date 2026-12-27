@@ -74,7 +74,7 @@ bool DX12_SubmitFSRBatchWithCapture(IDXGISwapChain* swapChain, ID3D12CommandQueu
         batch.lists[batch.count++] = postProcessList;
 
     auto* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-    if (copy.allowed && shm && g_IPC->IsRecording() && shm->runtimeState.IsInjectVideoCaptureRequested() &&
+    if (copy.allowed && shm && g_IPC->IsRecording() && shm->InjectVideoWantedFrom(GetCurrentProcessId()) &&
         !ShouldSkipCaptureForTargetCadence()) {
         const auto config = GetActiveDX12OverlayConfig(shm);
         batch.includeOverlay = config.showOverlay && config.captureIncludeOverlay;
@@ -107,7 +107,7 @@ bool DX12_RenderFSRProxyWithCapture(const ce::dx12_ffx_suspend_overlay::RenderRe
     auto* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
     // Without the overlay, which already waits for the Present, the frame a recording starts with is no picture of it.
     if (source.overlayAtPresent || !shm || !g_IPC->IsRecording() ||
-        !shm->runtimeState.IsInjectVideoCaptureRequested() ||
+        !shm->InjectVideoWantedFrom(GetCurrentProcessId()) ||
         (!DX12_IsNativeFSRFGSuspendedDisablePending() && !DX12_IsNativeFSRStartupConfigureArmingPending()))
         return ce::dx12_ffx_suspend_overlay::Render(source);
     // The disabled runtime presents the proxy 1:1. Put its capture in the

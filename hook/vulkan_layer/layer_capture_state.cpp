@@ -188,7 +188,7 @@ bool ImportEncoderKmtTextures(VkDevice device,  DeviceDispatch* disp,  uint64_t 
     if (!mem->encoderTextures.kmtReady.load(std::memory_order_acquire))
         return false;
 
-    const uint32_t expectedDxgiFormat = VkFormatToDXGI((VkFormat)vkFormat);
+    const uint32_t expectedDxgiFormat = DxgiFormat(static_cast<VkFormat>(vkFormat));
     const uint32_t encoderWidth = mem->encoderTextures.GetWidth();
     const uint32_t encoderHeight = mem->encoderTextures.GetHeight();
     const uint32_t encoderFormat = mem->encoderTextures.GetFormat();

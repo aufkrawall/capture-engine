@@ -194,11 +194,7 @@ std::atomic<IDXGISwapChain*> dx12_hook_g_LastSuccessfulNormalOverlaySwapchain{nu
 
 IDXGISwapChain* dx12_hook_g_PendingSwapChainCleanup = nullptr;
 
-std::atomic<bool> dx12_hook_g_LastKnownSwapchainHDRStateValid{false};
-
-std::atomic<bool> dx12_hook_g_LastKnownSwapchainIsHDR{false};
-
-std::atomic<int> dx12_hook_g_LastKnownSwapchainColorSpace{-1};
+ce::presentation_color::KnownPresentation dx12_hook_g_KnownPresentation;
 
 std::mutex dx12_hook_g_StreamlineStartupActivationSwapchainMutex;
 

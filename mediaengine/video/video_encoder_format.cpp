@@ -317,22 +317,5 @@ void VideoEncoder::UpdateSdrWhiteLevelForCaptureArea(int captureOriginX, int cap
 
     POINT center = {captureOriginX + static_cast<LONG>(captureWidth / 2),
                     captureOriginY + static_cast<LONG>(captureHeight / 2)};
-    HMONITOR monitor = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
-    if (!monitor || monitor == sdrWhiteMonitor) {
-        return;
-    }
-
-    sdrWhiteMonitor = monitor;
-    float queriedNits = 0.0f;
-    ULONG rawLevel = 0;
-    if (QuerySdrWhiteLevelNits(monitor, &queriedNits, &rawLevel)) {
-        sdrWhiteNits = std::clamp(queriedNits, 80.0f, 1000.0f);
-        DLL_Log("[HDR Color] Windows SDR white level: raw=%lu nits=%.1f captureCenter=(%ld,%ld)", rawLevel,
-                sdrWhiteNits, center.x, center.y);
-    } else {
-        sdrWhiteNits = 203.0f;
-        DLL_Log(
-            "[HDR Color] Windows SDR white-level query unavailable; using %.1f-nit fallback for captureCenter=(%ld,%ld)",
-            sdrWhiteNits, center.x, center.y);
-    }
+    sdrWhiteNits = sdrWhiteLevel.NitsOf(MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST), GetTickCount64());
 }

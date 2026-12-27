@@ -438,7 +438,11 @@ CaptureOutcome CaptureLocked(IDXGISwapChain* proxy, SharedMemoryLayout* shm, uin
     if (ui.texture) {
         TransitionIfNeeded(list.Get(), ui.texture.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, ui.state);
     }
-    const bool hdr = DX12_ResolveRuntimeOwnedOverlayTargetHDRState(backBufferDesc.Format);
+    // The proxy's own colour space where it is known; else what the game's swapchain presented last.
+    const auto presentation = DXGIShared::ResolveSwapChainPresentationContract(proxy, backBufferDesc.Format);
+    const bool hdr = presentation.colorSpaceUnknown || presentation.encoding == ce::presentation_color::Encoding::Unsupported
+                         ? DX12_ResolveRuntimeOwnedOverlayTargetHDRState(backBufferDesc.Format)
+                         : ce::presentation_color::IsHDR(presentation.encoding);
     const auto postProcess = ce::fsr_screenshot::RecordPostProcess(
         device.Get(), list.Get(), target.Get(), ce::sharpen::ResolveRequest(GetActiveGraphicsConfigCached()),
         ce::sharpen::ResolveDxgiEncoding(backBufferDesc.Format, hdr));
@@ -480,7 +484,6 @@ CaptureOutcome CaptureLocked(IDXGISwapChain* proxy, SharedMemoryLayout* shm, uin
     }
     submitted = true;
 
-    const auto presentation = DXGIShared::ResolveSwapChainPresentationContract(proxy, backBufferDesc.Format);
     const bool queued = SaveDX12TextureAsScreenshotRaw(device.Get(), queue.Get(), target.Get(), shm, requestId,
                                                        presentation);
     if (!queued) {

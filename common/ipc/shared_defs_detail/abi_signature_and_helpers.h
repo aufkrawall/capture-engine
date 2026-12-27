@@ -48,6 +48,7 @@ constexpr uint32_t ComputeSharedMemoryAbiSignature() {
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, recordingHealthFlags));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, mediaEndedRecording));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, screenGrabTargetSequence));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, screenshotTargetPid));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, inheritedRendererClaim));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, vulkanLayerClaim));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, vulkanOverlayClaim));
@@ -89,6 +90,7 @@ constexpr uint32_t ComputeSharedMemoryAbiSignature() {
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedGraphicsConfig, mipBiasMin));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedGraphicsConfig, mipBiasMax));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedMemoryLayout, encoderTextures));
+    hash = MixSharedMemoryAbiValue(hash, sizeof(EncoderTextures));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedMemoryLayout, frameRing));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedMemoryLayout, logs));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedMemoryLayout, configVersion));
@@ -123,10 +125,14 @@ constexpr uint32_t ComputeSharedMemoryAbiSignature() {
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, timestamp));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, displayTimingSequence));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, captureFlags));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, monitor));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, displayTimingGeneration));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, transportGeneration));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, geometry));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, valid));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, sourceAttachment));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameRingBuffer, writeIndex));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(FrameRingBuffer, writerPid));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameRingBuffer, readIndex));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameRingBuffer, ingestIndex));
     hash = MixSharedMemoryAbiValue(hash, sizeof(SharedMemoryLayout::LogBuffer));
@@ -186,7 +192,7 @@ static_assert(alignof(CaptureState) >= 8, "CaptureState must be 8-byte aligned f
 static_assert((FRAME_RING_SIZE & (FRAME_RING_SIZE - 1)) == 0, "FRAME_RING_SIZE must be power of 2");
 
 // Ensure FrameSlot is properly sized for cache efficiency
-static_assert(sizeof(FrameSlot) == 56, "FrameSlot should be 56 bytes - update if struct changes");
+static_assert(sizeof(FrameSlot) == 80, "FrameSlot should be 80 bytes - update if struct changes");
 
 // Validate shared memory header is at offset 0
 // Note: offsetof is technically UB for non-standard-layout types (like those with atomics),

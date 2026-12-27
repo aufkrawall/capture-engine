@@ -39,7 +39,8 @@ enum class TargetEncoding : uint8_t {
     // scRGB FP16: linear light. Sharpening linear values rings badly around
     // highlights, so the filter runs in a gamma space and converts back.
     ScrgbLinear,
-    // Linear SDR transport; unlike HDR scRGB, gamma compensation is applicable.
+    // FP16 of a game that did not declare it as scRGB. Windows shows it as SDR on an SDR display and as HDR on an HDR
+    // one, and the pass does not know the display: unlike HDR scRGB, gamma compensation is applicable.
     SdrLinear,
 };
 
@@ -218,21 +219,22 @@ inline bool ValuesReachShaderAsLinear(TargetEncoding encoding, bool viewAppliesS
 
 // Only linear values need perceptual transformation; stored sRGB, plain UNORM and PQ
 // are already perceptual enough for a contrast-adaptive kernel to behave.
-// scRGB linear light is mapped via ST 2084 PQ to strictly fit in [0, 1] without
-// crushing HDR highlights, while SDR linear values use the standard gamma round trip.
+// FP16 linear light is mapped via ST 2084 PQ to strictly fit in [0, 1] without
+// crushing HDR highlights, declared or not; what an _SRGB view decodes uses the
+// standard gamma round trip, which clamps at white.
 inline FilterSpace ResolveFilterSpace(TargetEncoding encoding, bool viewAppliesSrgbConversion,
                                       ConfiguredSpace configured) {
+    const bool exceedsWhite = encoding == TargetEncoding::ScrgbLinear || encoding == TargetEncoding::SdrLinear;
     switch (configured) {
         case ConfiguredSpace::Direct:
             return FilterSpace::Direct;
         case ConfiguredSpace::Gamma:
-            return encoding == TargetEncoding::ScrgbLinear ? FilterSpace::ScrgbToPq
-                                                           : FilterSpace::LinearToGamma;
+            return exceedsWhite ? FilterSpace::ScrgbToPq : FilterSpace::LinearToGamma;
         case ConfiguredSpace::Auto:
         default:
             break;
     }
-    if (encoding == TargetEncoding::ScrgbLinear)
+    if (exceedsWhite)
         return FilterSpace::ScrgbToPq;
     return ValuesReachShaderAsLinear(encoding, viewAppliesSrgbConversion)
                ? FilterSpace::LinearToGamma : FilterSpace::Direct;

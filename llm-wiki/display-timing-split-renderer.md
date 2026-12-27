@@ -33,7 +33,7 @@ The hook runs in the game, so it counts the frames the game makes. The renderer 
 its generator (FSR, DLSS, XeSS) is loaded there, out of the hook's sight: the overlay read half the rate and no frame
 generation.
 
-- Per window the service publishes one 64-bit value, `SharedDisplayTiming::rendererOutput` (ABI 89): the renderer's presents
+- Per window the service publishes one 64-bit value, `SharedDisplayTiming::rendererOutput` (ABI 93): the renderer's presents
   per 1000 s, the generator its modules name, and a sequence number. Only for a renderer `RendererSearch` found; one the
   hook announced has the hook in it. Modules are read for a new renderer and then every fifth window.
 - `renderer_generation::Detector` divides that rate by the game's own frames over the same window. A whole number from 2 to

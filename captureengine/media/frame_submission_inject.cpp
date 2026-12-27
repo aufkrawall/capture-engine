@@ -13,7 +13,7 @@ FrameSubmissionResultV1 Inject(const QueuedFrame& frame, const ce::cursor::Captu
         reinterpret_cast<uint64_t>(frame.sharedHandle), reinterpret_cast<uint64_t>(frame.fenceHandle),
         frame.fenceValue, frame.timestamp, frame.luidLow, frame.luidHigh, frame.sourcePid,
         frame.width, frame.height, frame.format, frame.isHDR, frame.isShmem,
-        static_cast<int>(frame.shmemSlot), cursor, startSelectionQpc};
+        static_cast<int>(frame.shmemSlot), cursor, startSelectionQpc, frame.captureLeft, frame.captureTop};
     return detail::Invoke("inject", true, [&](FrameSubmissionResultV1* result) {
         return ce::mediaengine_api::MediaEngine_SubmitFrameWithResultV1 &&
             ce::mediaengine_api::MediaEngine_SubmitFrameWithResultV1(MediaState().engine,

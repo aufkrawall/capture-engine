@@ -235,19 +235,6 @@ TEST(ScreenshotRawHeaderTest, AcceptsTheColourSpaceUnknownFlagOnly) {
     EXPECT_FALSE(ce::screenshot::ValidateRawHeader(header, header.totalSize, header.requestId));
 }
 
-// Session 20261212_092059: HDR10 content the hook took for SDR was saved as a washed-out PNG. On an HDR display the
-// composed desktop has the true colours; on an SDR one the hook's default stands.
-TEST(ScreenshotRawHeaderTest, OnlyAnUnknownColourSpaceOnAnHdrDisplayIsRetaken) {
-    ScreenshotRawHeaderV2 header = ValidHeader();
-    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, /*sourceMonitorIsHdr=*/true))
-        << "a colour space the hook saw is trusted";
-    header.flags = ScreenshotRawHeaderV2::kFlagColorSpaceUnknown;
-    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, true));
-    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, false));
-    header.pixelFormat = static_cast<uint32_t>(ScreenshotPixelFormat::RGBA16F);
-    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, false)) << "undeclared scRGB";
-}
-
 TEST(ScreenshotRawHeaderTest, RejectsInvalidDimensionsFormatsAndRowPitch) {
     ScreenshotRawHeaderV2 header = ValidHeader();
     header.width = ce::screenshot::kMaximumScreenshotDimension + 1;

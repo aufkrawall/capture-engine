@@ -92,7 +92,7 @@ DX12FinalOutputCapturePlan DX12_PlanStreamlineFinalOutputCapture(SharedMemoryLay
         return plan;
 
     plan.captureCandidate = shm && g_IPC && g_IPC->IsRecording() &&
-                            shm->runtimeState.IsInjectVideoCaptureRequested();
+                            shm->InjectVideoWantedFrom(GetCurrentProcessId());
     plan.includeOverlay = overlayConfig.showOverlay && overlayConfig.captureIncludeOverlay;
     plan.basePresentedOutput =
         captureRoute == ce::dx12_overlay_policy::PostSLPresentedCaptureRoute::kSuspendedBaseOutput;
@@ -253,7 +253,7 @@ void DX12_ResetRuntimeOwnedOutputCaptureTiming(const char* reason) {
 bool DX12_PlanRuntimeOwnedOutputCapture(SharedMemoryLayout* shm, bool generating, FrameCaptureMetadata* outMetadata,
                                         bool* outShouldCapture) {
     const bool captureCandidate =
-        generating && shm && g_IPC && g_IPC->IsRecording() && shm->runtimeState.IsInjectVideoCaptureRequested();
+        generating && shm && g_IPC && g_IPC->IsRecording() && shm->InjectVideoWantedFrom(GetCurrentProcessId());
     if (ce::capture_policy::UpdateFinalOutputCaptureEpoch(g_runtimeOutputTimeline, captureCandidate)) {
         g_runtimeOutputCadenceGate.Reset();
         HookLogImportant("DX12: Final runtime-owned output clock reset for new recording capture epoch");

@@ -15,6 +15,7 @@ const auto kOtherMonitor = reinterpret_cast<HMONITOR>(static_cast<uintptr_t>(0x2
 struct Windows {
     std::vector<DXGI_OUTPUT_DESC1> displays;
     bool answers = true;
+    HMONITOR silent = nullptr;  // Windows describes all but this one
     bool changed = true;
     int listed = 0;
 
@@ -37,7 +38,8 @@ public:
         windows_.changed = false;
         if (windows_.answers)
             outputs = windows_.displays;
-        return windows_.answers;
+        std::erase_if(outputs, [this](const DXGI_OUTPUT_DESC1& output) { return output.Monitor == windows_.silent; });
+        return windows_.answers && !windows_.silent;
     }
 
 private:
@@ -52,13 +54,13 @@ TEST(DisplayColorTest, AnHdrSwitchShowsWithTheNextQuestion) {
     windows.Set(kGameMonitor, false);
     windows.Set(kOtherMonitor, true);
     dc::Displays displays(std::make_unique<FakeOutputs>(windows));
-    EXPECT_FALSE(displays.IsHdr(kGameMonitor, 1000));
-    EXPECT_TRUE(displays.IsHdr(kOtherMonitor, 1000));
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 1000), dc::Mode::kSdr);
+    EXPECT_EQ(displays.ModeOf(kOtherMonitor, 1000), dc::Mode::kHdr);
 
     windows.Set(kGameMonitor, true);
-    EXPECT_TRUE(displays.IsHdr(kGameMonitor, 1000));
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 1000), dc::Mode::kHdr);
     windows.Set(kGameMonitor, false);
-    EXPECT_FALSE(displays.IsHdr(kGameMonitor, 1000));
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 1000), dc::Mode::kSdr);
 }
 
 TEST(DisplayColorTest, WindowsIsAskedOnceWhileNothingChanges) {
@@ -66,11 +68,11 @@ TEST(DisplayColorTest, WindowsIsAskedOnceWhileNothingChanges) {
     windows.Set(kGameMonitor, true);
     dc::Displays displays(std::make_unique<FakeOutputs>(windows));
     for (uint64_t frame = 0; frame < 500; ++frame)
-        EXPECT_TRUE(displays.IsHdr(kGameMonitor, 1000 + frame * 7));
+        EXPECT_EQ(displays.ModeOf(kGameMonitor, 1000 + frame * 7), dc::Mode::kHdr);
     EXPECT_EQ(windows.listed, 1);
 
     displays.AskAgain();
-    EXPECT_TRUE(displays.IsHdr(kGameMonitor, 9000));
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 9000), dc::Mode::kHdr);
     EXPECT_EQ(windows.listed, 2);
 }
 
@@ -79,15 +81,43 @@ TEST(DisplayColorTest, NoAnswerKeepsWhatWasKnownAndIsAskedForAgain) {
     Windows windows;
     windows.Set(kGameMonitor, true);
     dc::Displays displays(std::make_unique<FakeOutputs>(windows));
-    ASSERT_TRUE(displays.IsHdr(kGameMonitor, 1000));
+    ASSERT_EQ(displays.ModeOf(kGameMonitor, 1000), dc::Mode::kHdr);
 
     windows.answers = false;
     windows.Set(kGameMonitor, false);
-    EXPECT_TRUE(displays.IsHdr(kGameMonitor, 1100));
-    EXPECT_TRUE(displays.IsHdr(kGameMonitor, 1101));
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 1100), dc::Mode::kHdr);
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 1101), dc::Mode::kHdr);
     EXPECT_EQ(windows.listed, 2) << "not with every frame";
     windows.answers = true;
-    EXPECT_FALSE(displays.IsHdr(kGameMonitor, 1200)) << "Windows reports no further change, but owes the answer";
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 1200), dc::Mode::kSdr) << "Windows reports no further change, but owes the answer";
+}
+
+// One adapter that cannot be asked used to end the list, and the displays of the others stayed what they were.
+TEST(DisplayColorTest, OneSilentDisplayDoesNotHoldUpTheOthers) {
+    Windows windows;
+    windows.Set(kGameMonitor, false);
+    windows.Set(kOtherMonitor, true);
+    dc::Displays displays(std::make_unique<FakeOutputs>(windows));
+    ASSERT_EQ(displays.ModeOf(kGameMonitor, 1000), dc::Mode::kSdr);
+
+    windows.silent = kOtherMonitor;
+    windows.Set(kOtherMonitor, false);
+    windows.Set(kGameMonitor, true);
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 1100), dc::Mode::kHdr);
+    EXPECT_EQ(displays.ModeOf(kOtherMonitor, 1100), dc::Mode::kHdr) << "what it was last";
+}
+
+// Windows gives the handle of a display that was unplugged to another one later.
+TEST(DisplayColorTest, ADisplayThatIsGoneIsNotRemembered) {
+    Windows windows;
+    windows.Set(kGameMonitor, true);
+    windows.Set(kOtherMonitor, true);
+    dc::Displays displays(std::make_unique<FakeOutputs>(windows));
+    ASSERT_EQ(displays.ModeOf(kOtherMonitor, 1000), dc::Mode::kHdr);
+    windows.displays.clear();
+    windows.Set(kGameMonitor, true);
+    EXPECT_EQ(displays.ModeOf(kOtherMonitor, 1000), dc::Mode::kUnknown);
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 1000), dc::Mode::kHdr);
 }
 
 TEST(DisplayColorTest, AnUnknownMonitorHasNoDescription) {
@@ -97,7 +127,8 @@ TEST(DisplayColorTest, AnUnknownMonitorHasNoDescription) {
     DXGI_OUTPUT_DESC1 description{};
     EXPECT_FALSE(displays.Describe(kOtherMonitor, description, 1000));
     EXPECT_FALSE(displays.Describe(nullptr, description, 1000));
-    EXPECT_FALSE(displays.IsHdr(kOtherMonitor, 1000));
+    EXPECT_EQ(displays.ModeOf(kOtherMonitor, 1000), dc::Mode::kUnknown) << "not the same as SDR";
+    EXPECT_EQ(displays.ModeOf(nullptr, 1000), dc::Mode::kUnknown);
 }
 
 // The real displays of the PC the tests run on; without one there is nothing to describe.

@@ -9,6 +9,7 @@
 #include "hook/metrics/perf_row_source_stats.h"
 #include "hook/present/present_stage_cost.h"
 #include "hook/present/presented_color_report.h"
+#include "vulkan_presented_swapchain.h"
 
 VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo) {
     DeviceDispatch* disp = VulkanLayerState::Get().GetDeviceFromQueue(queue);
@@ -60,8 +61,15 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     g_InPresentHook = true;
 
     SwapchainData* sd = nullptr;
+    uint32_t mainSwapchain = 0;  // index into pPresentInfo
     if (g_LayerState.whitelisted && pPresentInfo && pPresentInfo->swapchainCount > 0) {
-        sd = VulkanLayerState::Get().GetSwapchainData(pPresentInfo->pSwapchains[0]);
+        if (pPresentInfo->swapchainCount > 1) {
+            mainSwapchain = ce::vulkan_present::MainSwapchain(pPresentInfo->swapchainCount, [&](uint32_t i) {
+                const SwapchainData* one = VulkanLayerState::Get().GetSwapchainData(pPresentInfo->pSwapchains[i]);
+                return one ? static_cast<uint64_t>(one->extent.width) * one->extent.height : 0;
+            });
+        }
+        sd = VulkanLayerState::Get().GetSwapchainData(pPresentInfo->pSwapchains[mainSwapchain]);
     }
 
     VkDevice queueDevice = VulkanLayerState::Get().GetVkDeviceFromQueue(queue);
@@ -83,21 +91,23 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
         }
     }
 
-    if (runtimeEligible) {
-        LayerIPC_ReportPresentedColor(
-            LayerLogHandle(sd->swapchain), static_cast<uint64_t>(sd->extent.width) * sd->extent.height,
-            ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(sd->format, sd->colorSpace)));
-        if (sd->replacedTransport.HandoverDue(LayerIPC_ReplacingTransportGeneration()))
+    const uint64_t swapchainPixels = sd ? static_cast<uint64_t>(sd->extent.width) * sd->extent.height : 0;
+    const bool showsGame =
+        runtimeEligible && LayerIPC_PresentShowsGame(LayerLogHandle(sd->swapchain), swapchainPixels, sd->window);
+    if (runtimeEligible)
+        LayerIPC_ClaimPresentation();
+    if (showsGame) {
+        if (shm && sd->transport.HandoverDue(*shm, GetCurrentProcessId()))
             sd->captureHostGeneration.store(0, std::memory_order_release);  // hands it over below, as to a new host
         const uint64_t hostGeneration = g_LayerHostGeneration.load(std::memory_order_acquire);
         const uint64_t captureGeneration = sd->captureHostGeneration.load(std::memory_order_acquire);
         if (hostGeneration != 0 && captureGeneration != hostGeneration) {
             using ce::vulkan_capture_transport::HostRepublish;
-            const HostRepublish republish = RepublishCaptureTransportForHost(sd->device, sd->swapchain);
+            const HostRepublish republish = RepublishCaptureTransportForHost(*sd);
             if (republish == HostRepublish::Rebuild) {
                 // A deferred rebuild is retried by the capture path, which
                 // re-initializes whenever it finds no initialized state.
-                InitializeCapture(sd->device, sd->swapchain, sd->format, sd->colorSpace, sd->extent, sd->imageCount);
+                InitializeCapture(*sd);
             }
             // A contended republish is retried on the next present; recording the
             // generation now would leave the new host without a transport.
@@ -234,7 +244,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     bool modified = false;
 
     const bool injectCaptureRequested =
-        shm && shm->runtimeState.IsInjectVideoCaptureRequested();
+        shm && showsGame && shm->InjectVideoWantedFrom(GetCurrentProcessId());
     if (sd && !injectCaptureRequested) {
         ce::capture_policy::UpdateFinalOutputCaptureEpoch(
             sd->finalOutputCapture.timeline, false);
@@ -331,7 +341,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     if (g_LayerState.whitelisted && pPresentInfo && pPresentInfo->swapchainCount > 0) {
 
         if (sd) {
-            uint32_t idx = pPresentInfo->pImageIndices[0];
+            uint32_t idx = pPresentInfo->pImageIndices[mainSwapchain];
             perfMetrics.sourceFrameIndex = idx + 1;
             ce::vulkan_held_clean_frame::NotePresentQueue(*sd, queue);
             // Sparse and change-gated: a window that only reaches its final
@@ -355,10 +365,10 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             }
             const bool overlayEnabled = shm && overlayCfg.showOverlay;
             const bool captureRequested = injectCaptureRequested;
-            const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(shm);
+            const uint64_t screenshotRequestId = showsGame ? GetPendingScreenshotRequestId(shm) : 0;
             const bool screenshotRequested = screenshotRequestId != 0;
             const ce::third_party_capture::PresentSitePlan presentSite = ce::vulkan_pre_third_party::BeginVulkanPresent(
-                shm, pPresentInfo, overlayCfg, captureRequested, screenshotRequested, screenshotRequestId);
+                shm, pPresentInfo, mainSwapchain, overlayCfg, captureRequested, screenshotRequested, screenshotRequestId);
             const bool captureAfterOverlay = captureRequested && overlayEnabled && overlayCfg.captureIncludeOverlay;
             const bool captureBeforeOverlay = captureRequested && !captureAfterOverlay;
             const bool screenshotAfterOverlay =
@@ -449,8 +459,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
                     // Initialization may have been deferred while the previous
                     // swapchain generation's media leases drained. Initialization
                     // and the retry both use try-locks on the Present path.
-                    InitializeCapture(sd->device, sd->swapchain, sd->format, sd->colorSpace, sd->extent,
-                                      sd->imageCount);
+                    InitializeCapture(*sd);
                     captureStateMissing = false;
                     captureSubmitted =
                         CaptureFrame(sd->device, sd->swapchain, queue, sd->images[idx], idx,
@@ -580,8 +589,14 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     perfMetrics.presentCallUs = static_cast<int32_t>(presentCallEndUs - presentCallStartUs);
     NoteVulkanQueueDepthPresentResult(sd, queueDepthTag, res);
     NoteFlipMeteringPresentResult(sd, flipMetering, res);
+    if (showsGame &&
+        ce::vulkan_present::Presented(res, pPresentInfo->pResults ? &pPresentInfo->pResults[mainSwapchain] : nullptr)) {
+        LayerIPC_ReportPresentedColor(
+            LayerLogHandle(sd->swapchain), swapchainPixels, sd->window,
+            ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(sd->format, sd->colorSpace)));
+    }
     if (res != VK_SUCCESS && pPresentInfo && pPresentInfo->swapchainCount != 0 && pPresentInfo->pSwapchains)
-        LogSwapchainInvalidationResult("vkQueuePresentKHR", res, pPresentInfo->pSwapchains[0]);
+        LogSwapchainInvalidationResult("vkQueuePresentKHR", res, pPresentInfo->pSwapchains[mainSwapchain]);
     if (paceAtPresent) {
         CostScope limiterStage(CostStage::kLimiter);
         if (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR) {

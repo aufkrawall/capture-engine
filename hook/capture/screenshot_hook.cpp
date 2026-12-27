@@ -144,16 +144,7 @@ bool GetD3D11PixelDescription(DXGI_FORMAT format, ce::presentation_color::Encodi
 }  // namespace
 
 uint64_t GetPendingScreenshotRequestId(SharedMemoryLayout* sharedMemory) {
-    if (!sharedMemory)
-        return 0;
-    const uint64_t requestId = sharedMemory->runtimeState.screenshotRequestId.load(std::memory_order_acquire);
-    if (requestId == 0 ||
-        sharedMemory->runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId ||
-        sharedMemory->runtimeState.screenshotStatus.load(std::memory_order_acquire) !=
-            static_cast<uint32_t>(ScreenshotRequestStatus::Pending)) {
-        return 0;
-    }
-    return requestId;
+    return sharedMemory ? sharedMemory->runtimeState.ScreenshotRequestFor(GetCurrentProcessId()) : 0;
 }
 
 void CompleteScreenshotRequest(SharedMemoryLayout* sharedMemory, uint64_t requestId, ScreenshotRequestStatus status,
@@ -200,12 +191,8 @@ static bool BuildScreenshotTask(SharedMemoryLayout* sharedMemory, uint64_t reque
         return false;
     }
 
-    uint32_t expected = static_cast<uint32_t>(ScreenshotRequestStatus::Pending);
-    if (!sharedMemory->runtimeState.screenshotStatus.compare_exchange_strong(
-            expected, static_cast<uint32_t>(ScreenshotRequestStatus::Writing), std::memory_order_acq_rel,
-            std::memory_order_acquire)) {
+    if (!sharedMemory->runtimeState.ClaimScreenshotRequest(GetCurrentProcessId(), requestId))
         return false;
-    }
 
     task.sharedMemory = sharedMemory;
     task.requestId = requestId;

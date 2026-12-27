@@ -24,28 +24,6 @@ inline bool IsInjectTransportSnapshotConsistent(uint64_t generationBefore, uint6
     return generationBefore == generationAfter && static_cast<uint32_t>(generationBefore) == frameGeneration;
 }
 
-// Which slot carries the inject fence handle. Producer and media must agree, so
-// both key on useEncoderTextures: it states that the producer actually hands the
-// encoder its own textures. encoderTextures.ready only says the media created
-// them, which it does at every recording start - even for producers that never
-// adopt them.
-inline bool InjectFenceUsesEncoderTextureSlot(const SharedMemoryLayout& sharedMem) {
-    return sharedMem.useEncoderTextures.load(std::memory_order_acquire);
-}
-
-// Stores the producer's fence handle in the slot ReadInjectTransportSnapshot
-// reads it from. The caller begins the transport generation first. Returns
-// whether the encoder-texture slot was written.
-inline bool PublishInjectFenceHandle(SharedMemoryLayout& sharedMem, uint64_t fenceHandle) {
-    const bool encoderTextureSlot = InjectFenceUsesEncoderTextureSlot(sharedMem);
-    if (encoderTextureSlot) {
-        sharedMem.encoderTextures.SetFenceHandle(fenceHandle);
-    } else {
-        sharedMem.SetFenceShareHandle(fenceHandle);
-    }
-    return encoderTextureSlot;
-}
-
 enum class EncoderKmtOffer { Pending, Matches, Withdrawn };
 
 // Validate an advertised KMT set before attempting to import it. The producer
@@ -61,7 +39,6 @@ inline EncoderKmtOffer ValidateEncoderKmtOffer(SharedMemoryLayout& sharedMem, ui
         offer.GetHeight() == height && offer.GetFormat() == format)
         return EncoderKmtOffer::Matches;
 
-    sharedMem.useEncoderTextures.store(false, std::memory_order_release);
     offer.kmtReady.store(false, std::memory_order_release);
     return EncoderKmtOffer::Withdrawn;
 }
@@ -81,22 +58,15 @@ struct EncoderKmtImportRetry {
     uint64_t nextFrame = 0;
 
     bool Due(uint64_t frame) const { return frame >= nextFrame; }
+    bool GivenUp() const { return failures >= kEncoderKmtImportAttempts; }
     // Contention that is not an import failure: look again later without spending an attempt.
     void Defer(uint64_t frame) { nextFrame = frame + kEncoderKmtImportRetryFrames; }
     EncoderKmtImportFailure NoteFailure(uint64_t frame) {
         ++failures;
         Defer(frame);
-        return failures < kEncoderKmtImportAttempts ? EncoderKmtImportFailure::Retry : EncoderKmtImportFailure::GiveUp;
+        return GivenUp() ? EncoderKmtImportFailure::GiveUp : EncoderKmtImportFailure::Retry;
     }
 };
-
-// Switches media to the encoder textures a producer has just adopted. Publish
-// the producer's fence before the flag, so every frame finds its timeline.
-// The caller begins the transport generation first.
-inline void AdoptEncoderTexturesWithFence(SharedMemoryLayout& sharedMem, uint64_t fenceHandle) {
-    sharedMem.encoderTextures.SetFenceHandle(fenceHandle);
-    sharedMem.useEncoderTextures.store(true, std::memory_order_release);
-}
 
 // Whether a producer that publishes into `sharedMem` must start a new transport
 // generation before its next frame. That is the case whenever its capture is about
@@ -113,14 +83,14 @@ inline bool ShouldBeginInjectTransportGeneration(bool captureInitialized, bool s
 }
 
 // Reads the texture/fence handles for one inject frame under the transport
-// generation protocol (see SharedMemoryLayout::BeginTransportGeneration).
+// generation protocol (see SharedMemoryLayout::BeginTransportGeneration). The
+// import handshake may change independently and cannot select a frame's fence.
 inline InjectTransportSnapshot ReadInjectTransportSnapshot(const SharedMemoryLayout& sharedMem, int textureIndex,
-                                                           bool useEncoderTextureFence, uint32_t frameGeneration) {
+                                                           uint32_t frameGeneration) {
     InjectTransportSnapshot snapshot;
     const uint64_t generationBefore = sharedMem.GetTransportGeneration();
     snapshot.sharedHandle = sharedMem.GetSharedHandle(textureIndex);
-    snapshot.fenceHandle = useEncoderTextureFence ? sharedMem.encoderTextures.GetFenceHandle()
-                                                  : sharedMem.GetFenceShareHandle();
+    snapshot.fenceHandle = sharedMem.GetFenceShareHandle();
     const uint64_t generationAfter = sharedMem.GetTransportGeneration();
     snapshot.generation = generationAfter;
     snapshot.consistent = IsInjectTransportSnapshotConsistent(generationBefore, generationAfter, frameGeneration);

@@ -234,7 +234,8 @@ function look(encoder, ids, mode) {
     listed = machine(ids);
     const state = ce.rowBinding.stateOf(row);
     return {
-        offered: Object.keys(row.value_labels).filter(function (word) { return state.omit.indexOf(word) < 0; }).join(' '),
+        offered: Object.keys(row.value_labels)
+            .filter(function (word) { return state.omit.indexOf(word) < 0; }).join(' '),
         note: state.diagnostics.join(' '),
         shown: ce.rowBinding.applies('Video.rate_control'),
         maximum: ce.rowBinding.applies('Video.max_bitrate')
@@ -242,12 +243,14 @@ function look(encoder, ids, mode) {
 }
 // What the bit depth and color space rows offer, what they refuse of the stored value and what they advise.
 function format(encoder, ids, mode, depth, color) {
-    values = { 'Video.encoder': encoder, 'Video.rate_control': mode, 'Video.bit_depth': depth, 'Video.color_space': color };
+    values = { 'Video.encoder': encoder, 'Video.rate_control': mode,
+        'Video.bit_depth': depth, 'Video.color_space': color };
     listed = machine(ids);
     return ['video.bit_depth', 'video.color_space'].map(function (key) {
         const placedRow = placed.get(key);
         const state = ce.rowBinding.stateOf(placedRow);
-        return [Object.keys(placedRow.value_labels).filter(function (word) { return state.omit.indexOf(word) < 0; }).sort().join(' '),
+        return [Object.keys(placedRow.value_labels)
+            .filter(function (word) { return state.omit.indexOf(word) < 0; }).sort().join(' '),
             state.diagnostics.length !== 0, state.loadNote !== ''];
     });
 }

@@ -93,7 +93,7 @@ Microsoft::WRL::ComPtr<ID3D12Resource> RememberedBuffer(const ThreadOutput& outp
 
 bool IsRecordingVideo() {
     const auto* const shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-    return shm && g_IPC->IsRecording() && shm->runtimeState.IsInjectVideoCaptureRequested();
+    return shm && g_IPC->IsRecording() && shm->InjectVideoWantedFrom(GetCurrentProcessId());
 }
 
 FsrRecordingCopy PlanRecordingCopy() {

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "common/ipc/shared_defs_detail/presented_color_reports.h"
+#include <windows.h>
+
+#include "common/ipc/shared_defs.h"
 #include "presentation_color.h"
 
 namespace ce::presentation_color {
@@ -14,6 +16,19 @@ inline PresentedColor ReportedColor(const PresentationContract& contract) {
                                                           : PresentedColor::Undeclared;
     }
     return IsHDR(contract.encoding) ? PresentedColor::Hdr : PresentedColor::Sdr;
+}
+
+// A frame of this process, whose own swapchain in `window` presents `color` as `observer` sees it. Where the display
+// decides what its pixels are, that is the one the window is on now.
+inline FrameColorStamp StampFrameColor(const SharedMemoryLayout& sharedMemory, PresentedColor color,
+                                       PresentedColorObserver observer, void* window) {
+    FrameColorStamp stamp;
+    stamp.flag = sharedMemory.FrameColorCaptureFlag(GetCurrentProcessId(), color, observer, HandleToULong(window));
+    constexpr uint32_t kDisplayDecides =
+        SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED | SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB;
+    if (window && (stamp.flag & kDisplayDecides) != 0)
+        stamp.monitor = HandleToULong(MonitorFromWindow(static_cast<HWND>(window), MONITOR_DEFAULTTONEAREST));
+    return stamp;
 }
 
 }  // namespace ce::presentation_color

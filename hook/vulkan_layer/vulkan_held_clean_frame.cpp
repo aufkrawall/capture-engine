@@ -533,7 +533,7 @@ bool Release(SwapchainData& sd, VkQueue queue, uint32_t imageIndex, SharedMemory
             videoRead = CaptureFrame(sd.device, sd.swapchain, queue, holder->image, imageIndex, *waits, *waitCount,
                                      &captureDone, &captureStateMissing, metadata, kHeldLayout);
             if (!videoRead && captureStateMissing) {
-                InitializeCapture(sd.device, sd.swapchain, sd.format, sd.colorSpace, sd.extent, sd.imageCount);
+                InitializeCapture(sd);
                 captureStateMissing = false;
                 videoRead = CaptureFrame(sd.device, sd.swapchain, queue, holder->image, imageIndex, *waits,
                                          *waitCount, &captureDone, &captureStateMissing, metadata, kHeldLayout);

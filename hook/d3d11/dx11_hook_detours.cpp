@@ -391,6 +391,7 @@ HRESULT WINAPI DetourD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter,  D3D_
     // The flag reached DXGI only if the modified descriptor is the one that was passed.
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable && pFinalDesc == &desc, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateDeviceAndSwapChain");
+    DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
 
     if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
         DX11Hook_RegisterDeviceIdentity(*ppDevice, "D3D11CreateDeviceAndSwapChain", true);
@@ -483,6 +484,7 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChain(IDXGIFactory* pFactory,  IUnknow
     HRESULT hr = dx11_hook_oCreateSwapChain(pFactory, DeWrap(pDevice), pDescToUse, ppSwapChain);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateSwapChain");
+    DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
 
     if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
         DXGI_SWAP_CHAIN_DESC actualDesc = {};
@@ -609,6 +611,7 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwnd(IDXGIFactory2* pFactory, 
     HookLog("DX11: AFTER oCreateSwapChainForHwnd call (hr=0x%08lX)", hr);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateSwapChainForHwnd");
+    DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
 
     if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
         DXGI_SWAP_CHAIN_DESC actualDesc = {};

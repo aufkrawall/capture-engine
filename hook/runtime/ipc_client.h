@@ -30,7 +30,7 @@ public:
     // raw captureRequested bit for REC/limiter state, but do not enable hook copies.
     bool IsCaptureRequested() const {
         SharedMemoryLayout* sharedMemory = GetSharedMem();
-        return sharedMemory && sharedMemory->runtimeState.IsInjectVideoCaptureRequested();
+        return sharedMemory && sharedMemory->InjectVideoWantedFrom(GetCurrentProcessId());
     }
 
     bool IsRecording() const {

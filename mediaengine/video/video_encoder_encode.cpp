@@ -9,7 +9,7 @@
 
 bool VideoEncoder::EncodeFrame(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t fenceValue, int64_t timestamp,
                                uint32_t sourcePid, int frameWidth, int frameHeight, int format, bool isHDR, bool isShmem,
-                               int shmemSlot) {
+                               int shmemSlot, int captureOriginX, int captureOriginY) {
     lastFrameDeferred.store(false, std::memory_order_relaxed);
     if (removedFrameTransport.Matches(reinterpret_cast<uintptr_t>(fenceHandle), sourcePid, cachedTransportGeneration))
         return false;
@@ -31,9 +31,6 @@ bool VideoEncoder::EncodeFrame(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t
         return false;
 
     if (!EnsureDevice())
-        return false;
-
-    if (!OpenOutputAndWriteHeader())
         return false;
 
     const int fpsLogIntervalFrames = (savedConfig.fps > 0) ? savedConfig.fps : 60;
@@ -65,6 +62,9 @@ bool VideoEncoder::EncodeFrame(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t
     if (!WaitForFrameFence(d3d11Fence, fenceValue, bgraTex, stats, afterFence, fenceHandle, sourcePid))
         return false;
     ce::ComGuard<ID3D11Texture2D> bgraTextureGuard(bgraTex);
+    // The file takes over size and colours of the frame that opens it, for good: not of one whose texture is gone.
+    if (!OpenOutputAndWriteHeader())
+        return false;
     if (!isShmem && !PrepareSourceReadCompletion())
         return false;
     {
@@ -100,7 +100,8 @@ bool VideoEncoder::EncodeFrame(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t
 
     std::chrono::high_resolution_clock::time_point afterConvert;
     AVFrame* d3d11Frame = nullptr;
-    if (!ConvertFrameToYuv(bgraTextureGuard.get(), useDirectRgbPath, &d3d11Frame, stats, afterConvert))
+    if (!ConvertFrameToYuv(bgraTextureGuard.get(), useDirectRgbPath, &d3d11Frame, stats, afterConvert,
+                           {captureOriginX, captureOriginY}))
         return false;
     {
         D3D11ScopedLock lock(instance.d3d11Mutex);
@@ -147,8 +148,8 @@ bool VideoEncoder::EncodeFrame(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t
     outputFrameCount++;
     lastSubmittedRepeatOverlayState = {};
     if (stagedDynamicOverlaySource) {
-        CommitStagedRepeatSourceFrameTexture(static_cast<uint32_t>(this->width), static_cast<uint32_t>(this->height), isHDR, 0,
-                                             0);
+        CommitStagedRepeatSourceFrameTexture(static_cast<uint32_t>(this->width), static_cast<uint32_t>(this->height), isHDR,
+                                             captureOriginX, captureOriginY);
         // Seed one converted fallback without adding a second copy to every
         // accepted frame. Successful dynamic repeats normally refresh it;
         // overload degradation refreshes it from each accepted fresh frame.
@@ -533,7 +534,8 @@ bool VideoEncoder::WaitForFrameFence(ID3D11Fence*& d3d11Fence, uint64_t fenceVal
 }
 
 bool VideoEncoder::ConvertFrameToYuv(ID3D11Texture2D* bgraTex, bool useDirectRgbPath, AVFrame** outFrame,
-                                     FrameStats& stats, std::chrono::high_resolution_clock::time_point& afterConvert) {
+                                     FrameStats& stats, std::chrono::high_resolution_clock::time_point& afterConvert,
+                                     POINT origin) {
     AVFrame* d3d11Frame = nullptr;
 
     // 4. Ensure Video Processor is initialized before RGB -> YUV conversion.
@@ -562,8 +564,8 @@ bool VideoEncoder::ConvertFrameToYuv(ID3D11Texture2D* bgraTex, bool useDirectRgb
             return false;
         }
 
-        if (!PrepareD3D11TextureForEncode(bgraTex, EncoderFrameTexture(d3d11Frame), CursorCompositionActive(), 0,
-                                          0)) {
+        if (!PrepareD3D11TextureForEncode(bgraTex, EncoderFrameTexture(d3d11Frame), CursorCompositionActive(),
+                                          origin.x, origin.y)) {
             DLL_Log("[VideoEncoder] Frame %d: Direct D3D11 RGB preparation failed", encodeFrameCounter);
             av_frame_free(&d3d11Frame);
             return false;
@@ -571,7 +573,7 @@ bool VideoEncoder::ConvertFrameToYuv(ID3D11Texture2D* bgraTex, bool useDirectRgb
     } else {
         // 6. Point-composite a separate cursor in RGB, then convert the one
         // deterministic RGB stream to NV12/P010 on the GPU.
-        if (!ConvertBGRAtoNV12(bgraTex, d3d11Frame, CursorCompositionActive(), true)) {
+        if (!ConvertBGRAtoNV12(bgraTex, d3d11Frame, CursorCompositionActive(), true, origin.x, origin.y)) {
             DLL_Log("[VideoEncoder] Frame %d: GPU color conversion failed", encodeFrameCounter);
             av_frame_free(&d3d11Frame);
             return false;

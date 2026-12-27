@@ -173,23 +173,30 @@ static constexpr uint32_t SHARED_MEMORY_MAGIC = 0xCECAB001;
 // Version 87: every process has its own colour report (PresentedColorReports) in place of the one HDR process, and each
 //             ring slot says whether its frame is HDR. It grows `sizeof`.
 // Version 88: the transport generation names the process that began it. The layout is unchanged.
-// Version 89: SharedDisplayTiming gained the present rate and frame generator of a separate renderer process. It grows
-//             `sizeof`.
-static constexpr uint32_t SHARED_MEMORY_VERSION = 89;
+// Version 89: the source is one attachment of a process, colour reports keep what DXGI and Vulkan saw apart and name the
+//             window, a screenshot request names its game, and each ring slot carries its frame's geometry.
+// Version 90: the source can be held for the recording made of it, a bit of its attachment, and colour reports name the
+//             window and size of each observer's swapchain. It grows `sizeof`.
+// Version 91: the colour, window and size a process reports are one value, each ring slot names the display its frame was
+//             presented on, and media's textures are asked for and used by one named producer and generation.
+// Version 92: frame slots carry the session attachment in the former tail padding.
+// Version 93: combine the HDR layout with the separate renderer timing report introduced independently on main
+//             as version 89. SharedDisplayTiming now includes rendererOutput.
+static constexpr uint32_t SHARED_MEMORY_VERSION = 93;
 
 // IPC Constants - base names, actual names are generated with process ID for
 // uniqueness. The embedded number must be bumped together with
 // SHARED_MEMORY_VERSION above: it is what stops a hook or Vulkan layer built
 // against an older layout from ever opening this mapping (ABI 34). Forgetting it
 // is caught by SharedDefsTest.NameGeneratorsIncludeExpectedPidFormatting.
-static constexpr const wchar_t* SHARED_MEM_BASE_NAME = CE_SESSION_NAMESPACE L"SM_89_";
+static constexpr const wchar_t* SHARED_MEM_BASE_NAME = CE_SESSION_NAMESPACE L"SM_93_";
 // Discovery shared memory - fixed name, contains inject process PID for fast
 // lookup. The product literal stays the first spelling in this header: the
 // Vulkan layer probe (testapp/run_vulkan_layer_participation.py) reads it there.
 #if !defined(CE_UNIT_TESTS) && !defined(CE_FLOW_TEST)
-static constexpr const wchar_t* SHARED_MEM_DISCOVERY = L"Local\\CE_Disc_89";
+static constexpr const wchar_t* SHARED_MEM_DISCOVERY = L"Local\\CE_Disc_93";
 #else
-static constexpr const wchar_t* SHARED_MEM_DISCOVERY = CE_SESSION_NAMESPACE L"Disc_89";
+static constexpr const wchar_t* SHARED_MEM_DISCOVERY = CE_SESSION_NAMESPACE L"Disc_93";
 #endif
 static constexpr uint32_t IPC_BUFFER_SIZE = 4096;
 
@@ -608,9 +615,6 @@ enum CaptureRuntimeFlags : uint32_t {
     // the first captured frame - not when file output goes live, which is a full
     // look-ahead reservoir later. Cleared when the recording is live or the start ends.
     kCaptureRuntimeFlagStatusOverlayDarkForCapture = 1u << 6,
-    // Producer-requested encoder KMT export (e.g. DXVK zero-copy capture path).
-    // Media only creates the large exported texture pool when this flag is active.
-    kCaptureRuntimeFlagEncoderKmtRequested = 1u << 7,
     // Controller-owned pending start intent for Replay Buffer mode.
     kCaptureRuntimeFlagRecordingStartReplay = 1u << 8,
     // Media-owned: the live capture session is buffering for Replay Buffer rather than full recording.

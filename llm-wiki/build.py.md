@@ -1,5 +1,8 @@
 # build.py
 
+MediaEngine uses the same 30,000-character response-file threshold as the hook. The isolated sanitizer
+build in a nested worktree otherwise exceeded the Windows command length limit (WinError 206).
+
 Last cross-checked: 2026-11-24 (FFmpeg `n9.1` stable source pin rebuilt from the new tag with all seven local patches; resume restores a failed manifest's verification mode; stable releases build the exact dispatched commit through the strict-clean verify gate, emit and attest FFmpeg/libiconv corresponding source, scope GitHub tokens to network steps, pin official Actions by commit, and immediately delete every self-hosted run log; tests-only builds warn about modified product sources outside their compile set)
 
 Primary sources:

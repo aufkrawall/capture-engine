@@ -8,6 +8,7 @@
 #include "captureengine/app/mediaengine_loader.h"
 #include "captureengine/media/media_main_internal.h"
 #include "captureengine/media/media_session_state.h"
+#include "common/capture/frame_ring_publication.h"
 #include "common/capture/inject_frame_ring_lease.h"
 #include "common/config/config.h"
 #include "tests/hang_limit.h"
@@ -30,6 +31,12 @@ void Publish(FrameRingBuffer& ring, uint32_t index) {
     slot.textureIndex = static_cast<int32_t>(index % SHARED_TEXTURE_SLOT_COUNT);
     slot.valid.store(1, std::memory_order_release);
     ring.writeIndex.store(index + 1, std::memory_order_release);
+}
+
+std::unique_ptr<SourceDisplay> HdrDisplay() {
+    return std::make_unique<SourceDisplay>(
+        SourceDisplay::Desktop{[](const SourcePresentation&) { return HMONITOR{}; },
+                               [](HMONITOR, uint64_t) { return ce::display_color::Mode::kHdr; }});
 }
 
 bool PassesRecordingStartRingCheck(const FrameRingBuffer& ring) {
@@ -125,21 +132,68 @@ TEST_F(DetachFrameRingHandoffTest, AStoppingSessionHandsTheLiveRingOverBeforeIts
     EXPECT_EQ(ring.slots[3].valid.load(std::memory_order_acquire), 1u);
 }
 
+TEST_F(DetachFrameRingHandoffTest, ScreenHandoverKeepsTheGameUntilLiveDetach) {
+    const auto game = live_->BeginSource(101);
+    session_.injectHandover.Begin(true);
+    ASSERT_TRUE(live_->HoldSource(game));
+    ASSERT_TRUE(session_.injectHandover.ClaimForScreen());
+    StopInjectCapturePipeline();
+    EXPECT_FALSE(live_->AttachSource(202));
+    EXPECT_EQ(live_->GetSource(), game);
+    DetachFromSharedLiveState("screen recording ended");
+    EXPECT_TRUE(live_->AttachSource(202));
+}
+
+TEST_F(DetachFrameRingHandoffTest, OldAttachmentAndRejectedTextureCannotDecideColours) {
+    session_.sourceDisplay = HdrDisplay();
+    const uint32_t pid = GetCurrentProcessId();
+    live_->BeginSource(pid);
+    ce::frame_ring::Frame frame;
+    frame.geometry.width = frame.geometry.height = 64;
+    frame.transportGeneration = live_->BeginTransportGeneration(pid);
+    LARGE_INTEGER frequency{};
+    ASSERT_TRUE(QueryPerformanceFrequency(&frequency));
+    const auto publish = [&](int index, uint32_t flag) {
+        live_->SetSharedHandle(index, 0x1A4);
+        frame.textureIndex = index;
+        frame.timestampQpc = 1 + index * frequency.QuadPart;  // outside the ingest pacing window
+        frame.color.flag = flag;
+        return ce::frame_ring::Publish(*live_, pid, frame);
+    };
+    ASSERT_TRUE(publish(0, SHARED_FRAME_CAPTURE_PRESENTED_HDR));
+    live_->BeginSource(pid + 1);
+    live_->BeginSource(pid);  // same textures, another attachment
+    ASSERT_TRUE(publish(1, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED));
+    ASSERT_TRUE(publish(2, SHARED_FRAME_CAPTURE_PRESENTED_HDR));
+    live_->frameRing.slots[2].transportGeneration += 1;  // obsolete texture
+    ASSERT_TRUE(publish(3, SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED));
+    StartIngest();
+    for (const uint32_t expected : {1u, 3u}) {
+        QueuedFrame received;
+        ASSERT_TRUE(session_.frameQueue.Pop(received, static_cast<int>(ce::test_support::kHangLimitMs)));
+        EXPECT_EQ(received.frameIndex, expected);
+        EXPECT_FALSE(received.isHDR);
+    }
+    StopInjectCapturePipeline();
+    EXPECT_EQ(session_.staleTransportDrops, 1u);
+}
+
 // The loop looks at the game's display ten times a second, and not at all before the game reports what it presents. Here
 // it never did, as when a recording starts just before the game's first frame, whose colours decide about the file.
 TEST_F(DetachFrameRingHandoffTest, TheFirstUndeclaredFp16FrameIsJudgedByTheGamesDisplay) {
-    session_.sourceDisplay = std::make_unique<SourceDisplay>([](uint32_t, uint64_t) { return true; });
+    session_.sourceDisplay = HdrDisplay();
     const uint32_t pid = GetCurrentProcessId();
     live_->SetSourcePid(pid);
-    live_->SetWidth(64);
-    live_->SetHeight(64);
     const uint32_t generation = live_->BeginTransportGeneration(pid);
     live_->SetSharedHandle(0, 0x1A4);
     auto& slot = live_->frameRing.slots[0];
     slot.sourcePid = pid;
+    slot.sourceAttachment = live_->GetSource().attachment;
     slot.transportGeneration = generation;
     slot.timestamp = 1;
     slot.captureFlags = SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB;
+    slot.geometry.width = 64;
+    slot.geometry.height = 64;
     Publish(live_->frameRing, 0);
     StartIngest();
 
@@ -147,6 +201,76 @@ TEST_F(DetachFrameRingHandoffTest, TheFirstUndeclaredFp16FrameIsJudgedByTheGames
     ASSERT_TRUE(session_.frameQueue.Pop(frame, static_cast<int>(ce::test_support::kHangLimitMs)));
     EXPECT_TRUE(frame.isInjectMode);
     EXPECT_TRUE(frame.isHDR);
+}
+
+// A game that had presented nothing when the recording began turns out to have set its colours before the hook saw it. Its
+// first frame would open the file as SDR, so it waits for the screen capture; without one it is recorded after all.
+TEST_F(DetachFrameRingHandoffTest, FramesOfUnknownColoursAreHeldBackForTheScreenCapture) {
+    session_.sourceDisplay = HdrDisplay();
+    session_.injectHandover.Begin(true);
+    const uint32_t pid = GetCurrentProcessId();
+    live_->SetSourcePid(pid);
+    const uint32_t generation = live_->BeginTransportGeneration(pid);
+    for (int texture = 0; texture < 2; ++texture) {
+        live_->SetSharedHandle(texture, 0x1A4);
+        auto& slot = live_->frameRing.slots[texture];
+        slot.sourcePid = pid;
+        slot.sourceAttachment = live_->GetSource().attachment;
+        slot.transportGeneration = generation;
+        slot.timestamp = 1 + texture;
+        slot.frameIndex = static_cast<uint32_t>(texture);
+        slot.captureFlags = SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED;
+        slot.geometry.width = 64;
+        slot.geometry.height = 64;
+    }
+    Publish(live_->frameRing, 0);
+    StartIngest();
+    const ULONGLONG deadline = GetTickCount64() + ce::test_support::kHangLimitMs;
+    while (live_->frameRing.readIndex.load(std::memory_order_acquire) != 1u && GetTickCount64() < deadline)
+        std::this_thread::yield();
+    ASSERT_EQ(live_->frameRing.readIndex.load(std::memory_order_acquire), 1u) << "the held frame is given back";
+    EXPECT_TRUE(session_.injectHandover.Holds());
+    EXPECT_FALSE(session_.injectHandover.GameDelivers());
+    EXPECT_EQ(session_.frameQueue.Size(), 0u);
+
+    // The media loop found that the screen capture cannot take over.
+    session_.injectHandover.StopWaiting();
+    Publish(live_->frameRing, 1);
+    SetEvent(session_.injectFrameReadyEvent);
+    QueuedFrame frame;
+    ASSERT_TRUE(session_.frameQueue.Pop(frame, static_cast<int>(ce::test_support::kHangLimitMs)));
+    EXPECT_EQ(frame.frameIndex, 1u);
+    EXPECT_FALSE(frame.isHDR);
+}
+
+// The game says what it presents after all, as with a new swapchain. Its frames went on being thrown away then, until the
+// screen capture had taken over or failed to.
+TEST_F(DetachFrameRingHandoffTest, AFrameOfKnownColoursEndsTheWaitAndIsRecorded) {
+    session_.sourceDisplay = HdrDisplay();
+    session_.injectHandover.Begin(true);
+    const uint32_t pid = GetCurrentProcessId();
+    live_->SetSourcePid(pid);
+    const uint32_t generation = live_->BeginTransportGeneration(pid);
+    for (int texture = 0; texture < 2; ++texture) {
+        live_->SetSharedHandle(texture, 0x1A4);
+        auto& slot = live_->frameRing.slots[texture];
+        slot.sourcePid = pid;
+        slot.sourceAttachment = live_->GetSource().attachment;
+        slot.transportGeneration = generation;
+        slot.timestamp = 1 + texture;
+        slot.frameIndex = static_cast<uint32_t>(texture);
+        slot.captureFlags = texture == 0 ? SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED : SHARED_FRAME_CAPTURE_PRESENTED_HDR;
+        slot.geometry.width = 64;
+        slot.geometry.height = 64;
+        Publish(live_->frameRing, static_cast<uint32_t>(texture));
+    }
+    StartIngest();
+
+    QueuedFrame frame;
+    ASSERT_TRUE(session_.frameQueue.Pop(frame, static_cast<int>(ce::test_support::kHangLimitMs)));
+    EXPECT_EQ(frame.frameIndex, 1u) << "the one before was held back";
+    EXPECT_TRUE(session_.injectHandover.GameDelivers());
+    EXPECT_FALSE(session_.injectHandover.ClaimForScreen()) << "the screen capture comes too late now";
 }
 
 // The same stop once the ingest thread has observed every publication: it dropped frames 1 and 2 (no capture size

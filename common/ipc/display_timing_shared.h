@@ -142,7 +142,7 @@ struct SharedDisplayTiming {
     // index and under its sequence. The Present stall probe places them against
     // its down-calls (hook/present/present_flip_timing.h).
     DisplayTimingMilestones milestones[DISPLAY_TIMING_RING_SIZE]{};
-    // Appended in ABI 89: a ce::renderer_output::Report, or 0 while the game presents itself.
+    // Appended in ABI 93: a ce::renderer_output::Report, or 0 while the game presents itself.
     std::atomic<uint64_t> rendererOutput{0};
 
     void Reset(uint32_t source, uint32_t renderer, DisplayTimingStatus newStatus) {

@@ -426,13 +426,10 @@ void ReportLUID(uint32_t low, uint32_t high) {
     SystemMetricsCollector::Get().Initialize(low, high);
 
     if (g_IPC && g_IPC->GetSharedMem()) {
-        if (g_IPC->GetSharedMem()->GetLuidLowPart() != (int32_t)low ||
-            g_IPC->GetSharedMem()->GetLuidHighPart() != (int32_t)high) {
-            g_IPC->GetSharedMem()->SetLuidLowPart((int32_t)low);
-            g_IPC->GetSharedMem()->SetLuidHighPart((int32_t)high);
+        if (g_IPC->GetSharedMem()->PublishAdapter(GetCurrentProcessId(), static_cast<int32_t>(low),
+                                                  static_cast<int32_t>(high))) {
             HookLog("Common: Reported LUID to SHM: 0x%08X_%08X", high, low);
         }
-        g_IPC->GetSharedMem()->SetLuidSourcePid(GetCurrentProcessId());
     }
 }
 

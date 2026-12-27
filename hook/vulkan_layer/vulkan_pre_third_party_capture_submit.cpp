@@ -188,7 +188,7 @@ VkSemaphore RunPreOverlayWork(VkQueue queue, const void* callerAddress, const Wa
     const OverlayConfig overlayConfig = shm->ReadOverlayConfig();
     NoteCaptureExclusionConfigured(shm, overlayConfig.captureIncludeThirdPartyOverlays,
                                    overlayConfig.screenshotIncludeThirdPartyOverlays);
-    const bool recording = shm->runtimeState.IsInjectVideoCaptureRequested();
+    const bool recording = shm->InjectVideoWantedFrom(GetCurrentProcessId());
     const uint64_t requestId = GetPendingScreenshotRequestId(shm);
     const ce::third_party_capture::CaptureExclusionDemand demand = ce::third_party_capture::EvaluateDemand(
         recording, recording, overlayConfig.captureIncludeThirdPartyOverlays, requestId != 0,
@@ -206,7 +206,7 @@ VkSemaphore RunPreOverlayWork(VkQueue queue, const void* callerAddress, const Wa
 
     SwapchainData* sd = state.GetSwapchainData(target.swapchain);
     if (!sd || target.imageIndex >= sd->imageCount || target.imageIndex >= sd->images.size() ||
-        sd->images[target.imageIndex] == VK_NULL_HANDLE) {
+        sd->images[target.imageIndex] == VK_NULL_HANDLE || !LayerIPC_ShowsGame(LayerLogHandle(target.swapchain))) {
         return VK_NULL_HANDLE;
     }
 

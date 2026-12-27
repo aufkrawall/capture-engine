@@ -2,9 +2,12 @@
 
 #include <tlhelp32.h>
 
+#include "captured_hdr_game.h"
 #include "common/capture/inject_frame_ring_ingest.h"
 #include "common/capture/inject_frame_source_policy.h"
 #include "common/ipc/inject_transport_snapshot.h"
+#include "recorded_frame_color.h"
+#include "source_window.h"
 
 namespace {
 
@@ -47,6 +50,49 @@ const char* ParentCheckName(ce::inject_frame_source::ParentCheck check) {
     return "unknown";
 }
 
+// Whether `source` still is the session's, and stays it for the recording. A replay buffer has no end to wait for: the next
+// game is followed there.
+bool KeepSourceForRecording(const SourceClaim& source) {
+    SharedMemoryLayout& shared = *MediaState().pSharedMem;
+    return MediaState().replayBuffer.load(std::memory_order_acquire) ? shared.GetSource() == source
+                                                                     : shared.HoldSource(source);
+}
+
+// Whether the display a frame was presented on is HDR, for a frame whose colours depend on that.
+bool FrameDisplayIsHdr(const FrameSlot& slot) {
+    const bool scRgb = (slot.captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB) != 0;
+    if (!scRgb && (slot.captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED) == 0)
+        return false;
+    SourcePresentation source = MediaState().pSharedMem->ReadSourcePresentation();
+    source.color = scRgb ? PresentedColor::UndeclaredScRgb : PresentedColor::Undeclared;  // of this frame
+    const HMONITOR presentedOn = static_cast<HMONITOR>(LongToHandle(static_cast<LONG>(slot.monitor)));
+    return MediaState().sourceDisplay->IsHdr(source, GetTickCount64(), presentedOn);
+}
+
+// The first frame decides about the file's colours. A game that had presented nothing when the recording began can turn
+// out to have set its colours before the hook could see it; on an HDR display the composed picture has the right ones.
+// Once one is recorded the file stays with the game; `reported` keeps what such a frame means then to one line.
+InjectHandover::Take OfferToRecording(const RecordedFrameColor::Verdict& color, uint32_t pid, bool& reported) {
+    InjectHandover& handover = MediaState().injectHandover;
+    const bool held = handover.Holds();
+    const InjectHandover::Take take = handover.Offer(color.unknown);
+    if (take == InjectHandover::Take::kHold && !held) {
+        LogWarn("[Inject Thread] The game's first frame has unknown colours on an HDR display; holding inject frames "
+                "back for the screen capture (pid=%u)",
+                pid);
+    } else if (take == InjectHandover::Take::kRecord && held) {
+        LogInfo("[Inject Thread] The game's colours are known now; its frames are recorded");
+    } else if (take == InjectHandover::Take::kRecord && color.unknown && !reported) {
+        reported = true;
+        LogWarn("[Inject Thread] The game presents colours nobody knows on an HDR display; its frames are taken for %s "
+                "(pid=%u)",
+                color.hdr ? "HDR, as those before" : "SDR", pid);
+    } else if (take == InjectHandover::Take::kRecord && !color.unknown) {
+        reported = false;
+    }
+    return take;
+}
+
 }  // namespace
 
 void InjectCaptureThreadFunc(const AppConfig& config) {
@@ -83,6 +129,8 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
     // prior recording can still own slots whose encoder GPU reads timed out.
     FrameRingBuffer& ring = MediaState().pSharedMem->frameRing;
     std::shared_ptr<ce::InjectFrameRingLeaseState> injectRingLeaseState;
+    bool unknownColorsReported = false;
+    RecordedFrameColor frameColor;
     try {
         injectRingLeaseState = std::make_shared<ce::InjectFrameRingLeaseState>(&ring);
     } catch (const std::exception& error) {
@@ -213,8 +261,8 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
 
                 if (shouldProcess) {
                     // Validate shared memory frame data before using it
-                    uint32_t fw = MediaState().pSharedMem->GetWidth();
-                    uint32_t fh = MediaState().pSharedMem->GetHeight();
+                    const uint32_t fw = slot.geometry.width;
+                    const uint32_t fh = slot.geometry.height;
                     int32_t texIdx = slot.textureIndex;
 
                     bool dropFrame = false;
@@ -276,11 +324,9 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     } else {
                         qf.isShmem = false;
                         qf.shmemSlot = 0;
-                        const bool useEncoderTextureFence =
-                            MediaState().pSharedMem->useEncoderTextures.load(std::memory_order_acquire);
                         const ce::InjectTransportSnapshot transport = ce::ReadInjectTransportSnapshot(
                             *MediaState().pSharedMem, IsValidTextureIndex(texIdx) ? texIdx : 0,
-                            useEncoderTextureFence, slot.transportGeneration);
+                            slot.transportGeneration);
                         if (!transport.consistent) {
                             // The producer re-created its shared transport after publishing
                             // this frame; the handles now in shared memory belong to the new
@@ -341,13 +387,15 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     // names the session source as client and it is still that source's direct
                     // child (common/capture/inject_frame_source_policy.h). Rejecting it here left Remix
                     // recordings stuck before the first live frame (session 20260929_031827).
-                    const uint32_t sessionSourcePid = MediaState().pSharedMem->GetSourcePid();
+                    const SourceClaim sessionSource = MediaState().pSharedMem->GetSource();
+                    const uint32_t sessionSourcePid = sessionSource.pid;
                     const uint64_t vulkanLayerClaim =
                         MediaState().pSharedMem->runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
                     const uint32_t claimRendererPid = ce::vulkan_layer_claim::RendererPid(vulkanLayerClaim);
                     const uint32_t claimClientPid = ce::vulkan_layer_claim::ClientPid(vulkanLayerClaim);
-                    const ce::inject_frame_source::Admission sourceAdmission = ce::inject_frame_source::Classify(
-                        slot.sourcePid, sessionSourcePid, claimRendererPid, claimClientPid);
+                    const auto sourceAdmission = sessionSource && slot.sourceAttachment == sessionSource.attachment
+                        ? ce::inject_frame_source::Classify(slot.sourcePid, sessionSourcePid, claimRendererPid, claimClientPid)
+                        : ce::inject_frame_source::Admission::kForeign;
                     bool sourceAdmitted = sourceAdmission == ce::inject_frame_source::Admission::kSessionSource;
                     if (sourceAdmission == ce::inject_frame_source::Admission::kSplitRendererCandidate) {
                         const auto verdict = splitRendererVerification.Verify(slot.sourcePid, sessionSourcePid,
@@ -375,12 +423,12 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                             LogWarn(
                                 "[Inject Thread] Dropping frame whose slot source PID %lu does not match the "
                                 "session source PID %lu (admission=%s vulkanClaim renderer=%lu client=%lu "
-                                "occurrence %lu)",
+                                "attachment=%u current=%u occurrence %lu)",
                                 static_cast<unsigned long>(slot.sourcePid),
                                 static_cast<unsigned long>(sessionSourcePid),
                                 ce::inject_frame_source::AdmissionName(sourceAdmission),
                                 static_cast<unsigned long>(claimRendererPid),
-                                static_cast<unsigned long>(claimClientPid),
+                                static_cast<unsigned long>(claimClientPid), slot.sourceAttachment, sessionSource.attachment,
                                 static_cast<unsigned long>(seen));
                         }
                         // Use the existing drop path rather than `continue`: the only loop
@@ -389,17 +437,11 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                         dropFrame = true;
                     }
                     qf.sourcePid = (slot.sourcePid != 0) ? slot.sourcePid : sessionSourcePid;
-                    qf.width = MediaState().pSharedMem->GetWidth();
-                    qf.height = MediaState().pSharedMem->GetHeight();
-                    qf.format = MediaState().pSharedMem->GetFormat();
-                    qf.luidLow = MediaState().pSharedMem->GetLuidLowPart();
-                    qf.luidHigh = MediaState().pSharedMem->GetLuidHighPart();
-                    const bool displayDecides =
-                        sourceAdmitted && (slot.captureFlags & SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB) != 0;
-                    qf.isHDR = FramePresentsHdrOn(
-                        slot.captureFlags,
-                        displayDecides && MediaState().sourceDisplay->IsHdr(
-                                              sessionSourcePid, PresentedColor::UndeclaredScRgb, GetTickCount64()));
+                    qf.width = slot.geometry.width;
+                    qf.height = slot.geometry.height;
+                    qf.format = slot.geometry.format;
+                    qf.luidLow = slot.geometry.adapterLuidLow;
+                    qf.luidHigh = slot.geometry.adapterLuidHigh;
                     if (qf.isShmem) {
                         const auto geometry = MediaState().pShmem
                             ? MediaState().pShmem->ReadGeometry(
@@ -426,10 +468,17 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     // The window belongs to the session source: a split renderer presents
                     // into its client's window and owns none itself.
                     const DWORD cursorWindowPid = sessionSourcePid != 0 ? sessionSourcePid : qf.sourcePid;
-                    if (cursorWindowPid != MediaState().cursorWindowPid || !MediaState().cursorWindow || !IsWindow(MediaState().cursorWindow) ||
-                        !WindowBelongsToProcess(MediaState().cursorWindow, cursorWindowPid)) {
+                    // The hook names the window it presents in, which a game can change while it runs.
+                    const uint32_t reportedWindow =
+                        MediaState().pSharedMem->PresentedColors().WindowOf(qf.sourcePid);
+                    if (cursorWindowPid != MediaState().cursorWindowPid ||
+                        reportedWindow != MediaState().cursorReportedWindow || !MediaState().cursorWindow ||
+                        !IsWindow(MediaState().cursorWindow)) {
                         MediaState().cursorWindowPid = cursorWindowPid;
-                        MediaState().cursorWindow = cursorWindowPid != 0 ? GetMainWindowForProcess(cursorWindowPid) : NULL;
+                        MediaState().cursorReportedWindow = reportedWindow;
+                        MediaState().cursorWindow = WindowOfSource(
+                            SourcePresentation{SourceClaim{cursorWindowPid}, qf.sourcePid, PresentedColor::NotReported,
+                                               reportedWindow});
                     }
                     RECT captureBounds = {0, 0, static_cast<LONG>(qf.width), static_cast<LONG>(qf.height)};
                     RECT clientBounds = {};
@@ -458,8 +507,20 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                         }
                     }
 
+                    // Another game can have become the source since the frame was admitted. It is kept out before this
+                    // frame decides about the file.
+                    if (!dropFrame && validHandles && !KeepSourceForRecording(sessionSource)) {
+                        LogInfo("[Inject Thread] Dropping frame=%u: the session follows another game now (was pid=%u)",
+                                slot.frameIndex, sessionSource.pid);
+                        dropFrame = true;
+                    }
                     if (!dropFrame && validHandles) {
-                        if (MediaState().rejectInjectFrames.load(std::memory_order_acquire)) {
+                        // A rejected texture must never change what later undeclared frames inherit.
+                        const auto color = frameColor.Judge(sessionSource, slot.captureFlags, FrameDisplayIsHdr(slot));
+                        qf.isHDR = color.hdr;
+                        const bool firstFrame = !MediaState().injectHandover.GameDelivers();
+                        if (OfferToRecording(color, sessionSource.pid, unknownColorsReported) !=
+                            InjectHandover::Take::kRecord) {
                             droppedCount++;
                             dropFrame = true;
                             qf.injectRingLease.Reset();
@@ -483,7 +544,7 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                                     ringWrite, static_cast<uint32_t>(ringWrite - ringAckRead));
                                 s_lastQueuedLineageLogTick = nowTick;
                             }
-                            if (!MediaState().injectDeliveredFirstFrame.exchange(true, std::memory_order_acq_rel)) {
+                            if (firstFrame) {
                                 LogInfo("[Inject Thread] First actual inject frame queued");
                             }
                             pushedCount++;

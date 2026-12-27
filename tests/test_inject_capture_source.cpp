@@ -64,7 +64,7 @@ TEST(InjectCaptureSourceTest, VulkanCaptureFailureCannotPoisonFenceOrPublishUnsu
     const size_t beginCommandBuffer = body.find("fp_vkBeginCommandBuffer", resetCommandBuffer);
     const size_t resetFence = body.find("fp_vkResetFences", endCommandBuffer);
     const size_t queueSubmit = body.find("const VkResult submitResult", resetFence);
-    const size_t publish = body.find("LayerIPC_SignalFrameReady", queueSubmit);
+    const size_t publish = body.find("PublishCaptureFrame(", queueSubmit);
     ASSERT_NE(endCommandBuffer, std::string::npos);
     ASSERT_NE(resetCommandBuffer, std::string::npos);
     ASSERT_NE(beginCommandBuffer, std::string::npos);

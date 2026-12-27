@@ -415,8 +415,8 @@ TEST(CaptureCoordinatorSourceTest, AutoInjectFallbackNeverDefaultsToAnUnresolved
     const std::string source = ReadCoordinatorSource();
     ASSERT_FALSE(source.empty());
 
-    const size_t fallbackBegin = source.find("if (isAutoCaptureConfig() && injectWhitelisted)");
-    const size_t fallbackEnd = source.find("if (!config.wgcWindowTitles.empty())", fallbackBegin);
+    const size_t fallbackBegin = source.find("MediaProcessSession::armInjectFallback(const SourcePresentation& source");
+    const size_t fallbackEnd = source.find("void MediaProcessSession::followInjectHandover()", fallbackBegin);
     ASSERT_NE(fallbackBegin, std::string::npos);
     ASSERT_NE(fallbackEnd, std::string::npos);
     const std::string fallback = source.substr(fallbackBegin, fallbackEnd - fallbackBegin);
@@ -679,7 +679,7 @@ TEST(CaptureCoordinatorSourceTest, ProvenStandbyFrameAndInjectRepeatSurviveHando
 
     const size_t firstFrameProof = source.find("autoWgcHandoff.OnWgcFirstFrame()");
     const size_t disarmRetention =
-        source.find("MediaState().retainStandbyWgcFrameForHandoff.store(false", firstFrameProof);
+        source.find("retainStandbyWgcFrameForHandoff.store(false", firstFrameProof);
     const size_t takeRetained = source.find("TakeStandbyWgcHandoffFrame(retainedVfrFrame)", firstFrameProof);
     ASSERT_NE(disarmRetention, std::string::npos);
     ASSERT_NE(takeRetained, std::string::npos);

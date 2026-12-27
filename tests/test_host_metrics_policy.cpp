@@ -281,18 +281,16 @@ TEST(HostMetricsSourceInvariantTest, SensorReapsAnInheritedRendererClaimWhosePro
 }
 
 TEST(HostMetricsSourceInvariantTest, GraphicsLuidPublishersStampCurrentProcessProvenance) {
-    for (const char* path : {"common/capture/capture_base.h", "hook/runtime/hook_common.cpp",
-                             "hook/metrics/system_metrics.cpp"}) {
+    // It goes out along with the textures there.
+    EXPECT_NE(ReadProjectSource("common/capture/capture_base.h").find("PublishTransport(*sharedMem, GetCurrentProcessId(),"),
+              std::string::npos);
+    for (const char* path : {"hook/runtime/hook_common.cpp", "hook/metrics/system_metrics.cpp",
+                             "hook/vulkan_layer/layer_ipc.cpp"}) {
         const std::string source = ReadProjectSource(path);
         SCOPED_TRACE(path);
         ASSERT_FALSE(source.empty());
-        EXPECT_NE(source.find("SetLuidSourcePid(GetCurrentProcessId())"), std::string::npos);
+        EXPECT_NE(source.find("PublishAdapter(GetCurrentProcessId(),"), std::string::npos);
     }
-
-    const std::string layerIpc = ReadProjectSource("hook/vulkan_layer/layer_ipc.cpp");
-    ASSERT_FALSE(layerIpc.empty());
-    EXPECT_NE(layerIpc.find("publisherPid = GetCurrentProcessId()"), std::string::npos);
-    EXPECT_NE(layerIpc.find("SetLuidSourcePid(publisherPid)"), std::string::npos);
 }
 
 TEST(HostMetricsSourceInvariantTest, DirectDrawOverlayPublishesAdapterWithoutRecordingOrD3D9Helper) {

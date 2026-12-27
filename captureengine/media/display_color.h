@@ -21,11 +21,17 @@ public:
     virtual ~Outputs() = default;
     // False once a display changed after List, and before the first List.
     virtual bool IsCurrent() = 0;
-    // Every display attached now. False when Windows did not describe all of them, as during a mode switch.
+    // Every display attached now, as far as Windows describes them. False when some are missing, as during a mode
+    // switch.
     virtual bool List(std::vector<DXGI_OUTPUT_DESC1>& outputs) = 0;
 };
 
 bool IsHdr(DXGI_COLOR_SPACE_TYPE outputColorSpace);
+
+// What a display shows. A display nobody described is not an SDR one: whoever would lose HDR by taking it for that has
+// to ask.
+enum class Mode { kUnknown, kSdr, kHdr };
+const char* ModeName(Mode mode);
 
 // Safe to use from several threads.
 class Displays {
@@ -34,9 +40,9 @@ public:
     explicit Displays(std::unique_ptr<Outputs> outputs) : outputs_(std::move(outputs)) {}
 
     // What Windows drives `monitor` with, or what was last known of it while Windows gives no answer. False if nothing
-    // ever was.
+    // ever was, and for a display that is gone.
     bool Describe(HMONITOR monitor, DXGI_OUTPUT_DESC1& description, uint64_t nowMs = GetTickCount64());
-    bool IsHdr(HMONITOR monitor, uint64_t nowMs = GetTickCount64());
+    Mode ModeOf(HMONITOR monitor, uint64_t nowMs = GetTickCount64());
     // Makes the next question go to Windows, whether or not it reported a change.
     void AskAgain();
 

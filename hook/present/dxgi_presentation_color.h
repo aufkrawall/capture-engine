@@ -53,20 +53,14 @@ inline Encoding ResolveDXGI(DXGI_FORMAT format, bool hasColorSpace, DXGI_COLOR_S
 // How much CE knows about a swapchain's colour space (DXGIShared::QuerySwapChainColorSpaceKnowledge).
 enum class ColorSpaceKnowledge {
     kTracked,  // CE saw SetColorSpace1 (or the wrapper's forward) set it
-    kDefault,  // CE would have seen it set since before the first Present: never set, so DXGI's default is certain
-    kUnknown,  // presented before CE could see it set, and never set since: whatever it was set to is invisible
+    kDefault,  // CE would have seen it set since the swapchain was created: never set, so DXGI's default is certain
+    kUnknown,  // CE met the swapchain later, and it was never set since: whatever it was set to is invisible
 };
 
-// `presentCountAtFirstSight` is IDXGISwapChain::GetLastPresentCount() when CE first met the swapchain, and
-// `watchedAtFirstSight` whether CE saw SetColorSpace1 calls on it by then. `firstSightRecorded` is false for a
-// swapchain CE never met (nothing to tell, the default stands as it always did).
-inline ColorSpaceKnowledge ClassifyColorSpaceKnowledge(bool tracked, bool firstSightRecorded,
-                                                       unsigned presentCountAtFirstSight, bool watchedAtFirstSight) {
+inline ColorSpaceKnowledge ClassifyColorSpaceKnowledge(bool tracked, bool watchedSinceCreation) {
     if (tracked)
         return ColorSpaceKnowledge::kTracked;
-    if (!firstSightRecorded || (presentCountAtFirstSight == 0 && watchedAtFirstSight))
-        return ColorSpaceKnowledge::kDefault;
-    return ColorSpaceKnowledge::kUnknown;
+    return watchedSinceCreation ? ColorSpaceKnowledge::kDefault : ColorSpaceKnowledge::kUnknown;
 }
 
 // Whether the format alone leaves open if the picture is HDR. R10G10B10A2 carries SDR or HDR10, depending on a

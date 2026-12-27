@@ -10,6 +10,8 @@ HANDLE g_HostStoppingEvent = nullptr;
 HANDLE g_InjectReactivateEvent = nullptr;
 HANDLE g_InjectDormantEvent = nullptr;
 std::atomic<bool> g_HookLifecycleBootstrapComplete{false};
+// This game attached while a recording of another one was running.
+std::atomic<bool> g_SourcePlaceWanted{false};
 
 void QuiesceHostBoundCaptureResources() {
   if (g_DX12Hook)
@@ -72,7 +74,7 @@ bool TryReactivateHookRuntime(bool launcherOnly) {
     SyncInheritedRendererRuntimeConfig(sharedMemory);
     if (ce::vulkan_renderer_policy::ShouldPublishHookAsSource(
             g_InheritedRendererProcess.load(std::memory_order_acquire))) {
-      sharedMemory->SetSourcePid(GetCurrentProcessId());
+      AttachAsSessionSource(*sharedMemory);
     }
     sharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectOverlayPending, true);
     g_SharedFpsLimiter.SetIPCClient(g_IPC);
@@ -145,19 +147,35 @@ void MarkHookLifecycleBootstrapComplete() {
   g_HookLifecycleBootstrapComplete.store(true, std::memory_order_release);
 }
 
-void ServiceVacantSessionSource() {
+void AttachAsSessionSource(SharedMemoryLayout& sharedMemory) {
+  const bool attached = sharedMemory.AttachSource(GetCurrentProcessId());
+  g_SourcePlaceWanted.store(!attached, std::memory_order_release);
+  if (!attached) {
+    HookLogImportant("[InjectLifecycle] A recording of another game is running (source PID %u): this one is followed "
+                     "when it has ended and this game is in front",
+                     sharedMemory.GetSourcePid());
+  }
+}
+
+void ServiceSessionSource() {
   SharedMemoryLayout* sharedMemory = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-  if (!sharedMemory || sharedMemory->GetSourcePid() != 0)
+  if (!sharedMemory)
+    return;
+  const uint32_t self = GetCurrentProcessId();
+  const uint32_t source = sharedMemory->GetSourcePid();
+  if (source == self)
+    g_SourcePlaceWanted.store(false, std::memory_order_release);
+  if (source == self || (source != 0 && !g_SourcePlaceWanted.load(std::memory_order_acquire)))
     return;
   DWORD foregroundPid = 0;
   if (const HWND foreground = HookForegroundWindow())
     GetWindowThreadProcessId(foreground, &foregroundPid);
   if (ce::vulkan_renderer_policy::ShouldClaimVacantSource(
-          g_InheritedRendererProcess.load(std::memory_order_acquire), foregroundPid, GetCurrentProcessId()) &&
-      sharedMemory->ClaimVacantSource(GetCurrentProcessId())) {
-    HookLogImportant("[InjectLifecycle] The session had no source and this game is in front: it is the source again "
-                     "(presents %s)",
-                     PresentedColorName(sharedMemory->PresentedColors().Of(GetCurrentProcessId())));
+          g_InheritedRendererProcess.load(std::memory_order_acquire), foregroundPid, self) &&
+      (source == 0 ? sharedMemory->ClaimVacantSource(self) : sharedMemory->TakeSourcePlace(self))) {
+    HookLogImportant("[InjectLifecycle] %s and this game is in front: it is the source %s (presents %s)",
+                     source == 0 ? "The session had no source" : "The recording of the other game has ended",
+                     source == 0 ? "again" : "now", PresentedColorName(sharedMemory->PresentedColors().Of(self)));
   }
 }
 
@@ -182,8 +200,7 @@ bool DeactivateHookRuntimeAndWaitForHost(const char* reason, bool previousHostDi
   if (oldSharedMemory && !launcherOnly) {
     oldSharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectOverlayActive, false);
     oldSharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectOverlayPending, false);
-    oldSharedMemory->PresentedColors().Withdraw(GetCurrentProcessId());
-    oldSharedMemory->SetSourcePid(0);
+    oldSharedMemory->ReleaseSource(GetCurrentProcessId());
   }
   if (g_InjectDormantEvent) {
     SetEvent(g_InjectDormantEvent);

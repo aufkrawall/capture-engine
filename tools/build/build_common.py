@@ -262,6 +262,7 @@ STRICT_FP_MEDIA_SOURCES = {
     "retained_yuv_converter.cpp",
     "rgb_yuv_draw.cpp",
     "scale_kernel.cpp",
+    "sdr_white_level.cpp",
     "video_encoder.cpp",
     "video_encoder_codec.cpp",
     "video_encoder_configure.cpp",

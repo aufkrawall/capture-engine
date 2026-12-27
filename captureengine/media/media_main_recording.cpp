@@ -494,6 +494,7 @@ void DetachFromSharedLiveState(const char* reason) {
         StopInjectCapturePipeline();
         ResetInjectFrameRingToLatest("detach from the shared live state");
     }
+    live->LetSourceGo();  // also when WGC has already stopped inject
     const FrameRingBuffer& ring = live->frameRing;
     auto detached = std::make_unique<SharedMemoryLayout>();
     SharedMemoryLayout* const view = detached.get();
@@ -522,9 +523,7 @@ void DetachFromSharedLiveState(const char* reason) {
     SignalStatusOverlaySync();
     // The hook drops its imports of this session's encoder textures now, not after the drain: a newer recording
     // publishes its own. The drain keeps encoding from them through the copied handshake.
-    live->useEncoderTextures.store(false, std::memory_order_release);
-    live->encoderTextures.ready.store(false, std::memory_order_release);
-    live->encoderTextures.kmtReady.store(false, std::memory_order_release);
+    live->encoderTextures.Withdraw();
     LogInfo("[RecordingLifecycle] Detached from the shared live state (%s): phase=%s liveFrames=%u textures=%d "
             "ring(ingest=%u read=%u write=%u); later writes of this session stay private",
             reason ? reason : "unspecified",

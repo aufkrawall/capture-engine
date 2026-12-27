@@ -1,5 +1,7 @@
 #include "display_timing_service_internal.h"
 
+#include <utility>
+
 using namespace display_timing_etw;
 
 namespace {
@@ -129,7 +131,9 @@ void DisplayTimingService::Impl::UpdateTargets(const std::vector<DisplayTimingTa
     rendererSearch_.Resolve(targets, window, nowMs);
     std::vector<std::pair<SharedDisplayTiming*, uint64_t>> reports;
     for (const auto& target : targets) {
-        const uint32_t renderer = window && target.output ? rendererSearch_.FoundFor(target.sourcePid) : 0;
+        if (!window || !target.output)
+            continue;
+        const uint32_t renderer = rendererSearch_.FoundFor(target.sourcePid);
         if (renderer != 0)
             reports.emplace_back(target.output, rendererReports_.Describe(renderer, *window));
     }
@@ -160,7 +164,7 @@ void DisplayTimingService::Impl::UpdateTargets(const std::vector<DisplayTimingTa
     }
     for (const auto& [output, report] : reports)
         output->rendererOutput.store(report, std::memory_order_release);
-    targets_ = targets;
+    targets_ = std::move(targets);
 }
 
 ULONG WINAPI DisplayTimingService::Impl::BufferThunk(EVENT_TRACE_LOGFILEW* trace) {

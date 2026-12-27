@@ -24,9 +24,9 @@ std::string FunctionBody(const std::string& source, const std::string& signature
 
 TEST(FinalOutputCaptureSourceTest, VulkanCaptureNeverWaitsAndCarriesFinalOutputTiming) {
     const std::string captureSource = ReadSource("hook/vulkan_layer/layer_capture.cpp");
-    const std::string ipcSource = ReadSource("hook/vulkan_layer/layer_ipc.cpp");
+    const std::string transportSource = ReadSource("hook/vulkan_layer/layer_capture_transport.cpp");
     ASSERT_FALSE(captureSource.empty());
-    ASSERT_FALSE(ipcSource.empty());
+    ASSERT_FALSE(transportSource.empty());
 
     const std::string captureBody =
         FunctionBody(captureSource, "bool CaptureFrame(", "// ---- Vulkan Screenshot ----");
@@ -34,14 +34,14 @@ TEST(FinalOutputCaptureSourceTest, VulkanCaptureNeverWaitsAndCarriesFinalOutputT
     EXPECT_NE(captureBody.find("std::try_to_lock"), std::string::npos);
     EXPECT_NE(captureBody.find("injectProducerCaptureLockDrops"), std::string::npos);
     EXPECT_NE(captureBody.find("metadata->timestampQpc"), std::string::npos);
-    EXPECT_NE(captureBody.find("sourceQpc.QuadPart, metadata"), std::string::npos);
+    EXPECT_NE(captureBody.find("PublishCaptureFrame(state, static_cast<int32_t>(slotIndex), encoderFenceValue,"),
+              std::string::npos);
 
     const std::string publishBody =
-        FunctionBody(ipcSource, "void LayerIPC_SignalFrameReady(", "void LayerIPC_Log(");
+        FunctionBody(transportSource, "void PublishCaptureFrame(", "void WithdrawCaptureTransports(");
     ASSERT_FALSE(publishBody.empty());
-    EXPECT_NE(publishBody.find("metadata->displayTimingSequence"), std::string::npos);
-    EXPECT_NE(publishBody.find("metadata->captureFlags"), std::string::npos);
-    EXPECT_NE(publishBody.find("metadata->displayTimingGeneration"), std::string::npos);
+    EXPECT_NE(publishBody.find("frame.metadata = metadata;"), std::string::npos);
+    EXPECT_NE(publishBody.find("ce::frame_ring::Publish("), std::string::npos);
 }
 
 TEST(FinalOutputCaptureSourceTest, VulkanGeneratedPresentsUseVirtualAndScheduledDisplayTiming) {

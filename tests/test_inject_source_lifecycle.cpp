@@ -1,9 +1,16 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <filesystem>
+#include <memory>
 #include <string>
+#include <thread>
 
+#include "common/ipc/shared_defs.h"
 #include "source_fragment_reader.h"
+
+// The hook lives inside the game process and dies with it, so the injector is the only component that can retire what
+// the game published. A stale source makes desktop screenshots wait for an event no one will ever signal.
 
 namespace {
 
@@ -16,54 +23,197 @@ std::string ReadProjectSource(const std::filesystem::path& relativePath) {
 
 }  // namespace
 
-TEST(InjectSourceLifecycleTest, InjectorClearsStaleHookIdentityWhenSourceProcessExits) {
-    // The hook lives inside the game process and dies with it, so the injector
-    // is the only component that can retire the hook-owned identity. A stale
-    // sourcePid after a game exit makes the desktop screenshot path wait for
-    // the full hook timeout on an event no one will ever signal.
+TEST(InjectSourceLifecycleTest, InjectorRetiresTheSourceItFoundEndedAndNoOther) {
     const std::string source = ReadProjectSource("captureengine/injection/inject_main.cpp");
 
     const size_t monitor = source.find("// Monitor sourcePid for config reloads (CBT hook support)");
-    const size_t liveness = source.find("!IsProcessAlive(currentSourcePid)", monitor);
-    const size_t clear = source.find("ClearStaleHookSourceState(pSharedMem)", liveness);
-    const size_t reload = source.find("GetProcessIdentityFromPID(currentSourcePid)", clear);
+    const size_t read = source.find("currentSource = pSharedMem->GetSource()", monitor);
+    const size_t liveness = source.find("!IsProcessAlive(currentSource.pid)", read);
+    const size_t retire = source.find("RetireEndedHookSource(pSharedMem, currentSource)", liveness);
+    const size_t reload = source.find("GetProcessIdentityFromPID(currentSourcePid)", retire);
     ASSERT_NE(monitor, std::string::npos);
+    ASSERT_NE(read, std::string::npos);
     ASSERT_NE(liveness, std::string::npos);
-    ASSERT_NE(clear, std::string::npos);
+    ASSERT_NE(retire, std::string::npos);
     ASSERT_NE(reload, std::string::npos);
-    EXPECT_LT(monitor, liveness);
-    EXPECT_LT(liveness, clear);
-    EXPECT_LT(clear, reload);
 }
 
-TEST(InjectSourceLifecycleTest, StaleIdentityClearRetiresHookOwnedState) {
-    const std::string source = ReadProjectSource("captureengine/injection/inject_main.cpp");
+namespace {
 
-    const size_t helper = source.find("static void ClearStaleHookSourceState(SharedMemoryLayout* sharedMemory)");
-    // The console handler moved to the process host; the role's namespace follows the file-scope helpers.
-    const size_t helperEnd = source.find("namespace ce::role {", helper);
-    ASSERT_NE(helper, std::string::npos);
-    ASSERT_NE(helperEnd, std::string::npos);
-    const std::string body = source.substr(helper, helperEnd - helper);
+constexpr uint32_t kGame = 100;
+constexpr uint32_t kNextGame = 200;
 
-    EXPECT_NE(body.find("SetSourcePid(0)"), std::string::npos);
-    EXPECT_LT(body.find("PresentedColors().Withdraw(sharedMemory->GetSourcePid())"), body.find("SetSourcePid(0)"));
-    EXPECT_NE(body.find("SetLuidSourcePid(0)"), std::string::npos);
-    // A request left behind by a dying hook must not make the next injected
-    // game's screenshot skip the hook path.
-    EXPECT_NE(body.find("ScreenshotRequestStatus::Idle"), std::string::npos);
-    EXPECT_NE(body.find("screenshotRequestId.store(0"), std::string::npos);
-    EXPECT_NE(body.find("screenshotCompletedRequestId.store(0"), std::string::npos);
-    EXPECT_NE(body.find("screenshotError.store(ERROR_SUCCESS"), std::string::npos);
-    EXPECT_NE(body.find("screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None)"),
-              std::string::npos);
+class SourceRetirementTest : public ::testing::Test {
+protected:
+    void PublishAsSource(uint32_t pid) {
+        layout_->BeginSource(pid);
+        layout_->PresentedColors().Report(pid, {PresentedColor::Hdr, pid + 1});
+        layout_->PublishAdapter(pid, static_cast<int32_t>(pid), 0);
+    }
+    void RequestScreenshotOf(uint32_t pid) {
+        auto& state = layout_->runtimeState;
+        state.screenshotTargetPid.store(pid);
+        state.screenshotRequestId.store(7);
+        state.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Pending));
+    }
+    ScreenshotRequestStatus ScreenshotStatus() const {
+        return static_cast<ScreenshotRequestStatus>(layout_->runtimeState.screenshotStatus.load());
+    }
+
+    const std::unique_ptr<SharedMemoryLayout> layout_ = std::make_unique<SharedMemoryLayout>();
+};
+
+}  // namespace
+
+TEST_F(SourceRetirementTest, EverythingTheEndedGamePublishedGoes) {
+    PublishAsSource(kGame);
+    RequestScreenshotOf(kGame);
+    ASSERT_TRUE(layout_->RetireSource(layout_->GetSource()));
+    EXPECT_FALSE(layout_->GetSource());
+    EXPECT_EQ(layout_->PresentedColors().Of(kGame), PresentedColor::NotReported);
+    EXPECT_EQ(layout_->PresentedColors().WindowOf(kGame), 0u);
+    EXPECT_EQ(layout_->GetLuidSourcePid(), 0u);
+    // A request left behind by a dying hook must not make the next game's screenshot skip the hook path.
+    EXPECT_EQ(layout_->runtimeState.screenshotRequestId.load(), 0u);
+    EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Idle);
+}
+
+// The injector looked at the source, asked Windows whether it lives, and cleared the source. A game that attached in
+// between lost its place, its HDR report and its screenshot request, and nobody gave them back.
+TEST_F(SourceRetirementTest, AGameThatAttachedMeanwhileKeepsEverything) {
+    PublishAsSource(kGame);
+    const SourceClaim seen = layout_->GetSource();
+    PublishAsSource(kNextGame);
+    RequestScreenshotOf(kNextGame);
+
+    EXPECT_FALSE(layout_->RetireSource(seen));
+    EXPECT_EQ(layout_->GetSourcePid(), kNextGame);
+    EXPECT_TRUE(layout_->SourcePresentsHDR());
+    EXPECT_EQ(layout_->GetLuidSourcePid(), kNextGame);
+    EXPECT_EQ(layout_->runtimeState.screenshotRequestId.load(), 7u);
+    EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Pending);
+}
+
+// Windows gives the id of an ended process to the next one.
+TEST_F(SourceRetirementTest, AnAttachmentIsNotMistakenForALaterOneWithTheSameProcessId) {
+    PublishAsSource(kGame);
+    const SourceClaim seen = layout_->GetSource();
+    layout_->BeginSource(kGame);
+    EXPECT_FALSE(layout_->RetireSource(seen));
+    EXPECT_EQ(layout_->GetSourcePid(), kGame);
+    EXPECT_EQ(layout_->SourcePresentedColor(), PresentedColor::NotReported) << "the old process's answer is not its own";
+}
+
+// Two games run, one of them goes dormant or ends in order: it used to empty the place the other one had.
+TEST_F(SourceRetirementTest, AGameOnlyGivesUpItsOwnPlace) {
+    PublishAsSource(kGame);
+    PublishAsSource(kNextGame);
+    layout_->ReleaseSource(kGame);
+    EXPECT_EQ(layout_->GetSourcePid(), kNextGame);
+    EXPECT_TRUE(layout_->SourcePresentsHDR());
+    EXPECT_EQ(layout_->PresentedColors().Of(kGame), PresentedColor::NotReported);
+    layout_->ReleaseSource(kNextGame);
+    EXPECT_FALSE(layout_->GetSource());
+}
+
+// A second hooked program that was started during a recording took the place of the recorded game, whose frames were
+// refused from then on: the recording went on with a still picture.
+TEST_F(SourceRetirementTest, ARecordingKeepsItsGame) {
+    PublishAsSource(kGame);
+    const SourceClaim before = layout_->GetSource();
+    EXPECT_TRUE(layout_->AttachSource(kNextGame)) << "nothing is recorded yet";
+    ASSERT_TRUE(layout_->AttachSource(kGame));
+    EXPECT_FALSE(layout_->HoldSource(before)) << "a later attachment with the same process id";
+    const SourceClaim recorded = layout_->GetSource();
+    EXPECT_TRUE(layout_->HoldSource(recorded));
+    EXPECT_TRUE(layout_->HoldSource(recorded)) << "with every frame";
+    EXPECT_EQ(layout_->GetSource(), recorded) << "being held changes nothing about who it is";
+
+    EXPECT_FALSE(layout_->AttachSource(kNextGame));
+    EXPECT_FALSE(layout_->TakeSourcePlace(kNextGame));
+    EXPECT_EQ(layout_->GetSource(), recorded);
+    EXPECT_TRUE(layout_->MayProduceFrames(kGame));
+
+    // The recording ends, and the other one is asked again.
+    layout_->LetSourceGo();
+    EXPECT_TRUE(layout_->TakeSourcePlace(kNextGame));
+    EXPECT_EQ(layout_->GetSourcePid(), kNextGame);
+}
+
+TEST_F(SourceRetirementTest, ARecordedGameThatEndsLeavesItsPlace) {
+    PublishAsSource(kGame);
+    ASSERT_TRUE(layout_->HoldSource(layout_->GetSource()));
+    ASSERT_TRUE(layout_->RetireSource(layout_->GetSource()));
+    EXPECT_TRUE(layout_->ClaimVacantSource(kNextGame));
+    PublishAsSource(kGame);
+    ASSERT_TRUE(layout_->HoldSource(layout_->GetSource()));
+    layout_->ReleaseSource(kGame);
+    EXPECT_TRUE(layout_->AttachSource(kNextGame));
+
+    // The next recording starts with nothing recorded.
+    PublishAsSource(kGame);
+    ASSERT_TRUE(layout_->HoldSource(layout_->GetSource()));
+    layout_->LetSourceGo();
+    EXPECT_TRUE(layout_->AttachSource(kNextGame));
+}
+
+// A game attached between the look at the source and the hold. The hold failed without a word, the frame opened the file,
+// and the other game's frames went into it.
+TEST_F(SourceRetirementTest, AFrameIsRecordedOnlyOfTheGameThatIsHeld) {
+    constexpr int kRecordings = 5000;
+    std::atomic<int> attaching{0};
+    std::thread other([&] {
+        for (int i = 0; i < kRecordings; ++i) {
+            while (attaching.load(std::memory_order_acquire) <= i)
+                std::this_thread::yield();
+            layout_->AttachSource(kNextGame);
+        }
+    });
+    for (int i = 0; i < kRecordings; ++i) {
+        layout_->LetSourceGo();
+        const SourceClaim admitted = layout_->BeginSource(kGame);
+        attaching.store(i + 1, std::memory_order_release);
+        const bool held = layout_->HoldSource(admitted);
+        const SourceClaim now = layout_->GetSource();
+        if (held)
+            EXPECT_EQ(now, admitted) << "recorded, so it stays";
+        else
+            EXPECT_EQ(now.pid, kNextGame);
+    }
+    other.join();
+}
+
+// The game a screenshot was asked of ended, and Windows gave its id to the next one.
+TEST_F(SourceRetirementTest, AScreenshotOfAnEndedGameIsNotAnsweredByTheNextWithItsProcessId) {
+    PublishAsSource(kGame);
+    RequestScreenshotOf(kGame);
+    ASSERT_TRUE(layout_->AttachSource(kGame));
+    EXPECT_EQ(layout_->runtimeState.ScreenshotRequestFor(kGame), 0u);
+    EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Idle);
+
+    RequestScreenshotOf(kGame);
+    EXPECT_TRUE(layout_->AttachSource(kNextGame));
+    EXPECT_NE(layout_->runtimeState.ScreenshotRequestFor(kGame), 0u) << "another game's request stays";
+}
+
+TEST_F(SourceRetirementTest, WhatEndedProcessesLeftBehindGoesAlsoWhenTheyWereNotTheSource) {
+    PublishAsSource(kNextGame);
+    layout_->PresentedColors().Report(kGame, {PresentedColor::Hdr});
+    layout_->runtimeState.PublishVulkanLayerClaim(kGame, kGame);
+    ASSERT_TRUE(layout_->frameRing.TryBeginWrite(kGame)) << "it was terminated while it wrote";
+
+    layout_->RetireEndedProcesses([](uint32_t pid) { return pid != kGame; });
+    EXPECT_EQ(layout_->PresentedColors().Of(kGame), PresentedColor::NotReported);
+    EXPECT_EQ(layout_->runtimeState.vulkanLayerClaim.load(), 0u);
+    EXPECT_TRUE(layout_->frameRing.TryBeginWrite(kNextGame));
+    EXPECT_TRUE(layout_->SourcePresentsHDR());
 }
 
 TEST(InjectSourceLifecycleTest, LivenessHelperTreatsProtectedProcessesAsAlive) {
     const std::string source = ReadProjectSource("captureengine/injection/inject_main.cpp");
 
     const size_t helper = source.find("static bool IsProcessAlive(uint32_t processId)");
-    const size_t helperEnd = source.find("static void ClearStaleHookSourceState", helper);
+    const size_t helperEnd = source.find("static bool RetireEndedHookSource", helper);
     ASSERT_NE(helper, std::string::npos);
     ASSERT_NE(helperEnd, std::string::npos);
     const std::string body = source.substr(helper, helperEnd - helper);

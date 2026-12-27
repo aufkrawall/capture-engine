@@ -402,6 +402,7 @@ HRESULT STDMETHODCALLTYPE CWrapDXGIFactory2::CreateSwapChain(IUnknown* pDevice, 
     HRESULT hr = m_pReal->CreateSwapChain(DeWrap(pDevice), pDesc, &pReal);
     if (SUCCEEDED(hr)) translation.Publish(pReal);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, pReal, "CreateSwapChain");
+    DXGIShared::NoteSwapChainCreated(hr, pReal);
     if (SUCCEEDED(hr) && pReal) {
         AssignCreatedSwapchain(pReal, pDevice, d3d12CommandQueueSwapchain, "CreateSwapChain", ppSwapChain,
                                pDesc ? pDesc->OutputWindow : nullptr);
@@ -483,6 +484,7 @@ CWrapDXGIFactory2::CreateSwapChainForHwnd(IUnknown* pDevice, HWND hWnd, const DX
         m_pReal->CreateSwapChainForHwnd(DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc, pRestrictToOutput, &pReal);
     if (SUCCEEDED(hr)) translation.Publish(pReal);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, pReal, "CreateSwapChainForHwnd");
+    DXGIShared::NoteSwapChainCreated(hr, pReal);
     if (SUCCEEDED(hr) && pReal) {
         AssignCreatedSwapchain(pReal, pDevice, d3d12CommandQueueSwapchain, "CreateSwapChainForHwnd", ppSwapChain,
                                hWnd);
@@ -523,6 +525,7 @@ HRESULT STDMETHODCALLTYPE CWrapDXGIFactory2::CreateSwapChainForCoreWindow(IUnkno
     IDXGISwapChain1* pReal = nullptr;
     HRESULT hr = m_pReal->CreateSwapChainForCoreWindow(DeWrap(pDevice), pWindow, pDesc, pRestrictToOutput, &pReal);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, pReal, "CreateSwapChainForCoreWindow");
+    DXGIShared::NoteSwapChainCreated(hr, pReal);
     if (SUCCEEDED(hr) && pReal) {
         AssignCreatedSwapchain(pReal, pDevice, d3d12CommandQueueSwapchain, "CreateSwapChainForCoreWindow", ppSwapChain);
     } else
@@ -584,6 +587,7 @@ HRESULT STDMETHODCALLTYPE CWrapDXGIFactory2::CreateSwapChainForComposition(IUnkn
     IDXGISwapChain1* pReal = nullptr;
     HRESULT hr = m_pReal->CreateSwapChainForComposition(DeWrap(pDevice), pDesc, pRestrictToOutput, &pReal);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, pReal, "CreateSwapChainForComposition");
+    DXGIShared::NoteSwapChainCreated(hr, pReal);
     if (SUCCEEDED(hr) && pReal) {
         AssignCreatedSwapchain(pReal, pDevice, d3d12CommandQueueSwapchain, "CreateSwapChainForComposition",
                                ppSwapChain);

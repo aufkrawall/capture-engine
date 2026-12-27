@@ -209,6 +209,8 @@ typedef HRESULT(STDMETHODCALLTYPE* CreateSamplerState10_t)(ID3D10Device* pDevice
 
 #include "dx11_hook_types.h"
 
+#include "hook/capture/captured_source.h"
+
 #include "dx11_hook_state_types.h"
 
 class DX11Capture : public HookCaptureBase {
@@ -223,7 +225,7 @@ public:
     bool copyQueryIssued[CAPTURE_TEXTURE_COUNT]{};
     ID3D11Device* cachedDevice = nullptr;
     ID3D11DeviceContext* cachedContext = nullptr;
-    IUnknown* cachedSwapChainIdentity = nullptr;
+    ce::capture::CapturedSource source;
     bool generationResetPending = false;
 
     // DX10 capture must stay on the real D3D10 device to avoid invalid
@@ -302,7 +304,7 @@ private:
         int slot = -1;
         int64_t timestamp = 0;
         int frameNum = 0;
-        uint32_t presentedColor = SHARED_FRAME_CAPTURE_NONE;
+        FrameColorStamp color;
     };
     // Guarded by captureMutex. CaptureFrame refuses while a copy is held: its slot is not published yet, and a
     // later copy must not reach the ring ahead of it.
@@ -311,9 +313,9 @@ private:
     ID3D11RenderTargetView* slotRenderTargets[CAPTURE_TEXTURE_COUNT]{};
     ID3D10RenderTargetView* slotRenderTargets10[CAPTURE_TEXTURE_COUNT]{};
 
-    // The copy's completion query, its fence signal (or flush) and its ring entry. `presentedColor` is that of the
+    // The copy's completion query, its fence signal (or flush) and its ring entry. `color` is that of the
     // moment it was copied.
-    bool PublishCopiedSlot(int slot, int64_t timestamp, int frameNum, uint32_t presentedColor);
+    bool PublishCopiedSlot(int slot, int64_t timestamp, int frameNum, const FrameColorStamp& color);
     void ReleaseSlotRenderTargets();
 };
 

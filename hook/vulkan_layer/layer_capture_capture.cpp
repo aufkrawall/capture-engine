@@ -70,10 +70,12 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
         return false;
     }
 
-    if (!VulkanLayerState::Get().QueueSupportsTransfer(queue)) {
+    if (!VulkanLayerState::Get().QueueSupportsTransfer(queue) ||
+        (state.convertsFormat && !VulkanLayerState::Get().QueueSupportsGraphics(queue))) {
         static std::atomic<int> s_nonTransferQueueLogCount{0};
         if (s_nonTransferQueueLogCount.fetch_add(1, std::memory_order_relaxed) < 5) {
-            LayerLog("Vulkan Layer: Capture skipped on queue family %u without transfer support", queueFamilyIndex);
+            LayerLog("Vulkan Layer: Capture skipped: queue family %u cannot copy this image (converts=%d)",
+                     queueFamilyIndex, state.convertsFormat ? 1 : 0);
         }
         return false;
     }
@@ -87,10 +89,10 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
     auto* mem = g_IPCClient.GetSharedMem();
     const bool allowDxvkEncoderTextures = (state.interopMode == VulkanCaptureInteropMode::kDxvkD3D11);
     bool encoderAdoptionRequested = false;
-    if (allowDxvkEncoderTextures && mem && !mem->useEncoderTextures.load(std::memory_order_acquire) &&
+    if (allowDxvkEncoderTextures && mem && !mem->encoderTextures.IsUsedBy(state.transportGeneration) &&
         mem->encoderTextures.kmtReady.load(std::memory_order_acquire) &&
         state.encoderImport.Due(state.captureFrameCounter)) {
-        const uint32_t format = VkFormatToDXGI(static_cast<VkFormat>(state.captureFormat));
+        const uint32_t format = DxgiFormat(static_cast<VkFormat>(state.captureFormat));
         const auto offer = ce::ValidateEncoderKmtOffer(*mem, state.captureWidth, state.captureHeight, format,
                                                        state.luidKey);
         encoderAdoptionRequested = offer == ce::EncoderKmtOffer::Matches;
@@ -131,12 +133,13 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
                 InstallEncoderCaptureTextures(std::move(encoderEntry), disp);
             }
 
-            LayerIPC_SetTextures(kmtHandles, ENCODER_TEXTURE_SLOT_COUNT, state.captureWidth, state.captureHeight,
-                                 VkFormatToDXGI((VkFormat)state.captureFormat));
             // The adopted entry has no IPC relay, so frames are now signaled on the
             // exported timeline fence (encoderFenceValue == vulkanSignalValue), never
             // on the relay's IPC fence. Publish that fence where media now reads it.
-            ce::AdoptEncoderTexturesWithFence(*mem, reinterpret_cast<uint64_t>(state.sharedFenceHandle));
+            SwapchainData* sd = VulkanLayerState::Get().GetSwapchainData(swapchain);
+            if (!sd || !PublishCaptureTransport(*sd, state, kmtHandles, ENCODER_TEXTURE_SLOT_COUNT,
+                                                state.sharedFenceHandle, true))
+                return false;
             state.sharedImageInitialized.fill(false);
             state.relayCompletionValues.fill(0);
             static std::atomic<uint64_t> s_lateAdoptionCount{0};
@@ -154,7 +157,7 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
             const bool giveUp = state.encoderImport.NoteFailure(state.captureFrameCounter) ==
                                 ce::EncoderKmtImportFailure::GiveUp;
             if (giveUp)
-                mem->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagEncoderKmtRequested, false);
+                mem->encoderTextures.GiveUp(EncoderTexturesProducer(device));
             mem->encoderTextures.kmtReady.store(false, std::memory_order_release);
             LayerLog("Vulkan Layer: [Warn] Failed to import encoder KMT textures; withdrew offer (failure %u/%u, %s)",
                      state.encoderImport.failures, ce::kEncoderKmtImportAttempts,
@@ -174,7 +177,7 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
     if (!sharedTextures || !sharedTextures->valid)
         return false;
     if (sharedTextures->encoderTextureImport &&
-        (!mem || !mem->useEncoderTextures.load(std::memory_order_acquire))) {
+        (!mem || !mem->encoderTextures.IsUsedBy(state.transportGeneration))) {
         // A stopped recording withdrew its direct route. Its cache entry must
         // never serve the next recording as though it were a layer-owned pool.
         state.initialized = false;
@@ -310,15 +313,9 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
     disp->fp_vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
                                   nullptr, 0, nullptr, 2, barriers);
 
-    VkImageCopy region = {};
-    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.srcOffset = {0, 0, 0};
-    region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.dstOffset = {0, 0, 0};
-    region.extent = {(uint32_t)sharedTextures->width, (uint32_t)sharedTextures->height, 1};
-
-    disp->fp_vkCmdCopyImage(cmd, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sharedTextures->vkImages[slotIndex],
-                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    ce::vulkan_transport::Record(disp, cmd, srcImage, sharedTextures->vkImages[slotIndex],
+                                 static_cast<uint32_t>(sharedTextures->width),
+                                 static_cast<uint32_t>(sharedTextures->height), state.convertsFormat);
 
     VkImageMemoryBarrier srcBarrier2{};
     srcBarrier2.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -494,8 +491,7 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
         state.d3d11Context4->Flush();
     }
 
-    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-    LayerIPC_SignalFrameReady(slotIndex, encoderFenceValue, sourceQpc.QuadPart, metadata);
+    PublishCaptureFrame(state, static_cast<int32_t>(slotIndex), encoderFenceValue, sourceQpc.QuadPart, metadata);
     return true;
 }
 

@@ -127,8 +127,7 @@ protected:
         library_ = LoadLibraryW(L"ddraw.dll");
         ASSERT_NE(library_, nullptr);
         using Create = HRESULT(WINAPI*)(GUID*, void**, REFIID, IUnknown*);
-        const auto create = reinterpret_cast<Create>(
-            reinterpret_cast<void*>(GetProcAddress(library_, "DirectDrawCreateEx")));
+        const auto create = reinterpret_cast<Create>(GetProcAddress(library_, "DirectDrawCreateEx"));
         ASSERT_NE(create, nullptr);
         if (FAILED(create(nullptr, reinterpret_cast<void**>(&ddraw_), IID_IDirectDraw7, nullptr)))
             GTEST_SKIP() << "no DirectDraw in this session";

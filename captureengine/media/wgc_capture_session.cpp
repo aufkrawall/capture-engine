@@ -325,7 +325,9 @@ bool WGCCapture::Impl::StartDuplicationCapture(uint32_t& width,  uint32_t& heigh
 
         dupSource_ = std::make_unique<DxgiDuplicationSource>();
         std::string failureReason;
-        if (!dupSource_->Init(d3dDevice_, targetMonitor_, requireHighPrecisionCapture_, captureIsHDR_,
+        // Without an answer about the display every format is offered, and the one that is delivered tells.
+        const bool displayIsHdr = captureIsHDR_ && displayKnown_;
+        if (!dupSource_->Init(d3dDevice_, targetMonitor_, requireHighPrecisionCapture_, displayIsHdr,
                               &failureReason)) {
             dupInitFailureReason_ = failureReason;
             dupSource_.reset();
@@ -395,6 +397,8 @@ bool WGCCapture::Impl::StartDuplicationCapture(uint32_t& width,  uint32_t& heigh
         // frame: the route, budget and pool have one writer at a time.
         const DXGI_FORMAT hintFormat = captureDxgiFormat_;
         captureDxgiFormat_ = dupSource_->GetFormat();
+        if (!displayKnown_)
+            captureIsHDR_ = captureDxgiFormat_ == DXGI_FORMAT_R16G16B16A16_FLOAT;
         useHighPrecisionCapture_ =
             ce::capture_policy::GetDxgiDuplicationSourceContentBits(static_cast<uint32_t>(captureDxgiFormat_)) >= 10;
         UpdateSmoothnessBudget(width, height, captureDxgiFormat_, true);

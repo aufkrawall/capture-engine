@@ -85,6 +85,7 @@ TEST_F(FrameSubmissionAdapterTest, InjectBindsGenerationAndPreservesSourceContra
     frame.fenceValue = 13; frame.timestamp = 14; frame.sourcePid = 15;
     frame.transportGeneration = 16; frame.width = 17; frame.height = 18; frame.format = 19;
     frame.luidLow = -20; frame.luidHigh = 21; frame.isHDR = true;
+    frame.captureLeft = -2560; frame.captureTop = 23;
     nextResult = UnacceptedSubmission(true);
     const auto result = submission::Inject(frame, &frame.cursorState, 22);
     EXPECT_TRUE(result.Deferred());
@@ -97,6 +98,7 @@ TEST_F(FrameSubmissionAdapterTest, InjectBindsGenerationAndPreservesSourceContra
     EXPECT_EQ(lastInject.format, 19u); EXPECT_EQ(lastInject.luidLow, -20); EXPECT_EQ(lastInject.luidHigh, 21);
     EXPECT_TRUE(lastInject.isHDR); EXPECT_EQ(lastInject.cursorState, &frame.cursorState);
     EXPECT_EQ(lastInject.startSelectionQpc, 22);
+    EXPECT_EQ(lastInject.captureLeft, -2560) << "the display the game is on"; EXPECT_EQ(lastInject.captureTop, 23);
     EXPECT_TRUE(frame.injectRingLease); EXPECT_EQ(ring->readIndex.load(), 0u);
     calls.clear(); frame.isShmem = true; frame.shmemSlot = 1;
     nextResult = UnacceptedSubmission(false);

@@ -305,6 +305,7 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
     }
 }
 
+DXGIShared::NoteSwapChainCreated(hr, ppSC ? *ppSC : nullptr);
 if (SUCCEEDED(hr) && ppSC && *ppSC) {
     if (NotePresentInterposerPrivateSwapchainCreate("CreateSwapChainForHwnd INLINE", callerAddress, *ppSC, pDevice)) {
         return hr;
@@ -450,6 +451,7 @@ if (pDesc && applyDescriptorOverrides) {
 HRESULT hr = original(pThis, pDevice, pDescToUse, ppSwapChain);
 ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(descriptorDecision.waitableObjectRequested, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                            "DetourCreateSwapChainGlobal");
+DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
 
 if (FAILED(hr)) {
     static std::atomic<int> s_createFailureLogCount{0};
@@ -645,6 +647,7 @@ HRESULT hr = dx12_hook_oCreateSwapChainForHwndGlobal(pThis, pDevice, hWnd, pDesc
 // flag already set, so only this layer knows CE added it.
 ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(descriptorDecision.waitableObjectRequested, hr, ppSC ? *ppSC : nullptr,
                                                            "DetourCreateSwapChainForHwndGlobal");
+DXGIShared::NoteSwapChainCreated(hr, ppSC ? *ppSC : nullptr);
 
 if (ce::dx12_overlay_policy::ShouldSkipGlobalCreateSwapchainForHwndSideEffectsAfterInlineForward(
         inlineSideEffectGuard.InlineHandledForwardedCall())) {

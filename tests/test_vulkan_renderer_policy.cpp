@@ -711,7 +711,7 @@ TEST(VulkanRendererPolicySourceTest, LayerClaimsVulkanAndReadsProcessOwnedDlssSt
     const std::string fgDetection =
         ce::test_source::ReadFile(root / "hook" / "fg" / "fg_detection.cpp");
 
-    EXPECT_NE(layerIpc.find("PublishVulkanLayerClaim(rendererPid, g_presentationClientPid)"), std::string::npos);
+    EXPECT_NE(layerIpc.find("PublishVulkanLayerClaim(rendererPid, clientPid)"), std::string::npos);
     EXPECT_NE(layerIpc.find("ReleaseVulkanLayerClaim(GetCurrentProcessId())"), std::string::npos);
     EXPECT_NE(layerPresent.find("ReadSharedFinalOutputPublication(shm)"), std::string::npos);
     EXPECT_NE(finalOutputCapture.find("ReadFGStateForProcess(GetCurrentProcessId(), claim)"),

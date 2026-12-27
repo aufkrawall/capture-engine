@@ -300,7 +300,7 @@ LiveFrameDemand ReadLiveDemand() {
     live.shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
     const OverlayConfig overlayCfg = GetActiveDX11OverlayConfig(live.shm);
     const bool recording = g_IPC && g_IPC->IsRecording();
-    const bool injectVideoRequested = live.shm && live.shm->runtimeState.IsInjectVideoCaptureRequested();
+    const bool injectVideoRequested = live.shm && live.shm->InjectVideoWantedFrom(GetCurrentProcessId());
     live.pendingScreenshotRequestId = GetPendingScreenshotRequestId(live.shm);
     live.demand = ce::third_party_capture::EvaluateDemand(
         recording, injectVideoRequested, overlayCfg.captureIncludeThirdPartyOverlays,

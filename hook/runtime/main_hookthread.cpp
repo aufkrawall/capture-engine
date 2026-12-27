@@ -363,7 +363,7 @@ DWORD WINAPI HookThread(LPVOID lpParam) {
       SyncInheritedRendererRuntimeConfig(g_pSharedMem);
       if (ce::vulkan_renderer_policy::ShouldPublishHookAsSource(
               g_InheritedRendererProcess.load(std::memory_order_acquire))) {
-        g_pSharedMem->SetSourcePid(GetCurrentProcessId());
+        AttachAsSessionSource(*g_pSharedMem);
       } else {
         HookLogImportant(
             "Inherited renderer: preserving profiled parent source PID %u",
@@ -620,7 +620,7 @@ DWORD WINAPI HookThread(LPVOID lpParam) {
       lastPeriodicHookCheck = ce::hook_clock::TickCount();
       continue;
     }
-    ServiceVacantSessionSource();
+    ServiceSessionSource();
   }
 
   UE5::ShutdownOverrides();

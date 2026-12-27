@@ -105,7 +105,7 @@ VulkanFinalOutputCapturePlan PlanVulkanFinalOutputCapture(VulkanFinalOutputCaptu
     const int64_t callbackQpc = GetCurrentQpc();
     if (ce::capture_policy::UpdateFinalOutputCaptureEpoch(
             state.timeline, sharedMemory &&
-                                sharedMemory->runtimeState.IsInjectVideoCaptureRequested())) {
+                                sharedMemory->InjectVideoWantedFrom(GetCurrentProcessId()))) {
         state.cadenceGate.Reset();
         state.skippedOutputs.store(0, std::memory_order_release);
         LayerLog("Vulkan Layer: final-output clock reset for new recording capture epoch");

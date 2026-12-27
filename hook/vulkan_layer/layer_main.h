@@ -57,35 +57,24 @@ enum class InheritedRendererBootstrap {
 };
 InheritedRendererBootstrap LayerBootstrapInheritedRendererHook();
 void LayerIPC_StartHostLifecycleWatcher();
-void LayerIPC_SetTextures(const HANDLE* handles, uint32_t count, uint32_t width, uint32_t height, uint32_t format);
-void LayerIPC_SetFence(HANDLE fenceHandle);
-// Starts a new shared transport generation; call before publishing any handle
-// that is not LayerIPC_SetTextures/LayerIPC_SetFence (those start one themselves).
-void LayerIPC_BeginTransportGeneration();
-void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_t timestampQpc = 0,
-                               const FrameCaptureMetadata* metadata = nullptr);
-uint32_t VkFormatToDXGI(uint32_t vkFormat);
-bool IsVkFormatCompatibleWithDXGI(VkFormat vkFormat);
 void LayerIPC_UpdateFrameTiming(uint64_t frameCount, float fps, float avgFps);
 bool LayerIPC_ShouldShowOverlay();
 bool LayerIPC_IsCaptureRequested();
 void LayerIPC_SetCaptureActive(bool active);
 void LayerIPC_SetOverlayActive(bool active);
-uint32_t LayerIPC_GetWriteIndex();
-void LayerIPC_IncrementWriteIndex(uint64_t timestamp);
 void LayerIPC_Log(const char* fmt, ...);
 void LayerIPC_SetLUID(int32_t low, int32_t high);
-// Every present, before anything of it is captured or handed to a new host: tells the host what this process presents
-// (speaking_swapchain.h, vulkan_presented_color.h).
-void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, PresentedColor presents);
-// The transport generation another game published over this one's, which is the session's source again; 0: none did.
-uint32_t LayerIPC_ReplacingTransportGeneration();
-
-// SHMEM mode functions (for Vulkan CPU staging)
-void* LayerIPC_GetShmemBuffer();
-void LayerIPC_SetShmemDimensions(uint32_t width, uint32_t height, uint32_t format);
-// void LayerIPC_SignalFrameReady(int32_t textureIndex); // Replaced by overload
-// above
+// Every present, before anything of it is captured or handed to a new host: takes the layer's place back when another
+// game had it.
+void LayerIPC_ClaimPresentation();
+// Once with each present: whether this swapchain is the one that shows the game (speaking_swapchain.h). Only that one is
+// recorded, photographed and reported; a tool window beside it is not.
+bool LayerIPC_PresentShowsGame(uint64_t swapchain, uint64_t pixels, void* window);
+// The same between two presents: false while another swapchain shows the game.
+bool LayerIPC_ShowsGame(uint64_t swapchain);
+// Every present of that swapchain that reached the screen: tells the host what this process presents and in which window.
+// One that failed, as with a swapchain that is out of date, showed nothing.
+void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, void* window, PresentedColor presents);
 
 // Logging
 void LayerLog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));

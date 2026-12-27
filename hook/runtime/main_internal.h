@@ -441,7 +441,9 @@ void MarkHookLifecycleBootstrapComplete();
 // blocks until a compatible host is published. The DLL deliberately remains
 // resident because games and foreign hook chains can retain CE code pointers.
 // The session's source ended while this game kept running: the one the user returns to becomes the source again.
-void ServiceVacantSessionSource();
+void ServiceSessionSource();
+// This process is the one the session follows from now on, or once the recording of another game has ended.
+void AttachAsSessionSource(SharedMemoryLayout& sharedMemory);
 bool DeactivateHookRuntimeAndWaitForHost(const char* reason, bool previousHostDied, bool launcherOnly = false);
 
 // Services host shutdown/reactivation for launcher-mode injections without

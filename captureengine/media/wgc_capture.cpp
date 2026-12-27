@@ -453,6 +453,22 @@ bool WGCCapture::NeedsReset() const {
 #endif
 }
 
+bool WGCCapture::KnowsDisplay() const {
+#if HAS_WGC
+    return impl_ && impl_->KnowsDisplay();
+#else
+    return false;
+#endif
+}
+
+void WGCCapture::WaitForDisplayAnswer() {
+#if HAS_WGC
+    // A reused target still knows the previous recording's answer until StartCapture probes again.
+    if (impl_)
+        impl_->displayAnswer_.Begin(GetTickCount64());
+#endif
+}
+
 std::string WGCCapture::ConsumeResetReason() {
 #if HAS_WGC
     return impl_ ? impl_->ConsumeResetReason() : std::string();

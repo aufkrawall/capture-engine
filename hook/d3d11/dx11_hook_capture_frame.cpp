@@ -37,11 +37,6 @@ void ResetCaptureSlotStarvation() {
     g_captureSlotStarvationStreak.store(0, std::memory_order_relaxed);
 }
 
-uint32_t PresentedColorNow() {
-    const SharedMemoryLayout* shm = GetHookSharedMemory();
-    return shm ? shm->PresentedColorCaptureFlag(GetCurrentProcessId()) : SHARED_FRAME_CAPTURE_NONE;
-}
-
 }  // namespace
 
 bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
@@ -86,6 +81,25 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
                 return false;
             }
         }
+
+        DXGI_SWAP_CHAIN_DESC sourceDesc = {};
+        SharedMemoryLayout* const hostMemory = GetHookSharedMemory();
+        if (!hostMemory || FAILED(swapChain->GetDesc(&sourceDesc)) ||
+            !DXGIShared::ReportPresentedColor(hostMemory, swapChain, sourceDesc)) {
+            return false;  // a tool window beside the game's picture
+        }
+        if (initialized && !source.Follow(swapChain, sourceDesc)) {
+            HookLogImportant("DX11Capture: [%d] the game presents another swapchain (sc=%p %ux%u format=%d, captured "
+                             "%ux%u format=%u); rebuilding the shared textures",
+                             frameNum, static_cast<void*>(swapChain), sourceDesc.BufferDesc.Width,
+                             sourceDesc.BufferDesc.Height, static_cast<int>(sourceDesc.BufferDesc.Format), width, height,
+                             format);
+            initialized = false;
+            generationResetPending = true;
+        }
+        const FrameColorStamp frameColor =
+            DXGIShared::FrameColorOf(*hostMemory, swapChain, sourceDesc.BufferDesc.Format);
+        const bool multisampled = sourceDesc.SampleDesc.Count > 1;
 
         // Initialize capture if needed (GetDevice only called during init to avoid per-frame COM overhead)
         if (!initialized) {
@@ -186,14 +200,18 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
             // The Present this frame reaches after the limiter's wait, not the copy's moment.
             const int64_t timestamp = g_SharedFpsLimiter.StampPreLimiterCapture(qpc.QuadPart);
 
-            cachedDevice10->CopyResource(sharedTextures10[writeIdx], backbuffer10);
+            if (multisampled)
+                cachedDevice10->ResolveSubresource(sharedTextures10[writeIdx], 0, backbuffer10, 0,
+                                                   sourceDesc.BufferDesc.Format);
+            else
+                cachedDevice10->CopyResource(sharedTextures10[writeIdx], backbuffer10);
             backbuffer10->Release();
 
             if (handoff == Handoff::kHeld) {
-                heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, PresentedColorNow()};
+                heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, frameColor};
                 return true;
             }
-            return PublishCopiedSlot(writeIdx, timestamp, frameNum, PresentedColorNow());
+            return PublishCopiedSlot(writeIdx, timestamp, frameNum, frameColor);
         }
 
         // Get immediate context for copy
@@ -285,18 +303,21 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
         // imported into DXVK's device). The encoder opens the system D3D11 NT handle.
         ID3D11Texture2D* copyTarget =
             (isDXVKMode && dxvkImportedTextures[writeIdx]) ? dxvkImportedTextures[writeIdx] : sharedTextures[writeIdx];
-        context->CopyResource(copyTarget, backbuffer);
+        if (multisampled)
+            context->ResolveSubresource(copyTarget, 0, backbuffer, 0, sourceDesc.BufferDesc.Format);
+        else
+            context->CopyResource(copyTarget, backbuffer);
         backbuffer->Release();
 
         if (handoff == Handoff::kHeld) {
-            heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, PresentedColorNow()};
+            heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum, frameColor};
             return true;
         }
-        return PublishCopiedSlot(writeIdx, timestamp, frameNum, PresentedColorNow());
+        return PublishCopiedSlot(writeIdx, timestamp, frameNum, frameColor);
 
 }
 
-bool DX11Capture::PublishCopiedSlot(int writeIdx, int64_t timestamp, int frameNum, uint32_t presentedColor) {
+bool DX11Capture::PublishCopiedSlot(int writeIdx, int64_t timestamp, int frameNum, const FrameColorStamp& color) {
         if (isDX10Mode) {
             if (copyQueries10[writeIdx]) {
                 copyQueries10[writeIdx]->End();
@@ -308,7 +329,7 @@ bool DX11Capture::PublishCopiedSlot(int writeIdx, int64_t timestamp, int frameNu
             cachedDevice10->Flush();
 
             if (g_IPC) {
-                SignalFrameReady(g_IPC, writeIdx, timestamp, 0, presentedColor);
+                SignalFrameReady(g_IPC, writeIdx, timestamp, 0, color);
                 if (frameNum <= 10) {
                     HookLog("DX10Capture: [%d] Signaled frame ready via IPC (texture=%d)", frameNum, writeIdx);
                 }
@@ -361,7 +382,7 @@ bool DX11Capture::PublishCopiedSlot(int writeIdx, int64_t timestamp, int frameNu
         // Note: EnqueueFrame to internal pendingRing is skipped for inject mode
         // since SignalFrameReady writes directly to the shared memory ring buffer
         if (g_IPC) {
-            SignalFrameReady(g_IPC, writeIdx, timestamp, currentFenceValue, presentedColor);
+            SignalFrameReady(g_IPC, writeIdx, timestamp, currentFenceValue, color);
             if (frameNum <= 10) {
                 HookLog("DX11Capture: [%d] Signaled frame ready via IPC (texture=%d)", frameNum, writeIdx);
             }
@@ -423,7 +444,7 @@ bool DX11Capture::ReleaseHeldFrame() {
         droppedFrames.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
-    return PublishCopiedSlot(held.slot, held.timestamp, held.frameNum, held.presentedColor);
+    return PublishCopiedSlot(held.slot, held.timestamp, held.frameNum, held.color);
 }
 
 void DX11Capture::ReleaseSlotRenderTargets() {
