@@ -105,16 +105,17 @@ float ToneMapReinhardExtended(float nits, float whiteNits, float srcPeakNits)
     if (nits <= 0.0 || whiteNits <= 0.0)
         return 0.0;
     float x = nits / whiteNits;
-    float w = max(srcPeakNits / whiteNits, 1.0);
-    return saturate((x * (1.0 + x / (w * w))) / (1.0 + x));
+    float ratio = whiteNits / max(srcPeakNits, whiteNits);
+    float invPeakSquared = ratio * ratio;
+    float base = saturate(x * (1.0 + x * invPeakSquared) / (1.0 + x));
+    float room = 1.0 - base;
+    return base + 0.296 * (1.0 - invPeakSquared) * base * room * room * room;
 }
 
 float3 AbsoluteNitsToSdrWithWhite(float3 rec709Nits, float whiteNits)
 {
     // Pull negative Rec.2020->Rec.709 out-of-gamut channels toward equal-luminance
-    // neutral, then apply Extended Reinhard on max(R, G, B) so shadows keep 1:1
-    // slope, daylight highlights keep generous headroom without blowing out, and
-    // bright saturated HDR colors retain their chroma without grey washout.
+    // neutral, then share one scale across RGB so the midtone lift preserves hue.
     float lum = max(dot(rec709Nits, float3(0.2126, 0.7152, 0.0722)), 0.0);
     float3 rgb = rec709Nits;
     float minChannel = min(rgb.r, min(rgb.g, rgb.b));

@@ -18,7 +18,7 @@ inline constexpr double kMaxWhiteNits = 1000.0;
 inline constexpr double kMinSourcePeakNits = 1000.0;
 inline constexpr double kSourcePeakWhiteMultiplier = 4.0;
 inline constexpr double kScRgbUnitNits = 80.0;
-inline constexpr const char* kCurveLogName = "reinhard-ext-maxrgb";
+inline constexpr const char* kCurveLogName = "reinhard-ext-maxrgb-grey18";
 
 // SMPTE ST 2084 (PQ) constants.
 inline constexpr double kPqM1 = 2610.0 / 16384.0;
@@ -192,14 +192,18 @@ inline void PullNegativeRec709Gamut(RgbLinear& rgb) {
     rgb.b = std::max(rgb.b, 0.0);
 }
 
-// Extended Reinhard on linear luminance relative to reference white:
-// f(x) = x * (1 + x / w^2) / (1 + x) with x = nits / whiteNits, w = srcPeak / whiteNits.
+// Extended Reinhard on the brightest linear RGB channel. Restore middle grey with a lift proportional
+// to the cube of remaining headroom. At a distant peak the coefficient for grey g is g*(1+g)^3
+// (~0.296 for 18%). Fade it out as peak approaches white so SDR desktops stay exactly 1:1.
 inline double ToneMapReinhardExtended(double nits, double whiteNits, double srcPeakNits) {
     if (nits <= 0.0 || whiteNits <= 0.0)
         return 0.0;
     const double x = nits / whiteNits;
-    const double w = std::max(srcPeakNits / whiteNits, 1.0);
-    return std::clamp((x * (1.0 + x / (w * w))) / (1.0 + x), 0.0, 1.0);
+    const double ratio = whiteNits / std::max(srcPeakNits, whiteNits);
+    const double invPeakSquared = ratio * ratio;
+    const double base = std::min(x * (1.0 + x * invPeakSquared) / (1.0 + x), 1.0);
+    const double room = 1.0 - base;
+    return base + 0.296 * (1.0 - invPeakSquared) * base * room * room * room;
 }
 
 inline RgbLinear ToneMapRec709NitsToLinearSdr(RgbLinear rec709Nits, double sdrWhiteNits,

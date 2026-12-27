@@ -490,10 +490,10 @@ TEST(VideoEncoderSourceTest, ForcedSdrToneMapPlacesConfiguredPaperWhiteAtSdrHead
     const int green = (packed >> 10) & 0x3ff;
     // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
     const int blue = (packed >> 20) & 0x3ff;
-    // Extended Reinhard (203-nit diffuse white -> 1000-nit peak): linear ~0.5206 -> sRGB ~0.7488 -> 766/1023.
-    EXPECT_NEAR(red, 766, 2);
-    EXPECT_NEAR(green, 766, 2);
-    EXPECT_NEAR(blue, 766, 2);
+    // At a 1000-nit peak, 203-nit diffuse white maps to linear ~0.537.
+    EXPECT_NEAR(red, 777, 2);
+    EXPECT_NEAR(green, 777, 2);
+    EXPECT_NEAR(blue, 777, 2);
     EXPECT_EQ(packed >> 30, 3u);
 }
 
@@ -593,9 +593,9 @@ TEST(VideoEncoderSourceTest, ForcedSdrPackedHdr10OverlayGreenRemainsColoredAndOp
     const uint32_t packed = *static_cast<const uint32_t*>(mapped.pData);
     context->Unmap(stagingTexture.get(), 0);
 
-    // Extended Reinhard maxRGB with BT.2408 203-nit HDR10 diffuse white maps 320-nit green to ~846/1023 without chroma washout.
+    // The midtone lift keeps the 320-nit green saturated.
     EXPECT_NEAR(static_cast<int>(packed & 0x3ff), 0, 2);
-    EXPECT_NEAR(static_cast<int>((packed >> 10) & 0x3ff), 846, 2);
+    EXPECT_NEAR(static_cast<int>((packed >> 10) & 0x3ff), 851, 2);
     EXPECT_NEAR(static_cast<int>((packed >> 20) & 0x3ff), 4, 2);
     EXPECT_EQ(packed >> 30, 3u);
 }
@@ -607,7 +607,7 @@ TEST(VideoEncoderSourceTest, ForcedSdrToneMapPreservesHighlightHeadroomAboveFour
 
     // Two pixels in scRGB: 500 nits (6.25 * 80) and 1000 nits (12.5 * 80).
     // Under the prior BT.2390 curve, 500 nits collapsed to ~1013/1023 (10 steps below peak).
-    // Extended Reinhard leaves >100 10-bit steps (~919/1023 vs 1023/1023) so bright sunlit
+    // Extended Reinhard leaves >100 10-bit steps (~920/1023 vs 1023/1023) so bright sunlit
     // highlights retain texture and contrast.
     constexpr float kSdrWhiteNits = 203.0f;
     const float sourcePixels[8] = {6.25f, 6.25f, 6.25f, 1.0f, 12.5f, 12.5f, 12.5f, 1.0f};
@@ -703,7 +703,7 @@ TEST(VideoEncoderSourceTest, ForcedSdrToneMapPreservesHighlightHeadroomAboveFour
     const int peak1000 = static_cast<int>(packed[1] & 0x3ff);
     context->Unmap(stagingTexture.get(), 0);
 
-    EXPECT_NEAR(highlight500, 919, 2);
+    EXPECT_NEAR(highlight500, 920, 2);
     EXPECT_EQ(peak1000, 1023);
     EXPECT_GE(peak1000 - highlight500, 100);
 }

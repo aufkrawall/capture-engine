@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7169).
 
+### Improved
+
+- **HDR games saved as SDR** — Screenshots and recordings show more detail in shaded faces and foliage. The brighter midtones keep blacks black and leave room for bright highlights. SDR desktop colours stay unchanged.
+
 ### Fixed
 
 - **Screen capture while switching HDR** — If Windows temporarily loses track of one display, capture now rechecks that display's colours and continues to notice HDR switches on the others.

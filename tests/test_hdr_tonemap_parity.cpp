@@ -211,6 +211,28 @@ TEST(HdrTonemapPolicyTest, Srgb8ThresholdLutMatchesReferenceLinearToSrgb) {
     }
 }
 
+TEST(HdrTonemapPolicyTest, KeepsMiddleGreyStableAndTheFullRampOrderedAtEveryPeak) {
+    using namespace ce::hdr_tonemap;
+    for (double peak : {203.0, 250.0, 500.0, 1000.0, 4000.0, 10000.0}) {
+        SCOPED_TRACE(peak);
+        const auto map = [peak](double nits) {
+            return ToneMapRec709NitsToLinearSdr({nits, nits, nits}, 203.0, peak).r;
+        };
+        EXPECT_EQ(map(0.0), 0.0);
+        EXPECT_NEAR(map(203.0 * 0.18), 0.18, 0.002);
+        EXPECT_NEAR(map(peak), 1.0, 1e-12);
+        double previous = 0.0;
+        for (int step = 1; step <= 4096; ++step) {
+            const double nits = peak * step / 4096.0;
+            const double mapped = map(nits);
+            ASSERT_GT(mapped, previous) << step;
+            if (peak == 203.0)
+                ASSERT_NEAR(mapped, nits / peak, 1e-12);
+            previous = mapped;
+        }
+    }
+}
+
 TEST(HdrTonemapParityTest, ForcedSdrHlslMatchesScreenshotCpuForHdr10AndScRgb) {
     ce::ComGuard<ID3D11Device> device;
     ce::ComGuard<ID3D11DeviceContext> context;
@@ -618,7 +640,8 @@ TEST(HdrTonemapParityTest, ForcedSdrVideoOfAnHdrGameDoesNotDependOnTheRouteOrThe
         for (size_t i = 0; i < nits.size(); ++i)
             EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(grabbed[i], 0), UnpackRgb10ChannelToSrgb8(injected[i], 0), 1)
                 << "nits=" << nits[i] << " slider=" << slider;
-        EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(grabbed[3], 0), 191, 1);
+        EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(grabbed[1], 0), 118, 1);
+        EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(grabbed[3], 0), 194, 1);
         EXPECT_EQ(UnpackRgb10ChannelToSrgb8(grabbed[5], 0), 255);
     }
 }

@@ -469,14 +469,14 @@ TEST(ScreenshotColorTest, SanitizesNonFiniteScRgbAndRejectsUnsupportedInput) {
 
 TEST(ScreenshotColorTest, ToneMapsHdrToSdrWithExtendedReinhardPreservingMidtonesAndHighlightHeadroom) {
     // 18% middle grey at BT.2408 203-nit diffuse white (36.54 nits = 0.45675 scRGB)
-    // stays close to linear SDR 18% grey (~109/255 vs 118 linear, not darkened to ~98).
+    // should match an SDR 18% grey (118/255).
     const std::array<uint16_t, 4> midGray{0x374Eu, 0x374Eu, 0x374Eu, 0x3C00u};
     ce::screenshot::Bgra8Pixel converted{};
     ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
         ScreenshotPixelFormat::RGBA16F, reinterpret_cast<const uint8_t*>(midGray.data()), 203.0f, converted));
-    EXPECT_NEAR(converted.r, 109, 1);
-    EXPECT_NEAR(converted.g, 109, 1);
-    EXPECT_NEAR(converted.b, 109, 1);
+    EXPECT_NEAR(converted.r, 118, 1);
+    EXPECT_NEAR(converted.g, 118, 1);
+    EXPECT_NEAR(converted.b, 118, 1);
     EXPECT_EQ(converted.a, 255);
 
     // 203-nit diffuse white and 400/500-nit daylight highlights retain clear
@@ -484,13 +484,13 @@ TEST(ScreenshotColorTest, ToneMapsHdrToSdrWithExtendedReinhardPreservingMidtones
     const std::array<uint16_t, 4> diffuseWhite{0x4113u, 0x4113u, 0x4113u, 0x3C00u};  // ~203 nits
     ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
         ScreenshotPixelFormat::RGBA16F, reinterpret_cast<const uint8_t*>(diffuseWhite.data()), 203.0f, converted));
-    EXPECT_NEAR(converted.r, 191, 2);
+    EXPECT_NEAR(converted.r, 194, 2);
     EXPECT_EQ(converted.r, converted.g);
     EXPECT_EQ(converted.g, converted.b);
     const std::array<uint16_t, 4> highlight400{0x4500u, 0x4500u, 0x4500u, 0x3C00u};  // 400 nits
     ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
         ScreenshotPixelFormat::RGBA16F, reinterpret_cast<const uint8_t*>(highlight400.data()), 203.0f, converted));
-    EXPECT_NEAR(converted.r, 220, 2);
+    EXPECT_NEAR(converted.r, 221, 2);
     EXPECT_LE(converted.r, 230);
     const std::array<uint16_t, 4> highlight500{0x4640u, 0x4640u, 0x4640u, 0x3C00u};  // 500 nits
     ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
@@ -534,7 +534,7 @@ TEST(ScreenshotColorTest, ToneMapsCorrectlyEncodedHdrOverlayGreenWithoutLosingCh
         ScreenshotPixelFormat::R10G10B10A2, reinterpret_cast<const uint8_t*>(&kHdr10OverlayGreen), 320.0f,
         converted));
     EXPECT_NEAR(converted.r, 0, 1);
-    EXPECT_NEAR(converted.g, 193, 2);
+    EXPECT_NEAR(converted.g, 195, 2);
     EXPECT_NEAR(converted.b, 1, 1);
     EXPECT_EQ(converted.a, 255);
 
@@ -542,7 +542,7 @@ TEST(ScreenshotColorTest, ToneMapsCorrectlyEncodedHdrOverlayGreenWithoutLosingCh
         ScreenshotPixelFormat::R10G10B10A2, reinterpret_cast<const uint8_t*>(&kHdr10OverlayGreen), 203.0f,
         converted));
     EXPECT_NEAR(converted.r, 0, 1);
-    EXPECT_NEAR(converted.g, 211, 2);
+    EXPECT_NEAR(converted.g, 212, 2);
     EXPECT_NEAR(converted.b, 1, 1);
     EXPECT_EQ(converted.a, 255);
 }
