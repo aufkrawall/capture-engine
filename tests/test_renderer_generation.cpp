@@ -3,6 +3,7 @@
 // (hook/metrics/renderer_generation.h).
 #include "captureengine/display_timing/display_timing_generator.h"
 #include "hook/metrics/performance_metrics.h"
+#include "hook/metrics/renderer_generation.h"
 
 #include <gtest/gtest.h>
 
@@ -67,7 +68,8 @@ TEST(RendererReportsTest, ReportsTheRateOfTheWindowThatWasMeasured) {
     Window window;
     window.presenters = {{200, 210}};
     window.durationMs = 2500;  // the service wakes twice a second, so a window is rarely 2 s to the millisecond
-    const Report first = Decode(reports.Describe(200, window));
+    const auto describe = [&](uint32_t renderer) { return Decode(reports.Describe({renderer}, window).at(0)); };
+    const Report first = describe(200);
     EXPECT_EQ(first.presentsPer1000s, 84'000u);
     EXPECT_EQ(first.generator, Generator::None);
 
@@ -75,15 +77,55 @@ TEST(RendererReportsTest, ReportsTheRateOfTheWindowThatWasMeasured) {
     modules = {"amdxcffx64.dll"};
     Report latest = first;
     for (int i = 0; i < 6; ++i) {
-        const Report next = Decode(reports.Describe(200, window));
+        const Report next = describe(200);
         EXPECT_EQ(next.sequence, NextSequence(latest.sequence));
         latest = next;
     }
     EXPECT_EQ(latest.generator, Generator::Fsr);
     EXPECT_EQ(reads, 2);
 
-    reports.Describe(201, window);
+    describe(201);
     EXPECT_EQ(reads, 3) << "another renderer is asked at once";
+}
+
+// With two games at once every report took a number of its own, so each game saw only every second one and never
+// compared two neighbouring windows: no frame generation was shown in either.
+TEST(RendererReportsTest, GamesFollowedAtTheSameTimeEachSeeEveryWindow) {
+    std::vector<uint32_t> asked;
+    RendererReports reports([&](uint32_t renderer) {
+        asked.push_back(renderer);
+        return std::vector<std::string>{renderer == 200 ? "amdxcffx64.dll" : "nvngx_dlssg.dll"};
+    });
+    Window window;
+    window.durationMs = 2000;
+    window.presenters = {{200, 168}, {300, 320}};
+    // Two overlays follow the first renderer.
+    const std::vector<uint32_t> renderers = {200, 300, 200};
+    constexpr double kBaseFps[] = {42.0, 40.0, 42.0};
+    ce::renderer_generation::Detector detectors[3];
+    uint64_t frames[3] = {};
+    uint32_t sequence = 0;
+    for (int measured = 1; measured <= 5; ++measured) {
+        const std::vector<uint64_t> described = reports.Describe(renderers, window);
+        ASSERT_EQ(described.size(), renderers.size());
+        EXPECT_EQ(described[0], described[2]);
+        for (size_t i = 0; i < renderers.size(); ++i) {
+            EXPECT_EQ(Decode(described[i]).sequence, NextSequence(sequence)) << "window " << measured;
+            frames[i] += static_cast<uint64_t>(kBaseFps[i] * 2.0);
+            detectors[i].Observe(described[i], frames[i], measured * 2'000'000ll);
+        }
+        sequence = Decode(described[0]).sequence;
+    }
+    EXPECT_EQ(asked, (std::vector<uint32_t>{200, 300})) << "one module list per renderer, not one per change";
+    EXPECT_EQ(detectors[0].Current().multiplier, 2);
+    EXPECT_EQ(detectors[0].Current().generator, Generator::Fsr);
+    EXPECT_EQ(detectors[1].Current().multiplier, 4);
+    EXPECT_EQ(detectors[1].Current().generator, Generator::Dlss);
+    EXPECT_EQ(detectors[2].Current().multiplier, 2);
+
+    // A window without a report is one the next report does not hide.
+    EXPECT_TRUE(reports.Describe({}, window).empty());
+    EXPECT_EQ(Decode(reports.Describe({200}, window).at(0)).sequence, NextSequence(NextSequence(sequence)));
 }
 
 // A game that presents `fps` frames a second, and the service's report on its renderer every two seconds.

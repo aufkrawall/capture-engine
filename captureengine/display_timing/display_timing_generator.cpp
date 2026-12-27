@@ -92,28 +92,38 @@ std::vector<std::string> ReadModuleNames(uint32_t processId) {
     return names;
 }
 
-uint64_t RendererReports::Describe(uint32_t renderer, const Window& window) {
-    const bool newRenderer = renderer != renderer_;
-    if (newRenderer) {
-        renderer_ = renderer;
-        generator_ = Generator::None;
-        windowsUntilRead_ = 0;
-    }
-    if (windowsUntilRead_ == 0) {
+Generator RendererReports::GeneratorIn(uint32_t renderer) {
+    const auto [entry, newRenderer] = loaded_.try_emplace(renderer);
+    Loaded& loaded = entry->second;
+    if (loaded.windowsUntilRead == 0) {
         const std::vector<std::string> modules = readModules_(renderer);
         const Generator found = GeneratorOf(modules);
-        if (newRenderer || found != generator_)
+        if (newRenderer || found != loaded.generator)
             LogInfo("[DisplayTiming] Frame generators loaded in the renderer PID %u: %s (%zu modules read)", renderer,
                     NameOf(found), modules.size());
-        generator_ = found;
-        windowsUntilRead_ = kWindowsPerModuleRead;
+        loaded.generator = found;
+        loaded.windowsUntilRead = kWindowsPerModuleRead;
     }
-    --windowsUntilRead_;
+    return loaded.generator;
+}
 
+std::vector<uint64_t> RendererReports::Describe(const std::vector<uint32_t>& renderers, const Window& window) {
+    std::erase_if(loaded_, [&renderers](const auto& known) {
+        return std::find(renderers.begin(), renderers.end(), known.first) == renderers.end();
+    });
     sequence_ = ce::renderer_output::NextSequence(sequence_);
-    const uint64_t presents = window.PresentsOf(renderer);
-    const uint64_t rate = window.durationMs == 0 ? 0 : presents * 1'000'000 / window.durationMs;
-    return Encode(ce::renderer_output::Report{static_cast<uint32_t>(rate), generator_, sequence_});
+    std::vector<uint64_t> reports;
+    reports.reserve(renderers.size());
+    for (const uint32_t renderer : renderers) {
+        const uint64_t presents = window.PresentsOf(renderer);
+        const uint64_t rate = window.durationMs == 0 ? 0 : presents * 1'000'000 / window.durationMs;
+        reports.push_back(
+            Encode(ce::renderer_output::Report{static_cast<uint32_t>(rate), GeneratorIn(renderer), sequence_}));
+    }
+    // Two overlays may follow one renderer, so its windows are counted here and not where it is asked about.
+    for (auto& known : loaded_)
+        --known.second.windowsUntilRead;
+    return reports;
 }
 
 }  // namespace display_timing_presenters
