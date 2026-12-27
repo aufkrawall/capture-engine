@@ -46,7 +46,8 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
             RequestHDRRecheckUrgent(desc.Format);
         }
 
-        const bool displayChanged = KnowsDisplay() && displays_.HasPendingChange();
+        const HMONITOR confirmed = confirmedMonitor_.load(std::memory_order_acquire);
+        const bool displayChanged = confirmed && displays_.HasPendingChange(confirmed, captureIsHDR_);
         if (ShouldHoldBackWgcFrame(hdrSwitch_.Stale(), formatContradicts,
                                    hdrRecheckUrgent_.load(std::memory_order_acquire), displayChanged) ||
             displayAnswer_.HoldsBack(KnowsDisplay(), GetTickCount64())) {

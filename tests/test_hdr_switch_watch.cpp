@@ -15,6 +15,17 @@ TEST(HdrSwitchWatchTest, OneSwitchAsksOnceAndAgainWhileNothingHappens) {
     EXPECT_FALSE(watch.Stale());
 }
 
+TEST(HdrSwitchWatchTest, LossOfConfirmationRejectsQueuedFramesUntilReprobe) {
+    HdrSwitchWatch watch;
+    ASSERT_FALSE(watch.Observe(false, false, 1000));
+    watch.Invalidate();
+    EXPECT_TRUE(watch.Stale());
+    EXPECT_TRUE(watch.Observe(true, false, 1100));
+    EXPECT_TRUE(watch.Stale());
+    watch.Reset();
+    EXPECT_FALSE(watch.Stale());
+}
+
 // Two switches within two seconds: the second one used to wait, and until then the recording had the wrong colours.
 TEST(HdrSwitchWatchTest, ASwitchRightAfterAnotherIsNotHeldBack) {
     HdrSwitchWatch watch;

@@ -93,21 +93,23 @@ bool Displays::Describe(HMONITOR monitor, DXGI_OUTPUT_DESC1& description, uint64
     if (!monitor)
         return false;
     std::lock_guard<std::mutex> lock(mutex_);
-    const bool retry = !complete_ && nowMs - listedMs_ >= kRetryMs;
-    if (askAgain_ || retry || (complete_ && !outputs_->IsCurrent()))
-        List(nowMs);
-    const auto found = std::ranges::find(known_, monitor, &DXGI_OUTPUT_DESC1::Monitor);
-    if (found == known_.end())
+    RefreshIfNeeded(nowMs);
+    const auto found = std::ranges::find(current_, monitor, &DXGI_OUTPUT_DESC1::Monitor);
+    if (found == current_.end())
         return false;
     description = *found;
     return true;
 }
 
 Mode Displays::ModeOf(HMONITOR monitor, uint64_t nowMs) {
-    DXGI_OUTPUT_DESC1 description{};
-    if (!Describe(monitor, description, nowMs))
+    if (!monitor)
         return Mode::kUnknown;
-    return display_color::IsHdr(description.ColorSpace) ? Mode::kHdr : Mode::kSdr;
+    std::lock_guard<std::mutex> lock(mutex_);
+    RefreshIfNeeded(nowMs);
+    const auto found = std::ranges::find(known_, monitor, &DXGI_OUTPUT_DESC1::Monitor);
+    if (found == known_.end())
+        return Mode::kUnknown;
+    return IsHdr(found->ColorSpace) ? Mode::kHdr : Mode::kSdr;
 }
 
 void Displays::AskAgain() {
@@ -115,32 +117,39 @@ void Displays::AskAgain() {
     askAgain_ = true;
 }
 
-bool Displays::HasPendingChange() {
+bool Displays::HasPendingChange(HMONITOR monitor, bool captureIsHdr) {
     if (refreshing_.load(std::memory_order_acquire))
         return true;
     std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
-    if (!lock.owns_lock())
+    if (!lock.owns_lock() || askAgain_ || !outputs_->IsCurrent())
         return true;
-    return askAgain_ || (complete_ && !outputs_->IsCurrent());
+    const auto found = std::ranges::find(current_, monitor, &DXGI_OUTPUT_DESC1::Monitor);
+    return found == current_.end() || IsHdr(found->ColorSpace) != captureIsHdr;
 }
 
-void Displays::List(uint64_t nowMs) {
+void Displays::RefreshIfNeeded(uint64_t nowMs) {
+    // A partial list can still have a valid factory that signals the next change. With no outputs at all,
+    // respect the retry interval even if factory creation itself failed.
+    const bool retry = !complete_ && nowMs - listedMs_ >= kRetryMs;
+    const bool changed = (complete_ || !current_.empty()) && !outputs_->IsCurrent();
+    if (!askAgain_ && !retry && !changed)
+        return;
     refreshing_.store(true, std::memory_order_release);
     struct RefreshGuard {
         std::atomic<bool>& flag;
         ~RefreshGuard() { flag.store(false, std::memory_order_release); }
     } refreshGuard{refreshing_};
-    std::vector<DXGI_OUTPUT_DESC1> listed;
-    complete_ = outputs_->List(listed);
+    current_.clear();
+    complete_ = outputs_->List(current_);
     askAgain_ = false;
     listedMs_ = nowMs;
     if (complete_) {
         // A monitor handle that is not among them belongs to no display, and later perhaps to another one.
-        known_ = std::move(listed);
+        known_ = current_;
         return;
     }
     // A display Windows did not describe this time keeps its last answer: a mode switch says nothing about HDR.
-    for (const DXGI_OUTPUT_DESC1& output : listed) {
+    for (const DXGI_OUTPUT_DESC1& output : current_) {
         const auto known = std::ranges::find(known_, output.Monitor, &DXGI_OUTPUT_DESC1::Monitor);
         if (known != known_.end())
             *known = output;

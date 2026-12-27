@@ -78,13 +78,13 @@ TEST(DisplayColorTest, WindowsIsAskedOnceWhileNothingChanges) {
     EXPECT_EQ(windows.listed, 1);
 
     displays.AskAgain();
-    EXPECT_TRUE(displays.HasPendingChange());
+    EXPECT_TRUE(displays.HasPendingChange(kGameMonitor, true));
     EXPECT_EQ(displays.ModeOf(kGameMonitor, 9000), dc::Mode::kHdr);
-    EXPECT_FALSE(displays.HasPendingChange());
+    EXPECT_FALSE(displays.HasPendingChange(kGameMonitor, true));
     EXPECT_EQ(windows.listed, 2);
 
     windows.Set(kGameMonitor, false);
-    EXPECT_TRUE(displays.HasPendingChange()) << "callback path detects DXGI change without calling List";
+    EXPECT_TRUE(displays.HasPendingChange(kGameMonitor, true)) << "callback path detects DXGI change without calling List";
     EXPECT_EQ(windows.listed, 2);
 }
 
@@ -130,10 +130,10 @@ TEST(DisplayColorTest, HasPendingChangeReportsTrueWhileListRunsOnAnotherThread) 
     dc::Displays displays(std::move(raw));
     std::thread refresher([&] { EXPECT_EQ(displays.ModeOf(kGameMonitor, 1000), dc::Mode::kHdr); });
     outputs->WaitEntered();
-    EXPECT_TRUE(displays.HasPendingChange()) << "frame callback must hold back while another thread refreshes";
+    EXPECT_TRUE(displays.HasPendingChange(kGameMonitor, true)) << "frame callback must hold back while another thread refreshes";
     outputs->Release();
     refresher.join();
-    EXPECT_FALSE(displays.HasPendingChange());
+    EXPECT_FALSE(displays.HasPendingChange(kGameMonitor, true));
 }
 
 // A failed question used to mean SDR.
@@ -165,6 +165,37 @@ TEST(DisplayColorTest, OneSilentDisplayDoesNotHoldUpTheOthers) {
     windows.Set(kGameMonitor, true);
     EXPECT_EQ(displays.ModeOf(kGameMonitor, 1100), dc::Mode::kHdr);
     EXPECT_EQ(displays.ModeOf(kOtherMonitor, 1100), dc::Mode::kHdr) << "what it was last";
+}
+
+TEST(DisplayColorTest, APartialRefreshOnlyConfirmsTheDisplaysThatAnswered) {
+    Windows windows;
+    windows.Set(kGameMonitor, false);
+    windows.Set(kOtherMonitor, true);
+    dc::Displays displays(std::make_unique<FakeOutputs>(windows));
+    DXGI_OUTPUT_DESC1 desc{};
+    ASSERT_TRUE(displays.Describe(kGameMonitor, desc, 1000));
+
+    windows.silent = kGameMonitor;
+    windows.Set(kGameMonitor, true);
+    EXPECT_FALSE(displays.Describe(kGameMonitor, desc, 1100));
+    EXPECT_TRUE(displays.HasPendingChange(kGameMonitor, false));
+    EXPECT_FALSE(displays.HasPendingChange(kOtherMonitor, true));
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 1101), dc::Mode::kSdr) << "last known mode is still available";
+    ASSERT_TRUE(displays.Describe(kOtherMonitor, desc, 1101));
+    EXPECT_TRUE(dc::IsHdr(desc.ColorSpace));
+    EXPECT_EQ(windows.listed, 2);
+
+    // A second switch before the retry must still invalidate the responding display.
+    windows.Set(kOtherMonitor, false);
+    EXPECT_TRUE(displays.HasPendingChange(kOtherMonitor, true));
+    ASSERT_TRUE(displays.Describe(kOtherMonitor, desc, 1102));
+    EXPECT_FALSE(dc::IsHdr(desc.ColorSpace));
+    EXPECT_TRUE(displays.HasPendingChange(kOtherMonitor, true)) << "the old pool is still HDR";
+    EXPECT_FALSE(displays.HasPendingChange(kOtherMonitor, false));
+    windows.silent = nullptr;
+    ASSERT_TRUE(displays.Describe(kGameMonitor, desc, 1202));
+    EXPECT_FALSE(displays.HasPendingChange(kGameMonitor, true));
+    EXPECT_TRUE(dc::IsHdr(desc.ColorSpace));
 }
 
 // Windows gives the handle of a display that was unplugged to another one later.

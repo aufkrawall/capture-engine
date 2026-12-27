@@ -71,6 +71,9 @@ public:
         return true;
     }
 
+    // A formerly confirmed target disappeared from the latest display report. Drop queued frames too.
+    void Invalidate() { stale_.store(true, std::memory_order_release); }
+
     // The capture was made anew.
     void Reset() {
         std::lock_guard<std::mutex> lock(mutex_);
