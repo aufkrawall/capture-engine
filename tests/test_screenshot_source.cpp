@@ -247,7 +247,7 @@ TEST(ScreenshotSourceTest, ARetakeIsOneOfTheSameGame) {
 TEST(ScreenshotSourceTest, AnImageOfADisplayNobodyKnowsIsMarked) {
     const std::string capture = ReadScreenshotSource("screenshot_wgc.cpp");
     EXPECT_NE(capture.find("source.colorsUnverified = !wgc.KnowsDisplay();"), std::string::npos);
-    EXPECT_NE(capture.find("again = stale || (source.colorsUnverified && attempt + 1 < kAttempts);"),
+    EXPECT_NE(capture.find("again = stale || ((source.colorsUnverified || !delivered) && attempt + 1 < kAttempts);"),
               std::string::npos);
     const std::string source = ReadScreenshotSource();
     size_t marked = 0;

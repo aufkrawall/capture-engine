@@ -155,6 +155,7 @@ bool TryWgcScreenshot(RawScreenshot& screenshot, WgcScreenshotSource& source, HM
         if (!source.monitor && targetWindow)
             source.monitor = MonitorFromWindow(targetWindow, MONITOR_DEFAULTTONEAREST);
         HANDLE event = wgc.GetFrameArrivedEvent();
+        bool stale = false;
         if (event) {
             const uint64_t deadline = GetTickCount64() + 2000;
             for (;;) {
@@ -165,9 +166,11 @@ bool TryWgcScreenshot(RawScreenshot& screenshot, WgcScreenshotSource& source, HM
                     break;
                 WGCCapturedFrame frame;
                 const bool delivered = wgc.GetNextFrame(frame) && frame.texture;
-                const bool stale = wgc.NeedsReset();
+                stale = wgc.NeedsReset();
                 source.colorsUnverified = !wgc.KnowsDisplay();
-                again = stale || (source.colorsUnverified && attempt + 1 < kAttempts);
+                // Recreate on a discarded frame even when the recheck kept the same mode, so static content gets a
+                // fresh initial frame instead of waiting out the 2 s deadline.
+                again = stale || ((source.colorsUnverified || !delivered) && attempt + 1 < kAttempts);
                 if (delivered && !again) {
                     captured = CaptureD3D11Texture(frame.texture, frame.isHDR, screenshot);
                     if (frame.texture)
@@ -178,15 +181,16 @@ bool TryWgcScreenshot(RawScreenshot& screenshot, WgcScreenshotSource& source, HM
                     frame.texture->Release();
                 if (again)
                     break;
-                // A held-back frame woke the wait to run the deferred HDR recheck without marking a reset; keep
-                // waiting inside the remaining deadline for the next delivered frame.
+                // Final attempt exhausted without a delivered frame or reset: keep waiting inside the remaining
+                // deadline for a subsequent frame.
             }
         }
         wgc.StopCapture();
         if (again)
             LogInfo("[Screenshot] %s (attempt %d of %d)",
                     source.colorsUnverified ? "Windows does not say what the display shows"
-                                            : "The display changed while the image was taken",
+                    : stale                 ? "The display changed while the image was taken"
+                                            : "The first frame was discarded for a display recheck",
                     attempt + 1, kAttempts);
     }
     return captured;

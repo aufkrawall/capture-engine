@@ -15,9 +15,10 @@
 class CapturedHdrGame {
 public:
     struct Observation {
-        uint32_t pid = 0;  // the game Capture Engine is attached to; 0: none
-        bool hdr = false;  // it presents HDR right now
+        uint32_t pid = 0;      // the game Capture Engine is attached to; 0: none
+        bool hdr = false;      // it presents HDR right now
         bool fillsCapture = false;
+        uint64_t window = 0;   // root target window (0 when unspecified); hysteresis never crosses windows
     };
 
     // A game that switches its frame generation or resolution presents a few SDR frames in between. The brightness of the
@@ -29,7 +30,8 @@ public:
     bool Active() const { return pid_ != 0; }
 
 private:
-    uint32_t pid_ = 0;  // the HDR game in the picture
+    uint32_t pid_ = 0;     // the HDR game in the picture
+    uint64_t window_ = 0;  // the presentation target window carrying hysteresis
     uint64_t lastHdrMs_ = 0;
 };
 

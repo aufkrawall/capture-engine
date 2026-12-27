@@ -107,9 +107,11 @@ bool CapturedHdrGame::Observe(const Observation& now, uint64_t nowMs) {
     const bool shown = now.pid != 0 && now.fillsCapture;
     if (shown && now.hdr) {
         pid_ = now.pid;
+        window_ = now.window;
         lastHdrMs_ = nowMs;
-    } else if (!shown || pid_ != now.pid || nowMs - lastHdrMs_ >= kLeftHdrAfterMs) {
+    } else if (!shown || pid_ != now.pid || window_ != now.window || nowMs - lastHdrMs_ >= kLeftHdrAfterMs) {
         pid_ = 0;
+        window_ = 0;
     }
     return (before != 0) != (pid_ != 0);
 }
@@ -208,7 +210,9 @@ void WatchCapturedHdrGame(bool atOnce) {
         // Resolve the captured window itself so neither another game nor another window of the same process can
         // miscalibrate the picture actually being recorded.
         const SourcePresentation target = ReadTargetWindowPresentation(*media.pSharedMem, capturedPid, capturedWindow);
+        const HWND rootWindow = capturedWindow ? GetAncestor(capturedWindow, GA_ROOT) : nullptr;
         now.pid = capturedPid;
+        now.window = reinterpret_cast<uintptr_t>(rootWindow ? rootWindow : capturedWindow);
         now.fillsCapture = true;
         if (target.color == PresentedColor::UndeclaredScRgb && capturedPid == media.pSharedMem->GetSourcePid())
             media.sourceDisplay->Watch(target, nowMs, atOnce);

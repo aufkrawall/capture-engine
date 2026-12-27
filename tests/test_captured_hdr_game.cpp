@@ -214,6 +214,18 @@ TEST(CapturedHdrGameTest, SdrFramesOfAModeSwitchDoNotMakeTheRecordingFlicker) {
     EXPECT_FALSE(game.Active());
 }
 
+TEST(CapturedHdrGameTest, HdrHysteresisDoesNotCrossWindowsOfTheSameProcess) {
+    CapturedHdrGame game;
+    ASSERT_TRUE(game.Observe({.pid = 7, .hdr = true, .fillsCapture = true, .window = 0x1001}, 1000));
+    EXPECT_TRUE(game.Active());
+    // Brief SDR frame on the same window stays HDR for hysteresis.
+    EXPECT_FALSE(game.Observe({.pid = 7, .hdr = false, .fillsCapture = true, .window = 0x1001}, 1100));
+    EXPECT_TRUE(game.Active());
+    // Switching to another fullscreen SDR window owned by the same PID drops HDR immediately.
+    EXPECT_TRUE(game.Observe({.pid = 7, .hdr = false, .fillsCapture = true, .window = 0x2002}, 1200));
+    EXPECT_FALSE(game.Active());
+}
+
 TEST(CapturedHdrGameTest, AnotherGameDoesNotInheritTheAnswer) {
     CapturedHdrGame game;
     ASSERT_TRUE(game.Observe({.pid = 7, .hdr = true, .fillsCapture = true}, 0));
