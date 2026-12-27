@@ -564,6 +564,8 @@ struct alignas(8) CaptureState {
             return false;
         }
         screenshotRequestId.store(0, std::memory_order_release);
+        // A restarted controller numbers requests from one again.
+        screenshotCompletedRequestId.store(0, std::memory_order_relaxed);
         memset(screenshotPath, 0, sizeof(screenshotPath));
         memcpy(screenshotPath, path.data(), path.size());
         memset(screenshotCompletionEventName, 0, sizeof(screenshotCompletionEventName));
@@ -655,7 +657,10 @@ struct alignas(8) CaptureState {
         localEvent[sizeof(localEvent) - 1] = '\0';
         if (!screenshotRequestId.compare_exchange_strong(request, 0, std::memory_order_acq_rel))
             return;
-        screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Idle), std::memory_order_release);
+        // The worker can finish just before exit. Its published result belongs to the waiting controller, even
+        // when retirement is what wakes it. Only an unfinished request needs to leave Pending/Writing.
+        if (screenshotCompletedRequestId.load(std::memory_order_acquire) != request)
+            screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Idle), std::memory_order_release);
         if (eventNameOut && eventNameCap > 0) {
             std::strncpy(eventNameOut, localEvent, eventNameCap - 1);
             eventNameOut[eventNameCap - 1] = '\0';

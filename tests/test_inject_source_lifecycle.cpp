@@ -78,6 +78,21 @@ TEST_F(SourceRetirementTest, EverythingTheEndedGamePublishedGoes) {
     EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Idle);
 }
 
+TEST_F(SourceRetirementTest, ANewControllerCanReuseACompletedRequestNumber) {
+    const SourceClaim first = layout_->BeginSource(kGame);
+    auto& state = layout_->runtimeState;
+    ASSERT_TRUE(state.PostScreenshotRequest(1, kGame, "path", "first", first.attachment));
+    ASSERT_TRUE(layout_->ClaimScreenshotRequest(kGame, 1));
+    state.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Succeeded));
+    state.screenshotCompletedRequestId.store(1);
+    ASSERT_TRUE(layout_->AttachSource(kGame));
+    EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Succeeded);
+    ASSERT_TRUE(state.PostScreenshotRequest(1, kGame, "path", "second", layout_->GetSource().attachment));
+    EXPECT_TRUE(layout_->ClaimScreenshotRequest(kGame, 1));
+    ASSERT_TRUE(layout_->RetireSource(layout_->GetSource()));
+    EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Idle);
+}
+
 // The injector looked at the source, asked Windows whether it lives, and cleared the source. A game that attached in
 // between lost its place, its HDR report and its screenshot request, and nobody gave them back.
 TEST_F(SourceRetirementTest, AGameThatAttachedMeanwhileKeepsEverything) {
