@@ -1,10 +1,10 @@
 #pragma once
 
 #include "mediaengine/engine/frame_submission_result.h"
+#include "mediaengine/engine/video_frame_submission_desc.h"
 
 struct QueuedFrame;
 struct ID3D11Texture2D;
-namespace ce::cursor { struct CaptureState; }
 
 namespace ce::media::submission {
 
@@ -12,6 +12,8 @@ namespace ce::media::submission {
 // `startSelectionQpc`: for CFR frame zero, the instant it was selected for; otherwise 0.
 FrameSubmissionResultV1 Inject(const QueuedFrame& frame, const ce::cursor::CaptureState* cursor,
                                int64_t startSelectionQpc = 0);
+// Prepares the recording from a warm-up frame, which stays the caller's and is not submitted.
+InjectVideoPreparation PrepareInject(const QueuedFrame& frame);
 FrameSubmissionResultV1 ScreenGrab(const QueuedFrame& frame, int64_t mediaTimestampQpc,
                                     int64_t timelineElapsedUs, const ce::cursor::CaptureState* cursor);
 

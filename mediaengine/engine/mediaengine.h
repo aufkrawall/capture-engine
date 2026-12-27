@@ -109,10 +109,11 @@ MEDIAENGINE_API void MediaEngine_ResetRepeatFrameCache(MediaEngineHandle engine)
 MEDIAENGINE_API bool MediaEngine_PrepareFrameD3D11(MediaEngineHandle engine, void* texture, uint32_t width,
                                                    uint32_t height, bool isHDR);
 
-// Pre-open the inject video encoder, mux and conversion path for the first frame's adapter, geometry and
-// format without consuming a frame or committing frame zero.
-MEDIAENGINE_API bool MediaEngine_PrepareInjectVideo(MediaEngineHandle engine, int32_t luidLow, int32_t luidHigh,
-                                                    uint32_t width, uint32_t height, uint32_t format, bool isHDR);
+// Pre-open the inject video encoder and conversion path for a warm-up frame's adapter, geometry and format without
+// consuming the frame or committing frame zero. The mux opens only once the frame itself can be read; until then the
+// answer is AwaitingFrame, and the caller asks again with the next frame.
+MEDIAENGINE_API ce::media::InjectVideoPreparation MediaEngine_PrepareInjectVideo(MediaEngineHandle engine,
+                                                                                 const VideoFrameSubmissionDesc* frame);
 
 // Retained WGC/DXGI reservoir in the encoder's NV12/P010 (retained_frame_desc.h).
 // Query: which format the encoder would consume for this source; false only for

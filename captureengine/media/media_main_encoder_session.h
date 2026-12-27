@@ -190,7 +190,8 @@ private:
     int64_t injectStartSelectionQpc = 0;  // the instant frame zero was selected for; anchors the live grid
     uint32_t injectStartWaitTicks = 0;
     uint64_t injectStartStaleDiscards = 0;
-    bool injectEncoderPrewarmAttempted = false;
+    bool injectEncoderPrewarmDone = false;
+    uint32_t injectEncoderPrewarmUnreadable = 0;  // warm-up frames that could not open the output
     DWORD lastHealthLog;
     LARGE_INTEGER liveStartQpc{};
     uint64_t liveTicksOutput;

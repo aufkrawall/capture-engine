@@ -9,10 +9,13 @@
 #include <wrl/client.h>
 
 #include <chrono>
+#include <filesystem>
+#include <string>
 #include <thread>
 
 #include "hang_limit.h"
 #include "mediaengine/engine/mediaengine_instance.h"
+#include "test_config_shared.h"
 #include "video_encoder_test_access.h"
 
 namespace {
@@ -193,6 +196,80 @@ TEST_F(FrameFenceAcquisitionTest, AnotherProcesssHandleIsNeverTakenForOneOfThisP
         EXPECT_FALSE(frame.fence);
     }
     EXPECT_TRUE(Resolve(own.handle, 1).ok);
+}
+
+// The prewarm wrote the file's header from the first warm-up frame's description alone. When that frame could not be read
+// and the next one was HDR or of another size, the recording kept what nobody had seen.
+TEST_F(FrameFenceAcquisitionTest, ThePrewarmOpensTheOutputOnlyForAFrameThatCanBeRead) {
+    namespace fs = std::filesystem;
+    using ce::media::InjectVideoPreparation;
+    const fs::path directory = fs::path(MakeTestPath("inject_prewarm_output"));
+    std::error_code ec;
+    fs::remove_all(directory, ec);
+    ASSERT_TRUE(fs::create_directories(directory, ec) || fs::exists(directory));
+    const std::string ini = MakeTestPath("inject_prewarm_output.ini");
+    WriteTextFile(ini, "[Video]\n");
+    AppConfig config;
+    LoadConfig(ini, config);
+    DeleteFileA(ini.c_str());
+    config.video.outputDir = directory.string();
+    config.video.container = "mkv";
+    config.video.captureCursor = false;
+
+    SharedFence shared;
+    Create(shared);
+    {
+        MediaEngineInstance instance;
+        VideoEncoder encoder(instance);
+        ASSERT_TRUE(encoder.Init(config.video, 16, 16, config.video.fps, [](AVPacket*) {}));
+        ASSERT_TRUE(encoder.Start());
+        // As after a real codec open, with a stream a muxer accepts.
+        AVFormatContext* format = VideoEncoderTestAccess::FormatContext(encoder);
+        ASSERT_NE(format, nullptr);
+        ASSERT_NE(VideoEncoderTestAccess::CodecContext(encoder), nullptr);
+        VideoEncoderTestAccess::CodecContext(encoder)->time_base = {1, 60};
+        AVStream* stream = avformat_new_stream(format, nullptr);
+        ASSERT_NE(stream, nullptr);
+        stream->time_base = {1, 60};
+        stream->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
+        stream->codecpar->codec_id = AV_CODEC_ID_MJPEG;
+        stream->codecpar->format = AV_PIX_FMT_YUVJ420P;
+        stream->codecpar->width = stream->codecpar->height = 16;
+        VideoEncoderTestAccess::SetStream(encoder, stream);
+        VideoEncoderTestAccess::SetDevice(encoder, device_.Get(), context_.Get());
+        VideoEncoderTestAccess::SetInitDone(encoder, true);
+
+        VideoFrameSubmissionDesc frame;
+        frame.textureHandle = reinterpret_cast<uint64_t>(textureHandle_);
+        frame.fenceHandle = reinterpret_cast<uint64_t>(shared.handle);
+        frame.fenceValue = 1;
+        frame.sourcePid = GetCurrentProcessId();
+        frame.width = frame.height = 16;
+        frame.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+
+        const auto awaitsAnother = [&](const VideoFrameSubmissionDesc& candidate) {
+            EXPECT_EQ(encoder.PrepareInjectVideo(candidate), InjectVideoPreparation::AwaitingFrame);
+            EXPECT_FALSE(VideoEncoderTestAccess::OutputOpen(encoder));
+            EXPECT_FALSE(encoder.WasLastFrameDeferred());
+            EXPECT_TRUE(fs::is_empty(directory));
+        };
+        VideoFrameSubmissionDesc unreadable = frame;
+        unreadable.textureHandle = 0;
+        awaitsAnother(unreadable);
+        unreadable = frame;
+        unreadable.fenceHandle = reinterpret_cast<uint64_t>(notAFence_);
+        awaitsAnother(unreadable);
+        awaitsAnother(frame);  // the GPU still draws it
+
+        Complete(shared, 1);
+        EXPECT_EQ(encoder.PrepareInjectVideo(frame), InjectVideoPreparation::Prepared);
+        EXPECT_TRUE(VideoEncoderTestAccess::OutputOpen(encoder));
+
+        VideoEncoderTestAccess::SetInitDone(encoder, false);
+        encoder.Cancel();
+        encoder.Stop();
+    }
+    fs::remove_all(directory, ec);
 }
 
 }  // namespace

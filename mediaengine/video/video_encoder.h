@@ -20,6 +20,7 @@
 #include "video_encoder_diagnostics.h"
 #include "common/capture/recording_memory.h"
 #include "mediaengine/engine/retained_frame_desc.h"
+#include "mediaengine/engine/video_frame_submission_desc.h"
 #include "output_color_contract.h"
 #include "overlay_source_restore.h"
 #include "retained_yuv_overlays.h"
@@ -44,7 +45,6 @@
 #include <vector>
 #include "common/config/config.h"
 #include "common/capture/capture_policy/cfr_overload_recovery.h"
-#include "common/capture/cursor_capture_state.h"
 #include "common/capture/reserved_capture_output.h"
 #include "common/graphics/hdr_tonemap_policy.h"
 #include "common/ipc/shared_defs.h"
@@ -97,10 +97,10 @@ public:
     // tick without a fresh source frame, or a deferred inject frame.
     bool RepeatLastFrame(int64_t timestamp, bool useExplicitCfrTimeline = false);
 
-    // Prepare the deferred encoder, mux and conversion path from a screen-grab texture or an inject frame's
-    // format without assigning a CFR slot or committing the first video/audio timeline anchor.
+    // Prepare the deferred encoder, mux and conversion path from a screen-grab texture or an inject frame without
+    // assigning a CFR slot or committing the first video/audio timeline anchor. Only a readable frame opens the mux.
     bool PrepareFrameD3D11(ID3D11Texture2D* texture, uint32_t frameWidth, uint32_t frameHeight, bool isHDR);
-    bool PrepareInjectVideo(int frameWidth, int frameHeight, int format, bool isHDR);
+    ce::media::InjectVideoPreparation PrepareInjectVideo(const VideoFrameSubmissionDesc& frame);
     // Encode a D3D11 texture directly (framegrab mode - zero copy)
     bool EncodeFrameD3D11(ID3D11Texture2D* texture, int64_t pts, uint32_t frameWidth, uint32_t frameHeight, bool isHDR,
                           int32_t captureLeft, int32_t captureTop, bool useExplicitCfrTimeline = false);

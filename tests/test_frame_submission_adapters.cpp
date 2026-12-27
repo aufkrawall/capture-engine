@@ -23,6 +23,9 @@ void BindGeneration(MediaEngineHandle, uint32_t generation) {
 bool InjectExport(MediaEngineHandle, const VideoFrameSubmissionDesc* desc, ce::media::FrameSubmissionResultV1* result) {
     lastInject = *desc; *result = nextResult; calls.emplace_back("inject"); return boundaryValid;
 }
+ce::media::InjectVideoPreparation PrepareExport(MediaEngineHandle, const VideoFrameSubmissionDesc* desc) {
+    lastInject = *desc; calls.emplace_back("prepare"); return ce::media::InjectVideoPreparation::AwaitingFrame;
+}
 bool ScreenExport(MediaEngineHandle, const D3D11FrameSubmissionDesc* desc, ce::media::FrameSubmissionResultV1* result) {
     lastScreen = *desc; *result = nextResult; calls.emplace_back("screen"); return boundaryValid;
 }
@@ -36,18 +39,21 @@ struct PointerTable {
     MediaEngine_SubmitFrameWithResultV1_t inject;
     MediaEngine_SubmitFrameD3D11WithResultV1_t screen;
     MediaEngine_RepeatLastFrameWithResultV1_t repeat;
+    MediaEngine_PrepareInjectVideo_t prepare;
 };
 PointerTable ReadTable() {
     return {ce::mediaengine_api::MediaEngine_SetInjectTransportGeneration,
             ce::mediaengine_api::MediaEngine_SubmitFrameWithResultV1,
             ce::mediaengine_api::MediaEngine_SubmitFrameD3D11WithResultV1,
-            ce::mediaengine_api::MediaEngine_RepeatLastFrameWithResultV1};
+            ce::mediaengine_api::MediaEngine_RepeatLastFrameWithResultV1,
+            ce::mediaengine_api::MediaEngine_PrepareInjectVideo};
 }
 void WriteTable(const PointerTable& table) {
     ce::mediaengine_api::MediaEngine_SetInjectTransportGeneration = table.generation;
     ce::mediaengine_api::MediaEngine_SubmitFrameWithResultV1 = table.inject;
     ce::mediaengine_api::MediaEngine_SubmitFrameD3D11WithResultV1 = table.screen;
     ce::mediaengine_api::MediaEngine_RepeatLastFrameWithResultV1 = table.repeat;
+    ce::mediaengine_api::MediaEngine_PrepareInjectVideo = table.prepare;
 }
 }  // namespace
 
@@ -64,7 +70,7 @@ protected:
     void SetUp() override {
         nextResult = {}; boundaryValid = true; calls.clear(); lastGeneration = 0;
         saved_ = ReadTable();
-        WriteTable({BindGeneration, InjectExport, ScreenExport, RepeatExport});
+        WriteTable({BindGeneration, InjectExport, ScreenExport, RepeatExport, PrepareExport});
     }
     void TearDown() override { WriteTable(saved_); }
     PointerTable saved_{};
@@ -107,6 +113,21 @@ TEST_F(FrameSubmissionAdapterTest, InjectBindsGenerationAndPreservesSourceContra
     EXPECT_EQ(lastInject.startSelectionQpc, 0) << "only frame zero names its selection instant";
     EXPECT_TRUE(lastInject.isShmem); EXPECT_EQ(lastInject.shmemSlot, 1);
     EXPECT_TRUE(frame.injectRingLease);
+}
+
+// The prewarm looks at the frame itself, so it needs what a submission needs.
+TEST_F(FrameSubmissionAdapterTest, PrepareInjectNamesTheFrameUnderItsGeneration) {
+    QueuedFrame frame;
+    frame.sharedHandle = reinterpret_cast<HANDLE>(uint64_t{31});
+    frame.fenceHandle = reinterpret_cast<HANDLE>(uint64_t{32});
+    frame.fenceValue = 33; frame.sourcePid = 34; frame.transportGeneration = 35;
+    frame.width = 36; frame.height = 37; frame.isHDR = true;
+    EXPECT_EQ(submission::PrepareInject(frame), InjectVideoPreparation::AwaitingFrame);
+    EXPECT_EQ(calls, (std::vector<std::string>{"generation", "prepare"}));
+    EXPECT_EQ(lastGeneration, 35u);
+    EXPECT_EQ(lastInject.textureHandle, 31u); EXPECT_EQ(lastInject.fenceHandle, 32u);
+    EXPECT_EQ(lastInject.fenceValue, 33u); EXPECT_EQ(lastInject.sourcePid, 34u);
+    EXPECT_EQ(lastInject.width, 36u); EXPECT_EQ(lastInject.height, 37u); EXPECT_TRUE(lastInject.isHDR);
 }
 
 TEST_F(FrameSubmissionAdapterTest, ScreenGrabSeparatesMediaTimestampAndScheduledTimeline) {
