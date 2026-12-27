@@ -1,12 +1,16 @@
 #pragma once
 
+namespace DXGIShared {
+class PresentColorScope;
+}
+
 namespace DXGIShared::detail {
 // Vtable, inline, Present1 fallback and foreign forwarding views share one
 // receiver transaction. Independent nested swapchains keep independent pacing.
 class PresentPacingScope {
 public:
-    PresentPacingScope(const void* receiver, bool allowed)
-        : receiver_(receiver), allowed_(allowed), previous_(current_), owner_(this) {
+    PresentPacingScope(const void* receiver, bool allowed, PresentColorScope* colors = nullptr)
+        : receiver_(receiver), allowed_(allowed), previous_(current_), owner_(this), colors_(colors) {
         for (auto* prior = previous_; prior; prior = prior->previous_) {
             if (prior->receiver_ == receiver) { owner_ = prior->owner_; break; }
         }
@@ -16,6 +20,14 @@ public:
     PresentPacingScope(const PresentPacingScope&) = delete;
     PresentPacingScope& operator=(const PresentPacingScope&) = delete;
     void Suppress() { owner_->allowed_ = false; }
+    // Original-call forwarding adds a pacing view without starting another colour observation.
+    static PresentColorScope* CurrentColors() {
+        for (auto* scope = current_; scope; scope = scope->previous_) {
+            if (scope->colors_)
+                return scope->colors_;
+        }
+        return nullptr;
+    }
     static bool ClaimWait(const void* receiver) {
         for (auto* scope = current_; scope; scope = scope->previous_) {
             if (scope->receiver_ != receiver) continue;
@@ -32,5 +44,6 @@ private:
     bool allowed_, waited_ = false;
     PresentPacingScope* previous_;
     PresentPacingScope* owner_;
+    PresentColorScope* colors_;
 };
 }  // namespace DXGIShared::detail

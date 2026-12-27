@@ -334,8 +334,7 @@ PresentCallContext CapturePresentCallContext(IDXGISwapChain* pSwapChain,
 
 namespace DXGIShared {
 HRESULT STDMETHODCALLTYPE DetourPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags) {
-    PresentColorScope colors(pSwapChain);
-    detail::PresentPacingScope pacing(pSwapChain, (Flags & DXGI_PRESENT_TEST) == 0);
+    PresentColorScope pacing(pSwapChain, (Flags & DXGI_PRESENT_TEST) == 0);
     if (ce::translated_swapchain::HasNativeOwner(pSwapChain)) {
         pacing.Suppress();
         return CallOriginalPresent(pSwapChain, SyncInterval, Flags);

@@ -223,12 +223,15 @@ TEST(DxgiColorSpaceKnowledgeTest, OnlyTheMatchingSuccessfulPresentPublishesItsCo
     FakeCountingSwapChain game(0), nested(0);
     ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&game, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
     using DXGIShared::PresentColorScope;
-    PresentColorScope outer(&game);
+    PresentColorScope outer(&game, true);
     ASSERT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &game, desc));
     EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::NotReported);
     desc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     {
-        PresentColorScope inner(&nested);
+        PresentColorScope inner(&nested, true);
+        DXGIShared::detail::PresentPacingScope forwarding(&nested, true);
+        EXPECT_TRUE(DXGIShared::detail::PresentPacingScope::ClaimWait(&nested));
+        EXPECT_FALSE(DXGIShared::detail::PresentPacingScope::ClaimWait(&nested));
         ASSERT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &nested, desc));
         PresentColorScope::Finish(S_OK, memory.get());
     }
@@ -237,7 +240,7 @@ TEST(DxgiColorSpaceKnowledgeTest, OnlyTheMatchingSuccessfulPresentPublishesItsCo
     EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Sdr);
     desc.BufferDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
     for (HRESULT result : {static_cast<HRESULT>(DXGI_STATUS_OCCLUDED), S_OK}) {
-        PresentColorScope wrapper(&nested, &game);
+        PresentColorScope wrapper(&nested, true, &game);
         ASSERT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &game, desc));
         PresentColorScope::Finish(result, memory.get());
         EXPECT_EQ(memory->PresentedColors().Of(pid), result == S_OK ? PresentedColor::Hdr : PresentedColor::Sdr);

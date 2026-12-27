@@ -3,38 +3,35 @@
 #include <dxgi.h>
 
 #include "common/ipc/shared_defs.h"
+#include "dxgi_shared_detail/present_pacing_scope.h"
 
 namespace DXGIShared {
 
 // Capture inspects the backbuffer before Present. Publish the observation for the process only once
 // the corresponding call succeeds. A nested presenter has its own result, even on the same thread.
-class PresentColorScope {
+class PresentColorScope final : public detail::PresentPacingScope {
 public:
-    explicit PresentColorScope(IDXGISwapChain* receiver, IDXGISwapChain* wrapper = nullptr)
-        : previous_(current_), receiver_(receiver), wrapper_(wrapper) {
-        current_ = this;
-    }
-    ~PresentColorScope() { current_ = previous_; }
+    PresentColorScope(IDXGISwapChain* receiver, bool allowed, IDXGISwapChain* wrapper = nullptr)
+        : PresentPacingScope(receiver, allowed, this), output_(receiver), wrapper_(wrapper) {}
     PresentColorScope(const PresentColorScope&) = delete;
     PresentColorScope& operator=(const PresentColorScope&) = delete;
 
     static bool Defer(SharedMemoryLayout* memory, IDXGISwapChain* chain, const PresentedSwapchain& picture,
                       DXGI_FORMAT format) {
-        if (!current_ || (current_->receiver_ != chain && current_->wrapper_ != chain))
+        auto* current = CurrentColors();
+        if (!current || (current->output_ != chain && current->wrapper_ != chain))
             return false;
-        current_->mapping_ = memory;
-        current_->chain_ = chain;
-        current_->picture_ = picture;
-        current_->format_ = format;
+        current->mapping_ = memory;
+        current->chain_ = chain;
+        current->picture_ = picture;
+        current->format_ = format;
         return true;
     }
 
     static void Finish(HRESULT result, SharedMemoryLayout* live);
 
 private:
-    inline static thread_local PresentColorScope* current_ = nullptr;
-    PresentColorScope* previous_;
-    IDXGISwapChain* receiver_;
+    IDXGISwapChain* output_;
     IDXGISwapChain* wrapper_;
     SharedMemoryLayout* mapping_ = nullptr;  // identity only, never dereferenced
     IDXGISwapChain* chain_ = nullptr;

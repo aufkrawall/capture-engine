@@ -20,8 +20,7 @@
 namespace DXGIShared {
 HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags,
                                          const DXGI_PRESENT_PARAMETERS* pPresentParameters) {
-    detail::PresentPacingScope pacing(pSwapChain, (Flags & DXGI_PRESENT_TEST) == 0);
-    PresentColorScope colors(pSwapChain);
+    PresentColorScope pacing(pSwapChain, (Flags & DXGI_PRESENT_TEST) == 0);
     if (ce::translated_swapchain::HasNativeOwner(pSwapChain)) {
         pacing.Suppress();
         return CallOriginalPresent1(pSwapChain, SyncInterval, Flags, pPresentParameters);

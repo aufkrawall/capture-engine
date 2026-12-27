@@ -134,12 +134,13 @@ static void PublishPicture(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swa
 }
 
 void PresentColorScope::Finish(HRESULT result, SharedMemoryLayout* live) {
-    if (!current_ || !current_->mapping_)
+    auto* current = CurrentColors();
+    if (!current || !current->mapping_)
         return;
-    const bool publish = result == S_OK && current_->mapping_ == live;
-    current_->mapping_ = nullptr;
+    const bool publish = result == S_OK && current->mapping_ == live;
+    current->mapping_ = nullptr;
     if (publish)
-        PublishPicture(live, current_->chain_, current_->picture_, current_->format_);
+        PublishPicture(live, current->chain_, current->picture_, current->format_);
 }
 
 bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,

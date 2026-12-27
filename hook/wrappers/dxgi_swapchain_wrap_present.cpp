@@ -193,8 +193,7 @@ HRESULT STDMETHODCALLTYPE CWrapDXGISwapChain::Present(UINT SyncInterval, UINT Fl
     }
     auto realSwapchainGuard = ::ce::make_scope_guard([&] { if (pRealCached) pRealCached->Release(); });
     const int32_t acquireUs = phaseClock.ElapsedUs(acquireStartUs);
-    DXGIShared::detail::PresentPacingScope pacing(pRealCached, (Flags & DXGI_PRESENT_TEST) == 0);
-    DXGIShared::PresentColorScope colors(pRealCached, this);
+    DXGIShared::PresentColorScope pacing(pRealCached, (Flags & DXGI_PRESENT_TEST) == 0, this);
     if ((Flags & DXGI_PRESENT_TEST) || HookIsShuttingDown() || ce::translated_swapchain::HasNativeOwner(pRealCached)) {
         pacing.Suppress();
         return pRealCached ? pRealCached->Present(SyncInterval, Flags) : DXGI_ERROR_INVALID_CALL;
@@ -584,8 +583,7 @@ HRESULT STDMETHODCALLTYPE CWrapDXGISwapChain::Present1(UINT SyncInterval, UINT P
         if (pReal1Cached) pReal1Cached->AddRef();
     }
     auto realSwapchainGuard = ::ce::make_scope_guard([&] { if (pReal1Cached) pReal1Cached->Release(); });
-    DXGIShared::detail::PresentPacingScope pacing(pReal1Cached, (PresentFlags & DXGI_PRESENT_TEST) == 0);
-    DXGIShared::PresentColorScope colors(pReal1Cached, this);
+    DXGIShared::PresentColorScope pacing(pReal1Cached, (PresentFlags & DXGI_PRESENT_TEST) == 0, this);
     if ((PresentFlags & DXGI_PRESENT_TEST) || HookIsShuttingDown() || ce::translated_swapchain::HasNativeOwner(pReal1Cached)) {
         pacing.Suppress();
         return pReal1Cached ? pReal1Cached->Present1(SyncInterval, PresentFlags, pPresentParameters) : DXGI_ERROR_INVALID_CALL;
