@@ -20,6 +20,14 @@ namespace ce::screenshot_request {
 // number << 40 | payload << 36 | status << 32 | error
 inline constexpr uint64_t kMaxId = 0xFFFFFF;  // of one controller; it counts from 1
 
+// A larger one would be packed as another request's.
+inline constexpr bool IsId(uint64_t id) {
+    return id != 0 && id <= kMaxId;
+}
+
+static_assert(static_cast<uint32_t>(ScreenshotRequestStatus::Failed) <= 0xF &&
+              static_cast<uint32_t>(ScreenshotPayloadKind::RawV2) <= 0xF);
+
 inline constexpr uint64_t Pack(const ScreenshotRequestState& state) {
     return (state.id << 40) | (static_cast<uint64_t>(state.payload) << 36) |
            (static_cast<uint64_t>(state.status) << 32) | state.error;
@@ -53,7 +61,7 @@ inline ScreenshotRequestState CaptureState::ScreenshotRequest() const {
 
 inline bool CaptureState::PostScreenshotRequest(uint64_t requestId, uint32_t targetPid, std::string_view path,
                                                 std::string_view completionEvent, uint32_t targetAttachment) {
-    if (requestId == 0 || requestId > ce::screenshot_request::kMaxId || targetPid == 0 ||
+    if (!ce::screenshot_request::IsId(requestId) || targetPid == 0 ||
         path.size() >= sizeof(screenshotPath) || completionEvent.size() >= sizeof(screenshotCompletionEventName)) {
         return false;
     }
@@ -92,14 +100,14 @@ inline bool CaptureState::ClaimScreenshotRequest(uint32_t pid, uint64_t requestI
 inline bool CaptureState::FinishScreenshotRequest(uint64_t requestId, ScreenshotRequestStatus status, uint32_t error,
                                                   ScreenshotPayloadKind payload) {
     uint64_t claimed = ce::screenshot_request::Unfinished(requestId, ScreenshotRequestStatus::Writing);
-    return requestId != 0 &&
+    return ce::screenshot_request::IsId(requestId) &&
            screenshotRequest.compare_exchange_strong(
                claimed, ce::screenshot_request::Pack({requestId, status, payload, error}), std::memory_order_acq_rel);
 }
 
 inline bool CaptureState::RefuseScreenshotRequest(uint64_t requestId, ScreenshotRequestStatus status, uint32_t error) {
     uint64_t pending = ce::screenshot_request::Unfinished(requestId, ScreenshotRequestStatus::Pending);
-    return requestId != 0 &&
+    return ce::screenshot_request::IsId(requestId) &&
            screenshotRequest.compare_exchange_strong(
                pending, ce::screenshot_request::Pack({requestId, status, ScreenshotPayloadKind::None, error}),
                std::memory_order_acq_rel);

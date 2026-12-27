@@ -86,5 +86,5 @@ bool ReserveScreenshotWorkerSlot();
 void ReleaseScreenshotWorkerSlot();
 void SubmitReservedScreenshotTask(ScreenshotTask&& task);
 
-// Reserve-and-submit for producers that already hold the finished pixels.
+// Reserve-and-submit for producers that already hold the finished pixels. A busy worker ends the claimed request.
 bool EnqueueScreenshotTask(ScreenshotTask&& task);

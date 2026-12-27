@@ -376,8 +376,11 @@ void SubmitReservedScreenshotTask(ScreenshotTask&& task) {
 bool EnqueueScreenshotTask(ScreenshotTask&& task) {
     std::lock_guard<std::mutex> lock(g_workerMutex);
     ScreenshotWorkerQueue* worker = AcquireWorker();
-    if (!worker || !worker->Reserve())
+    if (!worker || !worker->Reserve()) {
+        CompleteScreenshotRequestForEvent(task.sharedMemory, task.requestId, ScreenshotRequestStatus::Busy, ERROR_BUSY,
+                                          ScreenshotPayloadKind::None, task.completionEventName);
         return false;
+    }
     worker->SubmitReserved(std::move(task));
     return true;
 }

@@ -101,6 +101,18 @@ TEST_F(ScreenshotRequestProtocolTest, TheFirstToEndARequestDecides) {
     ExpectState(0, Status::Idle);
 }
 
+TEST_F(ScreenshotRequestProtocolTest, ANumberOutOfRangeIsNobodysRequest) {
+    constexpr uint64_t kAliasOfOne = ce::screenshot_request::kMaxId + 2;
+    ASSERT_TRUE(Post(1));
+    EXPECT_FALSE(state_.RefuseScreenshotRequest(kAliasOfOne, Status::Failed, 5));
+    EXPECT_FALSE(state_.ClaimScreenshotRequest(kGame, kAliasOfOne));
+    EXPECT_EQ(state_.TakeScreenshotResult(kAliasOfOne).id, 0u);
+    ExpectState(1, Status::Pending);
+    ASSERT_TRUE(state_.ClaimScreenshotRequest(kGame, 1));
+    EXPECT_FALSE(Finish(kAliasOfOne, Status::Succeeded));
+    ExpectState(1, Status::Writing);
+}
+
 // Two capture paths of one game saw the request. The one that did not get it reported the other's as busy.
 TEST_F(ScreenshotRequestProtocolTest, OnlyTheClaimantEndsAClaimedRequest) {
     ASSERT_TRUE(Post(1));
