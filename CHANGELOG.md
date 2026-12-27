@@ -18,6 +18,16 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **Measured PC latency in games with an older Streamline version:** games such as Horizon Zero Dawn Remastered report their Reflex frame times under an older function name that Capture Engine did not know. The overlay showed "Latency est." there and now shows "PC Latency~".
 - **Screen capture while switching HDR** — If Windows temporarily loses track of one display, capture now rechecks that display's colours and continues to notice HDR switches on the others. Pictures that arrive during such a check are kept until it is done, so the last one before the screen stands still is not lost.
 
+- **Recordings with the wrong size or colours after a failed first frame** — When the first picture from a game could not be read, Capture Engine still took its size and colours for the whole recording, so an HDR game could be recorded in SDR. It now waits for a picture it can read.
+
+- **Screenshots stopped working after a cancelled one** — If a game closed or a screenshot timed out right while Capture Engine cancelled it, the next screenshot could be lost and later ones no longer came from the game.
+
+- **HDR while a game replaces its output** — A game that replaced its output while the old one was still being removed could briefly count as SDR.
+
+- **HDR of games that use DirectX and Vulkan in one window** — A small SDR picture, such as a video, no longer decides about the colours of the much larger HDR picture in the same window.
+
+- **Brightness of the desktop and mouse pointer after changing displays** — When a game or window moved to another display and straight back, an outdated Windows SDR brightness could be used for about a second.
+
 - **Automatic screenshots during a game switch** — If the original game stops responding and another takes over, Capture Engine cancels the screenshot instead of saving the replacement game's desktop image.
 
 - **Screenshots when a game closes** — A finished screenshot now survives the game exiting before it is saved. Restarting the controller can no longer make its first request look like an earlier one.
