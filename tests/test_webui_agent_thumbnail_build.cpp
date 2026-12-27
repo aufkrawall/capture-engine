@@ -19,6 +19,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "frontend/agent/agent_paths.h"
 #include "tests/hang_limit.h"
@@ -254,9 +255,14 @@ TEST_F(ThumbnailBuildTest, OneSlowFileDoesNotHoldUpAnother) {
     EXPECT_FALSE(builder.Build(job(L"late", 90), kShort).has_value());
     EXPECT_FALSE(builder.Building(job(L"late", 90).key));
     stuck.Release();
-    size_t finished = 0;
-    while (finished < kMaxThumbnailBuilds)
-        finished += builder.TakeFinished().size();
+    std::vector<uint64_t> slow = {1};
+    for (uint64_t index = 3; index < 2 + kMaxThumbnailBuilds; ++index)
+        slow.push_back(index);
+    for (const uint64_t index : slow) {
+        // Collects the one that is running, as soon as it says it is done.
+        const auto done = builder.Build(job(L"stuck" + std::to_wstring(index), index), ce::test_support::kHangLimit);
+        ASSERT_TRUE(done.has_value()) << "slow thumbnail " << index << " did not finish";
+    }
     const auto late = builder.Build(job(L"late", 90), ce::test_support::kHangLimit);
     if (!late)
         FAIL() << "the queued thumbnail did not finish";

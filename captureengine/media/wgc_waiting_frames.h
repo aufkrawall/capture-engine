@@ -7,6 +7,7 @@
 #include <mutex>
 #include <utility>
 
+#include "common/capture/capture_pipeline_policy.h"
 #include "common/capture/wgc_pool_lease.h"
 
 namespace ce::wgc {
@@ -28,6 +29,10 @@ enum class FrameTake : uint8_t {
 // `Display` answers for the display: Changed() is true once it shows something else than what was captured, Confirmed()
 // while it is known to show the same. `Release` gives back what a frame holds beside its lease. Frames are produced by
 // one thread at a time; everything here may be called from several.
+//
+// A frame that makes room leaves its `sourceFrameSpan` to the one after it, or the source would look slower to whoever
+// estimates its rate. The sum is exact while it waits; a frame is taken with 1 when it exceeds kWgcMaxSourceFrameSpan,
+// which stands for a gap that says nothing about the rate.
 template <typename Frame, typename Release>
 class WaitingFrames {
     struct Entry {
@@ -97,13 +102,17 @@ public:
         const int64_t key = KeyOf(frame);
         if (!entries_.empty() && !entries_.back().beingReplaced && key > 0 && key == KeyOf(entries_.back().frame) &&
             !frame.duplicateSourceTimestamp) {
+            frame.sourceFrameSpan += entries_.back().frame.sourceFrameSpan;
             Drop(entries_.back().frame);
             entries_.back().frame = std::move(frame);
             return;
         }
         entries_.push_back({std::move(frame), false});
-        while (entries_.size() > kMaxFrames)
+        while (entries_.size() > kMaxFrames) {
+            const uint32_t span = entries_.front().beingReplaced ? 0u : entries_.front().frame.sourceFrameSpan;
             DropFront();
+            entries_.front().frame.sourceFrameSpan += span;
+        }
     }
 
     template <typename Display>
@@ -127,6 +136,8 @@ public:
         }
         next = std::move(front.frame);
         entries_.pop_front();
+        if (next.sourceFrameSpan > capture_policy::kWgcMaxSourceFrameSpan)
+            next.sourceFrameSpan = 1;
         return FrameTake::Taken;
     }
 
@@ -195,7 +206,6 @@ private:
         std::lock_guard<std::mutex> lock(mutex_);
         const auto place = ReplacedPlace();
         if (place != entries_.end()) {
-            // The next frame now stands for the source frames of this one too, or the source would look slower.
             const auto next = entries_.erase(place);
             if (next != entries_.end())
                 next->frame.sourceFrameSpan += overwritten.sourceFrameSpan;

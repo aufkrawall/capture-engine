@@ -394,6 +394,39 @@ TEST_F(WgcWaitingFramesTest, AQueueNobodyTakesFromKeepsTheNewestFrames) {
     ASSERT_EQ(taken_.size(), Queue::kMaxFrames);
     EXPECT_EQ(taken_.front(), 6);
     EXPECT_EQ(taken_.back(), kArrived);
+    EXPECT_EQ(spans_.front(), 6u) << "it stands for the five that were dropped before it as well";
+    EXPECT_TRUE(std::all_of(spans_.begin() + 1, spans_.end(), [](uint32_t span) { return span == 1; }));
+    ExpectNothingLeaked();
+}
+
+// Beyond the limit it is a gap and no longer a thinned source. What is added later must not make it look like one again.
+TEST_F(WgcWaitingFramesTest, AFrameThatStandsForTooManyCountsAsAGap) {
+    constexpr int kMost = static_cast<int>(ce::capture_policy::kWgcMaxSourceFrameSpan);
+    const auto spanAfterReplacing = [this](int arrived) {
+        UsePool(1);
+        spans_.clear();
+        display_.confirmed = false;
+        for (int id = 1; id <= arrived; ++id)
+            Arrive(id);
+        display_.confirmed = true;
+        Pull();
+        ExpectNothingLeaked();
+        return spans_.size() == 1 ? spans_.front() : 0u;
+    };
+    EXPECT_EQ(spanAfterReplacing(kMost), static_cast<uint32_t>(kMost));
+    EXPECT_EQ(spanAfterReplacing(kMost + 1), 1u);
+    EXPECT_EQ(spanAfterReplacing(kMost + 10), 1u);
+
+    const int kArrived = static_cast<int>(Queue::kMaxFrames) + kMost;
+    UsePool(static_cast<uint32_t>(kArrived));
+    spans_.clear();
+    display_.confirmed = false;
+    for (int id = 1; id <= kArrived; ++id)
+        Arrive(id);
+    display_.confirmed = true;
+    Pull();
+    ASSERT_EQ(spans_.size(), Queue::kMaxFrames);
+    EXPECT_EQ(spans_.front(), 1u) << "dropped by the queue instead of replaced";
     ExpectNothingLeaked();
 }
 
