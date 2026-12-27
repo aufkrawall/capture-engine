@@ -11,7 +11,8 @@
   let a D3D12 path that had not claimed the request end that of the path that had (`Busy` while its readback ran).
 - `SpeakingSwapchain::PublishIfSpeaking` / `Ended(withdraw)`: end plus withdrawal is one step for a publisher. The Vulkan layer had
   the same gap as DXGI (`LayerIPC_SwapchainDestroyed`) and uses the same calls.
-- `SettleTargetWindowColor`: known sizes that differ are two pictures, also with one HWND. `PictureOf()` still joins those.
+- One window, two known sizes: two pictures only if the colours contradict as well, for the captured window and the source alike.
+  Size alone (the first version, captured window only) would split a back buffer that a translation scales.
 - `SdrWhiteLevel`: an answer counts only for the display selection it was asked under.
 
 ### 2026-12-27 - Nine findings of a review of everything since 0.1.7169 (branch `fix/release-review-findings`)

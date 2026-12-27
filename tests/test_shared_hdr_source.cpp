@@ -297,6 +297,37 @@ TEST_F(SharedHdrSourceTest, TwoWindowsAreTwoPictures) {
     EXPECT_EQ(reports.Of(kOther, vulkan).window, 0u);
 }
 
+// The captured window told a small SDR video from the HDR game around it, and everybody who asked for the source's picture
+// got the video's colours.
+TEST_F(SharedHdrSourceTest, InOneWindowSizeAndColoursTellTwoPicturesApart) {
+    constexpr uint32_t kWindow = 0x10;
+    constexpr uint64_t kLarge = 3840ull * 2160;
+    constexpr uint64_t kSmall = 640ull * 360;
+    using enum PresentedColor;
+    auto& reports = layout_->PresentedColors();
+    layout_->SetSourcePid(kGame);
+    const auto sourceShows = [&](PresentedColor dxgi, uint64_t dxgiPixels, PresentedColor vulkan, uint64_t vulkanPixels) {
+        EXPECT_TRUE(reports.Report(kGame, {dxgi, kWindow, dxgiPixels}, PresentedColorObserver::kDxgi));
+        EXPECT_TRUE(reports.Report(kGame, {vulkan, kWindow, vulkanPixels}, PresentedColorObserver::kVulkan));
+        return layout_->ReadSourcePresentation().color;
+    };
+    EXPECT_EQ(sourceShows(Hdr, kLarge, Sdr, kSmall), Hdr);
+    EXPECT_TRUE(layout_->SourcePresentsHDR());
+    EXPECT_EQ(sourceShows(UndeclaredScRgb, kLarge, Sdr, kSmall), UndeclaredScRgb);
+    EXPECT_EQ(sourceShows(Sdr, kLarge, Hdr, kSmall), Sdr);
+    EXPECT_EQ(sourceShows(Sdr, kSmall, Hdr, kLarge), Hdr);
+    EXPECT_EQ(sourceShows(Hdr, kSmall, Sdr, kLarge), Sdr);
+
+    // One picture: a translation scales the game's back buffer to the window.
+    EXPECT_EQ(sourceShows(UndeclaredScRgb, kSmall, Hdr, kLarge), UndeclaredScRgb);
+    EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, Hdr, PresentedColorObserver::kVulkan, kWindow, kLarge),
+              SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB);
+    EXPECT_EQ(sourceShows(Undeclared, kLarge, Hdr, kSmall), Hdr);
+    // Equal or unknown sizes: the surface is what reaches the display.
+    EXPECT_EQ(sourceShows(Hdr, kLarge, Sdr, kLarge), Sdr);
+    EXPECT_EQ(sourceShows(Hdr, 0, Sdr, kLarge), Sdr);
+}
+
 // Window, size and colour went out one after the other: for a moment the new window had the colours of the old one.
 TEST_F(SharedHdrSourceTest, ASwapchainIsReportedAsAWhole) {
     const PresentedSwapchain first{PresentedColor::Hdr, 0x10, 3840ull * 2160};

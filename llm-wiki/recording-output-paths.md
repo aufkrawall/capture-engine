@@ -274,7 +274,10 @@ from then on. Rules:
   (`PresentedColorObserver`) and `SettlePresentedColor` joins them: the Vulkan swapchain decides while there is one, since
   its colour space is never in doubt; DXGI only adds what it left undeclared. With one value the last of the two to
   present won, frame by frame. That holds for one window (ABI 90): in two they see two swapchains, the larger picture is
-  the game's (`PictureOf`), and a frame takes nothing from the other observer (`FrameColor`).
+  the game's (`PictureOf`), and a frame takes nothing from the other observer (`FrameColor`). In one window two known sizes
+  are two pictures only if their colours contradict as well (`CanBeSameSwapchain`): a translation such as DXVK scales a smaller
+  back buffer to the window, which is one picture with two sizes. The captured window follows the same rule, with a child
+  surface counted as the window itself.
 - The Vulkan layer reports after a Present that succeeded (`ce::vulkan_present::Presented`, own result in `pResults`), and
   only takes its place back before it (`LayerIPC_ClaimPresentation`). DXGI defers a matching receiver or wrapper's
   observation to S_OK (`PresentColorScope`). Nested calls have separate results. An independent FG callback with
