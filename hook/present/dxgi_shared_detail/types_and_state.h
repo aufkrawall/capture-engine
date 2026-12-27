@@ -241,6 +241,8 @@ ce::presentation_color::PresentationContract ResolveSwapChainPresentationContrac
 // process (speaking_swapchain.h); what a tool window beside the game shows is neither reported nor captured.
 bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
                           const DXGI_SWAP_CHAIN_DESC& desc);
+// Ends `swapChain` in DXGI's speaking-swapchain tracker and withdraws the DXGI colour report if it was speaking.
+void NoteSwapChainEnded(IDXGISwapChain* swapChain);
 // What a frame copied from `swapChain` now is presented as.
 FrameColorStamp FrameColorOf(const SharedMemoryLayout& sharedMemory, IDXGISwapChain* swapChain, DXGI_FORMAT format);
 PerformanceMetrics* GetPerformanceMetrics();

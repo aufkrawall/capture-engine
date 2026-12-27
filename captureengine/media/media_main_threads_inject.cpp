@@ -390,7 +390,7 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     const SourceClaim sessionSource = MediaState().pSharedMem->GetSource();
                     const uint32_t sessionSourcePid = sessionSource.pid;
                     const uint64_t vulkanLayerClaim =
-                        MediaState().pSharedMem->runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
+                        MediaState().pSharedMem->runtimeState.VulkanRendererClaimFor(slot.sourcePid, sessionSourcePid);
                     const uint32_t claimRendererPid = ce::vulkan_layer_claim::RendererPid(vulkanLayerClaim);
                     const uint32_t claimClientPid = ce::vulkan_layer_claim::ClientPid(vulkanLayerClaim);
                     const auto sourceAdmission = sessionSource && slot.sourceAttachment == sessionSource.attachment

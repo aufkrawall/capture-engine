@@ -4,6 +4,7 @@
 #include <string>
 
 #include "common/capture/inject_frame_source_policy.h"
+#include "common/ipc/shared_defs.h"
 #include "source_fragment_reader.h"
 
 using ce::inject_frame_source::Admission;
@@ -136,7 +137,7 @@ TEST(InjectFrameSourcePolicyTest, MediaInjectThreadAdmitsVerifiedSplitRenderers)
 
     const size_t pin = source.find("// Pin the frame's source PID to the process that owns this capture session.");
     ASSERT_NE(pin, std::string::npos);
-    const size_t claim = source.find("runtimeState.vulkanLayerClaim.load(std::memory_order_acquire)", pin);
+    const size_t claim = source.find("runtimeState.VulkanRendererClaimFor(slot.sourcePid, sessionSourcePid)", pin);
     const size_t classify = source.find("ce::inject_frame_source::Classify(", pin);
     const size_t verify = source.find("splitRendererVerification.Verify(slot.sourcePid, sessionSourcePid,", pin);
     const size_t drop = source.find("if (!sourceAdmitted) {", pin);
@@ -152,6 +153,15 @@ TEST(InjectFrameSourcePolicyTest, MediaInjectThreadAdmitsVerifiedSplitRenderers)
     EXPECT_LT(drop, assign);
     // The raw PID comparison that rejected every NvRemixBridge.exe frame must not return.
     EXPECT_EQ(source.find("slot.sourcePid != sessionSourcePid) {", pin), std::string::npos);
+
+    // Consumer admission must continue matching game A's split renderer even after game B overwrites vulkanLayerClaim.
+    CaptureState state;
+    state.PublishVulkanLayerClaim(101, 100);
+    state.PublishVulkanLayerClaim(201, 200);
+    const uint64_t resolved = state.VulkanRendererClaimFor(101, 100);
+    EXPECT_EQ(ce::inject_frame_source::Classify(101, 100, ce::vulkan_layer_claim::RendererPid(resolved),
+                                                ce::vulkan_layer_claim::ClientPid(resolved)),
+              Admission::kSplitRendererCandidate);
 
     // The split renderer owns the handles, but not the window: the cursor is
     // mapped through the session source's client area.

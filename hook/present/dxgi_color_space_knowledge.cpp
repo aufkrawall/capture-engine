@@ -9,6 +9,7 @@
 #include "speaking_swapchain.h"
 
 #include <atomic>
+#include <memory>
 
 namespace DXGIShared {
 namespace {
@@ -20,6 +21,9 @@ struct FirstSight {
 // {9E4B2F07-6C31-4A58-B2D9-1F7A3C5E8D40}
 constexpr GUID kCESwapChainFirstSightGuid = {
     0x9e4b2f07, 0x6c31, 0x4a58, {0xb2, 0xd9, 0x1f, 0x7a, 0x3c, 0x5e, 0x8d, 0x40}};
+// {4A1D72C8-9B3E-46F1-A82D-5C0E7F1B39A2}
+constexpr GUID kCESwapChainSpeakerLifetimeGuid = {
+    0x4a1d72c8, 0x9b3e, 0x46f1, {0xa8, 0x2d, 0x5c, 0x0e, 0x7f, 0x1b, 0x39, 0xa2}};
 
 bool QueryFirstSight(IDXGISwapChain* swapChain, FirstSight* sight) {
     UINT storedSize = sizeof(*sight);
@@ -47,9 +51,75 @@ bool DxgiWindowVisible(uintptr_t hwnd) {
     return IsWindowVisible(reinterpret_cast<HWND>(hwnd)) != FALSE;
 }
 
-ce::SpeakingSwapchain& DxgiSpeakingSwapchain() {
-    static ce::SpeakingSwapchain s_speaker;
+const std::shared_ptr<ce::SpeakingSwapchain>& DxgiSpeakingSwapchainShared() {
+    static const auto s_speaker = std::make_shared<ce::SpeakingSwapchain>();
     return s_speaker;
+}
+
+ce::SpeakingSwapchain& DxgiSpeakingSwapchain() {
+    return *DxgiSpeakingSwapchainShared();
+}
+
+void EndSpeakingSwapchainKey(ce::SpeakingSwapchain& speaker, uint64_t swapchainKey,
+                             SharedMemoryLayout* fallbackMemory = nullptr) {
+    if (!speaker.Ended(swapchainKey) || HookIsShuttingDown())
+        return;
+    SharedMemoryLayout* const memory = fallbackMemory ? fallbackMemory : GetHookSharedMemory();
+    if (memory)
+        memory->PresentedColors().Withdraw(GetCurrentProcessId(), PresentedColorObserver::kDxgi);
+}
+
+// Attached to the speaking swapchain via DXGI SetPrivateDataInterface so even unwrapped swapchains release ownership
+// at exact COM destruction time without keeping a raw pointer or a timer.
+class SwapChainSpeakerLifetimeSentinel final : public IUnknown {
+public:
+    SwapChainSpeakerLifetimeSentinel(uint64_t swapchainKey, std::weak_ptr<ce::SpeakingSwapchain> speaker)
+        : swapchainKey_(swapchainKey), speaker_(std::move(speaker)) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (!out)
+            return E_POINTER;
+        if (riid == __uuidof(IUnknown)) {
+            *out = static_cast<IUnknown*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return static_cast<ULONG>(refs_.fetch_add(1, std::memory_order_relaxed) + 1);
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG remaining = static_cast<ULONG>(refs_.fetch_sub(1, std::memory_order_acq_rel) - 1);
+        if (remaining == 0) {
+            if (const auto speaker = speaker_.lock())
+                EndSpeakingSwapchainKey(*speaker, swapchainKey_);
+            delete this;
+        }
+        return remaining;
+    }
+
+private:
+    const uint64_t swapchainKey_;
+    std::weak_ptr<ce::SpeakingSwapchain> speaker_;
+    std::atomic<ULONG> refs_{1};
+};
+
+void AttachSpeakerLifetimeSentinel(IDXGISwapChain* swapChain, uint64_t swapchainKey) {
+    if (!swapChain)
+        return;
+    IUnknown* existing = nullptr;
+    UINT size = sizeof(existing);
+    if (SUCCEEDED(swapChain->GetPrivateData(kCESwapChainSpeakerLifetimeGuid, &size, &existing)) && existing) {
+        existing->Release();
+        return;
+    }
+    auto* sentinel = new (std::nothrow) SwapChainSpeakerLifetimeSentinel(swapchainKey, DxgiSpeakingSwapchainShared());
+    if (!sentinel)
+        return;
+    swapChain->SetPrivateDataInterface(kCESwapChainSpeakerLifetimeGuid, sentinel);
+    sentinel->Release();
 }
 bool IsSwapChainSetColorSpace1Watched(IDXGISwapChain* swapChain) {
     if (!swapChain)
@@ -173,6 +243,12 @@ static void PublishPicture(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swa
     }
 }
 
+void NoteSwapChainEnded(IDXGISwapChain* swapChain) {
+    if (!swapChain)
+        return;
+    EndSpeakingSwapchainKey(DxgiSpeakingSwapchain(), reinterpret_cast<uintptr_t>(swapChain));
+}
+
 void PresentColorScope::Finish(HRESULT result, SharedMemoryLayout* live) {
     auto* current = CurrentColors();
     if (!current || !current->mapping_)
@@ -181,9 +257,13 @@ void PresentColorScope::Finish(HRESULT result, SharedMemoryLayout* live) {
     current->mapping_ = nullptr;
     if (!publish)
         return;
+    const uint64_t swapchainKey = reinterpret_cast<uintptr_t>(current->chain_);
+    bool becameSpeaker = false;
     const bool committed = DxgiSpeakingSwapchain().CommitPresent(
-        reinterpret_cast<uintptr_t>(current->chain_), current->picture_.pixels, current->present_,
-        reinterpret_cast<uintptr_t>(ULongToHandle(current->picture_.window)), DxgiWindowVisible);
+        swapchainKey, current->picture_.pixels, current->present_,
+        reinterpret_cast<uintptr_t>(ULongToHandle(current->picture_.window)), DxgiWindowVisible, &becameSpeaker);
+    if (becameSpeaker)
+        AttachSpeakerLifetimeSentinel(current->chain_, swapchainKey);
     if (committed && current->publishColor_)
         PublishPicture(live, current->chain_, current->picture_, current->format_);
 }
@@ -206,7 +286,11 @@ bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swap
     // Independent FG callbacks can name a different output with no corresponding result here.
     if (PresentColorScope::Defer(sharedMemory, swapChain, picture, format, present, maySpeak))
         return maySpeak;
-    const bool committed = DxgiSpeakingSwapchain().CommitPresent(swapchainKey, pixels, present, window, DxgiWindowVisible);
+    bool becameSpeaker = false;
+    const bool committed = DxgiSpeakingSwapchain().CommitPresent(swapchainKey, pixels, present, window,
+                                                                 DxgiWindowVisible, &becameSpeaker);
+    if (becameSpeaker)
+        AttachSpeakerLifetimeSentinel(swapChain, swapchainKey);
     if (committed && maySpeak)
         PublishPicture(sharedMemory, swapChain, picture, format);
     return committed && maySpeak;

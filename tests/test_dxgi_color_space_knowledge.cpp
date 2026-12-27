@@ -35,6 +35,12 @@ using pc::Encoding;
 class FakeCountingSwapChain final : public IDXGISwapChain {
 public:
     explicit FakeCountingSwapChain(UINT lastPresentCount) : lastPresentCount_(lastPresentCount) {}
+    ~FakeCountingSwapChain() {
+        for (auto& [key, iface] : interfaces_) {
+            if (iface)
+                iface->Release();
+        }
+    }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         if (!out)
             return E_POINTER;
@@ -62,9 +68,34 @@ public:
         data_[key] = std::vector<unsigned char>(bytes, bytes + size);
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID, const IUnknown*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID guid, const IUnknown* iface) override {
+        if (refusesPrivateData_)
+            return E_NOTIMPL;
+        const std::string key = Key(guid);
+        if (auto it = interfaces_.find(key); it != interfaces_.end()) {
+            if (it->second)
+                it->second->Release();
+            interfaces_.erase(it);
+        }
+        if (iface) {
+            auto* mutableIface = const_cast<IUnknown*>(iface);
+            mutableIface->AddRef();
+            interfaces_[key] = mutableIface;
+        }
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, UINT* size, void* data) override {
-        const auto it = data_.find(Key(guid));
+        const std::string key = Key(guid);
+        if (const auto ifaceIt = interfaces_.find(key); ifaceIt != interfaces_.end()) {
+            if (*size < sizeof(IUnknown*))
+                return DXGI_ERROR_MORE_DATA;
+            *size = sizeof(IUnknown*);
+            if (ifaceIt->second)
+                ifaceIt->second->AddRef();
+            std::memcpy(data, &ifaceIt->second, sizeof(IUnknown*));
+            return S_OK;
+        }
+        const auto it = data_.find(key);
         if (it == data_.end())
             return DXGI_ERROR_NOT_FOUND;
         if (*size < it->second.size())
@@ -105,6 +136,7 @@ protected:
     bool refusesNonEmptyPrivateData_ = false;
     bool failsPresentCount_ = false;
     std::map<std::string, std::vector<unsigned char>> data_;
+    std::map<std::string, IUnknown*> interfaces_;
 };
 
 // Minimal IDXGISwapChain3 stub with distinct SetColorSpace1 vtable targets.
@@ -191,6 +223,7 @@ public:
 private:
     ULONG refs_ = 1;
     std::map<std::string, std::vector<unsigned char>> data_;
+    std::map<std::string, IUnknown*> interfaces_;
 };
 
 class OtherColorSpaceSwapChain final : public FakeColorSpaceSwapChain {
@@ -547,6 +580,42 @@ TEST(DxgiColorSpaceKnowledgeTest, SeparateVisibleDxgiWindowsCannotStealOwnership
     EXPECT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc));
     EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Sdr);
     DestroyWindow(toolWindow);
+}
+
+TEST(DxgiColorSpaceKnowledgeTest, ReleasingSpeakingSwapChainReleasesOwnershipWhileWindowRemainsVisible) {
+    const auto memory = std::make_unique<SharedMemoryLayout>();
+    const uint32_t pid = GetCurrentProcessId();
+    const HWND splashWindow = CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, 0, 0, 64, 64, nullptr, nullptr,
+                                              GetModuleHandleW(nullptr), nullptr);
+    const HWND nextWindow = CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, 80, 0, 64, 64, nullptr, nullptr,
+                                            GetModuleHandleW(nullptr), nullptr);
+    ASSERT_TRUE(splashWindow && nextWindow);
+
+    DXGI_SWAP_CHAIN_DESC splashDesc{};
+    splashDesc.BufferDesc.Width = 7680;
+    splashDesc.BufferDesc.Height = 4320;
+    splashDesc.BufferDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    splashDesc.OutputWindow = splashWindow;
+    DXGI_SWAP_CHAIN_DESC nextDesc = splashDesc;
+    nextDesc.BufferDesc.Width = 1920;
+    nextDesc.BufferDesc.Height = 1080;
+    nextDesc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    nextDesc.OutputWindow = nextWindow;
+
+    {
+        FakeCountingSwapChain splash(0);
+        ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&splash, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
+        ASSERT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &splash, splashDesc));
+        EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Hdr);
+        // `splash` is destroyed here while `splashWindow` remains visible.
+    }
+
+    FakeCountingSwapChain next(1);
+    EXPECT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &next, nextDesc))
+        << "destroyed swapchain must not pin ownership to a lingering visible window";
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Sdr);
+    DestroyWindow(splashWindow);
+    DestroyWindow(nextWindow);
 }
 
 TEST(DxgiColorSpaceKnowledgeTest, DetectsDxgiSrgbRenderTargetFormatsForOverlayMode) {

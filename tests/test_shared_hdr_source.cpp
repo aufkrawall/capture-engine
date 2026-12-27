@@ -648,11 +648,20 @@ TEST(SharedHdrSourceVulkanTest, TheLayerReportsWhatHasBeenPresented) {
     EXPECT_LT(report, shown + 300);
 
     const std::string ipc = ce::test_source::ReadFile("hook/vulkan_layer/layer_ipc.cpp");
+    const size_t endCreate = ipc.find("void LayerIPC_EndSwapchainCreation(");
+    ASSERT_NE(endCreate, std::string::npos);
+    const std::string endCreateBody = ipc.substr(endCreate, ipc.find("\n}\n", endCreate) - endCreate);
+    EXPECT_NE(endCreateBody.find("g_retiredSpeakerPendingWithdraw.store("), std::string::npos);
     const size_t destroyed = ipc.find("void LayerIPC_SwapchainDestroyed(");
     ASSERT_NE(destroyed, std::string::npos);
     const std::string destroyedBody = ipc.substr(destroyed, ipc.find("\n}\n", destroyed) - destroyed);
     EXPECT_NE(destroyedBody.find("g_speaker.Ended("), std::string::npos);
+    EXPECT_NE(destroyedBody.find("g_retiredSpeakerPendingWithdraw.compare_exchange_strong("), std::string::npos);
     EXPECT_NE(destroyedBody.find("PresentedColors().Withdraw("), std::string::npos);
+    const size_t commitIpc = ipc.find("bool LayerIPC_CommitPresentedSwapchain(");
+    ASSERT_NE(commitIpc, std::string::npos);
+    const std::string commitIpcBody = ipc.substr(commitIpc, ipc.find("\n}\n", commitIpc) - commitIpc);
+    EXPECT_NE(commitIpcBody.find("g_retiredSpeakerPendingWithdraw.store(0"), std::string::npos);
 }
 
 // FP16 pixels a game declares nothing about are HDR where the display is, and that is decided when they are recorded.

@@ -200,6 +200,7 @@ void ForgetSwapchainFromTracking(IDXGISwapChain* pSwapChain) {
         return;
     }
 
+    DXGIShared::NoteSwapChainEnded(pSwapChain);
     DXGIShared::DX12_UnregisterThirdPartyOverlaySwapchain(pSwapChain);
     DXGIShared::DX12_UnregisterPresentInterposerPrivateSwapchain(pSwapChain);
     // A retired chain leaves a partial measurement window that no longer describes anything.

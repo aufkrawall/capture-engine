@@ -52,8 +52,11 @@ public:
     }
 
     // Confirms a Present that succeeded. Returns whether `swapchain` now speaks for the process.
+    // `becameSpeaker`, when non-null, is set true only when ownership moved onto `swapchain`.
     bool CommitPresent(uint64_t swapchain, uint64_t pixels, uint64_t present, uintptr_t window = 0,
-                       bool (*visible)(uintptr_t) = nullptr) {
+                       bool (*visible)(uintptr_t) = nullptr, bool* becameSpeaker = nullptr) {
+        if (becameSpeaker)
+            *becameSpeaker = false;
         if (current_.load(std::memory_order_acquire) == swapchain &&
             pixels_.load(std::memory_order_relaxed) == pixels) {
             if (challenged_.load(std::memory_order_relaxed))
@@ -61,7 +64,7 @@ public:
             return true;
         }
         std::unique_lock<std::mutex> lock(mutex_);
-        return EvaluateLocked(lock, swapchain, pixels, present, window, visible, /*commit=*/true);
+        return EvaluateLocked(lock, swapchain, pixels, present, window, visible, /*commit=*/true, becameSpeaker);
     }
 
     // Asked without a present: whether no other one speaks.
@@ -93,7 +96,8 @@ private:
     };
 
     bool EvaluateLocked(std::unique_lock<std::mutex>& lock, uint64_t swapchain, uint64_t pixels, uint64_t present,
-                        uintptr_t window, bool (*visible)(uintptr_t), bool commit) const {
+                        uintptr_t window, bool (*visible)(uintptr_t), bool commit,
+                        bool* becameSpeaker = nullptr) const {
         const uint64_t current = current_.load(std::memory_order_relaxed);
         const uint64_t currentPixels = pixels_.load(std::memory_order_relaxed);
         // WSI knows when a swapchain ends. A faster tool window can present arbitrarily often
@@ -119,6 +123,8 @@ private:
         }
         if (commit) {
             auto* self = const_cast<SpeakingSwapchain*>(this);
+            if (becameSpeaker)
+                *becameSpeaker = current != swapchain;
             self->window_ = window;
             self->pixels_.store(pixels, std::memory_order_relaxed);
             self->challenged_.store(false, std::memory_order_relaxed);

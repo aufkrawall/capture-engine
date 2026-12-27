@@ -384,6 +384,12 @@ struct alignas(8) CaptureState {
         return selfClaim;
     }
 
+    uint64_t VulkanRendererClaimFor(uint32_t rendererPid, uint32_t clientPid) const {
+        if (rendererPid != 0 && clientPid != 0 && IsVulkanRendererForClient(rendererPid, clientPid))
+            return ce::vulkan_layer_claim::Make(rendererPid, clientPid);
+        return VulkanRendererClaimForClient(clientPid);
+    }
+
     bool IsVulkanRendererForClient(uint32_t rendererPid, uint32_t clientPid) const {
         if (rendererPid == 0 || clientPid == 0)
             return false;

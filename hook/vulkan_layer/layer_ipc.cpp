@@ -102,6 +102,9 @@ ce::vulkan_presentation::Ownership<VkSwapchainKHR> g_presentationOwnership;
 std::atomic<uint32_t> g_presentationClientPid{0};
 // Vulkan has one handle for each swapchain, so one of the same size is another window.
 ce::SpeakingSwapchain g_speaker{ce::SpeakingSwapchain::SameSize::kWaits};
+// A speaking swapchain replaced via oldSwapchain keeps its colour report until either the replacement commits a
+// Present (avoiding a resize flicker) or the retired swapchain is destroyed without a replacement speaking.
+std::atomic<uint64_t> g_retiredSpeakerPendingWithdraw{0};
 
 // Called under g_presentationMutex, also held while the IPC mapping changes host.
 void PublishPresentationOwnership(bool active) {
@@ -156,13 +159,20 @@ void LayerIPC_BeginSwapchainCreation() {
 void LayerIPC_EndSwapchainCreation(VkSwapchainKHR swapchain, VkSwapchainKHR oldSwapchain) {
     std::lock_guard<std::mutex> lock(g_presentationMutex);
     g_presentationOwnership.CompleteCreation(swapchain, oldSwapchain, PublishPresentationOwnership);
-    g_speaker.Ended(LayerLogHandle(oldSwapchain));
+    const uint64_t oldHandle = LayerLogHandle(oldSwapchain);
+    if (g_speaker.Ended(oldHandle))
+        g_retiredSpeakerPendingWithdraw.store(oldHandle, std::memory_order_release);
 }
 
 void LayerIPC_SwapchainDestroyed(VkSwapchainKHR swapchain) {
     std::lock_guard<std::mutex> lock(g_presentationMutex);
     g_presentationOwnership.Destroyed(swapchain, PublishPresentationOwnership);
-    if (g_speaker.Ended(LayerLogHandle(swapchain))) {
+    const uint64_t handle = LayerLogHandle(swapchain);
+    uint64_t retired = handle;
+    const bool endedActive = g_speaker.Ended(handle);
+    const bool endedRetired =
+        handle != 0 && g_retiredSpeakerPendingWithdraw.compare_exchange_strong(retired, 0, std::memory_order_acq_rel);
+    if (endedActive || endedRetired) {
         if (auto* sharedMemory = g_IPCClient.GetSharedMem())
             sharedMemory->PresentedColors().Withdraw(GetCurrentProcessId(), PresentedColorObserver::kVulkan);
     }
@@ -544,7 +554,11 @@ bool LayerIPC_PresentMayShowGame(uint64_t swapchain, uint64_t pixels, void* wind
 }
 
 bool LayerIPC_CommitPresentedSwapchain(uint64_t swapchain, uint64_t pixels, void* window, uint64_t present) {
-    return g_speaker.CommitPresent(swapchain, pixels, present, reinterpret_cast<uintptr_t>(window), VulkanWindowVisible);
+    const bool committed =
+        g_speaker.CommitPresent(swapchain, pixels, present, reinterpret_cast<uintptr_t>(window), VulkanWindowVisible);
+    if (committed)
+        g_retiredSpeakerPendingWithdraw.store(0, std::memory_order_release);
+    return committed;
 }
 
 bool LayerIPC_ShowsGame(uint64_t swapchain) {
