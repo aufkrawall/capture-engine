@@ -36,7 +36,7 @@ bool IsLayeredSeeThrough(HWND window) {
 
 struct FillSearch {
     HMONITOR monitor = nullptr;
-    uint32_t ownerPid = 0;
+    FilledMonitorWindow hit{};
 };
 
 BOOL CALLBACK VisitFromTheTop(HWND window, LPARAM parameter) {
@@ -47,12 +47,37 @@ BOOL CALLBACK VisitFromTheTop(HWND window, LPARAM parameter) {
         return TRUE;
     DWORD owner = 0;
     GetWindowThreadProcessId(window, &owner);
-    search.ownerPid = owner;
+    search.hit = {owner, window};
     return FALSE;
 }
 
-void ResolveCapturedTarget(uint32_t& ownerPid, HMONITOR& monitor) {
+bool SameRootWindow(uint32_t reportedWindow, HWND targetWindow) {
+    if (reportedWindow == 0 || !targetWindow)
+        return false;
+    const HWND reported = static_cast<HWND>(LongToHandle(static_cast<LONG>(reportedWindow)));
+    if (reported == targetWindow)
+        return true;
+    const HWND reportedRoot = GetAncestor(reported, GA_ROOT);
+    const HWND targetRoot = GetAncestor(targetWindow, GA_ROOT);
+    return reportedRoot != nullptr && reportedRoot == (targetRoot ? targetRoot : targetWindow);
+}
+
+bool ReportMatchesTargetWindow(const PresentedSwapchain& report, const PresentedSwapchain& other,
+                               bool reportSameRoot, bool otherSameRoot) {
+    if (report.color == PresentedColor::NotReported)
+        return false;
+    if (report.window != 0)
+        return reportSameRoot;
+    if (other.window == 0)
+        return true;
+    const uint64_t reportSize = report.pixels >> 12;
+    const uint64_t otherSize = other.pixels >> 12;
+    return otherSameRoot && (reportSize == 0 || otherSize == 0 || reportSize == otherSize);
+}
+
+void ResolveCapturedTarget(uint32_t& ownerPid, HWND& targetWindow, HMONITOR& monitor) {
     ownerPid = 0;
+    targetWindow = nullptr;
     monitor = nullptr;
     HWND window = nullptr;
     {
@@ -65,11 +90,14 @@ void ResolveCapturedTarget(uint32_t& ownerPid, HMONITOR& monitor) {
         DWORD owner = 0;
         GetWindowThreadProcessId(window, &owner);
         ownerPid = owner;
+        targetWindow = window;
         monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
         return;
     }
     monitor = monitor ? monitor : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
-    ownerPid = FindProcessFillingMonitor(monitor);
+    const FilledMonitorWindow filled = FindWindowFillingMonitor(monitor);
+    ownerPid = filled.ownerPid;
+    targetWindow = filled.window;
 }
 
 }  // namespace
@@ -93,12 +121,64 @@ bool IsSeeThroughWindow(HWND window) {
            ce::screen_grab_privacy::IsWindowCloaked(window) || ce::screen_grab_privacy::IsIgnoredShellWindow(window);
 }
 
-uint32_t FindProcessFillingMonitor(HMONITOR monitor) {
+FilledMonitorWindow FindWindowFillingMonitor(HMONITOR monitor) {
     if (!monitor)
-        return 0;
-    FillSearch search{monitor, 0};
+        return {};
+    FillSearch search{monitor, {}};
     EnumWindows(VisitFromTheTop, reinterpret_cast<LPARAM>(&search));
-    return search.ownerPid;
+    return search.hit;
+}
+
+uint32_t FindProcessFillingMonitor(HMONITOR monitor) {
+    return FindWindowFillingMonitor(monitor).ownerPid;
+}
+
+PresentedColor SettleTargetWindowColor(const PresentedSwapchain& dxgi, const PresentedSwapchain& vulkan,
+                                       bool dxgiSameRoot, bool vulkanSameRoot) {
+    const bool haveDxgi = ReportMatchesTargetWindow(dxgi, vulkan, dxgiSameRoot, vulkanSameRoot);
+    const bool haveVulkan = ReportMatchesTargetWindow(vulkan, dxgi, vulkanSameRoot, dxgiSameRoot);
+    if (!haveDxgi && !haveVulkan)
+        return PresentedColor::NotReported;
+    if (!haveDxgi)
+        return vulkan.color;
+    if (!haveVulkan)
+        return dxgi.color;
+    return SettlePresentedColor(dxgi.color, vulkan.color);
+}
+
+SourcePresentation ReadTargetWindowPresentation(const SharedMemoryLayout& sharedMemory, uint32_t pid,
+                                                HWND targetWindow) {
+    if (pid == 0)
+        return {};
+    for (;;) {
+        SourcePresentation now;
+        now.source = {pid, 0};
+        now.rendererPid = pid;
+        const uint64_t claim = sharedMemory.runtimeState.VulkanRendererClaimForClient(pid);
+        if (claim != 0 && ce::vulkan_layer_claim::ClientPid(claim) == pid &&
+            sharedMemory.PresentedColors().Of(ce::vulkan_layer_claim::RendererPid(claim)) !=
+                PresentedColor::NotReported) {
+            now.rendererPid = ce::vulkan_layer_claim::RendererPid(claim);
+        }
+        const PresentedSwapchain dxgi =
+            sharedMemory.PresentedColors().Of(now.rendererPid, PresentedColorObserver::kDxgi);
+        const PresentedSwapchain vulkan =
+            sharedMemory.PresentedColors().Of(now.rendererPid, PresentedColorObserver::kVulkan);
+        if (sharedMemory.runtimeState.VulkanRendererClaimForClient(pid) != claim)
+            continue;
+        if (!targetWindow) {
+            const PresentedSwapchain picture = sharedMemory.PresentedColors().PictureOf(now.rendererPid);
+            now.color = picture.color;
+            now.window = picture.window;
+            return now;
+        }
+        const bool dxgiSameRoot = SameRootWindow(dxgi.window, targetWindow);
+        const bool vulkanSameRoot = SameRootWindow(vulkan.window, targetWindow);
+        now.color = SettleTargetWindowColor(dxgi, vulkan, dxgiSameRoot, vulkanSameRoot);
+        if (now.color != PresentedColor::NotReported)
+            now.window = HandleToULong(targetWindow);
+        return now;
+    }
 }
 
 bool ProcessFillsMonitor(uint32_t pid, HMONITOR monitor) {
@@ -119,14 +199,15 @@ void WatchCapturedHdrGame(bool atOnce) {
     media.capturedHdrGameLookedMs = nowMs;
 
     uint32_t capturedPid = 0;
+    HWND capturedWindow = nullptr;
     HMONITOR capturedMonitor = nullptr;
-    ResolveCapturedTarget(capturedPid, capturedMonitor);
+    ResolveCapturedTarget(capturedPid, capturedWindow, capturedMonitor);
 
     CapturedHdrGame::Observation now;
     if (media.pSharedMem && capturedPid != 0) {
-        // Resolve the captured window/monitor owner directly so another game becoming session source cannot
-        // strip absolute HDR calibration from the picture actually being recorded.
-        const SourcePresentation target = media.pSharedMem->ReadProcessPresentation(capturedPid);
+        // Resolve the captured window itself so neither another game nor another window of the same process can
+        // miscalibrate the picture actually being recorded.
+        const SourcePresentation target = ReadTargetWindowPresentation(*media.pSharedMem, capturedPid, capturedWindow);
         now.pid = capturedPid;
         now.fillsCapture = true;
         if (target.color == PresentedColor::UndeclaredScRgb && capturedPid == media.pSharedMem->GetSourcePid())
@@ -138,8 +219,8 @@ void WatchCapturedHdrGame(bool atOnce) {
         return;
     const bool active = media.capturedHdrGame.Active();
     media.capturesHdrGame.store(active, std::memory_order_release);
-    LogInfo("[Media] The captured picture is %s (target pid=%u hmon=0x%p hdr=%d fills=%d); an SDR recording is "
-            "calibrated for it",
-            active ? "an HDR game" : "the desktop", now.pid, capturedMonitor, now.hdr ? 1 : 0,
+    LogInfo("[Media] The captured picture is %s (target pid=%u hwnd=0x%p hmon=0x%p hdr=%d fills=%d); an SDR recording "
+            "is calibrated for it",
+            active ? "an HDR game" : "the desktop", now.pid, capturedWindow, capturedMonitor, now.hdr ? 1 : 0,
             now.fillsCapture ? 1 : 0);
 }

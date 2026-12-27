@@ -405,8 +405,8 @@ HMONITOR ResolveWgcTargetMonitor(HWND targetWindow) {
     return ResolveDesktopCaptureMonitor();
 }
 
-// Reads what `pid` presents on `monitor`, independent of which process currently owns the session source.
-bool ProcessPresentsHdrOn(uint32_t pid, HMONITOR monitor, PresentedColor* colorOut = nullptr,
+// Reads what `pid` presents in `targetWindow` on `monitor`, independent of which process owns the session source.
+bool ProcessPresentsHdrOn(uint32_t pid, HWND targetWindow, HMONITOR monitor, PresentedColor* colorOut = nullptr,
                           ce::display_color::Mode* displayModeOut = nullptr) {
     if (colorOut)
         *colorOut = PresentedColor::NotReported;
@@ -438,7 +438,7 @@ bool ProcessPresentsHdrOn(uint32_t pid, HMONITOR monitor, PresentedColor* colorO
     MappedViewGuard sharedMemoryView(sharedMemory);
     if (!ValidateSharedMemory(sharedMemory) || sharedMemory->GetVersion() != SHARED_MEMORY_VERSION)
         return false;
-    const SourcePresentation source = sharedMemory->ReadProcessPresentation(pid);
+    const SourcePresentation source = ReadTargetWindowPresentation(*sharedMemory, pid, targetWindow);
     if (colorOut)
         *colorOut = source.color;
     return PresentsHdrOn(source.color, source.color == PresentedColor::UndeclaredScRgb &&
@@ -447,6 +447,7 @@ bool ProcessPresentsHdrOn(uint32_t pid, HMONITOR monitor, PresentedColor* colorO
 
 struct WgcTargetCalibration {
     uint32_t ownerPid = 0;
+    HWND window = nullptr;
     HMONITOR monitor = nullptr;
     ce::display_color::Mode displayMode = ce::display_color::Mode::kUnknown;
     PresentedColor color = PresentedColor::NotReported;
@@ -461,12 +462,16 @@ WgcTargetCalibration ObserveWgcTargetCalibration(HWND targetWindow, HMONITOR tar
         DWORD owner = 0;
         GetWindowThreadProcessId(targetWindow, &owner);
         state.ownerPid = owner;
+        state.window = targetWindow;
         state.monitor = MonitorFromWindow(targetWindow, MONITOR_DEFAULTTONEAREST);
     } else {
         state.monitor = targetMonitor ? targetMonitor : ResolveDesktopCaptureMonitor();
-        state.ownerPid = FindProcessFillingMonitor(state.monitor);
+        const FilledMonitorWindow filled = FindWindowFillingMonitor(state.monitor);
+        state.ownerPid = filled.ownerPid;
+        state.window = filled.window;
     }
-    state.showsHdrGame = ProcessPresentsHdrOn(state.ownerPid, state.monitor, &state.color, &state.displayMode);
+    state.showsHdrGame =
+        ProcessPresentsHdrOn(state.ownerPid, state.window, state.monitor, &state.color, &state.displayMode);
     return state;
 }
 

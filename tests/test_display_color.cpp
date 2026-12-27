@@ -2,8 +2,14 @@
 
 #include "captureengine/media/display_color.h"
 
+#include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
+
+#include "tests/hang_limit.h"
 
 namespace dc = ce::display_color;
 
@@ -80,6 +86,54 @@ TEST(DisplayColorTest, WindowsIsAskedOnceWhileNothingChanges) {
     windows.Set(kGameMonitor, false);
     EXPECT_TRUE(displays.HasPendingChange()) << "callback path detects DXGI change without calling List";
     EXPECT_EQ(windows.listed, 2);
+}
+
+TEST(DisplayColorTest, HasPendingChangeReportsTrueWhileListRunsOnAnotherThread) {
+    class BlockingOutputs final : public dc::Outputs {
+    public:
+        bool IsCurrent() override { return true; }
+        bool List(std::vector<DXGI_OUTPUT_DESC1>& outputs) override {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                entered_ = true;
+            }
+            cv_.notify_all();
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait_for(lock, ce::test_support::kHangLimit, [&] { return release_; });
+            DXGI_OUTPUT_DESC1 display{};
+            display.Monitor = kGameMonitor;
+            display.ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+            outputs.push_back(display);
+            return true;
+        }
+        void WaitEntered() {
+            std::unique_lock<std::mutex> lock(mutex_);
+            ASSERT_TRUE(cv_.wait_for(lock, ce::test_support::kHangLimit, [&] { return entered_; }));
+        }
+        void Release() {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                release_ = true;
+            }
+            cv_.notify_all();
+        }
+
+    private:
+        std::mutex mutex_;
+        std::condition_variable cv_;
+        bool entered_ = false;
+        bool release_ = false;
+    };
+
+    auto raw = std::make_unique<BlockingOutputs>();
+    BlockingOutputs* outputs = raw.get();
+    dc::Displays displays(std::move(raw));
+    std::thread refresher([&] { EXPECT_EQ(displays.ModeOf(kGameMonitor, 1000), dc::Mode::kHdr); });
+    outputs->WaitEntered();
+    EXPECT_TRUE(displays.HasPendingChange()) << "frame callback must hold back while another thread refreshes";
+    outputs->Release();
+    refresher.join();
+    EXPECT_FALSE(displays.HasPendingChange());
 }
 
 // A failed question used to mean SDR.

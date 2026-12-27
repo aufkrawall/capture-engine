@@ -8,6 +8,7 @@
 
 #include <dxgi1_6.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -45,8 +46,7 @@ public:
     Mode ModeOf(HMONITOR monitor, uint64_t nowMs = GetTickCount64());
     // Makes the next question go to Windows, whether or not it reported a change.
     void AskAgain();
-    // Non-blocking check for callback threads: true if a forced refresh is pending or DXGI reports a display change.
-    // Returns false when another thread is already refreshing the list.
+    // Non-blocking check for callback threads: true if a refresh is in progress, pending, or DXGI reports a change.
     bool HasPendingChange();
 
 private:
@@ -56,6 +56,7 @@ private:
     void List(uint64_t nowMs);
 
     std::mutex mutex_;
+    std::atomic<bool> refreshing_{false};
     std::unique_ptr<Outputs> outputs_;
     std::vector<DXGI_OUTPUT_DESC1> known_;
     bool askAgain_ = true;

@@ -51,6 +51,10 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
                                    hdrRecheckUrgent_.load(std::memory_order_acquire), displayChanged) ||
             displayAnswer_.HoldsBack(KnowsDisplay(), GetTickCount64())) {
             RequestHDRRecheck();  // the display may switch back, or be known by then
+            // Wake pull-mode waiters (including WGC screenshots) so the deferred HDR recheck runs promptly instead of
+            // stalling until the wait timeout expires.
+            if (frameArrivedEvent_)
+                SetEvent(frameArrivedEvent_);
             return false;
         }
 

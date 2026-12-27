@@ -155,16 +155,32 @@ bool TryWgcScreenshot(RawScreenshot& screenshot, WgcScreenshotSource& source, HM
         if (!source.monitor && targetWindow)
             source.monitor = MonitorFromWindow(targetWindow, MONITOR_DEFAULTTONEAREST);
         HANDLE event = wgc.GetFrameArrivedEvent();
-        if (event && WaitForSingleObject(event, 2000) == WAIT_OBJECT_0) {
-            WGCCapturedFrame frame;
-            const bool delivered = wgc.GetNextFrame(frame) && frame.texture;
-            const bool stale = wgc.NeedsReset();
-            source.colorsUnverified = !wgc.KnowsDisplay();
-            again = stale || (source.colorsUnverified && attempt + 1 < kAttempts);
-            if (delivered && !again)
-                captured = CaptureD3D11Texture(frame.texture, frame.isHDR, screenshot);
-            if (frame.texture)
-                frame.texture->Release();
+        if (event) {
+            const uint64_t deadline = GetTickCount64() + 2000;
+            for (;;) {
+                const uint64_t now = GetTickCount64();
+                if (now >= deadline)
+                    break;
+                if (WaitForSingleObject(event, static_cast<DWORD>(deadline - now)) != WAIT_OBJECT_0)
+                    break;
+                WGCCapturedFrame frame;
+                const bool delivered = wgc.GetNextFrame(frame) && frame.texture;
+                const bool stale = wgc.NeedsReset();
+                source.colorsUnverified = !wgc.KnowsDisplay();
+                again = stale || (source.colorsUnverified && attempt + 1 < kAttempts);
+                if (delivered && !again) {
+                    captured = CaptureD3D11Texture(frame.texture, frame.isHDR, screenshot);
+                    if (frame.texture)
+                        frame.texture->Release();
+                    break;
+                }
+                if (frame.texture)
+                    frame.texture->Release();
+                if (again)
+                    break;
+                // A held-back frame woke the wait to run the deferred HDR recheck without marking a reset; keep
+                // waiting inside the remaining deadline for the next delivered frame.
+            }
         }
         wgc.StopCapture();
         if (again)

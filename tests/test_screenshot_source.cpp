@@ -196,8 +196,19 @@ TEST(ScreenshotSourceTest, TheDesktopFallbackOfAutoAlsoKnowsTheHdrGame) {
     EXPECT_LT(before, capture);
     EXPECT_LT(capture, after);
     EXPECT_NE(helperBody.find("taken.colorsUnverified = true;"), std::string::npos);
-    EXPECT_NE(source.find("sharedMemory->ReadProcessPresentation(pid);"), std::string::npos);
-    EXPECT_NE(source.find("FindProcessFillingMonitor(state.monitor);"), std::string::npos);
+    EXPECT_NE(source.find("ReadTargetWindowPresentation(*sharedMemory, pid, targetWindow);"), std::string::npos);
+    EXPECT_NE(source.find("FindWindowFillingMonitor(state.monitor);"), std::string::npos);
+
+    const std::string wgcShot = ReadScreenshotSource("screenshot_wgc.cpp");
+    EXPECT_NE(wgcShot.find("const uint64_t deadline = GetTickCount64() + 2000;"), std::string::npos);
+    EXPECT_NE(wgcShot.find("WaitForSingleObject(event, static_cast<DWORD>(deadline - now))"), std::string::npos);
+    const std::string wgcFrame = ReadScreenshotSource("wgc_capture_frame.cpp");
+    const size_t holdBack = wgcFrame.find("ShouldHoldBackWgcFrame(");
+    const size_t holdBackReturn = wgcFrame.find("return false;", holdBack);
+    ASSERT_NE(holdBack, std::string::npos);
+    ASSERT_NE(holdBackReturn, std::string::npos);
+    EXPECT_NE(wgcFrame.substr(holdBack, holdBackReturn - holdBack).find("SetEvent(frameArrivedEvent_)"),
+              std::string::npos);
 }
 
 // The hook's image takes its time. By then another window can be in front, or another game attached, and a second image

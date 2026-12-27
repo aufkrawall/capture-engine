@@ -227,6 +227,39 @@ TEST(CapturedHdrGameTest, NoProcessOrMonitorFillsNothing) {
     EXPECT_FALSE(ProcessFillsMonitor(0, MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY)));
     EXPECT_FALSE(ProcessFillsMonitor(GetCurrentProcessId(), nullptr));
     EXPECT_EQ(FindProcessFillingMonitor(nullptr), 0u);
+    const FilledMonitorWindow empty = FindWindowFillingMonitor(nullptr);
+    EXPECT_EQ(empty.ownerPid, 0u);
+    EXPECT_EQ(empty.window, nullptr);
+}
+
+TEST(CapturedHdrGameTest, SameProcessWindowCalibrationDoesNotLeakHdrToAnotherWindow) {
+    const PresentedSwapchain hdrWindow{PresentedColor::Hdr, 0x1001, 3840ull * 2160};
+    const PresentedSwapchain sdrWindow{PresentedColor::Sdr, 0x2002, 1920ull * 1080};
+    const PresentedSwapchain windowlessHdr{PresentedColor::UndeclaredScRgb, 0, 3840ull * 2160};
+    const PresentedSwapchain windowlessSmall{PresentedColor::Sdr, 0, 400ull * 300};
+
+    // Process owns HDR game window W1 and SDR config window W2: W2 must never inherit W1's HDR report.
+    EXPECT_EQ(SettleTargetWindowColor(hdrWindow, sdrWindow, false, true), PresentedColor::Sdr);
+    EXPECT_EQ(SettleTargetWindowColor(hdrWindow, sdrWindow, true, false), PresentedColor::Hdr);
+    EXPECT_EQ(SettleTargetWindowColor(hdrWindow, {}, false, false), PresentedColor::NotReported);
+    // Windowless report pairs only when no observer pins a different window (or sizes match the matched window).
+    EXPECT_EQ(SettleTargetWindowColor(windowlessHdr, {}, false, false), PresentedColor::UndeclaredScRgb);
+    EXPECT_EQ(SettleTargetWindowColor(windowlessHdr, hdrWindow, false, true), PresentedColor::UndeclaredScRgb);
+    EXPECT_EQ(SettleTargetWindowColor(windowlessSmall, hdrWindow, false, true), PresentedColor::Hdr);
+
+    const HWND w1 = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr,
+                                    GetModuleHandleW(nullptr), nullptr);
+    const HWND w2 = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 80, 0, 64, 64, nullptr, nullptr,
+                                    GetModuleHandleW(nullptr), nullptr);
+    ASSERT_TRUE(w1 && w2);
+    const auto shm = std::make_unique<SharedMemoryLayout>();
+    constexpr uint32_t kGame = 700;
+    ASSERT_TRUE(shm->PresentedColors().Report(kGame, {PresentedColor::Hdr, HandleToULong(w1), 3840ull * 2160},
+                                              PresentedColorObserver::kDxgi));
+    EXPECT_EQ(ReadTargetWindowPresentation(*shm, kGame, w1).color, PresentedColor::Hdr);
+    EXPECT_EQ(ReadTargetWindowPresentation(*shm, kGame, w2).color, PresentedColor::NotReported);
+    DestroyWindow(w1);
+    DestroyWindow(w2);
 }
 
 // An SDR program over the HDR game is what the recording shows, also when its window is layered but opaque.

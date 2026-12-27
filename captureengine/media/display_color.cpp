@@ -116,13 +116,20 @@ void Displays::AskAgain() {
 }
 
 bool Displays::HasPendingChange() {
+    if (refreshing_.load(std::memory_order_acquire))
+        return true;
     std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
     if (!lock.owns_lock())
-        return false;
+        return true;
     return askAgain_ || (complete_ && !outputs_->IsCurrent());
 }
 
 void Displays::List(uint64_t nowMs) {
+    refreshing_.store(true, std::memory_order_release);
+    struct RefreshGuard {
+        std::atomic<bool>& flag;
+        ~RefreshGuard() { flag.store(false, std::memory_order_release); }
+    } refreshGuard{refreshing_};
     std::vector<DXGI_OUTPUT_DESC1> listed;
     complete_ = outputs_->List(listed);
     askAgain_ = false;
