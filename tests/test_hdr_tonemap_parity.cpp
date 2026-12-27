@@ -492,6 +492,60 @@ TEST(HdrTonemapPolicyTest, WgcScRgbHdrScreenshotMatchesInjectHdr10AcrossWindowsS
     EXPECT_EQ(bgraSdr400[1].r, 255);
 }
 
+TEST(HdrTonemapParityTest, SaturatedHighlightsSetTheSamePeakForPackedAndLinearScreenshotsAndVideo) {
+    using namespace ce::screenshot;
+    ce::ComGuard<ID3D11Device> device;
+    ce::ComGuard<ID3D11DeviceContext> context;
+    ASSERT_TRUE(CreateTestD3D11Device(device, context));
+
+    // Orange expands in Rec.709, cyan needs a gamut pull. Half as bright must remain distinct in both.
+    for (const auto highlight : {PackPqRec2020Nits(1250, 300, 150), PackPqRec2020Nits(100, 2100, 1800)}) {
+        SCOPED_TRACE(highlight);
+        const auto decode = [](uint32_t code) { return ce::hdr_tonemap::DecodeSt2084Code10(code); };
+        const double r = decode(highlight);
+        const double g = decode(highlight >> 10);
+        const double b = decode(highlight >> 20);
+        const std::array<uint32_t, 4> pq = {highlight, PackPqRec2020Nits(r / 2, g / 2, b / 2),
+                                            PackPqRec2020Nits(1000, 1000, 1000), PackPqRec2020Nits(50, 50, 50)};
+        std::vector<uint16_t> linear;
+        for (const auto pixel : pq) {
+            const auto rgb =
+                ce::hdr_tonemap::Rec2020ToRec709({decode(pixel), decode(pixel >> 10), decode(pixel >> 20)});
+            for (double channel : {rgb.r, rgb.g, rgb.b, 0.0})
+                linear.push_back(FloatToHalf(static_cast<float>(channel / 80.0)));
+        }
+        RawScreenshot packed;
+        RawScreenshot screen;
+        RawScreenshot png;
+        RawScreenshot screenPng;
+        ASSERT_TRUE(MakeRawScreenshot(reinterpret_cast<const uint8_t*>(pq.data()), 4, 1, 16,
+                                      ScreenshotPixelFormat::R10G10B10A2, ScreenshotColorEncoding::BT2020_PQ, packed));
+        ASSERT_TRUE(MakeRawScreenshot(reinterpret_cast<const uint8_t*>(linear.data()), 4, 1, 32,
+                                      ScreenshotPixelFormat::RGBA16F, ScreenshotColorEncoding::LinearScRGB, screen));
+        ASSERT_TRUE(ConvertHdrToSdrScreenshot(packed, 203, png, ScreenshotHdrCalibration::AbsoluteHdr));
+        ASSERT_TRUE(ConvertHdrToSdrScreenshot(screen, 400, screenPng, ScreenshotHdrCalibration::AbsoluteHdr));
+
+        auto peakRgb = ce::hdr_tonemap::Rec2020ToRec709({r, g, b});
+        ce::hdr_tonemap::PullNegativeRec709Gamut(peakRgb);
+        const float peak = static_cast<float>(std::max({peakRgb.r, peakRgb.g, peakRgb.b}));
+        std::vector<uint32_t> video;
+        ASSERT_TRUE(RunHlslNormalizeRow(device.get(), context.get(), DXGI_FORMAT_R10G10B10A2_UNORM, pq.data(), 4u,
+                                        4u, 4u, 203.0f, video, peak));
+        std::vector<uint32_t> screenVideo;
+        ASSERT_TRUE(RunHlslNormalizeRow(device.get(), context.get(), DXGI_FORMAT_R16G16B16A16_FLOAT, linear.data(),
+                                        8u, 4u, 3u, 203.0f, screenVideo, peak));
+        for (size_t i = 0; i < pq.size(); ++i) {
+            for (int c = 0; c < 3; ++c) {
+                const int reference = UnpackRgb10ChannelToSrgb8(video[i], 10 * (2 - c));
+                const size_t offset = 4 * i + static_cast<size_t>(c);
+                EXPECT_NEAR(png.pixels[offset], reference, 1) << i << "/" << c;
+                EXPECT_NEAR(screenPng.pixels[offset], reference, 1) << i << "/" << c;
+                EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(screenVideo[i], 10 * (2 - c)), reference, 1) << i << "/" << c;
+            }
+        }
+    }
+}
+
 TEST(HdrTonemapPolicyTest, ConvertHdrToSdrScreenshotPreservesPureSdrDesktopWhiteAndExtendsHighPeak) {
     // 1. Pure-SDR scRGB desktop frame (white = 240 nits, 18% grey = 43.2 nits) with a single
     // 10,000-nit outlier pixel: p99.9 ignores the outlier so white windows still stay #FFFFFF.

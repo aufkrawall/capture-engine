@@ -10,6 +10,8 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Bright colours in HDR screenshots** — A saturated light could change the brightness of the SDR image depending on how the game was captured. Game and screen capture now measure bright highlights in the same colour space.
+
 - **Screen capture while switching HDR** — If Windows temporarily loses track of one display, capture now rechecks that display's colours and continues to notice HDR switches on the others.
 
 - **Automatic screenshots during a game switch** — If the original game stops responding and another takes over, Capture Engine cancels the screenshot instead of saving the replacement game's desktop image.

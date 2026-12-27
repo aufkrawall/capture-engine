@@ -206,8 +206,7 @@ inline double ToneMapReinhardExtended(double nits, double whiteNits, double srcP
     return base + 0.296 * (1.0 - invPeakSquared) * base * room * room * room;
 }
 
-inline RgbLinear ToneMapRec709NitsToLinearSdr(RgbLinear rec709Nits, double sdrWhiteNits,
-                                              double overrideSourcePeakNits = 0.0) {
+inline double GamutMappedPeakNits(RgbLinear& rec709Nits) {
     if (!std::isfinite(rec709Nits.r))
         rec709Nits.r = 0.0;
     if (!std::isfinite(rec709Nits.g))
@@ -215,9 +214,14 @@ inline RgbLinear ToneMapRec709NitsToLinearSdr(RgbLinear rec709Nits, double sdrWh
     if (!std::isfinite(rec709Nits.b))
         rec709Nits.b = 0.0;
 
-    const double whiteNits = ClampWhiteNits(sdrWhiteNits);
     PullNegativeRec709Gamut(rec709Nits);
-    const double maxChannelNits = std::max(rec709Nits.r, std::max(rec709Nits.g, rec709Nits.b));
+    return std::max(rec709Nits.r, std::max(rec709Nits.g, rec709Nits.b));
+}
+
+inline RgbLinear ToneMapRec709NitsToLinearSdr(RgbLinear rec709Nits, double sdrWhiteNits,
+                                              double overrideSourcePeakNits = 0.0) {
+    const double whiteNits = ClampWhiteNits(sdrWhiteNits);
+    const double maxChannelNits = GamutMappedPeakNits(rec709Nits);
     if (maxChannelNits <= 0.000001)
         return {};
     const double srcPeakNits =

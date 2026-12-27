@@ -135,11 +135,26 @@ uint16_t SanitizePositiveHalf(uint16_t half) {
     return ((half & 0x8000u) != 0u || (half & 0x7C00u) == 0x7C00u) ? 0u : half;
 }
 
-// Fast integer-only peak scan over [firstRow, endRow) using a 1024-bin monotonic
-// histogram (exact 10-bit PQ codes for R10G10B10A2; upper 10 bits of positive
-// finite FP16 for RGBA16F).
+// Keep native bins for desktop calibration. Above the HDR floor, measure the same
+// Rec.709 maxRGB that actually drives the curve, including its gamut correction.
+constexpr size_t kNativeBins = 1024;
+constexpr size_t kHighlightSteps = 1000;
+constexpr double kFloorNits = ce::hdr_tonemap::kMinSourcePeakNits;
+constexpr double kStepNits = (ce::hdr_tonemap::kPqPeakNits - kFloorNits) / kHighlightSteps;
+static_assert(kFloorNits == 1000.0, "Review the PQ and FP16 fast paths for a different peak floor");
+static_assert(kMaximumScreenshotDimension <= 65535u, "Every pixel can land in one histogram bin");
+using PeakHistogram = std::array<uint32_t, kNativeBins + kHighlightSteps + 1>;
+
+size_t HighlightBin(ce::hdr_tonemap::RgbLinear rgb, size_t nativeBin) {
+    const double nits = ce::hdr_tonemap::GamutMappedPeakNits(rgb);
+    if (nits <= kFloorNits)
+        return nativeBin;
+    const double aboveFloor = std::min(nits, ce::hdr_tonemap::kPqPeakNits) - kFloorNits;
+    return kNativeBins + static_cast<size_t>(aboveFloor / kStepNits + 0.5);
+}
+
 void ScanHdrPeakRows(const RawScreenshot& screenshot, ScreenshotPixelFormat format, uint32_t firstRow, uint32_t endRow,
-                     std::array<uint64_t, 1024>& localHistogram, uint32_t& localMaxCode) {
+                     PeakHistogram& localHistogram, uint32_t& localMaxCode) {
     for (uint32_t row = firstRow; row < endRow; ++row) {
         const uint8_t* source = screenshot.pixels.data() + static_cast<size_t>(row) * screenshot.header.rowPitch;
         if (format == ScreenshotPixelFormat::R10G10B10A2) {
@@ -148,7 +163,9 @@ void ScanHdrPeakRows(const RawScreenshot& screenshot, ScreenshotPixelFormat form
                 std::memcpy(&packed, source + static_cast<size_t>(col) * 4, sizeof(packed));
                 const uint32_t code =
                     std::max(packed & 0x3FFu, std::max((packed >> 10) & 0x3FFu, (packed >> 20) & 0x3FFu));
-                ++localHistogram[code];
+                // PQ code 712 is 598.33 nits. Even the largest matrix gain (1.661) stays below 1000.
+                const size_t bin = code <= 712u ? code : HighlightBin(PackedPqToRec709Nits(packed), code);
+                ++localHistogram[bin];
                 localMaxCode = std::max(localMaxCode, code);
             }
         } else {
@@ -158,7 +175,11 @@ void ScanHdrPeakRows(const RawScreenshot& screenshot, ScreenshotPixelFormat form
                 const uint16_t maxHalf =
                     std::max(SanitizePositiveHalf(components[0]),
                              std::max(SanitizePositiveHalf(components[1]), SanitizePositiveHalf(components[2])));
-                ++localHistogram[maxHalf >> 5];
+                const size_t nativeBin = maxHalf >> 5;
+                // 0x4A40 is 12.5 scRGB (1000 nits). A gamut pull can only reduce the maximum.
+                const size_t bin =
+                    maxHalf <= 0x4A40u ? nativeBin : HighlightBin(ScRgbToRec709Nits(components), nativeBin);
+                ++localHistogram[bin];
                 localMaxCode = std::max<uint32_t>(localMaxCode, maxHalf);
             }
         }
@@ -166,7 +187,7 @@ void ScanHdrPeakRows(const RawScreenshot& screenshot, ScreenshotPixelFormat form
 }
 
 FramePeakStats ResolveFramePeakStats(ScreenshotPixelFormat format, uint64_t totalPixels,
-                                     const std::array<uint64_t, 1024>& totalHistogram, uint32_t globalMaxCode) {
+                                     const PeakHistogram& totalHistogram, uint32_t globalMaxCode) {
     if (totalPixels == 0)
         return {};
     const uint64_t targetCount = (totalPixels * 999ULL + 999ULL) / 1000ULL;
@@ -181,14 +202,16 @@ FramePeakStats ResolveFramePeakStats(ScreenshotPixelFormat format, uint64_t tota
     }
 
     FramePeakStats stats;
-    if (format == ScreenshotPixelFormat::R10G10B10A2) {
-        stats.maxNits = ce::hdr_tonemap::DecodeSt2084Code10(globalMaxCode);
-        stats.p999Nits = ce::hdr_tonemap::DecodeSt2084Code10(static_cast<uint32_t>(p999Bin));
+    const bool packed = format == ScreenshotPixelFormat::R10G10B10A2;
+    stats.maxNits = packed ? ce::hdr_tonemap::DecodeSt2084Code10(globalMaxCode)
+                           : HalfToFloat(static_cast<uint16_t>(globalMaxCode)) * ce::hdr_tonemap::kScRgbUnitNits;
+    if (p999Bin >= kNativeBins) {
+        stats.p999Nits = kFloorNits + static_cast<double>(p999Bin - kNativeBins) * kStepNits;
+    } else if (packed) {
+        stats.p999Nits = std::min(kFloorNits, ce::hdr_tonemap::DecodeSt2084Code10(static_cast<uint32_t>(p999Bin)));
     } else {
-        stats.maxNits =
-            static_cast<double>(HalfToFloat(static_cast<uint16_t>(globalMaxCode))) * ce::hdr_tonemap::kScRgbUnitNits;
         const uint16_t upperHalf = static_cast<uint16_t>(std::min<size_t>((p999Bin << 5) | 0x1Fu, 0x7BFFu));
-        stats.p999Nits = static_cast<double>(HalfToFloat(upperHalf)) * ce::hdr_tonemap::kScRgbUnitNits;
+        stats.p999Nits = std::min(kFloorNits, HalfToFloat(upperHalf) * ce::hdr_tonemap::kScRgbUnitNits);
     }
     return stats;
 }
@@ -235,7 +258,7 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
 
     bool convertedOk = true;
     if (workerCount <= 1u) {
-        std::array<uint64_t, 1024> totalHistogram{};
+        PeakHistogram totalHistogram{};
         uint32_t globalMaxCode = 0;
         ScanHdrPeakRows(screenshot, format, 0, height, totalHistogram, globalMaxCode);
         peakStats = ResolveFramePeakStats(format, totalPixels, totalHistogram, globalMaxCode);
@@ -246,7 +269,7 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
     } else {
         // One worker wave runs both phases (peak histogram scan -> barrier -> HDR-to-SDR row
         // conversion on the same row slice), avoiding spawning and joining threads twice per shot.
-        std::array<uint64_t, 1024> totalHistogram{};
+        PeakHistogram totalHistogram{};
         uint32_t globalMaxCode = 0;
         uint32_t scannedWorkers = 0;
         bool peakReady = false;
@@ -266,7 +289,7 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
                     const uint32_t endRow =
                         static_cast<uint32_t>((static_cast<uint64_t>(height) * (workerIndex + 1)) / workerCount);
 
-                    std::array<uint64_t, 1024> localHistogram{};
+                    PeakHistogram localHistogram{};
                     uint32_t localMaxCode = 0;
                     ScanHdrPeakRows(screenshot, format, firstRow, endRow, localHistogram, localMaxCode);
 
@@ -334,7 +357,8 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
                                                                                  started)
                                .count();
     LogInfo("[Screenshot] HDR->SDR conversion: %ux%u white=%.1f-nit peak=%.1f-nit "
-            "(frameMax=%.1f p999=%.1f sdrSlider=%.1f mode=%s) curve=%s workers=%u duration=%.3fms",
+            "(sourceMax=%.1f p999=%.1f highPeak=rec709-maxrgb sdrSlider=%.1f mode=%s) "
+            "curve=%s workers=%u duration=%.3fms",
             screenshot.header.width, screenshot.header.height, toneMapParams.whiteNits, toneMapParams.peakNits,
             peakStats.maxNits, peakStats.p999Nits, sdrWhiteNits,
             allowSdrDesktopCalibration ? "dwm-scrgb" : "absolute-hdr", ce::hdr_tonemap::kCurveLogName, workerCount,

@@ -577,15 +577,11 @@ bool ConvertHdrPixelToSdrBgra(ScreenshotPixelFormat format, const uint8_t* pixel
     if (format == ScreenshotPixelFormat::R10G10B10A2) {
         uint32_t packed = 0;
         memcpy(&packed, pixel, sizeof(packed));
-        rec709Nits = ce::hdr_tonemap::Rec2020ToRec709({ce::hdr_tonemap::DecodeSt2084Code10(packed & 0x3FFu),
-                                                       ce::hdr_tonemap::DecodeSt2084Code10((packed >> 10) & 0x3FFu),
-                                                       ce::hdr_tonemap::DecodeSt2084Code10((packed >> 20) & 0x3FFu)});
+        rec709Nits = PackedPqToRec709Nits(packed);
     } else if (format == ScreenshotPixelFormat::RGBA16F) {
         uint16_t components[4]{};
         memcpy(components, pixel, sizeof(components));
-        rec709Nits = {static_cast<double>(HalfToFloat(components[0])) * ce::hdr_tonemap::kScRgbUnitNits,
-                      static_cast<double>(HalfToFloat(components[1])) * ce::hdr_tonemap::kScRgbUnitNits,
-                      static_cast<double>(HalfToFloat(components[2])) * ce::hdr_tonemap::kScRgbUnitNits};
+        rec709Nits = ScRgbToRec709Nits(components);
     } else {
         return false;
     }
