@@ -21,7 +21,7 @@ void WGCCapture::Impl::ReleaseCapturedFrame(WGCCapturedFrame& frame) {
 #if HAS_WGC
 
 bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D11_TEXTURE2D_DESC& desc, 
-                              const SourceFramePreflight& pre,  WGCCapturedFrame* outputFrame) {
+                              const SourceFramePreflight& pre,  bool dispatch) {
 
 
         // Snapshot identity before any GPU work. If the coordinator advances
@@ -47,9 +47,9 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
         }
 
         const HMONITOR confirmed = confirmedMonitor_.load(std::memory_order_acquire);
-        const bool displayChanged = confirmed && displays_.HasPendingChange(confirmed, captureIsHDR_);
+        const bool displayUnconfirmed = confirmed && displays_.HasPendingChange(confirmed, captureIsHDR_);
         if (ShouldHoldBackWgcFrame(hdrSwitch_.Stale(), formatContradicts,
-                                   hdrRecheckUrgent_.load(std::memory_order_acquire), displayChanged) ||
+                                   hdrRecheckUrgent_.load(std::memory_order_acquire)) ||
             displayAnswer_.HoldsBack(KnowsDisplay(), GetTickCount64())) {
             RequestHDRRecheck();  // the display may switch back, or be known by then
             // Wake pull-mode waiters (including WGC screenshots) so the deferred HDR recheck runs promptly instead of
@@ -64,17 +64,12 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
             LogInfo("[WGC] Source format: fmt=%d %ux%u", desc.Format, desc.Width, desc.Height);
         }
 
-        ID3D11Texture2D* copiedTexture = nullptr;
-        int64_t copyCompleteQpc = 0;
-        WgcPoolSlotLease poolLease;
-        uint32_t poolSlot = std::numeric_limits<uint32_t>::max();
-        uint64_t poolGeneration = 0;
-        if (!CopyFrameToPool(texture, desc, pre.sourceFrameQpc, pre.rawSourceFrameQpc, &copiedTexture, copyCompleteQpc,
-                             poolLease, poolSlot, poolGeneration)) {
+        PoolCopy copy;
+        if (!CopyFrameToPool(texture, desc, pre.sourceFrameQpc, pre.rawSourceFrameQpc, copy)) {
             return false;
         }
 
-        const int64_t deliveredTimestamp = pre.sourceFrameQpc > 0 ? pre.sourceFrameQpc : copyCompleteQpc;
+        const int64_t deliveredTimestamp = pre.sourceFrameQpc > 0 ? pre.sourceFrameQpc : copy.completeQpc;
         if (pre.sourceFrameQpc > 0) {
             lastDeliveredSourceQpc_.store(pre.sourceFrameQpc, std::memory_order_relaxed);
         }
@@ -105,32 +100,28 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
         }
         const bool cursorEmbedded = cursorObservation.valid && cursorObservation.embedded;
 
-        if (outputFrame) {
-            outputFrame->texture = copiedTexture;
-            outputFrame->width = desc.Width;
-            outputFrame->height = desc.Height;
-            outputFrame->timestamp = deliveredTimestamp;
-            outputFrame->rawTimestamp = pre.rawSourceFrameQpc;
-            outputFrame->isHDR = captureIsHDR_;
-            outputFrame->cursorEmbedded = cursorEmbedded;
-            outputFrame->cursorObservation = cursorObservation;
-            outputFrame->captureLeft = captureLeft;
-            outputFrame->captureTop = captureTop;
-            outputFrame->duplicateSourceTimestamp = pre.duplicateSourceTimestamp;
-            outputFrame->sourceFrameSpan = sourceFrameSpan;
-            outputFrame->sourceEpoch = sourceEpoch;
-            outputFrame->poolSlot = poolSlot;
-            outputFrame->poolGeneration = poolGeneration;
-            outputFrame->poolLease = std::move(poolLease);
-        } else {
-            auto cb = frameCallback_.load(std::memory_order_acquire);
-            if (cb) {
-                cb(copiedTexture, desc.Width, desc.Height, deliveredTimestamp, pre.rawSourceFrameQpc, captureIsHDR_,
-                   cursorEmbedded, pre.duplicateSourceTimestamp, cursorObservation, captureLeft, captureTop,
-                   sourceEpoch, std::move(poolLease), sourceFrameSpan);
-            } else {
-                SafeRelease(copiedTexture);
-            }
+        WGCCapturedFrame frame;
+        frame.texture = copy.texture;
+        frame.width = desc.Width;
+        frame.height = desc.Height;
+        frame.timestamp = deliveredTimestamp;
+        frame.rawTimestamp = pre.rawSourceFrameQpc;
+        frame.isHDR = captureIsHDR_;
+        frame.cursorEmbedded = cursorEmbedded;
+        frame.cursorObservation = cursorObservation;
+        frame.captureLeft = captureLeft;
+        frame.captureTop = captureTop;
+        frame.duplicateSourceTimestamp = pre.duplicateSourceTimestamp;
+        frame.sourceFrameSpan = sourceFrameSpan;
+        frame.sourceEpoch = sourceEpoch;
+        frame.displayUnconfirmed = displayUnconfirmed;
+        frame.poolSlot = copy.lease.Slot();
+        frame.poolGeneration = copy.lease.Generation();
+        frame.poolLease = std::move(copy.lease);
+        // Also on its way to the direct callback, so it never overtakes one that waits for the display's answer.
+        waitingFrames_.Push(std::move(frame));
+        if (dispatch) {
+            DispatchWaitingFrames();
         }
 
         callbackFrameCount_.fetch_add(1, std::memory_order_relaxed);
@@ -143,7 +134,7 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
 
 #if HAS_WGC
 
-bool WGCCapture::Impl::ProcessCapturedFrame(const winrt::Direct3D11CaptureFrame& winrtFrame,  WGCCapturedFrame* outputFrame) {
+bool WGCCapture::Impl::ProcessCapturedFrame(const winrt::Direct3D11CaptureFrame& winrtFrame,  bool dispatch) {
 
 
         if (!winrtFrame) {
@@ -181,7 +172,7 @@ bool WGCCapture::Impl::ProcessCapturedFrame(const winrt::Direct3D11CaptureFrame&
         if (pre.accepted && texture) {
             D3D11_TEXTURE2D_DESC desc;
             texture->GetDesc(&desc);
-            success = DeliverSourceTexture(texture, desc, pre, outputFrame);
+            success = DeliverSourceTexture(texture, desc, pre, dispatch);
         }
 
         SafeRelease(texture);
@@ -227,18 +218,11 @@ void WGCCapture::Impl::OnDuplicationFrame(ID3D11Texture2D* texture,  const D3D11
         bool processed = false;
         if (!frameCallback_.load(std::memory_order_acquire)) {
             // Pull mode: enqueue into the internal bounded queue like WGC.
-            WGCCapturedFrame frame{};
-            {
-                std::lock_guard<std::mutex> processLock(frameProcessingMutex_);
-                ObserveSourceFrame(rawSourceQpc, texture);
-                const SourceFramePreflight pre = PreflightSourceFrame(rawSourceQpc);
-                if (pre.accepted) {
-                    processed = DeliverSourceTexture(texture, desc, pre, &frame) && frame.texture;
-                }
-            }
-            if (processed) {
-                std::lock_guard<std::mutex> lock(frameMutex_);
-                EnqueueFrameInternal(std::move(frame));
+            std::lock_guard<std::mutex> processLock(frameProcessingMutex_);
+            ObserveSourceFrame(rawSourceQpc, texture);
+            const SourceFramePreflight pre = PreflightSourceFrame(rawSourceQpc);
+            if (pre.accepted) {
+                processed = DeliverSourceTexture(texture, desc, pre, false);
             }
         } else {
             std::lock_guard<std::mutex> drainLock(callbackDrainMutex_);
@@ -250,7 +234,7 @@ void WGCCapture::Impl::OnDuplicationFrame(ID3D11Texture2D* texture,  const D3D11
             ObserveSourceFrame(rawSourceQpc, texture);
             const SourceFramePreflight pre = PreflightSourceFrame(rawSourceQpc);
             if (pre.accepted) {
-                processed = DeliverSourceTexture(texture, desc, pre, nullptr);
+                processed = DeliverSourceTexture(texture, desc, pre, true);
             }
         }
 
@@ -319,8 +303,6 @@ void WGCCapture::Impl::OnFrameArrived(winrt::Direct3D11CaptureFramePool const& s
         if (!frameCallback_.load(std::memory_order_acquire)) {
             bool processedFrame = false;
             uint32_t drainedCount = 0;
-            std::vector<WGCCapturedFrame> drainedFrames;
-            drainedFrames.reserve(4);
             {
                 std::lock_guard<std::mutex> processLock(frameProcessingMutex_);
                 while (alive_.load(std::memory_order_acquire)) {
@@ -329,19 +311,7 @@ void WGCCapture::Impl::OnFrameArrived(winrt::Direct3D11CaptureFramePool const& s
                         break;
                     }
                     ++drainedCount;
-
-                    WGCCapturedFrame frame{};
-                    if (ProcessCapturedFrame(winrtFrame, &frame) && frame.texture) {
-                        drainedFrames.push_back(std::move(frame));
-                        processedFrame = true;
-                    }
-                }
-            }
-
-            if (!drainedFrames.empty()) {
-                std::lock_guard<std::mutex> lock(frameMutex_);
-                for (auto& frame : drainedFrames) {
-                    EnqueueFrameInternal(std::move(frame));
+                    processedFrame = ProcessCapturedFrame(winrtFrame, false) || processedFrame;
                 }
             }
 
@@ -368,7 +338,7 @@ void WGCCapture::Impl::OnFrameArrived(winrt::Direct3D11CaptureFramePool const& s
                     break;
                 }
                 ++drainedCount;
-                processedFrame = ProcessCapturedFrame(winrtFrame, nullptr) || processedFrame;
+                processedFrame = ProcessCapturedFrame(winrtFrame, true) || processedFrame;
             }
         }
 

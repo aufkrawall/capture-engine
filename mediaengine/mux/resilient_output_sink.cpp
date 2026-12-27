@@ -138,8 +138,13 @@ SpoolReplayResult ReplaySpoolInternal(const std::filesystem::path& stagingPath, 
                                       const std::function<void()>& onProgress, HANDLE* resumedTarget = nullptr,
                                       uint64_t resumePosition = 0) {
     SpoolReplayResult result;
-    if (spoolPath.empty() || stagingPath.empty()) {
+    if (stagingPath.empty()) {
         result.outcome = SpoolReplayOutcome::kNoSpool;
+        return result;
+    }
+    if (spoolPath.empty()) {
+        result.outcome = SpoolReplayOutcome::kSpoolUnreadable;
+        result.detail = "Windows did not name the spool folder";
         return result;
     }
 
@@ -385,18 +390,10 @@ std::filesystem::path SpoolPathForStaging(const std::filesystem::path& stagingPa
     return dir / name;
 }
 
-bool HasSpoolForStaging(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory) {
-    const std::filesystem::path spoolPath = SpoolPathForStaging(stagingPath, spoolDirectory);
-    if (spoolPath.empty())
-        return false;
-    std::error_code ec;
-    return std::filesystem::is_regular_file(spoolPath, ec);
-}
-
 SpoolContent InspectSpool(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory) {
     const std::filesystem::path spoolPath = SpoolPathForStaging(stagingPath, spoolDirectory);
-    if (spoolPath.empty())
-        return SpoolContent::kNothing;
+    if (spoolPath.empty())  // Windows did not name the folder the spools are in
+        return stagingPath.empty() ? SpoolContent::kNothing : SpoolContent::kUnreadable;
     HANDLE spool = CreateFileW(spoolPath.c_str(), GENERIC_READ,
                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);

@@ -238,9 +238,10 @@ AgentFrame AgentThumbnail::Thumbnail(const AgentFrame& request) {
         return Refuse(request, AgentStatus::Internal, "cache", "The thumbnail cache folder could not be named.");
     const std::optional<ThumbnailBuild> build = builder_.Build(job, options_.answer_wait);
     if (!build) {
-        LogRefusal(request, "still_working", 0);
+        const bool started = builder_.Building(key);
+        LogRefusal(request, started ? "still_working" : "not_started", 0);
         return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, "The picture of this file is not ready yet.",
-                                AgentRefusalCode::StillWorking);
+                                started ? AgentRefusalCode::StillWorking : AgentRefusalCode::NotStarted);
     }
     Settle(*build);
     switch (build->result) {

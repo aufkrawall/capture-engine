@@ -82,10 +82,10 @@ protected:
             std::this_thread::yield();
         }
     }
-    Resolved Resolve(HANDLE fence, uint64_t value) {
+    Resolved Resolve(HANDLE fence, uint64_t value, uint32_t producer = GetCurrentProcessId()) {
         Resolved resolved;
         resolved.ok = VideoEncoderTestAccess::ResolveFrameInput(encoder_, textureHandle_, fence, value,
-                                                                GetCurrentProcessId(), &resolved.texture, &resolved.fence);
+                                                                producer, &resolved.texture, &resolved.fence);
         resolved.deferred = encoder_.WasLastFrameDeferred();
         return resolved;
     }
@@ -173,6 +173,26 @@ TEST_F(FrameFenceAcquisitionTest, AFrameWhoseFenceCannotBeOpenedIsDeferredNotRea
     EXPECT_TRUE(recovered.fence);
     refused();  // the texture is open now, and so is another fence
     EXPECT_TRUE(Resolve(shared.handle, 1).ok);
+}
+
+// A handle is a number that means something in its own process only. When the producer's could not be duplicated, the
+// same number was opened here: it named this process's own fence, long finished, and the frame was read too early.
+TEST_F(FrameFenceAcquisitionTest, AnotherProcesssHandleIsNeverTakenForOneOfThisProcess) {
+    SharedFence own;
+    Create(own);
+    Complete(own, 9);
+    ASSERT_TRUE(Resolve(own.handle, 1).ok) << "the number is a fence in this process";
+
+    constexpr uint32_t kSystemProcess = 4;  // nobody may duplicate its handles
+    for (const uint32_t producer : {kSystemProcess, 0u}) {
+        SCOPED_TRACE(producer);
+        const Resolved frame = Resolve(own.handle, 1, producer);
+        EXPECT_FALSE(frame.ok);
+        EXPECT_TRUE(frame.deferred);
+        EXPECT_FALSE(frame.texture);
+        EXPECT_FALSE(frame.fence);
+    }
+    EXPECT_TRUE(Resolve(own.handle, 1).ok);
 }
 
 }  // namespace

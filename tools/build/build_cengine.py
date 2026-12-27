@@ -131,6 +131,7 @@ CENGINE_ROLE_HOST_SOURCES = (
     "captureengine/media/wgc_capture_init.cpp",
     "captureengine/media/wgc_capture_pool.cpp",
     "captureengine/media/wgc_capture_pool_budget.cpp",
+    "captureengine/media/wgc_capture_pool_copy.cpp",
     "captureengine/media/wgc_capture_queue.cpp",
     "captureengine/media/wgc_capture_raii_guards.cpp",
     "captureengine/media/wgc_capture_retained_yuv.cpp",

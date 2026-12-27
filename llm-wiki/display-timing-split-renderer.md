@@ -34,7 +34,8 @@ its generator (FSR, DLSS, XeSS) is loaded there, out of the hook's sight: the ov
 generation.
 
 - Per window the service publishes one 64-bit value, `SharedDisplayTiming::rendererOutput` (ABI 93): the renderer's presents
-  per 1000 s, the generator its modules name, and a sequence number. Only for a renderer `RendererSearch` found; one the
+  per 1000 s, the generator its modules name, and a sequence number. The number belongs to the window, not to the report:
+  all games followed at once get the same one, or none of them sees two neighbouring windows. Only for a renderer `RendererSearch` found; one the
   hook announced has the hook in it. Modules are read for a new renderer and then every fifth window.
 - `renderer_generation::Detector` divides that rate by the game's own frames over the same window. A whole number from 2 to
   6 (within 8%), twice in a row, **and** a loaded generator is frame generation with that factor. A loaded generator alone

@@ -713,6 +713,8 @@ thread: the cache, the log and the sentences stay with the session. The FFmpeg l
 A file that gave no picture is remembered by the same key for `kNoPictureRetryMs` (ten minutes, at most 1024 files, in
 memory only), so a tile without a picture does not send it through the shell and the decoder on every redraw.
 The request's optional field 3 (`retry=1` on the route, sent for tiles refused before a Refresh) looks at the file again.
+The route repeats it until a build has begun: with every slot taken the agent refuses with `AgentRefusalCode::NotStarted`
+instead of `StillWorking`, and a question without the field would be answered from that memory.
 
 A cache hit answers without the shell and without the decoder, and its size comes from the picture's own header
 (`ReadImageSize`: PNG's IHDR or the first JPEG frame header, read from at most 64 KiB), so a cached file that was deleted

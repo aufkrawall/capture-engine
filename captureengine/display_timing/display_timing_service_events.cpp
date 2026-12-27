@@ -43,8 +43,11 @@ void DisplayTimingService::Impl::HandleEvent(EVENT_RECORD* event) {
         }
         const bool presentStart = header.EventDescriptor.Id == kRuntimePresentStart ||
                                   header.EventDescriptor.Id == kRuntimeMpoPresentStart;
-        if (presentStart)
-            presenters_.ObserveRuntimePresent(header.ProcessId);
+        uint32_t presentFlags = 0;
+        if (presentStart) {
+            ReadProperty(event, L"Flags", presentFlags);
+            presenters_.ObserveRuntimePresent(header.ProcessId, presentFlags);
+        }
         if (presentStart && IsTrackedProcess(header.ProcessId)) {
             // SyncInterval >= 1 is what makes a flip unable to tear; the
             // refresh bound applies to nothing else.
@@ -52,8 +55,6 @@ void DisplayTimingService::Impl::HandleEvent(EVENT_RECORD* event) {
             const int32_t presentSync = ReadProperty(event, L"SyncInterval", syncInterval)
                                             ? static_cast<int32_t>(std::min<uint32_t>(syncInterval, 4))
                                             : kUnknownSyncInterval;
-            uint32_t presentFlags = 0;
-            ReadProperty(event, L"Flags", presentFlags);
             if (!submissions_.ObserveRuntimePresent(header.ProcessId, header.ThreadId,
                                                     header.TimeStamp.QuadPart, presentSync, presentFlags)) {
                 return;

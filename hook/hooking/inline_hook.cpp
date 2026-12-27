@@ -111,8 +111,8 @@ void NoteImageUnloaded(const void* base, size_t size) {
 
 // Drops the record of a hook whose image was unloaded, once another image is mapped at its address. An unload can be
 // reported for an image that stays mapped: CE's bytes are then still there, possibly below another component's patch
-// that forwards to them, and the record stays. Caller holds g_hookMutex.
-static void DropRecordOfDepartedImageLocked(void* target) {
+// that forwards to them, and the record stays.
+void DropRecordOfDepartedImageLocked(void* target) {
     const auto record = std::find_if(g_hooks.begin(), g_hooks.end(), [target](const HookEntry& hook) {
         return hook.target == target && hook.installed;
     });
@@ -161,7 +161,9 @@ static bool InstallImpl(void* target, void* detour, void** outTrampoline, Trampo
     if (!hookMutexAlreadyHeld)
         lock.lock();
 
-    DropRecordOfDepartedImageLocked(target);
+    // A batch holds indices into g_hooks while it prepares, so it drops these records itself before the first one.
+    if (!preparedHookIndex)
+        DropRecordOfDepartedImageLocked(target);
 
     // Check if already hooked
     for (auto& h : g_hooks) {

@@ -1,5 +1,22 @@
 # llm-wiki Log
 
+### 2026-12-27 - Nine findings of a review of everything since 0.1.7169 (branch `fix/release-review-findings`)
+
+- All nine held against the code. **Written without a build or a test run; both are still owed, and so is hardware.**
+- Hook batch: indices into `g_hooks` are held while a batch prepares, so nothing may be erased until its end.
+  `DropRecordOfDepartedImageLocked` runs before it. Regression: `FlowInlineHookReload`.
+- Recording recovery: an existence check whose error reads as "no" is no check. Opening the spool decides.
+- Frame fence: the producer's raw handle value was opened in the encoder's process after a failed duplication. Removed.
+- WGC: frames that arrive while the display is asked for its HDR mode wait in the queue (`WaitingFrames`) instead of
+  being dropped. The review proposed to keep the newest; all are kept, since the question comes every two seconds.
+- Audio stop: a track without a capture of its own is polled while it holds a packet back (`pendingEpochPackets`).
+- Renderer reports: one sequence number per window for all games; `DXGI_PRESENT_TEST` is not counted as a present.
+- HDR reports: a windowless swapchain matches only by a known size. An unknown size (0) was a wildcard, and so was every
+  size below 4096 pixels. Windows of one captured root are still one picture unless their known sizes differ.
+- Thumbnail Refresh: `AgentRefusalCode::NotStarted` tells the route to repeat the flag.
+- Second review of the WGC part: the first version gave a waiting frame up for any failed copy, also for one the budget
+  had refused, judged the frame twice and could not reach the frames of the running callback. See `wgc-capture.md`.
+
 ### 2026-12-27 - A reloaded DLL at its old address was never hooked again (overlay gone after HDR on)
 
 - Session `20261227_195808` (0.1.7876, Horizon Zero Dawn Remastered, Streamline replaced by 2.14.16 through the DLL override, 1.x bridge

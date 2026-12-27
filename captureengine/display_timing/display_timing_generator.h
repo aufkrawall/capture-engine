@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -26,18 +27,24 @@ public:
     using ReadModules = std::function<std::vector<std::string>(uint32_t)>;
     explicit RendererReports(ReadModules readModules = &ReadModuleNames) : readModules_(std::move(readModules)) {}
 
-    // The encoded report on `renderer` for a finished window.
-    uint64_t Describe(uint32_t renderer, const Window& window);
+    // The encoded reports on `renderers` for one finished window, in their order. All of them carry the same sequence
+    // number: a reader takes two reports for neighbours only when no window lies between them, however many games are
+    // followed. Called once per window, also with no renderer at all.
+    std::vector<uint64_t> Describe(const std::vector<uint32_t>& renderers, const Window& window);
 
 private:
     // A generator loads when a game turns it on, so the modules are read again now and then.
     static constexpr uint32_t kWindowsPerModuleRead = 5;
 
+    struct Loaded {
+        uint32_t windowsUntilRead = 0;
+        ce::renderer_output::Generator generator = ce::renderer_output::Generator::None;
+    };
+    ce::renderer_output::Generator GeneratorIn(uint32_t renderer);
+
     ReadModules readModules_;
-    uint32_t renderer_ = 0;
-    uint32_t windowsUntilRead_ = 0;
+    std::map<uint32_t, Loaded> loaded_;  // by renderer process ID, those of the last window
     uint32_t sequence_ = 0;
-    ce::renderer_output::Generator generator_ = ce::renderer_output::Generator::None;
 };
 
 }  // namespace display_timing_presenters

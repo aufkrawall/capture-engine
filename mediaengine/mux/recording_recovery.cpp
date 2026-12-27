@@ -472,7 +472,6 @@ const char* RecoveryOutcomeName(RecoveryOutcome outcome) {
 RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging, const volatile long* cancel,
                                            const std::filesystem::path& spoolDirectory, const StagingReadFn& read) {
     RecoveryReport report;
-    const bool hasSpool = ce::mux::HasSpoolForStaging(staging, spoolDirectory);
     // An exclusive open fails while the writer still holds its reservation (reserved_capture_output.h).
     HANDLE probe = CreateFileW(staging.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     LARGE_INTEGER size{};
@@ -489,8 +488,7 @@ RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
             report.detail = "storage path offline";
             return report;
         }
-        const ce::mux::SpoolContent spool =
-            hasSpool ? ce::mux::InspectSpool(staging, spoolDirectory) : ce::mux::SpoolContent::kNothing;
+        const ce::mux::SpoolContent spool = ce::mux::InspectSpool(staging, spoolDirectory);
         if (spool != ce::mux::SpoolContent::kWholeFile) {
             if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
                 return Failed(staging, "open error " + std::to_string(error), report);
@@ -510,43 +508,41 @@ RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
     }
 
     bool replayedFinalizedSpool = false;
-    if (hasSpool) {
-        const ce::mux::SpoolReplayResult replay =
-            ce::mux::ReplaySpoolForStaging(staging, spoolDirectory, cancel);
-        switch (replay.outcome) {
-            case ce::mux::SpoolReplayOutcome::kTargetBusy:
-                report.outcome = RecoveryOutcome::kWriterAlive;
-                return report;
-            case ce::mux::SpoolReplayOutcome::kTargetUnreachable:
-            case ce::mux::SpoolReplayOutcome::kSpoolUnreadable:
-            case ce::mux::SpoolReplayOutcome::kCanceled:
-                return Failed(staging, "spool replay: " + replay.detail, report);
-            case ce::mux::SpoolReplayOutcome::kCorruptSpool: {
-                // The complete records in front of the damage are in the staging file now, so its size from before the
-                // replay says nothing. The spool stays: whatever follows the damage exists nowhere else.
-                std::error_code sizeEc;
-                const uintmax_t restored = std::filesystem::file_size(staging, sizeEc);
-                DLL_Log("[RecordingRecovery] WARN: staging=%s its spool is damaged (%s) after %llu records with %llu "
-                        "bytes; the staging file holds %llu bytes, the spool is kept",
-                        Leaf(staging).c_str(), replay.detail.c_str(),
-                        static_cast<unsigned long long>(replay.replayedRecords),
-                        static_cast<unsigned long long>(replay.replayedBytes),
-                        sizeEc ? 0ull : static_cast<unsigned long long>(restored));
-                if (sizeEc || restored == 0)
-                    return Failed(staging, "damaged spool: " + replay.detail, report);
-                size.QuadPart = static_cast<LONGLONG>(restored);
-                break;
-            }
-            case ce::mux::SpoolReplayOutcome::kReplayed:
-                size.QuadPart = static_cast<LONGLONG>(replay.finalFileSize);
-                replayedFinalizedSpool = replay.finalized;
-                DLL_Log("[RecordingRecovery] staging=%s replayed_spool_bytes=%llu records=%llu finalized=%d",
-                        Leaf(staging).c_str(), static_cast<unsigned long long>(replay.replayedBytes),
-                        static_cast<unsigned long long>(replay.replayedRecords), replay.finalized ? 1 : 0);
-                break;
-            case ce::mux::SpoolReplayOutcome::kNoSpool:
-                break;
+    // Always asked: only the attempt to open the spool tells "there is none" from "nobody can say now".
+    const ce::mux::SpoolReplayResult replay = ce::mux::ReplaySpoolForStaging(staging, spoolDirectory, cancel);
+    switch (replay.outcome) {
+        case ce::mux::SpoolReplayOutcome::kTargetBusy:
+            report.outcome = RecoveryOutcome::kWriterAlive;
+            return report;
+        case ce::mux::SpoolReplayOutcome::kTargetUnreachable:
+        case ce::mux::SpoolReplayOutcome::kSpoolUnreadable:
+        case ce::mux::SpoolReplayOutcome::kCanceled:
+            return Failed(staging, "spool replay: " + replay.detail, report);
+        case ce::mux::SpoolReplayOutcome::kCorruptSpool: {
+            // The complete records in front of the damage are in the staging file now, so its size from before the
+            // replay says nothing. The spool stays: whatever follows the damage exists nowhere else.
+            std::error_code sizeEc;
+            const uintmax_t restored = std::filesystem::file_size(staging, sizeEc);
+            DLL_Log("[RecordingRecovery] WARN: staging=%s its spool is damaged (%s) after %llu records with %llu "
+                    "bytes; the staging file holds %llu bytes, the spool is kept",
+                    Leaf(staging).c_str(), replay.detail.c_str(),
+                    static_cast<unsigned long long>(replay.replayedRecords),
+                    static_cast<unsigned long long>(replay.replayedBytes),
+                    sizeEc ? 0ull : static_cast<unsigned long long>(restored));
+            if (sizeEc || restored == 0)
+                return Failed(staging, "damaged spool: " + replay.detail, report);
+            size.QuadPart = static_cast<LONGLONG>(restored);
+            break;
         }
+        case ce::mux::SpoolReplayOutcome::kReplayed:
+            size.QuadPart = static_cast<LONGLONG>(replay.finalFileSize);
+            replayedFinalizedSpool = replay.finalized;
+            DLL_Log("[RecordingRecovery] staging=%s replayed_spool_bytes=%llu records=%llu finalized=%d",
+                    Leaf(staging).c_str(), static_cast<unsigned long long>(replay.replayedBytes),
+                    static_cast<unsigned long long>(replay.replayedRecords), replay.finalized ? 1 : 0);
+            break;
+        case ce::mux::SpoolReplayOutcome::kNoSpool:
+            break;
     }
 
     if (size.QuadPart == 0) {

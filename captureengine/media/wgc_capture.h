@@ -38,6 +38,8 @@ struct WGCCapturedFrame {
     // coordinator epoch, so retired callbacks cannot be relabeled as the new
     // source during a retarget.
     uint64_t sourceEpoch = 0;
+    // It arrived while the display was being asked what it shows; delivered once the answer is still isHDR.
+    bool displayUnconfirmed = false;
     uint32_t poolSlot = std::numeric_limits<uint32_t>::max();
     uint64_t poolGeneration = 0;
     WgcPoolSlotLease poolLease;

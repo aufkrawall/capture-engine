@@ -17,7 +17,9 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include "frontend/agent/agent_paths.h"
 #include "tests/hang_limit.h"
@@ -70,7 +72,12 @@ struct StuckProducer {
     std::promise<void> release;
     std::shared_future<void> released{release.get_future()};
     std::atomic<int> calls{0};
+    bool let_go = false;
 
+    void Release() {
+        if (!std::exchange(let_go, true))
+            release.set_value();
+    }
     ce::frontend::agent::ThumbnailProducer Shell(std::wstring stuck_name, bool answers) {
         return [this, stuck_name = std::move(stuck_name), answers](const std::wstring& path, uint32_t, uint32_t,
                                                                    ThumbnailImage& out, std::string& why) {
@@ -86,6 +93,15 @@ struct StuckProducer {
             out.pixels.assign(static_cast<size_t>(out.width) * out.height * 4, 0xFF);
             return true;
         };
+    }
+};
+
+// The body waits for its builds when it ends. Declared after it, this lets them go first, also when an assertion ended the
+// test early.
+struct ReleaseAtExit {
+    StuckProducer& stuck;
+    ~ReleaseAtExit() {
+        stuck.Release();
     }
 };
 
@@ -126,10 +142,21 @@ protected:
     }
     // Asks until the build that is running has been collected.
     AgentFrame Collect(AgentThumbnail& body) {
-        AgentFrame reply;
-        do {
-            reply = body.Thumbnail(Request(clip_));
-        } while (AgentRefusalCodeOf(reply) == AgentRefusalCode::StillWorking);
+        return AskWhile(body, Request(clip_), AgentRefusalCode::StillWorking);
+    }
+    // Repeats the request while it is refused with `code`. An answer that never changes fails the test instead of
+    // hanging it.
+    static AgentFrame AskWhile(AgentThumbnail& body, const AgentFrame& request, AgentRefusalCode code) {
+        const auto limit = std::chrono::steady_clock::now() + ce::test_support::kHangLimit;
+        AgentFrame reply = body.Thumbnail(request);
+        while (AgentRefusalCodeOf(reply) == code) {
+            if (std::chrono::steady_clock::now() >= limit) {
+                ADD_FAILURE() << "still refused with code " << static_cast<int>(code);
+                break;
+            }
+            std::this_thread::yield();
+            reply = body.Thumbnail(request);
+        }
         return reply;
     }
 
@@ -143,9 +170,10 @@ TEST_F(ThumbnailBuildTest, ASlowPictureCostsNoAnswerAndIsCollectedLater) {
     StuckProducer stuck;
     options_.shell = stuck.Shell(L"clip.mp4", true);
     AgentThumbnail body(options_);
+    const ReleaseAtExit release{stuck};
     ExpectStillWorking(body.Thumbnail(Request(clip_)));
     ExpectStillWorking(body.Thumbnail(Request(clip_)));
-    stuck.release.set_value();
+    stuck.Release();
     const AgentFrame reply = Collect(body);
     EXPECT_EQ(reply.status, AgentStatus::Ok);
     ASSERT_EQ(reply.fields.size(), 3u);
@@ -161,8 +189,9 @@ TEST_F(ThumbnailBuildTest, ASlowFileWithoutAPictureIsRemembered) {
     StuckProducer stuck;
     options_.shell = stuck.Shell(L"clip.mp4", false);
     AgentThumbnail body(options_);
+    const ReleaseAtExit release{stuck};
     ExpectStillWorking(body.Thumbnail(Request(clip_)));
-    stuck.release.set_value();
+    stuck.Release();
     EXPECT_EQ(Collect(body).status, AgentStatus::Refused);
     const AgentFrame again = body.Thumbnail(Request(clip_));
     EXPECT_EQ(again.status, AgentStatus::Refused);
@@ -170,9 +199,40 @@ TEST_F(ThumbnailBuildTest, ASlowFileWithoutAPictureIsRemembered) {
     EXPECT_EQ(stuck.calls, 1);
 }
 
+TEST_F(ThumbnailBuildTest, ARefreshThatFoundNoFreeSlotSaysThatNothingHasBegun) {
+    StuckProducer stuck;
+    options_.shell = stuck.Shell(L"stuck", false);
+    AgentThumbnail body(options_);
+    const ReleaseAtExit release{stuck};
+    AgentFrame refresh = Request(clip_);
+    refresh.fields.push_back(1);
+    ASSERT_EQ(AgentRefusalCodeOf(Collect(body)), AgentRefusalCode::None) << "remembered as a file without a picture";
+    ASSERT_EQ(stuck.calls, 1);
+
+    for (size_t slot = 0; slot < kMaxThumbnailBuilds; ++slot) {
+        const std::filesystem::path slow = base_ / ("stuck" + std::to_string(slot) + ".mp4");
+        ASSERT_TRUE(WriteBytes(slow, "never read"));
+        ExpectStillWorking(body.Thumbnail(Request(slow)));
+    }
+    const AgentFrame busy = body.Thumbnail(refresh);
+    EXPECT_EQ(busy.status, AgentStatus::Refused);
+    EXPECT_EQ(AgentRefusalCodeOf(busy), AgentRefusalCode::NotStarted);
+    std::string bytes;
+    AgentCodecError error = AgentCodecError::None;
+    EXPECT_TRUE(EncodeAgentFrame(busy, AgentDirection::Response, bytes, error));
+
+    stuck.Release();
+    AgentFrame reply = AskWhile(body, refresh, AgentRefusalCode::NotStarted);
+    if (AgentRefusalCodeOf(reply) == AgentRefusalCode::StillWorking)
+        reply = Collect(body);
+    EXPECT_EQ(AgentRefusalCodeOf(reply), AgentRefusalCode::None);
+    EXPECT_EQ(stuck.calls, static_cast<int>(kMaxThumbnailBuilds) + 2) << "the file was looked at again";
+}
+
 TEST_F(ThumbnailBuildTest, OneSlowFileDoesNotHoldUpAnother) {
     StuckProducer stuck;
     ThumbnailBuilder builder(stuck.Shell(L"stuck", true), {}, Encoder());
+    const ReleaseAtExit release{stuck};
     const auto job = [this](const std::wstring& name, uint64_t index) {
         ThumbnailJob result;
         result.key.file_index = index;
@@ -194,10 +254,15 @@ TEST_F(ThumbnailBuildTest, OneSlowFileDoesNotHoldUpAnother) {
         EXPECT_FALSE(builder.Build(job(L"stuck" + std::to_wstring(index), index), kShort).has_value());
     EXPECT_FALSE(builder.Build(job(L"late", 90), kShort).has_value());
     EXPECT_FALSE(builder.Building(job(L"late", 90).key));
-    stuck.release.set_value();
-    size_t finished = 0;
-    while (finished < kMaxThumbnailBuilds)
-        finished += builder.TakeFinished().size();
+    stuck.Release();
+    std::vector<uint64_t> slow = {1};
+    for (uint64_t index = 3; index < 2 + kMaxThumbnailBuilds; ++index)
+        slow.push_back(index);
+    for (const uint64_t index : slow) {
+        // Collects the one that is running, as soon as it says it is done.
+        const auto done = builder.Build(job(L"stuck" + std::to_wstring(index), index), ce::test_support::kHangLimit);
+        ASSERT_TRUE(done.has_value()) << "slow thumbnail " << index << " did not finish";
+    }
     const auto late = builder.Build(job(L"late", 90), ce::test_support::kHangLimit);
     if (!late)
         FAIL() << "the queued thumbnail did not finish";

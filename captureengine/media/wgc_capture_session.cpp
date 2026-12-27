@@ -462,9 +462,8 @@ void WGCCapture::Impl::StopCapture() {
         // NOTE: Do NOT null item_ - it's the capture target (monitor) and doesn't
         // change between recordings. StartCapture() needs item_ to exist.
 
-        std::lock_guard<std::mutex> lock(frameMutex_);
         SafeRelease(latestFrame_);
-        ReleasePendingFramesLocked();
+        waitingFrames_.Clear();
         ResetVideoMemoryReservation();
         ReleaseTexturePool();
         borderlessCapture_ = false;

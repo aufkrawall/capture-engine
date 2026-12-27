@@ -102,6 +102,11 @@ size_t InstallPublishedBatch(PublishedHookSpec* hooks, size_t count) {
     }
 
     std::lock_guard<std::mutex> lock(g_hookMutex);
+    // Everything below keeps indices into g_hooks, so from here on records are only appended until the failed ones are
+    // erased at the very end.
+    for (size_t i = 0; i < count; ++i) {
+        DropRecordOfDepartedImageLocked(hooks[i].target);
+    }
     size_t installedCount = 0;
     size_t preparedCount = 0;
     for (size_t i = 0; i < count; ++i) {

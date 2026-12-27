@@ -198,6 +198,7 @@ enum class AgentRefusalCode : int64_t {
     SegmentTooLarge = 1,  // media_segment: piece exceeded kMaxSegmentBytes; caller should split into smaller pieces
     NotFound = 2,         // a path op: nothing stands at the path, which a listing can answer as an empty folder
     StillWorking = 3,     // thumbnail: the picture is still being built; the same request again collects it
+    NotStarted = 4,       // thumbnail: every build slot is taken, so nothing was begun; ask the very same again
 };
 
 // The shape of every reply whose status is not Ok: zero or one field (optional AgentRefusalCode in field 0) and

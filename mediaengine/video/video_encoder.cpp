@@ -2,39 +2,9 @@
 
 // Out-of-line wrappers (noinline), never exports: they used to be dllexport to keep LTO from inlining them,
 // which put internal names into the package-private export table (DR-12). LTO stays off for mediaengine.
-// D3D11 OpenShared* calls can throw SEH exceptions (0xE06D7363) for invalid handles.
-// On MinGW, catch(...) CANNOT catch SEH exceptions. The failure cache pre-validates
-// handles that have previously failed to prevent repeated crashes.
-// CRITICAL: OpenSharedFence MUST only be called with handles that are known to be valid.
-// The caller must use DuplicateHandle first - if it succeeds, the handle is valid.
-// We also use the failure cache as a second line of defense.
-extern "C" __attribute__((noinline)) HRESULT __cdecl CallOpenSharedFence(HandleFailureCache& failures, ID3D11Device5* dev,
-                                                                         HANDLE h, ID3D11Fence** out) {
-    if (failures.ShouldSkipFence(h)) {
-        return E_INVALIDARG;
-    }
-    // CRITICAL: MinGW catch(...) CANNOT catch D3D11's SEH exceptions (0xE06D7363).
-    // D3D11's OpenSharedFence calls __fastfail on invalid handles, killing the process.
-    // We use DuplicateHandle to validate the handle BEFORE calling D3D11.
-    // If DuplicateHandle fails, the handle is invalid and we skip the call entirely.
-    // If it succeeds, the handle is valid in this process and D3D11 should accept it.
-    if (h == NULL || h == INVALID_HANDLE_VALUE) {
-        return E_INVALIDARG;
-    }
-
-    HRESULT hr = E_FAIL;
-    try {
-        hr = dev->OpenSharedFence(h, IID_PPV_ARGS(out));
-
-    } catch (...) {
-        hr = E_FAIL;
-    }
-    if (FAILED(hr)) {
-        failures.RecordFenceFailure(h);
-    }
-    return hr;
-}
-
+// D3D11 OpenShared* calls can throw SEH exceptions (0xE06D7363) for invalid handles, and MinGW's catch(...) cannot
+// catch those. The failure cache keeps handles that have failed before from being tried again and again.
+// Fences are not opened here: only a duplicate that belongs to this process is (video_encoder_frame_fence.cpp).
 extern "C" __attribute__((noinline)) HRESULT __cdecl CallOpenSharedResource(HandleFailureCache& failures,
                                                                             ID3D11Device5* dev, HANDLE h, REFIID riid,
                                                                             void** out) {

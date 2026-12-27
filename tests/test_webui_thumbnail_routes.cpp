@@ -39,6 +39,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -384,6 +385,32 @@ TEST_F(RouteTest, APictureThatIsNotReadyIsAskedForAgain) {
     EXPECT_EQ(agent_.requests()[0].fields.size(), 4u) << "Refresh looks at the file again";
     EXPECT_EQ(agent_.requests()[1].fields.size(), 3u) << "and only once";
     EXPECT_EQ(agent_.requests()[2].fields.size(), 3u);
+}
+
+TEST_F(RouteTest, ARefreshIsRepeatedUntilItsBuildHasBegun) {
+    // Revert: with every build slot taken, the second question no longer said that somebody had pressed Refresh, and
+    // the agent answered from memory that the file has no picture.
+    using ce::frontend::agent::AgentRefusalCode;
+    const std::string bytes = Picture(320, 180, 128);
+    const std::filesystem::path picture = WritePicture(bytes, cache_);
+    constexpr AgentRefusalCode kRefusals[] = {AgentRefusalCode::NotStarted, AgentRefusalCode::NotStarted,
+                                              AgentRefusalCode::StillWorking};
+    size_t asked = 0;
+    agent_.Answer(AgentOp::Thumbnail, [&](const ce::frontend::agent::AgentFrame& request) {
+        if (asked < std::size(kRefusals))
+            return ce::frontend::agent::MakeAgentRefusal(ce::frontend::agent::HeaderOf(request), AgentStatus::Refused,
+                                                         "not yet", kRefusals[asked++]);
+        ce::frontend::agent::AgentFrame reply;
+        reply.fields = {320, 180, 128};
+        reply.strings = {Wire(picture), "png"};
+        return reply;
+    });
+    const HttpResponse response = Exchange(Request("GET", kThumbnailRoute, Query(base_ / "clip.mkv", "retry=1")));
+    EXPECT_EQ(response.status, 200);
+    ASSERT_EQ(agent_.requests().size(), 4u);
+    for (const size_t question : {0u, 1u, 2u})
+        EXPECT_EQ(agent_.requests()[question].fields.size(), 4u) << question;
+    EXPECT_EQ(agent_.requests()[3].fields.size(), 3u) << "the build has begun";
 }
 
 TEST_F(RouteTest, APictureThatIsNeverReadyEndsWithAnAnswer) {

@@ -61,4 +61,25 @@ TEST(AudioStopDrainTest, ADeviceThatChangedJustBeforeTheEndIsRecordedToTheEnd) {
     }
 }
 
+// Two tracks share one microphone, and the very last packet is the first of a new device. The track that only gets
+// copies held it back for the hand-over and was then passed over, because no further copy was waiting for it.
+TEST(AudioStopDrainTest, ALastPacketThatBeginsANewDeviceReachesEveryTrackOfItsCapture) {
+    Device mic{.id = "mic", .input = true, .channels = 1};
+    mic.connected = [](int64_t moment) { return moment < At(1.9) || moment >= At(2.26); };
+    Session session(Devices({{.id = "speakers"}, mic}), {Output("speakers", {1}), Input("mic", {2, 3})});
+    session.machine.announcesReconnects = false;
+    session.Preroll(800 * kMs);
+    session.Start();
+    session.Record(kSecond);
+    session.Stall(485 * kMs);  // the packet of 2.27 to 2.28 s has arrived, the one after it has not
+    ASSERT_EQ(session.Pending(), 2u) << "one packet held back per track, or this tests nothing";
+    const int64_t length = session.Finish();
+    EXPECT_EQ(session.Pending(), 0u);
+    for (const int track : {2, 3}) {
+        SCOPED_TRACE(::testing::Message() << "track " << track);
+        EXPECT_EQ(static_cast<int64_t>(session.Track(track).size()) / session.Channels(track), length);
+        EXPECT_GT(Loudest(session, track, 0, {1.472, 1.479}), 0.05);
+    }
+}
+
 }  // namespace

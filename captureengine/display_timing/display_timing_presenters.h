@@ -1,5 +1,7 @@
 #pragma once
 
+#include <dxgi.h>
+
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -46,7 +48,11 @@ class Census {
 public:
     // One frame passes both: the runtime's Present and the packet it becomes. Either can be missing - DirectDraw has no
     // runtime event - so a process has presented as often as the more frequent of the two says.
-    void ObserveRuntimePresent(uint32_t processId) { ++CountOf(processId).runtime; }
+    // `flags` are the Present's: one with DXGI_PRESENT_TEST only asks whether the window is visible and shows nothing.
+    void ObserveRuntimePresent(uint32_t processId, uint32_t flags) {
+        if ((flags & DXGI_PRESENT_TEST) == 0)
+            ++CountOf(processId).runtime;
+    }
     void ObservePresentPacket(uint32_t processId) { ++CountOf(processId).packets; }
 
     // The counts of a window that is over, or nothing while it lasts.

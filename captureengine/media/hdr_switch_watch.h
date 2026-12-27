@@ -92,9 +92,8 @@ private:
     uint64_t askedMs_ = 0;
 };
 
-// Shared admission check for both CFR pull and VFR direct-callback WGC frame delivery: never deliver a frame
-// labeled with the current captureIsHDR_ when a switch, contradiction, urgent recheck, or DXGI change is pending.
-inline bool ShouldHoldBackWgcFrame(bool hdrSwitchStale, bool formatContradictsContract, bool recheckUrgent,
-                                   bool displayChanged) {
-    return hdrSwitchStale || formatContradictsContract || recheckUrgent || displayChanged;
+// Shared admission check for both CFR pull and VFR direct-callback WGC frame delivery: a frame of before a switch, one
+// whose format contradicts the capture, or any while that is being looked into is of no use any more.
+inline bool ShouldHoldBackWgcFrame(bool hdrSwitchStale, bool formatContradictsContract, bool recheckUrgent) {
+    return hdrSwitchStale || formatContradictsContract || recheckUrgent;
 }

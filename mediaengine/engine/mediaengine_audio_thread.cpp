@@ -570,7 +570,10 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
                 auto& src = audioSources[srcIdx];
                 if (!src.sharedEncoderPtr || (src.sourceType == AudioConfig::AppAudio) != programs)
                     continue;
-                if (!src.capture && !src.appCapture && captureFanoutQueues[srcIdx].empty())
+                // A track that shares another one's capture has nothing of its own to ask, but may still hold a packet
+                // back that began a new device's sound.
+                if (!src.capture && !src.appCapture && captureFanoutQueues[srcIdx].empty() &&
+                    pendingEpochPackets[srcIdx].empty())
                     continue;
                 if (!AudioLoopPollSource(s, srcIdx))
                     continue;

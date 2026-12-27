@@ -88,9 +88,8 @@ TEST(DisplayAnswerWaitTest, AStillPictureIsAskedForAgain) {
 }
 
 TEST(HdrSwitchWatchTest, HoldsBackFramesOnEveryTransitionSignal) {
-    EXPECT_FALSE(ShouldHoldBackWgcFrame(false, false, false, false));
-    EXPECT_TRUE(ShouldHoldBackWgcFrame(true, false, false, false));
-    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, true, false, false));
-    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, false, true, false));
-    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, false, false, true));
+    EXPECT_FALSE(ShouldHoldBackWgcFrame(false, false, false));
+    EXPECT_TRUE(ShouldHoldBackWgcFrame(true, false, false));
+    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, true, false));
+    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, false, true));
 }

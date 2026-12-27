@@ -92,12 +92,12 @@ TEST(MediaEngineInstanceTest, VideoEncodersKeepTheirFailureCachesAndStatisticsAp
     VideoEncoder first(firstInstance);
     VideoEncoder second(secondInstance);
 
-    // Three failures make the handle permanently skipped (HandleFailureCache::ShouldSkipFence).
+    // Three failures make the handle permanently skipped (HandleFailureCache::ShouldSkipTexture).
     const HANDLE handle = FakeHandle(0x1234);
     for (int i = 0; i < 3; ++i)
-        VideoEncoderTestAccess::HandleFailures(first).RecordFenceFailure(handle);
-    EXPECT_TRUE(VideoEncoderTestAccess::HandleFailures(first).ShouldSkipFence(handle));
-    EXPECT_FALSE(VideoEncoderTestAccess::HandleFailures(second).ShouldSkipFence(handle));
+        VideoEncoderTestAccess::HandleFailures(first).RecordTextureFailure(handle);
+    EXPECT_TRUE(VideoEncoderTestAccess::HandleFailures(first).ShouldSkipTexture(handle));
+    EXPECT_FALSE(VideoEncoderTestAccess::HandleFailures(second).ShouldSkipTexture(handle));
 
     VideoEncoderTestAccess::FrameAnalysis(first).framesEncoded = 7;
     VideoEncoderTestAccess::FrameAnalysis(first).slowFrameCount = 2;

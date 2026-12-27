@@ -35,7 +35,6 @@ void VideoEncoder::AdoptSourceProcess(uint32_t sourcePid) {
 }
 
 ID3D11Fence* VideoEncoder::OpenFrameFence(HANDLE fenceHandle, uint32_t sourcePid, HRESULT* result) {
-    HandleFailureCache& failures = diagnostics.handleFailures;
     // A 32-bit producer publishes a 32-bit handle value; the second candidate is its other representation.
     const HANDLE candidates[] = {fenceHandle, NormalizeSourceHandleForWow64(fenceHandle, sourcePid)};
     const size_t count = candidates[1] != candidates[0] ? 2 : 1;
@@ -57,18 +56,8 @@ ID3D11Fence* VideoEncoder::OpenFrameFence(HANDLE fenceHandle, uint32_t sourcePid
     } else {
         hr = HRESULT_FROM_WIN32(GetLastError());
     }
-    // The value as it is, which only means something from a producer in this process. One that keeps failing is left
-    // alone: Direct3D can end the process over an invalid handle.
-    for (size_t i = 0; i < count; ++i) {
-        if (!failures.ShouldSkipFence(candidates[i]) &&
-            SUCCEEDED(CallOpenSharedFence(failures, d3d11Device, candidates[i], &fence)))
-            return fence;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        if (!failures.ShouldSkipTexture(candidates[i]) &&
-            SUCCEEDED(CallOpenSharedResource(failures, d3d11Device, candidates[i], IID_PPV_ARGS(&fence))))
-            return fence;
-    }
+    // Never the producer's number as it is: in this process it names nothing, or some other object. A wrong fence says
+    // "finished" about a picture that is not, and Direct3D can end the process over an invalid handle.
     return nullptr;
 }
 

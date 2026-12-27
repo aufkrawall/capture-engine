@@ -258,6 +258,14 @@ TEST(CapturedHdrGameTest, SameProcessWindowCalibrationDoesNotLeakHdrToAnotherWin
     EXPECT_EQ(SettleTargetWindowColor(windowlessHdr, {}, false, false), PresentedColor::UndeclaredScRgb);
     EXPECT_EQ(SettleTargetWindowColor(windowlessHdr, hdrWindow, false, true), PresentedColor::UndeclaredScRgb);
     EXPECT_EQ(SettleTargetWindowColor(windowlessSmall, hdrWindow, false, true), PresentedColor::Hdr);
+    // So small that its size was rounded to "unknown", which matched every window; and one of unknown size.
+    for (const uint64_t pixels : {32ull * 32, 0ull}) {
+        SCOPED_TRACE(pixels);
+        const PresentedSwapchain tiny{PresentedColor::UndeclaredScRgb, 0, pixels};
+        const PresentedSwapchain windowlessPicture{PresentedColor::Hdr, 0, 3840ull * 2160};
+        EXPECT_EQ(SettleTargetWindowColor(tiny, hdrWindow, false, true), PresentedColor::Hdr);
+        EXPECT_EQ(SettleTargetWindowColor(tiny, windowlessPicture, false, false), PresentedColor::Hdr);
+    }
 
     const HWND w1 = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr,
                                     GetModuleHandleW(nullptr), nullptr);
@@ -272,6 +280,41 @@ TEST(CapturedHdrGameTest, SameProcessWindowCalibrationDoesNotLeakHdrToAnotherWin
     EXPECT_EQ(ReadTargetWindowPresentation(*shm, kGame, w2).color, PresentedColor::NotReported);
     DestroyWindow(w1);
     DestroyWindow(w2);
+}
+
+// A translation layer can present into a child of the window the game gave to DXGI. Judged as two pictures of one size,
+// Vulkan's answer hid that the game had declared nothing, and its picture counted as HDR on an SDR display as well.
+TEST(CapturedHdrGameTest, AChildWindowOfTheCapturedOneShowsTheSamePicture) {
+    constexpr uint64_t kPixels = 3840ull * 2160;
+    constexpr uint64_t kSmall = 640ull * 360;
+    constexpr uint32_t kGame = 701;
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    const HWND game = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr, instance, nullptr);
+    const HWND other = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 80, 0, 64, 64, nullptr, nullptr, instance, nullptr);
+    ASSERT_TRUE(game && other);
+    const HWND child = CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 0, 0, 64, 64, game, nullptr, instance, nullptr);
+    ASSERT_TRUE(child);
+    const auto colorOf = [&](PresentedColor dxgi, uint64_t dxgiPixels, HWND vulkanWindow, PresentedColor vulkan,
+                             uint64_t vulkanPixels, HWND captured) {
+        const auto shm = std::make_unique<SharedMemoryLayout>();
+        auto& reports = shm->PresentedColors();
+        EXPECT_TRUE(reports.Report(kGame, {dxgi, HandleToULong(game), dxgiPixels}, PresentedColorObserver::kDxgi));
+        EXPECT_TRUE(reports.Report(kGame, {vulkan, HandleToULong(vulkanWindow), vulkanPixels},
+                                   PresentedColorObserver::kVulkan));
+        return ReadTargetWindowPresentation(*shm, kGame, captured).color;
+    };
+    using enum PresentedColor;
+    for (const HWND captured : {game, child}) {
+        EXPECT_EQ(colorOf(UndeclaredScRgb, kPixels, child, Hdr, kPixels, captured), UndeclaredScRgb);
+        EXPECT_EQ(colorOf(UndeclaredScRgb, 0, child, Hdr, kPixels, captured), UndeclaredScRgb) << "size not known";
+        EXPECT_EQ(colorOf(Hdr, kPixels, child, Sdr, kSmall, captured), Hdr) << "a video in the game's window";
+        EXPECT_EQ(colorOf(Sdr, kSmall, child, Hdr, kPixels, captured), Hdr);
+    }
+    EXPECT_EQ(colorOf(UndeclaredScRgb, kPixels, other, Hdr, kPixels, game), UndeclaredScRgb);
+    EXPECT_EQ(colorOf(Sdr, kPixels, other, Hdr, kPixels, game), Sdr) << "another window of the game";
+    EXPECT_EQ(colorOf(Sdr, kPixels, other, Hdr, kPixels, other), Hdr);
+    DestroyWindow(game);  // with its child
+    DestroyWindow(other);
 }
 
 // An SDR program over the HDR game is what the recording shows, also when its window is layered but opaque.
