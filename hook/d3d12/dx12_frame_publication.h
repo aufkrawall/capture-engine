@@ -14,6 +14,7 @@ struct CopiedFrame {
     FrameColorStamp color;  // when it was copied
     UINT bbIdx = 0;         // for the log only
     LUID adapter{};         // of the device that made the textures
+    uint32_t sourceAttachment = 0;  // attachment generation when copied, enforced on deferred publish
 };
 
 // Writes `frame` as the ring's next entry, along with the handles of the textures it is one of: a replacement host starts
@@ -31,6 +32,7 @@ inline ce::frame_ring::Publication WriteRingEntry(SharedMemoryLayout& shm, const
     entry.color = frame.color;
     entry.metadata = metadata;
     entry.frameNumber = frame.desc.frameNumber;
+    entry.expectedAttachment = frame.sourceAttachment;
     transport.geometry = entry.geometry;
     return ce::frame_ring::Publish(shm, GetCurrentProcessId(), entry, &transport);
 }

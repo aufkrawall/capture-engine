@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "captureengine/media/screenshot_fallback.h"
+
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -16,6 +18,31 @@ std::string ReadScreenshotSource(const char* name = "screenshot.cpp") {
 }
 
 }  // namespace
+
+TEST(ScreenshotSourceTest, HandoverPreventsDesktopFallbackBeforeAndDuringReadback) {
+    SessionSource session;
+    const SourceClaim game = session.Begin(100);
+    auto read = [&] { return session.Get(); };
+    int captures = 0;
+    auto capture = [&] {
+        ++captures;
+        return true;
+    };
+    using ce::screenshot::CaptureDesktopFallback;
+    EXPECT_TRUE(CaptureDesktopFallback(game, read, capture));
+    EXPECT_FALSE(CaptureDesktopFallback(game, read, [&] {
+        session.Begin(200);
+        return capture();
+    }));
+    EXPECT_FALSE(CaptureDesktopFallback(game, read, capture));
+    session.Begin(100);
+    EXPECT_FALSE(CaptureDesktopFallback(game, read, capture)) << "the same PID has a different attachment";
+    session.Release(100);
+    EXPECT_FALSE(CaptureDesktopFallback(game, read, capture));
+    EXPECT_EQ(captures, 2);
+    EXPECT_TRUE(CaptureDesktopFallback({}, read, capture)) << "a desktop request needs no hook";
+    EXPECT_EQ(captures, 3);
+}
 
 TEST(ScreenshotSourceTest, WgcReadbackUsesTheTextureOwningDevice) {
     const std::string source = ReadScreenshotSource("screenshot_wgc.cpp");
@@ -93,17 +120,27 @@ TEST(ScreenshotSourceTest, DesktopScreenshotSkipsDeadInjectedSourceWithoutWaitin
     const size_t livenessCheck = body.find("IsSourceProcessAlive(sourcePid)", idleCheck);
     const size_t deadSourceReset = body.find("ResetScreenshotRequestState(sharedMemory)", livenessCheck);
     const size_t requestPublish = body.find("PostScreenshotRequest(requestId, sourcePid,", deadSourceReset);
-    const size_t wait = body.find("WaitForMultipleObjects", requestPublish);
+    const size_t sourceCancel = body.find("CancelPendingScreenshotIfNotFor(", requestPublish);
+    const size_t wait = body.find("WaitForMultipleObjects", sourceCancel);
+    const size_t completedCheck = body.find("screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId",
+                                            wait);
     ASSERT_NE(sourcePid, std::string::npos);
     ASSERT_NE(idleCheck, std::string::npos);
     ASSERT_NE(livenessCheck, std::string::npos);
     ASSERT_NE(deadSourceReset, std::string::npos);
     ASSERT_NE(requestPublish, std::string::npos);
+    ASSERT_NE(sourceCancel, std::string::npos);
     ASSERT_NE(wait, std::string::npos);
+    ASSERT_NE(completedCheck, std::string::npos);
     EXPECT_LT(idleCheck, livenessCheck);
     EXPECT_LT(livenessCheck, deadSourceReset);
     EXPECT_LT(deadSourceReset, requestPublish);
-    EXPECT_LT(requestPublish, wait);
+    EXPECT_LT(requestPublish, sourceCancel);
+    EXPECT_LT(sourceCancel, wait);
+    EXPECT_LT(wait, completedCheck);
+    EXPECT_EQ(body.find("sliceMs"), std::string::npos) << "wait must be event-driven, not 100 ms polled";
+    EXPECT_EQ(body.find("waitResult == WAIT_OBJECT_0 &&"), std::string::npos)
+        << "must trust authoritative screenshotCompletedRequestId even if the wait ended via exit or deadline";
 }
 
 TEST(ScreenshotSourceTest, SourceLivenessHelperOnlyTreatsProvenDeadProcessesAsDead) {
@@ -165,21 +202,47 @@ TEST(ScreenshotSourceTest, ExplicitWgcCaptureMethodBypassesHookAndSupportsMonito
 }
 
 // The hook of an HDR game that did not deliver leaves the game on the screen. Its picture used to be judged by how
-// bright the frame was, so a dark scene was calibrated as the SDR desktop.
+// bright the frame was, so a dark scene was calibrated as the SDR desktop. Both explicit WGC and automatic fallback now
+// resolve HDR calibration from the captured window/monitor owner and validate it across the capture.
 TEST(ScreenshotSourceTest, TheDesktopFallbackOfAutoAlsoKnowsTheHdrGame) {
     const std::string source = ReadScreenshotSource();
     const size_t fallback = source.find("Desktop display is %s; using WGC readback");
     ASSERT_NE(fallback, std::string::npos);
-    const size_t asked = source.rfind("HdrGameFillsMonitor(QueryActiveInjectSource(), fallbackMonitor)", fallback);
-    ASSERT_NE(asked, std::string::npos) << "before the capture, which takes a moment";
-    EXPECT_GT(asked, source.rfind("if (fallbackDisplay != ce::display_color::Mode::kSdr)", fallback));
+    const size_t validated =
+        source.rfind("CaptureValidatedWgcScreenshot(screenshot, taken, nullptr, fallbackMonitor, showsHdrGame)", fallback);
+    ASSERT_NE(validated, std::string::npos) << "auto fallback validates the captured monitor owner across WGC readback";
+    EXPECT_GT(validated, source.rfind("if (fallbackDisplay != ce::display_color::Mode::kSdr)", fallback));
     // The game may be on another display than the primary one, which was judged and captured instead.
     EXPECT_NE(source.find("fallbackMonitor = hookedGame.monitor ? hookedGame.monitor : desktopMonitor;"),
               std::string::npos);
     EXPECT_NE(source.find("TakeGdiScreenshot(screenshot, fallbackMonitor)", fallback), std::string::npos);
-    const size_t capture = source.find("TryWgcScreenshot(screenshot, taken, fallbackMonitor)", fallback);
+    EXPECT_NE(source.substr(validated, 450).find("showsHdrGame)"), std::string::npos);
+
+    const size_t helper = source.find("bool CaptureValidatedWgcScreenshot(");
+    ASSERT_NE(helper, std::string::npos);
+    const std::string helperBody = source.substr(helper, source.find("\n}\n", helper) - helper);
+    const size_t before = helperBody.find("const WgcTargetCalibration before = ObserveWgcTargetCalibration(");
+    const size_t capture = helperBody.find("TryWgcScreenshot(screenshot, taken,");
+    const size_t after = helperBody.find("const WgcTargetCalibration after =");
+    ASSERT_NE(before, std::string::npos);
     ASSERT_NE(capture, std::string::npos);
-    EXPECT_NE(source.substr(capture, 300).find("showsHdrGame)"), std::string::npos);
+    ASSERT_NE(after, std::string::npos);
+    EXPECT_LT(before, capture);
+    EXPECT_LT(capture, after);
+    EXPECT_NE(helperBody.find("taken.colorsUnverified = true;"), std::string::npos);
+    EXPECT_NE(source.find("ReadTargetWindowPresentation(*sharedMemory, pid, targetWindow);"), std::string::npos);
+    EXPECT_NE(source.find("FindWindowFillingMonitor(state.monitor);"), std::string::npos);
+
+    const std::string wgcShot = ReadScreenshotSource("screenshot_wgc.cpp");
+    EXPECT_NE(wgcShot.find("const uint64_t deadline = GetTickCount64() + 2000;"), std::string::npos);
+    EXPECT_NE(wgcShot.find("WaitForSingleObject(event, static_cast<DWORD>(deadline - now))"), std::string::npos);
+    const std::string wgcFrame = ReadScreenshotSource("wgc_capture_frame.cpp");
+    const size_t holdBack = wgcFrame.find("ShouldHoldBackWgcFrame(");
+    const size_t holdBackReturn = wgcFrame.find("return false;", holdBack);
+    ASSERT_NE(holdBack, std::string::npos);
+    ASSERT_NE(holdBackReturn, std::string::npos);
+    EXPECT_NE(wgcFrame.substr(holdBack, holdBackReturn - holdBack).find("SetEvent(frameArrivedEvent_)"),
+              std::string::npos);
 }
 
 // The hook's image takes its time. By then another window can be in front, or another game attached, and a second image
@@ -211,7 +274,7 @@ TEST(ScreenshotSourceTest, ARetakeIsOneOfTheSameGame) {
 TEST(ScreenshotSourceTest, AnImageOfADisplayNobodyKnowsIsMarked) {
     const std::string capture = ReadScreenshotSource("screenshot_wgc.cpp");
     EXPECT_NE(capture.find("source.colorsUnverified = !wgc.KnowsDisplay();"), std::string::npos);
-    EXPECT_NE(capture.find("again = stale || (source.colorsUnverified && attempt + 1 < kAttempts);"),
+    EXPECT_NE(capture.find("again = stale || ((source.colorsUnverified || !delivered) && attempt + 1 < kAttempts);"),
               std::string::npos);
     const std::string source = ReadScreenshotSource();
     size_t marked = 0;

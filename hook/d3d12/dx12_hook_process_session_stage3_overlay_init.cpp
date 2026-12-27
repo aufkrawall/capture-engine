@@ -662,10 +662,12 @@ if (allowOverlayRender && !suspendOverlayRender && !dx12_hook_g_State.overlayIni
 
                 ResolveSwapchainOutputHDRState(static_cast<IDXGISwapChain*>(validationSwapchain), desc.BufferDesc.Format,
                                                "DX12: Swapchain color contract");
-                g_OverlayAdapter.SetHDR(NotePresentation(validationSwapchain, desc).hdr, (int)desc.BufferDesc.Format);
-
-                // Propagate HDR state to media engine via shared memory
-                DXGIShared::ReportPresentedColor(GetHookSharedMemory(), validationSwapchain, desc);
+                // Propagate HDR state to media engine via shared memory only for the speaking swapchain.
+                SharedMemoryLayout* const hostMemory = GetHookSharedMemory();
+                if (!hostMemory || DXGIShared::ReportPresentedColor(hostMemory, validationSwapchain, desc)) {
+                    g_OverlayAdapter.SetHDR(NotePresentation(validationSwapchain, desc).hdr,
+                                            (int)desc.BufferDesc.Format);
+                }
 
                 if (dx12_hook_s_startupOverlayActivationStage ==
                     StartupOverlayActivationStage::kDelayRTVInitAfterBackendInit) {

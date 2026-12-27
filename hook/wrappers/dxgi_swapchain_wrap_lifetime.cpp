@@ -141,6 +141,9 @@ CWrapDXGISwapChain::~CWrapDXGISwapChain() {
     const bool wrapperReleasing = m_Releasing.load(std::memory_order_acquire);
     WrapperLog("SwapChain: Destroying wrapper %p (real=%p releasing=%d cookie=%u)", this, m_pReal,
                wrapperReleasing ? 1 : 0, m_DestructionCookie);
+    DXGIShared::NoteSwapChainEnded(this);
+    if (!m_StreamlineRuntimeNonRetaining && m_pReal)
+        DXGIShared::NoteSwapChainEnded(m_pReal);
 
     // Unregister destruction callback if registered. The Streamline-runtime (non-retaining)
     // wrapper never registers one: it borrows the runtime's CreateSwapChain reference, so the

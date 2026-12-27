@@ -367,12 +367,32 @@ public:
     bool PresentsHDR(uint32_t pid) const {
         return presentedColors_.Of(pid) == PresentedColor::Hdr;
     }
+    // What `pid` presents right now, by itself or through its split Vulkan renderer, independent of session ownership.
+    SourcePresentation ReadProcessPresentation(uint32_t pid) const {
+        if (pid == 0)
+            return {};
+        for (;;) {
+            SourcePresentation now;
+            now.source = {pid, 0};
+            now.rendererPid = pid;
+            const uint64_t claim = runtimeState.VulkanRendererClaimForClient(pid);
+            if (claim != 0 && ce::vulkan_layer_claim::ClientPid(claim) == pid &&
+                presentedColors_.Of(ce::vulkan_layer_claim::RendererPid(claim)) != PresentedColor::NotReported) {
+                now.rendererPid = ce::vulkan_layer_claim::RendererPid(claim);
+            }
+            const PresentedSwapchain picture = presentedColors_.PictureOf(now.rendererPid);
+            now.color = picture.color;
+            now.window = picture.window;
+            if (runtimeState.VulkanRendererClaimForClient(pid) == claim)
+                return now;
+        }
+    }
     // What the game of this session presents, by itself or through its split renderer, which then has the last word.
     SourcePresentation ReadSourcePresentation() const {
         for (;;) {
             SourcePresentation now{GetSource()};
             now.rendererPid = now.source.pid;
-            const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
+            const uint64_t claim = runtimeState.VulkanRendererClaimForClient(now.source.pid);
             if (now.source && ce::vulkan_layer_claim::ClientPid(claim) == now.source.pid &&
                 presentedColors_.Of(ce::vulkan_layer_claim::RendererPid(claim)) != PresentedColor::NotReported) {
                 now.rendererPid = ce::vulkan_layer_claim::RendererPid(claim);
@@ -380,7 +400,7 @@ public:
             const PresentedSwapchain picture = presentedColors_.PictureOf(now.rendererPid);
             now.color = picture.color;
             now.window = picture.window;
-            if (GetSource() == now.source)
+            if (GetSource() == now.source && runtimeState.VulkanRendererClaimForClient(now.source.pid) == claim)
                 return now;
         }
     }
@@ -393,9 +413,25 @@ public:
     // SharedFrameCaptureFlags of a frame whose own swapchain in `window` presents `color`, as `observer` sees it. What the process
     // presents (SourcePresentedColor) can be another swapchain's, a tool window's or the one before; a frame is only
     // labelled with it where its own swapchain leaves the question open.
-    uint32_t FrameColorCaptureFlag(uint32_t pid, PresentedColor color, PresentedColorObserver observer,
-                                   uint32_t window) const {
-        return PresentedColorCaptureFlagOf(presentedColors_.FrameColor(pid, color, observer, window));
+    uint32_t FrameColorCaptureFlag(uint32_t pid, PresentedColor color, PresentedColorObserver observer, uint32_t window,
+                                   uint64_t pixels = 0) const {
+        return PresentedColorCaptureFlagOf(presentedColors_.FrameColor(pid, color, observer, window, pixels));
+    }
+    uint64_t ScreenshotRequestFor(uint32_t pid) const {
+        const SourceClaim source = GetSource();
+        const uint32_t target = runtimeState.screenshotTargetPid.load(std::memory_order_acquire);
+        const uint32_t targetAttachment = runtimeState.screenshotTargetAttachment.load(std::memory_order_acquire);
+        if (targetAttachment != 0 && (source.pid != target || source.attachment != targetAttachment))
+            return 0;
+        return runtimeState.ScreenshotRequestFor(pid, source.attachment);
+    }
+    bool ClaimScreenshotRequest(uint32_t pid, uint64_t requestId) {
+        const SourceClaim source = GetSource();
+        const uint32_t target = runtimeState.screenshotTargetPid.load(std::memory_order_acquire);
+        const uint32_t targetAttachment = runtimeState.screenshotTargetAttachment.load(std::memory_order_acquire);
+        if (targetAttachment != 0 && (source.pid != target || source.attachment != targetAttachment))
+            return false;
+        return runtimeState.ClaimScreenshotRequest(pid, requestId, source.attachment);
     }
 
     int32_t GetLuidLowPart() const {
@@ -427,18 +463,26 @@ public:
         return source_.Get().pid;
     }
     // A hook attached and makes its process the source, whoever was before.
-    SourceClaim BeginSource(uint32_t pid) {
-        ForgetProcessBefore(pid);
-        return source_.Begin(pid);
+    SourceClaim BeginSource(uint32_t pid, char* cancelledScreenshotEvent = nullptr,
+                            size_t cancelledScreenshotEventCap = 0) {
+        ForgetProcessBefore(pid, cancelledScreenshotEvent, cancelledScreenshotEventCap);
+        const SourceClaim claim = source_.Begin(pid);
+        CancelStalePendingScreenshot(cancelledScreenshotEvent, cancelledScreenshotEventCap);
+        return claim;
     }
     // The same, unless a recording is made of another game: that one keeps the place, as its recording would stand still
     // without it. False then; TakeSourcePlace() tries again later.
-    bool AttachSource(uint32_t pid) {
-        ForgetProcessBefore(pid);
-        return TakeSourcePlace(pid);
+    bool AttachSource(uint32_t pid, char* cancelledScreenshotEvent = nullptr,
+                      size_t cancelledScreenshotEventCap = 0) {
+        ForgetProcessBefore(pid, cancelledScreenshotEvent, cancelledScreenshotEventCap);
+        return TakeSourcePlace(pid, cancelledScreenshotEvent, cancelledScreenshotEventCap);
     }
-    bool TakeSourcePlace(uint32_t pid) {
-        return source_.BeginUnlessHeld(pid);
+    bool TakeSourcePlace(uint32_t pid, char* cancelledScreenshotEvent = nullptr,
+                         size_t cancelledScreenshotEventCap = 0) {
+        if (!source_.BeginUnlessHeld(pid))
+            return false;
+        CancelStalePendingScreenshot(cancelledScreenshotEvent, cancelledScreenshotEventCap);
+        return true;
     }
     // Before a frame of `source` goes into a recording, which keeps to its game from then on. False: another game has the
     // place, and the frame does not belong into the recording.
@@ -450,29 +494,35 @@ public:
         source_.LetGo();
     }
     void SetSourcePid(uint32_t pid) {
-        if (pid == 0)
-            source_.Release(source_.Get().pid);
-        else if (source_.Get().pid != pid)
+        if (pid == 0) {
+            if (source_.Release(source_.Get().pid))
+                CancelStalePendingScreenshot();
+        } else if (source_.Get().pid != pid) {
             source_.Begin(pid);
+            CancelStalePendingScreenshot();
+        }
     }
     // Makes `pid` the source when there is none: its game ended or went dormant while this one kept running.
     bool ClaimVacantSource(uint32_t pid) {
         return source_.ClaimVacant(pid);
     }
     // The hook of `pid` stops speaking for its process. What another game has published since stays.
-    void ReleaseSource(uint32_t pid) {
+    void ReleaseSource(uint32_t pid, char* cancelledScreenshotEvent = nullptr,
+                       size_t cancelledScreenshotEventCap = 0) {
         presentedColors_.Withdraw(pid);
-        source_.Release(pid);
+        if (source_.Release(pid))
+            CancelStalePendingScreenshot(cancelledScreenshotEvent, cancelledScreenshotEventCap);
     }
     // The source's process has ended, and with it everything it published. False, and nothing touched, when the next
     // game had already taken its place.
-    bool RetireSource(const SourceClaim& ended) {
+    bool RetireSource(const SourceClaim& ended, char* cancelledScreenshotEvent = nullptr,
+                      size_t cancelledScreenshotEventCap = 0) {
         if (!source_.Retire(ended))
             return false;
         presentedColors_.Withdraw(ended.pid);
         uint32_t adapterOwner = ended.pid;
         luidSourcePid_.compare_exchange_strong(adapterOwner, 0, std::memory_order_acq_rel);
-        runtimeState.WithdrawScreenshotRequestOf(ended.pid);
+        runtimeState.WithdrawScreenshotRequestOf(ended.pid, cancelledScreenshotEvent, cancelledScreenshotEventCap);
         return true;
     }
     // What ended processes left behind that never were the source, or are it no more. The host asks for it regularly.
@@ -489,10 +539,7 @@ public:
     bool SpeaksFor(uint32_t pid, uint32_t source) const {
         if (pid == 0 || source == 0)
             return false;
-        if (pid == source)
-            return true;
-        const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
-        return ce::vulkan_layer_claim::ClientPid(claim) == source && ce::vulkan_layer_claim::RendererPid(claim) == pid;
+        return pid == source || runtimeState.IsVulkanRendererForClient(pid, source);
     }
 
     // Whether frames of `pid` are the session's, so it may write to the frame ring and publish its textures and adapter.
@@ -503,9 +550,7 @@ public:
     // Whether `pid` is a child process that presents for a hooked game. It never becomes the source itself: the game's
     // name and settings are its parent's.
     bool IsSplitRenderer(uint32_t pid) const {
-        const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
-        return pid != 0 && ce::vulkan_layer_claim::RendererPid(claim) == pid &&
-               ce::vulkan_layer_claim::ClientPid(claim) != pid;
+        return runtimeState.IsVulkanSplitRenderer(pid);
     }
     // MayProduceFrames for a process that has a frame to write now: without a source it becomes the source, so of two
     // games in the background only the first one is recorded.
@@ -546,9 +591,17 @@ public:
 private:
     // A process id may have been another game's: its report would speak for the new one until that presents, and a
     // screenshot asked of it would show the new one.
-    void ForgetProcessBefore(uint32_t pid) {
+    void ForgetProcessBefore(uint32_t pid, char* cancelledScreenshotEvent = nullptr,
+                             size_t cancelledScreenshotEventCap = 0) {
         presentedColors_.Withdraw(pid);
-        runtimeState.WithdrawScreenshotRequestOf(pid);
+        runtimeState.WithdrawScreenshotRequestOf(pid, cancelledScreenshotEvent, cancelledScreenshotEventCap);
+    }
+
+    void CancelStalePendingScreenshot(char* cancelledScreenshotEvent = nullptr,
+                                      size_t cancelledScreenshotEventCap = 0) {
+        const SourceClaim source = GetSource();
+        runtimeState.CancelPendingScreenshotIfNotFor(source.pid, source.attachment, cancelledScreenshotEvent,
+                                                     cancelledScreenshotEventCap);
     }
 
 public:

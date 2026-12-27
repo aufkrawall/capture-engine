@@ -166,7 +166,10 @@ void DX12_TryCacheRuntimeOwnedCallbackHDRStateFromSwapchain(void* swapChain) {
         &presentationContractSupported);
     DX12_LogRuntimeOwnedCallbackHDRSourceChange(desc.BufferDesc.Format, outputColorSpace,
                                                 presentationContractSupported, isActualHDR);
-    NotePresentation(dxgiSwapChain, desc);
+    SharedMemoryLayout* const hostMemory = GetHookSharedMemory();
+    if (!hostMemory || DXGIShared::ReportPresentedColor(hostMemory, dxgiSwapChain, desc)) {
+        NotePresentation(dxgiSwapChain, desc);
+    }
 
     // Cache backbuffer geometry for the no-callback FSR FG UI-resource substitution path: CE sizes its own
     // substitute UI texture to the backbuffer and uses these dims to tell a usable game UI texture apart from

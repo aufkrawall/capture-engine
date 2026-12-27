@@ -354,6 +354,61 @@ TEST_F(SharedHdrSourceTest, OneReadingSaysWhoPresentsWhatAndWhere) {
     EXPECT_EQ(now.window, 0x5678u);
 }
 
+TEST_F(SharedHdrSourceTest, ASplitRendererSurvivesAnotherVulkanGame) {
+    constexpr uint32_t kGameA = 100;
+    constexpr uint32_t kRendererA = 101;
+    constexpr uint32_t kGameB = 200;
+    constexpr uint32_t kRendererB = 201;
+
+    const SourceClaim claimA = layout_->BeginSource(kGameA);
+    layout_->runtimeState.PublishVulkanLayerClaim(kRendererA, kGameA);
+    ASSERT_TRUE(layout_->PresentedColors().Report(kRendererA, {PresentedColor::Hdr, 0x1111, 3840ull * 2160},
+                                                  PresentedColorObserver::kVulkan));
+
+    // A second Vulkan game takes the global claim, then becomes the session source.
+    layout_->runtimeState.PublishVulkanLayerClaim(kRendererB, kGameB);
+    ASSERT_TRUE(layout_->PresentedColors().Report(kRendererB, {PresentedColor::Sdr, 0x2222, 1920ull * 1080},
+                                                  PresentedColorObserver::kVulkan));
+    layout_->BeginSource(kGameB);
+
+    // Game A's split renderer association stays intact for independent target calibration and frame production.
+    const SourcePresentation gameA = layout_->ReadProcessPresentation(kGameA);
+    EXPECT_EQ(gameA.rendererPid, kRendererA);
+    EXPECT_EQ(gameA.color, PresentedColor::Hdr);
+    EXPECT_EQ(gameA.window, 0x1111u);
+    EXPECT_TRUE(layout_->SpeaksFor(kRendererA, kGameA));
+    EXPECT_TRUE(layout_->IsSplitRenderer(kRendererA));
+    EXPECT_EQ(layout_->ReadSourcePresentation().color, PresentedColor::Sdr);
+
+    // Retiring Game A clears its per-app renderer claim without disturbing Game B's.
+    layout_->runtimeState.RetireEndedRenderers([](uint32_t pid) { return pid != kGameA; });
+    EXPECT_FALSE(layout_->SpeaksFor(kRendererA, kGameA));
+    EXPECT_TRUE(layout_->SpeaksFor(kRendererB, kGameB));
+    (void)claimA;
+}
+
+TEST_F(SharedHdrSourceTest, UnknownWindowReportsMatchOnlyWhenSizesAgree) {
+    constexpr uint32_t kPicture = 0x10;
+    constexpr uint64_t kLarge = 3840ull * 2160;
+    constexpr uint64_t kSmall = 400ull * 300;
+    auto& reports = layout_->PresentedColors();
+    const auto dxgi = PresentedColorObserver::kDxgi;
+    const auto vulkan = PresentedColorObserver::kVulkan;
+
+    // A small windowless composition swapchain must not merge with a 4K Vulkan main window.
+    ASSERT_TRUE(reports.Report(kGame, {PresentedColor::Sdr, 0, kSmall}, dxgi));
+    ASSERT_TRUE(reports.Report(kGame, {PresentedColor::Hdr, kPicture, kLarge}, vulkan));
+    EXPECT_EQ(reports.PictureOf(kGame).color, PresentedColor::Hdr);
+    EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Hdr, vulkan, kPicture, kLarge),
+              SHARED_FRAME_CAPTURE_PRESENTED_HDR);
+
+    // A matching-size windowless swapchain can still be the same presentation.
+    ASSERT_TRUE(reports.Report(kGame, {PresentedColor::UndeclaredScRgb, 0, kLarge}, dxgi));
+    EXPECT_EQ(reports.PictureOf(kGame).color, PresentedColor::UndeclaredScRgb);
+    EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Hdr, vulkan, kPicture, kLarge),
+              SHARED_FRAME_CAPTURE_PRESENTED_UNDECLARED_SCRGB);
+}
+
 // A Vulkan game keeps running while another one starts and ends. It never created a swapchain again, so it had lost the
 // layer's place for good and with it its overlay, its colour as a split renderer and its recordings.
 TEST_F(SharedHdrSourceTest, ALiveVulkanRendererTakesItsPlaceBack) {
@@ -520,6 +575,56 @@ TEST(SpeakingSwapchainTest, AGameThatLowersItsResolutionSpeaksOn) {
     EXPECT_TRUE(windows.Present(4, 1280ull * 720));
 }
 
+TEST(SpeakingSwapchainTest, FailedPresentDoesNotCommitReplacementSwapchain) {
+    ce::SpeakingSwapchain speaker(ce::SpeakingSwapchain::SameSize::kWaits);
+    uint64_t present = 0;
+    const auto visible = [](uintptr_t) { return true; };
+    uint64_t order = 0;
+    ASSERT_TRUE(speaker.MayPresent(1, 1920ull * 1080, [&] { return ++present; }, order, 10, visible));
+    ASSERT_TRUE(speaker.CommitPresent(1, 1920ull * 1080, order, 10, visible));
+
+    // A larger visible swapchain B qualifies before vkQueuePresentKHR, then its Present fails.
+    EXPECT_TRUE(speaker.MayPresent(2, 3840ull * 2160, [&] { return ++present; }, order, 20, visible));
+    // CommitPresent is intentionally NOT called for the failed Present.
+    EXPECT_TRUE(speaker.MaySpeak(1)) << "A must remain owner after B's failed Present";
+    EXPECT_FALSE(speaker.MaySpeak(2));
+    EXPECT_TRUE(speaker.MayPresent(1, 1920ull * 1080, [&] { return ++present; }, order, 10, visible));
+
+    // Same for a smaller replacement on the same window: a failed second Present must not take over.
+    EXPECT_FALSE(speaker.MayPresent(3, 1280ull * 720, [&] { return ++present; }, order, 10, visible));
+    EXPECT_FALSE(speaker.CommitPresent(3, 1280ull * 720, order, 10, visible));
+    EXPECT_TRUE(speaker.MayPresent(3, 1280ull * 720, [&] { return ++present; }, order, 10, visible));
+    // Failed second Present: no CommitPresent.
+    EXPECT_TRUE(speaker.MaySpeak(1));
+    EXPECT_TRUE(speaker.CommitPresent(1, 1920ull * 1080, ++present, 10, visible));
+    EXPECT_FALSE(speaker.MayPresent(3, 1280ull * 720, [&] { return ++present; }, order, 10, visible))
+        << "A's successful Present cleared the challenger";
+
+    // Ending the speaking swapchain reports true once; ending a non-speaking one reports false.
+    EXPECT_FALSE(speaker.Ended(2));
+    EXPECT_TRUE(speaker.Ended(1));
+    EXPECT_FALSE(speaker.Ended(1));
+    EXPECT_TRUE(speaker.MaySpeak(2));
+}
+
+TEST(SpeakingSwapchainTest, DxgiDifferentVisibleWindowCannotStealBySizeOrRate) {
+    ce::SpeakingSwapchain speaker(ce::SpeakingSwapchain::SameSize::kSpeaks);
+    uint64_t present = 0;
+    const auto visible = [](uintptr_t hwnd) { return hwnd == 10 || hwnd == 20; };
+    ASSERT_TRUE(speaker.Speaks(1, 1920ull * 1080, [&] { return ++present; }, 10, visible));
+    for (int i = 0; i < 10; ++i) {
+        EXPECT_FALSE(speaker.Speaks(2, 1280ull * 720, [&] { return ++present; }, 20, visible));
+        EXPECT_FALSE(speaker.Speaks(3, 1920ull * 1080, [&] { return ++present; }, 20, visible));
+    }
+    EXPECT_TRUE(speaker.MaySpeak(1));
+    // Same-window alias/proxy of the same size speaks immediately.
+    EXPECT_TRUE(speaker.Speaks(4, 1920ull * 1080, [&] { return ++present; }, 10, visible));
+    // Once the previous window is hidden, the other visible window may take over (smaller waits for 2 Presents).
+    const auto onlyTwenty = [](uintptr_t hwnd) { return hwnd == 20; };
+    EXPECT_FALSE(speaker.Speaks(2, 1280ull * 720, [&] { return ++present; }, 20, onlyTwenty));
+    EXPECT_TRUE(speaker.Speaks(2, 1280ull * 720, [&] { return ++present; }, 20, onlyTwenty));
+}
+
 // The layer's place decides about what follows. What the process presents is said once it is on the screen: a swapchain
 // that is out of date fails to present, and had named its colours and window by then. A frame carries its own colours.
 TEST(SharedHdrSourceVulkanTest, TheLayerReportsWhatHasBeenPresented) {
@@ -529,13 +634,34 @@ TEST(SharedHdrSourceVulkanTest, TheLayerReportsWhatHasBeenPresented) {
     EXPECT_LT(claim, source.find("RepublishCaptureTransportForHost("));
     EXPECT_LT(claim, source.find("InitializeCapture("));
     EXPECT_LT(claim, source.find("CaptureFrame("));
+    const size_t mayShow = source.find("LayerIPC_PresentMayShowGame(");
+    ASSERT_NE(mayShow, std::string::npos);
+    EXPECT_EQ(source.find("LayerIPC_PresentShowsGame("), std::string::npos);
     const size_t present = source.find("disp->fp_vkQueuePresentKHR(queue,");
     ASSERT_NE(present, std::string::npos);
     const size_t shown = source.find("ce::vulkan_present::Presented(res,", present);
     ASSERT_NE(shown, std::string::npos);
-    const size_t report = source.find("LayerIPC_ReportPresentedColor(");
+    const size_t commit = source.find("LayerIPC_CommitPresentedSwapchain(", shown);
+    ASSERT_NE(commit, std::string::npos);
+    const size_t report = source.find("LayerIPC_ReportPresentedColor(", commit);
     EXPECT_GT(report, shown);
-    EXPECT_LT(report, shown + 250);
+    EXPECT_LT(report, shown + 300);
+
+    const std::string ipc = ce::test_source::ReadFile("hook/vulkan_layer/layer_ipc.cpp");
+    const size_t endCreate = ipc.find("void LayerIPC_EndSwapchainCreation(");
+    ASSERT_NE(endCreate, std::string::npos);
+    const std::string endCreateBody = ipc.substr(endCreate, ipc.find("\n}\n", endCreate) - endCreate);
+    EXPECT_NE(endCreateBody.find("g_retiredSpeakerPendingWithdraw.store("), std::string::npos);
+    const size_t destroyed = ipc.find("void LayerIPC_SwapchainDestroyed(");
+    ASSERT_NE(destroyed, std::string::npos);
+    const std::string destroyedBody = ipc.substr(destroyed, ipc.find("\n}\n", destroyed) - destroyed);
+    EXPECT_NE(destroyedBody.find("g_speaker.Ended("), std::string::npos);
+    EXPECT_NE(destroyedBody.find("g_retiredSpeakerPendingWithdraw.compare_exchange_strong("), std::string::npos);
+    EXPECT_NE(destroyedBody.find("PresentedColors().Withdraw("), std::string::npos);
+    const size_t commitIpc = ipc.find("bool LayerIPC_CommitPresentedSwapchain(");
+    ASSERT_NE(commitIpc, std::string::npos);
+    const std::string commitIpcBody = ipc.substr(commitIpc, ipc.find("\n}\n", commitIpc) - commitIpc);
+    EXPECT_NE(commitIpcBody.find("g_retiredSpeakerPendingWithdraw.store(0"), std::string::npos);
 }
 
 // FP16 pixels a game declares nothing about are HDR where the display is, and that is decided when they are recorded.

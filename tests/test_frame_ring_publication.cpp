@@ -375,3 +375,22 @@ TEST_F(FrameRingPublicationTest, TexturesOfAGameThatIsNotFollowedAreWithheld) {
     EXPECT_EQ(Slot(0).geometry.width, 1920u);
     EXPECT_EQ(Slot(0).transportGeneration, static_cast<uint32_t>(layout_->GetTransportGeneration()));
 }
+
+TEST_F(FrameRingPublicationTest, DeferredCopyIsRefusedAfterSamePidReattaches) {
+    const SourceClaim first = layout_->BeginSource(kGame);
+    Frame held;
+    held.textureIndex = 0;
+    held.transportGeneration = ce::producer::PublishTransport(*layout_, kGame, {});
+    held.expectedAttachment = first.attachment;
+
+    // Same PID loses ownership and reattaches with a new attachment generation without replacing transport.
+    layout_->BeginSource(kOther);
+    const SourceClaim second = layout_->BeginSource(kGame);
+    ASSERT_NE(second.attachment, first.attachment);
+    EXPECT_EQ(Publish(*layout_, kGame, held).outcome, Outcome::kNotTheSource);
+    EXPECT_EQ(layout_->frameRing.writeIndex.load(), 0u);
+
+    held.expectedAttachment = second.attachment;
+    EXPECT_TRUE(Publish(*layout_, kGame, held));
+    EXPECT_EQ(Slot(0).sourceAttachment, second.attachment);
+}

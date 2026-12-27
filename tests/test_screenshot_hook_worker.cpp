@@ -98,6 +98,7 @@ TEST_F(ScreenshotWorkerTest, PublishesExactRawPayloadBeforeSignalingSuccess) {
     const std::filesystem::path partPath = directory_ / L"capture.part";
     const std::filesystem::path readyPath = directory_ / L"capture.ready";
     constexpr uint64_t requestId = 17;
+    const SourceClaim source = shared_.BeginSource(GetCurrentProcessId());
     ASSERT_TRUE(PrepareRequest(partPath, requestId));
 
     const std::array<uint8_t, 16> pixels{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
@@ -105,6 +106,11 @@ TEST_F(ScreenshotWorkerTest, PublishesExactRawPayloadBeforeSignalingSuccess) {
                                       ScreenshotColorEncoding::SRGB));
     ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 
+    // The injector sees the game exit before the waiting controller gets to consume the result.
+    char wake[128]{};
+    ASSERT_TRUE(shared_.RetireSource(source, wake, sizeof(wake)));
+    EXPECT_STREQ(wake, eventName_.c_str());
+    EXPECT_EQ(shared_.runtimeState.screenshotRequestId.load(), 0u);
     EXPECT_EQ(shared_.runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire), requestId);
     EXPECT_EQ(shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire),
               static_cast<uint32_t>(ScreenshotRequestStatus::Succeeded));

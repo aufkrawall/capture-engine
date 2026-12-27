@@ -1,5 +1,7 @@
 # WGC Capture
 
+Display refresh (2026-12-27). `Displays::ModeOf` retains the last known mode for presentation tracking. WGC and duplication use `Describe` for current answers only. `HasPendingChange` checks the confirmed monitor and pool mode on the callback. A missing previously confirmed monitor invalidates queued frames and requests recreation once. If it is still missing, startup uses the existing unknown-display policy. A partial list still detects factory invalidation on the responding outputs. See `DisplayColorTest` and `HdrSwitchWatchTest`.
+
 Last cross-checked: 2026-08-01 (recording-level capacity attribution, exact-QPC DXGI hardware-pointer history including pointer-only updates, best-effort fullscreen-focus privacy blackout, measured WGC/DXGI overload repeat pacing, retained-cap-bounded pre-live startup history, grid-relative deep-debt sync protection, grid-matched historical-frame overload recovery on the immutable output grid, timeline-recovery-safe audio, loss-aware copy-pool diagnostics, actual-backend phase-lock attribution, stable monitor selection, HDR/SDR output plus metadata/chroma, fail-closed retargeting, transactional prewarm/start, delayed pointer ownership, Windows-SDR-white cursor mapping, and crash-safe cursor composition.)
 Stale-risk: medium (the finite-interval aliasing root cause and max-rate policy are unit-tested and analyzer-visible, but fresh real-game WGC plus DXGI keyed-mutex repeat/reclaim validation remains necessary)
 

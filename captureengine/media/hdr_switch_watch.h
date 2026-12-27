@@ -71,6 +71,9 @@ public:
         return true;
     }
 
+    // A formerly confirmed target disappeared from the latest display report. Drop queued frames too.
+    void Invalidate() { stale_.store(true, std::memory_order_release); }
+
     // The capture was made anew.
     void Reset() {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -88,3 +91,10 @@ private:
     bool askedForHdr_ = false;
     uint64_t askedMs_ = 0;
 };
+
+// Shared admission check for both CFR pull and VFR direct-callback WGC frame delivery: never deliver a frame
+// labeled with the current captureIsHDR_ when a switch, contradiction, urgent recheck, or DXGI change is pending.
+inline bool ShouldHoldBackWgcFrame(bool hdrSwitchStale, bool formatContradictsContract, bool recheckUrgent,
+                                   bool displayChanged) {
+    return hdrSwitchStale || formatContradictsContract || recheckUrgent || displayChanged;
+}

@@ -236,6 +236,7 @@ PFN_Present1 dxgi_shared_oPresent1Trampoline = nullptr;
 
 namespace DXGIShared {
 std::atomic<PFN_SetColorSpace1> dxgi_shared_oSetColorSpace1Trampoline{nullptr};
+std::atomic<void*> dxgi_shared_oSetColorSpace1Target{nullptr};
 }
 
 namespace DXGIShared {

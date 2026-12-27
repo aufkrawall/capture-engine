@@ -51,12 +51,9 @@ std::string WGCCapture::Impl::ConsumeResetReason() {
 
 #if HAS_WGC
 
-void WGCCapture::Impl::PerformHDRRecheck() {
+bool WGCCapture::Impl::PerformHDRRecheck() {
 
         const HMONITOR monitor = ResolveTargetMonitor();
-        if (!monitor)
-            return;
-
         DXGI_OUTPUT_DESC1 desc1 = {};
         if (displays_.Describe(monitor, desc1)) {
             const bool newHDR = ce::display_color::IsHdr(desc1.ColorSpace);
@@ -68,10 +65,20 @@ void WGCCapture::Impl::PerformHDRRecheck() {
                         captureIsHDR_ ? "HDR" : "SDR", newHDR ? "HDR" : "SDR");
                 FlagResetNeeded("HDR output state changed");
             }
-            if (!displayKnown_.exchange(true, std::memory_order_acq_rel))
+            if (!confirmedMonitor_.exchange(monitor, std::memory_order_acq_rel))
                 LogInfo("[WGC] The display shows %s; it was captured as %s until now", newHDR ? "HDR" : "SDR",
                         captureIsHDR_ ? "HDR" : "SDR");
+            return true;
         }
+        // A pool made for a confirmed mode cannot safely guess through a switch. Recreate once, using the
+        // existing high-precision unknown-display policy if the target is still absent on the next probe.
+        if (KnowsDisplay()) {
+            hdrSwitch_.Invalidate();
+            confirmedMonitor_.store(nullptr, std::memory_order_release);
+            LogInfo("[WGC] Captured display no longer described; requesting capture recreation");
+            FlagResetNeeded("HDR output state no longer confirmed");
+        }
+        return false;
 
 }
 
@@ -94,8 +101,8 @@ void WGCCapture::Impl::RequestHDRRecheck() {
 
 void WGCCapture::Impl::RequestHDRRecheckUrgent(DXGI_FORMAT deliveredFormat) {
 
-        hdrRecheckUrgent_.store(true, std::memory_order_relaxed);
-        hdrRecheckPending_.store(true, std::memory_order_relaxed);
+        hdrRecheckUrgent_.store(true, std::memory_order_release);
+        hdrRecheckPending_.store(true, std::memory_order_release);
         static std::atomic<uint32_t> contradictionLogCount{0};
         const uint32_t logCount = contradictionLogCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if (logCount <= 4) {
@@ -112,9 +119,9 @@ void WGCCapture::Impl::RequestHDRRecheckUrgent(DXGI_FORMAT deliveredFormat) {
 
 void WGCCapture::Impl::MaybePerformDeferredHDRRecheck() {
 
-        const bool urgent = hdrRecheckUrgent_.exchange(false, std::memory_order_relaxed);
+        const bool urgent = hdrRecheckUrgent_.load(std::memory_order_acquire);
         const bool awaited = displayAnswer_.Pending();
-        if (!hdrRecheckPending_.exchange(false, std::memory_order_relaxed) && !urgent && !awaited) {
+        if (!hdrRecheckPending_.exchange(false, std::memory_order_acq_rel) && !urgent && !awaited) {
             return;
         }
 
@@ -125,7 +132,9 @@ void WGCCapture::Impl::MaybePerformDeferredHDRRecheck() {
             displays_.AskAgain();
         }
 
-        PerformHDRRecheck();
+        const bool described = PerformHDRRecheck();
+        if (urgent && described)
+            hdrRecheckUrgent_.store(false, std::memory_order_release);
         if (awaited && displayAnswer_.EndsWithoutFrame(KnowsDisplay(), now))
             FlagResetNeeded("the first frame waited for the display's answer");
 

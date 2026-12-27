@@ -98,7 +98,7 @@ public:
         const PresentedSwapchain vulkan = Of(pid, PresentedColorObserver::kVulkan);
         if (dxgi.color == PresentedColor::NotReported || vulkan.color == PresentedColor::NotReported)
             return dxgi.color != PresentedColor::NotReported ? dxgi : vulkan;
-        if (CanBeSameWindow(dxgi.window, vulkan.window)) {
+        if (CanBeSameSwapchain(dxgi, vulkan)) {
             return {SettlePresentedColor(dxgi.color, vulkan.color), vulkan.window != 0 ? vulkan.window : dxgi.window,
                     vulkan.pixels};
         }
@@ -113,12 +113,12 @@ public:
     }
     // What a frame shows whose own swapchain in `window` presents `color`, as `observer` sees it. The other observer adds
     // to that only what it saw of the same swapchain.
-    PresentedColor FrameColor(uint32_t pid, PresentedColor color, PresentedColorObserver observer,
-                              uint32_t window) const {
+    PresentedColor FrameColor(uint32_t pid, PresentedColor color, PresentedColorObserver observer, uint32_t window,
+                              uint64_t pixels = 0) const {
         const bool isVulkan = observer == PresentedColorObserver::kVulkan;
         const PresentedSwapchain other =
             Of(pid, isVulkan ? PresentedColorObserver::kDxgi : PresentedColorObserver::kVulkan);
-        if (!CanBeSameWindow(window, other.window))
+        if (!CanBeSameSwapchain({color, window, pixels}, other))
             return color;
         if (isVulkan)
             return SettlePresentedColor(other.color, color);
@@ -238,9 +238,14 @@ private:
         return false;
     }
 
-    // A swapchain for composition names no window.
-    static bool CanBeSameWindow(uint32_t one, uint32_t other) {
-        return one == 0 || other == 0 || one == other;
+    // A swapchain for composition names no window. When either side leaves the window unknown, require matching
+    // non-zero packed sizes so an unrelated small composition swapchain cannot merge with the main picture.
+    static bool CanBeSameSwapchain(const PresentedSwapchain& one, const PresentedSwapchain& other) {
+        if (one.window != 0 && other.window != 0)
+            return one.window == other.window;
+        const uint64_t oneSize = PackedSize(one.pixels);
+        const uint64_t otherSize = PackedSize(other.pixels);
+        return oneSize == 0 || otherSize == 0 || oneSize == otherSize;
     }
 
     static size_t IndexOf(PresentedColorObserver observer) {
@@ -256,9 +261,12 @@ private:
         return static_cast<uint8_t>(seen);
     }
     static constexpr uint32_t kSizeShift = 12;
+    static uint64_t PackedSize(uint64_t pixels) {
+        const uint64_t size = pixels >> kSizeShift;
+        return size < 0xFFFF ? size : 0xFFFF;
+    }
     static uint64_t Pack(const PresentedSwapchain& swapchain, uint8_t tag) {
-        const uint64_t size = swapchain.pixels >> kSizeShift;
-        return (static_cast<uint64_t>(swapchain.window) << 32) | ((size < 0xFFFF ? size : 0xFFFF) << 16) |
+        return (static_cast<uint64_t>(swapchain.window) << 32) | (PackedSize(swapchain.pixels) << 16) |
                (static_cast<uint64_t>(static_cast<uint8_t>(swapchain.color)) << 8) | tag;
     }
     static PresentedSwapchain Unpack(uint64_t seen) {

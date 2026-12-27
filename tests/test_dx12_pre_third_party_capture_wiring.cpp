@@ -250,12 +250,18 @@ TEST(PreThirdPartyCaptureWiringTest, BothCleanCopiesWaitForCEsOverlayAndOnlyAFai
     EXPECT_EQ(source.find("capture_include_overlay is not applied"), std::string::npos);
     // So does a screenshot's, in a render-target copy read back after the overlay pass
     // (FlowThirdPartyCapture.AScreenshot*); only a hold that failed takes the bare readback.
-    const size_t hold = source.find("ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay,");
+    const size_t shotBranch = source.find("if (plan.triggerScreenshot) {");
+    ASSERT_NE(shotBranch, std::string::npos);
+    const size_t eligible = source.find(
+        "SUCCEEDED(swapChain->GetDesc(&desc)) && DXGIShared::ReportPresentedColor(shm, swapChain, desc);", shotBranch);
+    ASSERT_NE(eligible, std::string::npos);
+    const size_t hold = source.find("ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay,", eligible);
     ASSERT_NE(hold, std::string::npos);
     EXPECT_NE(source.find("cfg.screenshotIncludeOverlay) &&", hold), std::string::npos);
-    EXPECT_NE(source.find("DX12_HoldScreenshotForOwnOverlay(swapChain, shm, pendingScreenshotRequestId, queue,"),
+    EXPECT_NE(source.find("DX12_HoldScreenshotForOwnOverlay(swapChain, shm, pendingScreenshotRequestId, queue,", hold),
               std::string::npos);
-    EXPECT_NE(source.find("if (!screenshotHeld)\n            CaptureRequestedDX12Screenshot("), std::string::npos);
+    EXPECT_NE(source.find("if (!screenshotHeld)\n                CaptureRequestedDX12Screenshot(", hold),
+              std::string::npos);
     // The operator is told once per chain when CE's overlay could not be held for a screenshot.
     const size_t log = source.find("void LogScreenshotOverlaySuperseded(");
     ASSERT_NE(log, std::string::npos);
@@ -269,9 +275,15 @@ TEST(PreThirdPartyCaptureWiringTest, BothCleanCopiesWaitForCEsOverlayAndOnlyAFai
     EXPECT_EQ(CountOccurrences(body, "static ce::log_meter::ChangeGate gate;"), 1u) << "rate-limited";
     EXPECT_NE(body.find("ce::log_meter::SuppressedNote(verdict.suppressed).c_str()"), std::string::npos);
     // Called where the copy is actually taken, so it never reports a shot that was not captured.
-    const size_t call =
-        source.find("LogScreenshotOverlaySuperseded(swapChain, cfg, plan.triggerScreenshot && !screenshotHeld);");
+    const size_t call = source.find(
+        "LogScreenshotOverlaySuperseded(swapChain, cfg, plan.triggerScreenshot && screenshotEligible && !screenshotHeld);");
     ASSERT_NE(call, std::string::npos);
+    const std::string heldShot = ReadHookSource("dx12_held_screenshot.cpp");
+    const size_t holdFn = heldShot.find("bool DX12_HoldScreenshotForOwnOverlay(");
+    ASSERT_NE(holdFn, std::string::npos);
+    const size_t holdGate = heldShot.find("DXGIShared::ReportPresentedColor(shm, swapChain, presented)", holdFn);
+    ASSERT_NE(holdGate, std::string::npos);
+    EXPECT_LT(holdGate, heldShot.find("CopyIntoHolder(", holdFn));
     const size_t screenshot = source.find("g_tracking.NoteScreenshotCaptured(pendingScreenshotRequestId);");
     ASSERT_NE(screenshot, std::string::npos);
     EXPECT_LT(screenshot, call);

@@ -2,8 +2,14 @@
 
 #include "captureengine/media/display_color.h"
 
+#include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
+
+#include "tests/hang_limit.h"
 
 namespace dc = ce::display_color;
 
@@ -72,8 +78,62 @@ TEST(DisplayColorTest, WindowsIsAskedOnceWhileNothingChanges) {
     EXPECT_EQ(windows.listed, 1);
 
     displays.AskAgain();
+    EXPECT_TRUE(displays.HasPendingChange(kGameMonitor, true));
     EXPECT_EQ(displays.ModeOf(kGameMonitor, 9000), dc::Mode::kHdr);
+    EXPECT_FALSE(displays.HasPendingChange(kGameMonitor, true));
     EXPECT_EQ(windows.listed, 2);
+
+    windows.Set(kGameMonitor, false);
+    EXPECT_TRUE(displays.HasPendingChange(kGameMonitor, true)) << "callback path detects DXGI change without calling List";
+    EXPECT_EQ(windows.listed, 2);
+}
+
+TEST(DisplayColorTest, HasPendingChangeReportsTrueWhileListRunsOnAnotherThread) {
+    class BlockingOutputs final : public dc::Outputs {
+    public:
+        bool IsCurrent() override { return true; }
+        bool List(std::vector<DXGI_OUTPUT_DESC1>& outputs) override {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                entered_ = true;
+            }
+            cv_.notify_all();
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait_for(lock, ce::test_support::kHangLimit, [&] { return release_; });
+            DXGI_OUTPUT_DESC1 display{};
+            display.Monitor = kGameMonitor;
+            display.ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+            outputs.push_back(display);
+            return true;
+        }
+        void WaitEntered() {
+            std::unique_lock<std::mutex> lock(mutex_);
+            ASSERT_TRUE(cv_.wait_for(lock, ce::test_support::kHangLimit, [&] { return entered_; }));
+        }
+        void Release() {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                release_ = true;
+            }
+            cv_.notify_all();
+        }
+
+    private:
+        std::mutex mutex_;
+        std::condition_variable cv_;
+        bool entered_ = false;
+        bool release_ = false;
+    };
+
+    auto raw = std::make_unique<BlockingOutputs>();
+    BlockingOutputs* outputs = raw.get();
+    dc::Displays displays(std::move(raw));
+    std::thread refresher([&] { EXPECT_EQ(displays.ModeOf(kGameMonitor, 1000), dc::Mode::kHdr); });
+    outputs->WaitEntered();
+    EXPECT_TRUE(displays.HasPendingChange(kGameMonitor, true)) << "frame callback must hold back while another thread refreshes";
+    outputs->Release();
+    refresher.join();
+    EXPECT_FALSE(displays.HasPendingChange(kGameMonitor, true));
 }
 
 // A failed question used to mean SDR.
@@ -105,6 +165,37 @@ TEST(DisplayColorTest, OneSilentDisplayDoesNotHoldUpTheOthers) {
     windows.Set(kGameMonitor, true);
     EXPECT_EQ(displays.ModeOf(kGameMonitor, 1100), dc::Mode::kHdr);
     EXPECT_EQ(displays.ModeOf(kOtherMonitor, 1100), dc::Mode::kHdr) << "what it was last";
+}
+
+TEST(DisplayColorTest, APartialRefreshOnlyConfirmsTheDisplaysThatAnswered) {
+    Windows windows;
+    windows.Set(kGameMonitor, false);
+    windows.Set(kOtherMonitor, true);
+    dc::Displays displays(std::make_unique<FakeOutputs>(windows));
+    DXGI_OUTPUT_DESC1 desc{};
+    ASSERT_TRUE(displays.Describe(kGameMonitor, desc, 1000));
+
+    windows.silent = kGameMonitor;
+    windows.Set(kGameMonitor, true);
+    EXPECT_FALSE(displays.Describe(kGameMonitor, desc, 1100));
+    EXPECT_TRUE(displays.HasPendingChange(kGameMonitor, false));
+    EXPECT_FALSE(displays.HasPendingChange(kOtherMonitor, true));
+    EXPECT_EQ(displays.ModeOf(kGameMonitor, 1101), dc::Mode::kSdr) << "last known mode is still available";
+    ASSERT_TRUE(displays.Describe(kOtherMonitor, desc, 1101));
+    EXPECT_TRUE(dc::IsHdr(desc.ColorSpace));
+    EXPECT_EQ(windows.listed, 2);
+
+    // A second switch before the retry must still invalidate the responding display.
+    windows.Set(kOtherMonitor, false);
+    EXPECT_TRUE(displays.HasPendingChange(kOtherMonitor, true));
+    ASSERT_TRUE(displays.Describe(kOtherMonitor, desc, 1102));
+    EXPECT_FALSE(dc::IsHdr(desc.ColorSpace));
+    EXPECT_TRUE(displays.HasPendingChange(kOtherMonitor, true)) << "the old pool is still HDR";
+    EXPECT_FALSE(displays.HasPendingChange(kOtherMonitor, false));
+    windows.silent = nullptr;
+    ASSERT_TRUE(displays.Describe(kGameMonitor, desc, 1202));
+    EXPECT_FALSE(displays.HasPendingChange(kGameMonitor, true));
+    EXPECT_TRUE(dc::IsHdr(desc.ColorSpace));
 }
 
 // Windows gives the handle of a display that was unplugged to another one later.

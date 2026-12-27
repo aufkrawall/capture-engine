@@ -46,18 +46,21 @@ void WGCCapture::Impl::UpdateCaptureFormatSelection() {
 
 
         hdrSwitch_.Reset();
+        hdrRecheckUrgent_.store(false, std::memory_order_release);
         outputBitsPerColor_ = 8;
         outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
 
         DXGI_OUTPUT_DESC1 desc1 = {};
         auto display = ce::display_color::Mode::kUnknown;
-        if (displays_.Describe(ResolveTargetMonitor(), desc1)) {
+        const HMONITOR monitor = ResolveTargetMonitor();
+        if (displays_.Describe(monitor, desc1)) {
             outputBitsPerColor_ = desc1.BitsPerColor;
             outputColorSpace_ = desc1.ColorSpace;
             display = ce::display_color::IsHdr(desc1.ColorSpace) ? ce::display_color::Mode::kHdr
                                                                  : ce::display_color::Mode::kSdr;
         }
-        displayKnown_.store(display != ce::display_color::Mode::kUnknown, std::memory_order_release);
+        confirmedMonitor_.store(display != ce::display_color::Mode::kUnknown ? monitor : nullptr,
+                                std::memory_order_release);
         const ScreenGrabFormat selected =
             SelectScreenGrabFormat(display, outputBitsPerColor_, requireHighPrecisionCapture_);
         useHighPrecisionCapture_ = selected.highPrecision;

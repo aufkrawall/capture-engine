@@ -144,7 +144,7 @@ bool GetD3D11PixelDescription(DXGI_FORMAT format, ce::presentation_color::Encodi
 }  // namespace
 
 uint64_t GetPendingScreenshotRequestId(SharedMemoryLayout* sharedMemory) {
-    return sharedMemory ? sharedMemory->runtimeState.ScreenshotRequestFor(GetCurrentProcessId()) : 0;
+    return sharedMemory ? sharedMemory->ScreenshotRequestFor(GetCurrentProcessId()) : 0;
 }
 
 void CompleteScreenshotRequest(SharedMemoryLayout* sharedMemory, uint64_t requestId, ScreenshotRequestStatus status,
@@ -191,7 +191,7 @@ static bool BuildScreenshotTask(SharedMemoryLayout* sharedMemory, uint64_t reque
         return false;
     }
 
-    if (!sharedMemory->runtimeState.ClaimScreenshotRequest(GetCurrentProcessId(), requestId))
+    if (!sharedMemory->ClaimScreenshotRequest(GetCurrentProcessId(), requestId))
         return false;
 
     task.sharedMemory = sharedMemory;

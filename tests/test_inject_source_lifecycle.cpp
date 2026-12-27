@@ -78,6 +78,21 @@ TEST_F(SourceRetirementTest, EverythingTheEndedGamePublishedGoes) {
     EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Idle);
 }
 
+TEST_F(SourceRetirementTest, ANewControllerCanReuseACompletedRequestNumber) {
+    const SourceClaim first = layout_->BeginSource(kGame);
+    auto& state = layout_->runtimeState;
+    ASSERT_TRUE(state.PostScreenshotRequest(1, kGame, "path", "first", first.attachment));
+    ASSERT_TRUE(layout_->ClaimScreenshotRequest(kGame, 1));
+    state.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Succeeded));
+    state.screenshotCompletedRequestId.store(1);
+    ASSERT_TRUE(layout_->AttachSource(kGame));
+    EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Succeeded);
+    ASSERT_TRUE(state.PostScreenshotRequest(1, kGame, "path", "second", layout_->GetSource().attachment));
+    EXPECT_TRUE(layout_->ClaimScreenshotRequest(kGame, 1));
+    ASSERT_TRUE(layout_->RetireSource(layout_->GetSource()));
+    EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Idle);
+}
+
 // The injector looked at the source, asked Windows whether it lives, and cleared the source. A game that attached in
 // between lost its place, its HDR report and its screenshot request, and nobody gave them back.
 TEST_F(SourceRetirementTest, AGameThatAttachedMeanwhileKeepsEverything) {
@@ -191,9 +206,23 @@ TEST_F(SourceRetirementTest, AScreenshotOfAnEndedGameIsNotAnsweredByTheNextWithI
     EXPECT_EQ(layout_->runtimeState.ScreenshotRequestFor(kGame), 0u);
     EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Idle);
 
+    // An already-claimed Writing request belongs to the first game and is left to finish.
+    RequestScreenshotOf(kGame);
+    ASSERT_TRUE(layout_->runtimeState.ClaimScreenshotRequest(kGame, 7));
+    EXPECT_TRUE(layout_->AttachSource(kNextGame));
+    EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Writing);
+    EXPECT_EQ(layout_->runtimeState.screenshotRequestId.load(), 7u);
+
+    // An unclaimed Pending request becomes unanswerable once another game becomes the session source, so cancel it
+    // instead of letting the caller block until timeout.
+    PublishAsSource(kGame);
     RequestScreenshotOf(kGame);
     EXPECT_TRUE(layout_->AttachSource(kNextGame));
-    EXPECT_NE(layout_->runtimeState.ScreenshotRequestFor(kGame), 0u) << "another game's request stays";
+    EXPECT_EQ(layout_->runtimeState.ScreenshotRequestFor(kGame), 0u);
+    EXPECT_EQ(layout_->runtimeState.ScreenshotRequestFor(kNextGame), 0u);
+    EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Failed);
+    EXPECT_EQ(layout_->runtimeState.screenshotError.load(), 1223u);
+    EXPECT_EQ(layout_->runtimeState.screenshotCompletedRequestId.load(), 7u);
 }
 
 TEST_F(SourceRetirementTest, WhatEndedProcessesLeftBehindGoesAlsoWhenTheyWereNotTheSource) {

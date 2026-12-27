@@ -53,6 +53,12 @@ bool RecordSwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE 
     const HRESULT result =
         swapChain->SetPrivateData(kCESwapChainColorSpaceGuid, sizeof(storedColorSpace), &storedColorSpace);
     if (FAILED(result)) {
+        // Never leave an earlier colour (such as SDR) readable as certain after a failed update.
+        if (FAILED(swapChain->SetPrivateData(kCESwapChainColorSpaceGuid, 0, nullptr))) {
+            const int unknownColorSpace = -1;
+            swapChain->SetPrivateData(kCESwapChainColorSpaceGuid, sizeof(unknownColorSpace), &unknownColorSpace);
+        }
+        ClearSwapChainFirstSightCertainty(swapChain);
         static std::atomic<int> s_failureLogCount{0};
         if (s_failureLogCount.fetch_add(1, std::memory_order_relaxed) < 5) {
             HookLogImportant("DXGI: Failed to retain swapchain color-space contract sc=%p cs=%d hr=0x%08X",

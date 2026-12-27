@@ -1,5 +1,6 @@
 #include "media_main_internal.h"
 #include "profile_window_policy.h"
+#include "source_window.h"
 
 #include "common/capture/capture_retarget_policy.h"
 
@@ -583,7 +584,8 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
         }
 
         SetPreferredScreenGrab(true);
-        HWND hGameWindow = GetMainWindowForProcess(sourcePid);
+        HWND hGameWindow = source.source.pid == sourcePid ? ScreenCaptureWindowOfSource(source)
+                                                          : GetMainWindowForProcess(sourcePid);
         if (isExplicitDxgiDupConfig()) {
             if (!primeConfiguredMonitorTarget(hGameWindow, NULL, config.captureMonitor,
                                               "overlay target DXGI monitor capture")) {
@@ -612,7 +614,9 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
     }
 
     if (isExplicitScreenGrabConfig()) {
-        HWND sourceWindow = sourcePid != 0 ? GetMainWindowForProcess(sourcePid) : NULL;
+        HWND sourceWindow = sourcePid == 0 ? NULL
+                            : source.source.pid == sourcePid ? ScreenCaptureWindowOfSource(source)
+                                                             : GetMainWindowForProcess(sourcePid);
         if (!primeConfiguredMonitorTarget(sourceWindow, NULL, config.captureMonitor,
                                           "explicit monitor-scope capture")) {
             setWgcPreferenceAfterFailure();
@@ -627,7 +631,8 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
 
     if (isAutoCaptureConfig()) {
         if (sourcePid != 0) {
-            HWND hGameWindow = GetMainWindowForProcess(sourcePid);
+            HWND hGameWindow = source.source.pid == sourcePid ? ScreenCaptureWindowOfSource(source)
+                                                          : GetMainWindowForProcess(sourcePid);
             const bool monitorRouteRequested =
                 hGameWindow && ce::capture_policy::ShouldPreferDxgiDuplicationForFullscreenAutoTarget(
                                    isAutoCaptureConfig(), isExplicitInjectConfig(), injectWhitelisted,

@@ -8,6 +8,7 @@
 
 #include <dxgi1_6.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -39,21 +40,25 @@ public:
     Displays();
     explicit Displays(std::unique_ptr<Outputs> outputs) : outputs_(std::move(outputs)) {}
 
-    // What Windows drives `monitor` with, or what was last known of it while Windows gives no answer. False if nothing
-    // ever was, and for a display that is gone.
+    // Capture format selection requires an answer from the latest enumeration of this monitor.
     bool Describe(HMONITOR monitor, DXGI_OUTPUT_DESC1& description, uint64_t nowMs = GetTickCount64());
+    // Presentation tracking keeps the last known mode during an incomplete enumeration.
     Mode ModeOf(HMONITOR monitor, uint64_t nowMs = GetTickCount64());
     // Makes the next question go to Windows, whether or not it reported a change.
     void AskAgain();
+    // Callback threads cannot wait for enumeration or accept a refreshed answer that contradicts their pool.
+    bool HasPendingChange(HMONITOR monitor, bool captureIsHdr);
 
 private:
     // How soon an incomplete answer is asked for again: listing the displays takes too long for every frame.
     static constexpr uint64_t kRetryMs = 100;
 
-    void List(uint64_t nowMs);
+    void RefreshIfNeeded(uint64_t nowMs);
 
     std::mutex mutex_;
+    std::atomic<bool> refreshing_{false};
     std::unique_ptr<Outputs> outputs_;
+    std::vector<DXGI_OUTPUT_DESC1> current_;
     std::vector<DXGI_OUTPUT_DESC1> known_;
     bool askAgain_ = true;
     bool complete_ = false;

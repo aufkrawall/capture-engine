@@ -175,6 +175,9 @@ bool HoldVideo(IDXGISwapChain* swapChain) {
 bool HoldScreenshot(IDXGISwapChain* swapChain, SharedMemoryLayout* shm, uint64_t requestId) {
     if (!swapChain || !shm || requestId == 0)
         return false;
+    DXGI_SWAP_CHAIN_DESC presented{};
+    if (FAILED(swapChain->GetDesc(&presented)) || !DXGIShared::ReportPresentedColor(shm, swapChain, presented))
+        return false;
     HeldScreenshot stale;
     {
         std::lock_guard<std::mutex> lock(g_mutex);

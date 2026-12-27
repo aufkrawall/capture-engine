@@ -14,7 +14,10 @@ using ce::display_color::Mode;
 struct Display {
     bool hdr = false;
     bool silent = false;  // Windows describes nothing right now
+    bool changed = true;  // tracks whether an explicit askAgain or monitor switch invalidated the cached mode
+    bool cachedHdr = false;
     int looks = 0;
+    int askAgains = 0;
 
     // Each window is on a display of its own; `hdr` is what the one asked about shows.
     SourceDisplay::Desktop Desktop() {
@@ -23,7 +26,15 @@ struct Display {
                 },
                 [this](HMONITOR, uint64_t) {
                     ++looks;
-                    return silent ? Mode::kUnknown : hdr ? Mode::kHdr : Mode::kSdr;
+                    if (changed) {
+                        cachedHdr = hdr;
+                        changed = false;
+                    }
+                    return silent ? Mode::kUnknown : cachedHdr ? Mode::kHdr : Mode::kSdr;
+                },
+                [this]() {
+                    ++askAgains;
+                    changed = true;
                 }};
     }
 };
@@ -48,8 +59,37 @@ TEST(SourceDisplayTest, AnotherGameDoesNotInheritTheAnswer) {
     SourceDisplay source(display.Desktop());
     source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1000, true);
     display.hdr = false;
+    display.changed = true;
     EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1005));
     EXPECT_FALSE(source.IsHdr(Game(8, PresentedColor::UndeclaredScRgb), 1005));
+}
+
+TEST(SourceDisplayTest, SameMonitorRelaunchAndPeriodicRefreshCatchSilentDisplayChanges) {
+    Display display{.hdr = true};
+    SourceDisplay source(display.Desktop());
+    const SourcePresentation first = Game(7, PresentedColor::UndeclaredScRgb, 1);
+    const SourcePresentation second = Game(8, PresentedColor::UndeclaredScRgb, 1);
+    source.Watch(first, 1000, true);
+    ASSERT_TRUE(source.IsHdr(first, 1005));
+    EXPECT_EQ(display.askAgains, 1);
+
+    // DXGI fails to signal IsCurrent()==false across a desktop HDR switch on the same monitor.
+    display.hdr = false;
+    source.Watch(second, 1100, false);
+    EXPECT_TRUE(source.IsHdr(second, 1105));
+
+    // A consequential boundary (recording start / attach) forces a fresh display listing immediately.
+    source.Watch(second, 1200, true);
+    EXPECT_FALSE(source.IsHdr(second, 1205));
+    EXPECT_EQ(display.askAgains, 2);
+
+    // During ongoing capture, a bounded periodic refresh still catches a silent switch after 2 s.
+    display.hdr = true;
+    source.Watch(second, 3199, false);
+    EXPECT_FALSE(source.IsHdr(second, 3199));
+    source.Watch(second, 3200, false);
+    EXPECT_TRUE(source.IsHdr(second, 3200));
+    EXPECT_EQ(display.askAgains, 3);
 }
 
 // The answer used to be kept for the process: a game that moved to the other display went on being judged by the first
@@ -59,8 +99,10 @@ TEST(SourceDisplayTest, AnotherDisplayIsAskedAboutAtOnce) {
     SourceDisplay source(display.Desktop());
     source.Watch(Game(7, PresentedColor::UndeclaredScRgb, 1), 1000, true);
     display.hdr = false;
+    display.changed = true;
     EXPECT_FALSE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb, 2), 1001));
     display.hdr = true;
+    display.changed = true;
     source.Watch(Game(7, PresentedColor::UndeclaredScRgb, 1), 1002, false);
     EXPECT_TRUE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb, 1), 1002));
 
@@ -76,7 +118,8 @@ TEST(SourceDisplayTest, AFrameIsJudgedByTheDisplayItWasPresentedOn) {
         [&](const SourcePresentation& shown) { return monitor(shown.window); },
         [&](HMONITOR asked, uint64_t) {
             return asked == monitor(gone) ? Mode::kUnknown : asked == monitor(1) ? Mode::kHdr : Mode::kSdr;
-        }});
+        },
+        {}});
     const SourcePresentation moved = Game(7, PresentedColor::UndeclaredScRgb, 2);
     source.Watch(moved, 1000, true);
     EXPECT_TRUE(source.IsHdr(moved, 1001, monitor(1)));
@@ -95,6 +138,7 @@ TEST(SourceDisplayTest, AnAnswerEndsWithTheReportItWasMadeFor) {
     source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1000, false);
     source.Watch(Game(7, PresentedColor::Hdr), 1100, false);
     display.hdr = false;  // the window went to another display meanwhile
+    display.changed = true;
     EXPECT_FALSE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1105));
 }
 
@@ -109,6 +153,7 @@ TEST(SourceDisplayTest, FramesReuseTheAnswerTheLoopKeepsFresh) {
     EXPECT_EQ(display.looks, 1);
 
     display.hdr = false;
+    display.changed = true;
     source.Watch(Game(7, PresentedColor::UndeclaredScRgb), 1100, false);
     EXPECT_FALSE(source.IsHdr(Game(7, PresentedColor::UndeclaredScRgb), 1100));
     EXPECT_EQ(display.looks, 2);
@@ -169,6 +214,18 @@ TEST(CapturedHdrGameTest, SdrFramesOfAModeSwitchDoNotMakeTheRecordingFlicker) {
     EXPECT_FALSE(game.Active());
 }
 
+TEST(CapturedHdrGameTest, HdrHysteresisDoesNotCrossWindowsOfTheSameProcess) {
+    CapturedHdrGame game;
+    ASSERT_TRUE(game.Observe({.pid = 7, .hdr = true, .fillsCapture = true, .window = 0x1001}, 1000));
+    EXPECT_TRUE(game.Active());
+    // Brief SDR frame on the same window stays HDR for hysteresis.
+    EXPECT_FALSE(game.Observe({.pid = 7, .hdr = false, .fillsCapture = true, .window = 0x1001}, 1100));
+    EXPECT_TRUE(game.Active());
+    // Switching to another fullscreen SDR window owned by the same PID drops HDR immediately.
+    EXPECT_TRUE(game.Observe({.pid = 7, .hdr = false, .fillsCapture = true, .window = 0x2002}, 1200));
+    EXPECT_FALSE(game.Active());
+}
+
 TEST(CapturedHdrGameTest, AnotherGameDoesNotInheritTheAnswer) {
     CapturedHdrGame game;
     ASSERT_TRUE(game.Observe({.pid = 7, .hdr = true, .fillsCapture = true}, 0));
@@ -181,6 +238,40 @@ TEST(CapturedHdrGameTest, AnotherGameDoesNotInheritTheAnswer) {
 TEST(CapturedHdrGameTest, NoProcessOrMonitorFillsNothing) {
     EXPECT_FALSE(ProcessFillsMonitor(0, MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY)));
     EXPECT_FALSE(ProcessFillsMonitor(GetCurrentProcessId(), nullptr));
+    EXPECT_EQ(FindProcessFillingMonitor(nullptr), 0u);
+    const FilledMonitorWindow empty = FindWindowFillingMonitor(nullptr);
+    EXPECT_EQ(empty.ownerPid, 0u);
+    EXPECT_EQ(empty.window, nullptr);
+}
+
+TEST(CapturedHdrGameTest, SameProcessWindowCalibrationDoesNotLeakHdrToAnotherWindow) {
+    const PresentedSwapchain hdrWindow{PresentedColor::Hdr, 0x1001, 3840ull * 2160};
+    const PresentedSwapchain sdrWindow{PresentedColor::Sdr, 0x2002, 1920ull * 1080};
+    const PresentedSwapchain windowlessHdr{PresentedColor::UndeclaredScRgb, 0, 3840ull * 2160};
+    const PresentedSwapchain windowlessSmall{PresentedColor::Sdr, 0, 400ull * 300};
+
+    // Process owns HDR game window W1 and SDR config window W2: W2 must never inherit W1's HDR report.
+    EXPECT_EQ(SettleTargetWindowColor(hdrWindow, sdrWindow, false, true), PresentedColor::Sdr);
+    EXPECT_EQ(SettleTargetWindowColor(hdrWindow, sdrWindow, true, false), PresentedColor::Hdr);
+    EXPECT_EQ(SettleTargetWindowColor(hdrWindow, {}, false, false), PresentedColor::NotReported);
+    // Windowless report pairs only when no observer pins a different window (or sizes match the matched window).
+    EXPECT_EQ(SettleTargetWindowColor(windowlessHdr, {}, false, false), PresentedColor::UndeclaredScRgb);
+    EXPECT_EQ(SettleTargetWindowColor(windowlessHdr, hdrWindow, false, true), PresentedColor::UndeclaredScRgb);
+    EXPECT_EQ(SettleTargetWindowColor(windowlessSmall, hdrWindow, false, true), PresentedColor::Hdr);
+
+    const HWND w1 = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr,
+                                    GetModuleHandleW(nullptr), nullptr);
+    const HWND w2 = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 80, 0, 64, 64, nullptr, nullptr,
+                                    GetModuleHandleW(nullptr), nullptr);
+    ASSERT_TRUE(w1 && w2);
+    const auto shm = std::make_unique<SharedMemoryLayout>();
+    constexpr uint32_t kGame = 700;
+    ASSERT_TRUE(shm->PresentedColors().Report(kGame, {PresentedColor::Hdr, HandleToULong(w1), 3840ull * 2160},
+                                              PresentedColorObserver::kDxgi));
+    EXPECT_EQ(ReadTargetWindowPresentation(*shm, kGame, w1).color, PresentedColor::Hdr);
+    EXPECT_EQ(ReadTargetWindowPresentation(*shm, kGame, w2).color, PresentedColor::NotReported);
+    DestroyWindow(w1);
+    DestroyWindow(w2);
 }
 
 // An SDR program over the HDR game is what the recording shows, also when its window is layered but opaque.

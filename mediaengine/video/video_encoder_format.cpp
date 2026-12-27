@@ -311,7 +311,7 @@ bool VideoEncoder::ShouldEncodeHdrOutput() const {
 
 void VideoEncoder::UpdateSdrWhiteLevelForCaptureArea(int captureOriginX, int captureOriginY, UINT captureWidth,
                                                      UINT captureHeight) {
-    if (!currentIsHDR) {
+    if (!ce::video_format::NeedsSdrWhiteLevelForConversion(currentIsHDR, ShouldEncodeHdrOutput())) {
         return;
     }
 
