@@ -46,6 +46,7 @@ std::atomic<bool> g_dlssgEnabled{true};
 // False: the plugin lets go of a dying chain without the slHookSwapChainDestroyed call CE observes (below).
 std::atomic<bool> g_destroyHookDispatched{true};
 uint32_t g_initCalls = 0;
+bool g_dlssgReloadedInPlace = false;
 uint32_t g_setDeviceCalls = 0;
 uint64_t g_initFlags = 0;
 void* g_device = nullptr;
@@ -120,6 +121,13 @@ sl::Result slInit(const sl::Preferences& preferences, uint64_t) {
     const std::wstring directory = OwnDirectory();
     g_common = LoadLibraryW((directory + L"\\sl.common.dll").c_str());
     g_dlssg = LoadLibraryW((directory + L"\\sl.dlss_g.dll").c_str());
+    if (g_dlssg && GetEnvironmentVariableA("CE_FLOW_SL_RELOAD_DLSSG", nullptr, 0) != 0) {
+        const HMODULE first = g_dlssg;
+        FreeLibrary(first);
+        const bool unloaded = GetModuleHandleW(L"sl.dlss_g.dll") == nullptr;
+        g_dlssg = LoadLibraryW((directory + L"\\sl.dlss_g.dll").c_str());
+        g_dlssgReloadedInPlace = unloaded && g_dlssg == first;
+    }
     g_reflex = LoadLibraryW((directory + L"\\sl.reflex.dll").c_str());
     // Streamline up to 2.2 has no PCL plugin: its frame markers are the Reflex feature's slReflexSetMarker.
     char markerApi[32] = {};
@@ -161,6 +169,7 @@ extern "C" __declspec(dllexport) void flowInterposerSetDestroyHookDispatch(bool 
 }
 
 extern "C" __declspec(dllexport) uint32_t flowInterposerInitCalls() { return g_initCalls; }
+extern "C" __declspec(dllexport) bool flowInterposerDLSSGReloadedInPlace() { return g_dlssgReloadedInPlace; }
 extern "C" __declspec(dllexport) uint64_t flowInterposerInitFlags() { return g_initFlags; }
 extern "C" __declspec(dllexport) uint32_t flowInterposerSetDeviceCalls() { return g_setDeviceCalls; }
 extern "C" __declspec(dllexport) bool flowInterposerDLSSGEnabled() {

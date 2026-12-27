@@ -135,6 +135,9 @@ void ForgetUnloadedDeepHook(void* target);
 // The same for an entry hook (Install*/InstallPublishedBatch): a fresh image mapped at the old address carries none
 // of CE's patches, and the retained record would refuse hooking it.
 void ForgetUnloadedHook(void* target);
+// The loader unloaded this image. Every later install at an address inside it drops the old image's record itself, so
+// a reloaded DLL is hooked like a new one. Loader-safe: one leaf lock, no loader call, no logging.
+void NoteImageUnloaded(const void* base, size_t size);
 
 // Remove a deep hook installed by InstallDeepHook.
 bool RemoveDeepHook(void* target);

@@ -146,6 +146,8 @@ struct GameOptions {
     // streamline: the DLSS-G functions slGetFeatureFunction returns come from a tool's module (fakes/tool).
     DLSSGApiTool dlssgApiTool = DLSSGApiTool::kNone;
     StreamlineMarkerApi streamlineMarkerApi = StreamlineMarkerApi::kPcl;
+    // streamline: slInit loads sl.dlss_g.dll, unloads it and loads it again at the same address (session 20261227_195808).
+    bool streamlineReloadsDlssgPlugin = false;
     // kXeFG: hand XeFG a swapchain the game created (xefgSwapChainD3D12InitFromSwapChain) instead of a description.
     bool xefgFromSwapchain = false;
     // Overlays wrapped around the swapchain that reaches the screen, outermost first: the game's own (kNative) or the

@@ -1,5 +1,25 @@
 # llm-wiki Log
 
+### 2026-12-27 - A reloaded DLL at its old address was never hooked again (overlay gone after HDR on)
+
+- Session `20261227_195808` (0.1.7876, Horizon Zero Dawn Remastered, Streamline replaced by 2.14.16 through the DLL override, 1.x bridge
+  inactive). HDR on in the menu recreated the DLSS-G chain with FG off: one draw, then `no exact queue-ownership proof` until FG resumed 7 s later.
+- `sl.dlss_g.dll` was loaded, unloaded and loaded again at the same base within 10 ms. `InlineHook` kept the first image's record and
+  refused the second (`Identical install request already owned by CE ... live=0`). Without `slHookSwapChainDestroyed`,
+  `IsDlssgCreatingSwapchain` knew no plugin, the registry had no presenter for the chain and `ArmStreamlineNormalRender` refused in silence.
+  The unload order (GTA) had lost its destroy callback the same way.
+- Now the loader notification marks hooked addresses of an unloaded image (`InlineHook::NoteImageUnloaded`, `departed_hook_targets.h`) and
+  the next install there drops the old record, for every hook family. It stays when CE's bytes are still live or the entry carries a foreign
+  jump: an unload can be reported for an image that stays mapped. Deep hooks still need `ForgetUnloadedDeepHook`.
+  The plugin image is remembered apart from its hook, and a refused arming logs `[STREAMLINE NORMAL] not armed`.
+  Regression: `FlowDLSSUnloadOrder.ChainsOfAReloadedPluginKeepTheOverlayWhileFrameGenerationIsOff` (failed at frame 1 before the fix).
+- **Crash while moving HDR sliders: not on CE's stack.** `HorizonZeroDawnRemastered.exe+0x11F481E`, `call [rax+50h]` with rax=0:
+  `ID3D12Resource::GetDesc` on the HUD-less texture in the game's own tag list, already freed. The recorded stack has no CE frame and reaches the
+  thread start; CE holds no reference on 2.x tags. Whether the replaced Streamline files play a part is open.
+- CE wrote no dump: the game's crash reporter calls `ExitProcess(0)`. Exit code 0 now counts when the thread is inside Windows'
+  `UnhandledExceptionFilter`; a catch block that ends in exit(0) still does not.
+- Confirmed on hardware here: `slReflexSetMarker` latency (`source=Reflex/PCL markers`, 37.6 ms). The overlay and dump fixes: **no hardware run yet.**
+
 ### 2026-12-27 - Horizon Zero Dawn Remastered: overlay gone after DLSS FG off, latency only estimated
 
 - Session `dlssfgdisappear` (0.1.7874, Streamline 2.2.1, Steam overlay). Both were CE's bugs.

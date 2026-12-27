@@ -73,6 +73,9 @@ LifecycleExport<void(IDXGISwapChain*)>& GetSwapchainDestroyed() {
     return s;
 }
 std::atomic<HMODULE> g_InspectedDlssg{nullptr};
+// The mapped DLSS-G plugin image, whether or not CE could hook its destroy callback: who created a swapchain must not
+// depend on that hook (session 20261227_195808).
+std::atomic<HMODULE> g_DlssgPlugin{nullptr};
 
 template <typename Function, typename Argument>
 sl::Result Observe(LifecycleExport<Function>& api, sl::Feature feature, const Argument& argument, uint32_t value) {
@@ -183,9 +186,8 @@ void SwapchainDestroyed(IDXGISwapChain* chain) {
 }  // namespace
 
 bool IsDlssgCreatingSwapchain() {
-    HMODULE plugin = nullptr;
-    void* const target = GetSwapchainDestroyed().target.load(std::memory_order_acquire);
-    if (!target || !DoesAddressBelongToLoadedModule(target, &plugin, nullptr, 0, nullptr)) {
+    const HMODULE plugin = g_DlssgPlugin.load(std::memory_order_acquire);
+    if (!plugin) {
         return false;
     }
     void* frames[32] = {};
@@ -221,6 +223,7 @@ void QueueDlssgDestroyDiagnostic(HMODULE module, StreamlineInlineHookBatch& batc
         HookLogImportant("[SL LIFETIME] slHookSwapChainDestroyed unavailable in DLSS-G module %p", module);
         return;
     }
+    g_DlssgPlugin.store(module, std::memory_order_release);
     GetSwapchainDestroyed().QueueAddress(target, batch, &SwapchainDestroyed);
 }
 
@@ -235,8 +238,10 @@ void OnModuleUnloaded(const void* moduleBase, size_t moduleSize) {
     GetIsFeatureLoaded().OnUnload(moduleBase, moduleSize);
     GetFreeResources().OnUnload(moduleBase, moduleSize);
     GetSwapchainDestroyed().OnUnload(moduleBase, moduleSize);
-    HMODULE inspected = reinterpret_cast<HMODULE>(const_cast<void*>(moduleBase));
-    g_InspectedDlssg.compare_exchange_strong(inspected, nullptr, std::memory_order_acq_rel);
+    for (std::atomic<HMODULE>* dlssg : {&g_InspectedDlssg, &g_DlssgPlugin}) {
+        HMODULE departed = reinterpret_cast<HMODULE>(const_cast<void*>(moduleBase));
+        dlssg->compare_exchange_strong(departed, nullptr, std::memory_order_acq_rel);
+    }
 }
 
 }  // namespace ce::streamline_lifecycle

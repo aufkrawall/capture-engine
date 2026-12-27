@@ -202,10 +202,12 @@ if (SUCCEEDED(qiHr) && pQueue) {
             const bool prewarmReady = PrewarmPostSLOverlayForFreshStreamlineHandoff(pSwapChain, pQueue, context);
             if (prewarmReady) {
                 dx12_hook_g_PrewarmedPostSLHandoffSwapchain.store(pSwapChain, std::memory_order_release);
-                if (!streamlineFGRunning) {
-                    ce::fg_presenter::ArmStreamlineNormalRender(pSwapChain, pQueue, [] {
+                if (!streamlineFGRunning && !ce::fg_presenter::ArmStreamlineNormalRender(pSwapChain, pQueue, [] {
                         return !DXGIShared::g_StreamlineFGRunning.load(std::memory_order_acquire);
-                    });
+                    })) {
+                    const auto binding = ce::fg_presenter::BindingFor(pSwapChain);
+                    HookLogImportant("[STREAMLINE NORMAL] not armed sc=%p queue=%p presenter=%s registeredQueue=%p",
+                                     pSwapChain, pQueue, ce::fg_presenter::PresenterName(binding.presenter), binding.queue);
                 }
                 HookLogImportant(
                     "[OVERLAY VISIBILITY] Armed exact prewarmed PostSL handoff backend for its first Present "

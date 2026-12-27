@@ -210,6 +210,8 @@ static VOID CALLBACK OverlayDllNotificationCallback(ULONG reason,
     }
   } else if (reason == LDR_DLL_NOTIFICATION_REASON_UNLOADED) {
     UE5::NotifyModuleUnloaded(data->DllBase, data->SizeOfImage);
+    // Before anything below can lead to a reload being hooked: the hook records of this image are history.
+    InlineHook::NoteImageUnloaded(data->DllBase, data->SizeOfImage);
     const char *matched = fullPath[0]
         ? ce::overlay_compat::NoteModuleUnloadedForOverlayCache(fullPath)
         : ce::overlay_compat::NoteModuleUnloadedForOverlayCache(base);

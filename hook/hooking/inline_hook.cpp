@@ -27,6 +27,7 @@
 #include "module_pin.h"
 #include "hook/overlay/overlay_compat.h"
 #include "common/logging/log_meter.h"
+#include "departed_hook_targets.h"
 
 namespace InlineHook {
 
@@ -101,6 +102,39 @@ bool HasForeignEntryHook(void* target) {
            ce::inline_hook_policy::EntryJumpOwner::kForeign && pristineKnown;
 }
 
+static ce::inline_hook::DepartedHookTargets s_departedTargets;
+
+void NoteImageUnloaded(const void* base, size_t size) {
+    if (base && size != 0)
+        s_departedTargets.NoteImageUnloaded(base, size);
+}
+
+// Drops the record of a hook whose image was unloaded, once another image is mapped at its address. An unload can be
+// reported for an image that stays mapped: CE's bytes are then still there, possibly below another component's patch
+// that forwards to them, and the record stays. Caller holds g_hookMutex.
+static void DropRecordOfDepartedImageLocked(void* target) {
+    const auto record = std::find_if(g_hooks.begin(), g_hooks.end(), [target](const HookEntry& hook) {
+        return hook.target == target && hook.installed;
+    });
+    if (record == g_hooks.end() || !s_departedTargets.HasDeparted(target) ||
+        !ce::module_pin::IsReadableCode(target, PATCH_SIZE) || InstalledEntryBytesMatch(*record))
+        return;
+#ifdef _WIN64
+    constexpr bool is64bit = true;
+#else
+    constexpr bool is64bit = false;
+#endif
+    const auto* code = static_cast<const uint8_t*>(target);
+    bool pristineKnown = false;
+    if (IsAlreadyHooked(code, is64bit) &&
+        (ClassifyLiveEntryJump(target, code, is64bit, &pristineKnown) != ce::inline_hook_policy::EntryJumpOwner::kModule ||
+         !pristineKnown))
+        return;
+    HookLogImportant("InlineHook: %p was reloaded since CE hooked it - dropping the old image's record (tramp=%p)",
+                     target, record->trampoline);
+    g_hooks.erase(record);
+}
+
 static bool InstallImpl(void* target, void* detour, void** outTrampoline, TrampolinePublisher publisher,
                         void* publisherContext, bool hookMutexAlreadyHeld = false,
                         size_t* preparedHookIndex = nullptr,
@@ -126,6 +160,8 @@ static bool InstallImpl(void* target, void* detour, void** outTrampoline, Trampo
     std::unique_lock<std::mutex> lock(g_hookMutex, std::defer_lock);
     if (!hookMutexAlreadyHeld)
         lock.lock();
+
+    DropRecordOfDepartedImageLocked(target);
 
     // Check if already hooked
     for (auto& h : g_hooks) {
@@ -234,6 +270,7 @@ static bool InstallImpl(void* target, void* detour, void** outTrampoline, Trampo
             return false;
         }
 
+        s_departedTargets.NoteHooked(target);
         HookEntry entry = {};
         entry.target = target;
         entry.detour = detour;
@@ -455,6 +492,7 @@ static bool InstallImpl(void* target, void* detour, void** outTrampoline, Trampo
     }
 
     // Save original bytes
+    s_departedTargets.NoteHooked(target);
     HookEntry entry = {};
     entry.target = target;
     entry.detour = detour;

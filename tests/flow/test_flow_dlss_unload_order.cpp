@@ -157,6 +157,45 @@ TEST(FlowDLSSUnloadOrder, TheGamesChainAfterTheUnloadKeepsTheOverlay) {
     ExpectNoDebugLayerErrors();
 }
 
+// Horizon Zero Dawn Remastered with replaced Streamline files (session 20261227_195808): Streamline loaded sl.dlss_g.dll
+// a second time at startup, at the same address. CE kept the first image's hook record and refused to hook the second,
+// so it did not recognize the plugin's chains: turning HDR on in the menu, with DLSS FG off, recreated the chain, and
+// the overlay drew its first output and none until DLSS FG resumed.
+TEST(FlowDLSSUnloadOrder, ChainsOfAReloadedPluginKeepTheOverlayWhileFrameGenerationIsOff) {
+    FlowGame game(CurrentTestName());
+    GameOptions options = StreamlineGameOptions();
+    options.streamlineReloadsDlssgPlugin = true;
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
+    const auto reloaded = reinterpret_cast<bool (*)()>(
+        GetProcAddress(GetModuleHandleW(L"sl.interposer.dll"), "flowInterposerDLSSGReloadedInPlace"));
+    ASSERT_NE(reloaded, nullptr);
+    ASSERT_TRUE(reloaded()) << "the plugin was not mapped again at its old address";
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        SCOPED_TRACE(cycle);
+        ASSERT_TRUE(game.SetDLSSFrameGeneration(true)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+        EXPECT_EQ(game.PublishedFG().multiplier, 2) << "logs: " << game.LogDirectory();
+        ASSERT_TRUE(game.SetDLSSFrameGeneration(false)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+
+        ASSERT_TRUE(game.ReplaceStreamlineSwapchainOnNewQueue()) << game.Error();
+        for (int frame = 0; frame < 120; ++frame) {
+            const auto before = game.Coverage();
+            ASSERT_TRUE(game.RenderFrame()) << game.Error();
+            ASSERT_EQ(game.Coverage().draws - before.draws, 1u)
+                << "frame " << frame << " of the recreated chain; logs: " << game.LogDirectory();
+        }
+        EXPECT_LT(game.PublishedFG().multiplier, 2);
+    }
+    const std::string text = ReadHookLog(game);
+    EXPECT_NE(text.find("was reloaded since CE hooked it"), std::string::npos) << game.LogDirectory();
+    EXPECT_NE(text.find("[SL LIFETIME] slHookSwapChainDestroyed enter"), std::string::npos)
+        << "the reloaded plugin's destroy callback is not observed; logs: " << game.LogDirectory();
+    ExpectEveryPresentCoveredOnce(game);
+    ExpectNoDebugLayerErrors();
+}
+
 TEST(FlowDLSSUnloadOrder, ALoadBeforeTheReleaseCancelsTheHeldUnload) {
     FlowGame game(CurrentTestName());
     ASSERT_TRUE(game.CreateDeviceAndSwapchain(StreamlineGameOptions())) << game.Error();
