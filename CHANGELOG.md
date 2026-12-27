@@ -8,9 +8,9 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 
 - **Building from a long Windows path** — MediaEngine now links through a response file when the command would exceed the Windows limit, including during sanitizer verification.
 
-- **DirectX 11 and 12 HDR tracking** — A failed or occluded presentation no longer updates the game's reported colours when Capture Engine can match the result to the swapchain.
+- **DirectX 11 and 12 HDR tracking** — A failed or occluded presentation no longer updates the game's reported colours when Capture Engine can match the result to the swapchain. Separate visible windows no longer take over HDR tracking or capture from the game's window by presenting faster, and observations from a single Present stay grouped even when DXGI cannot report a present count.
 
-- **Vulkan and DXVK capture** — A smaller or equally sized tool window can no longer take over recording or screenshots just by rendering faster. Changing Vulkan devices keeps each frame paired with its own synchronization fence.
+- **Vulkan and DXVK capture** — A smaller or equally sized tool window can no longer take over recording or screenshots just by rendering faster. A failed replacement presentation no longer displaces the active swapchain, and destroying the active swapchain withdraws its reported colour immediately even if another window remains open. Changing Vulkan devices keeps each frame paired with its own synchronization fence.
 
 - **Automatic screen capture** — When Windows is switching HDR modes, fallback waits for the display mode before choosing the recording format. Opening another hooked game after handover preserves the recorded game's HDR calibration.
 

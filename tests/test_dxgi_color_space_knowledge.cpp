@@ -78,12 +78,15 @@ public:
     HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput**) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* count) override {
+        if (failsPresentCount_)
+            return E_FAIL;
         *count = lastPresentCount_;
         return S_OK;
     }
 
     void SetLastPresentCount(UINT count) { lastPresentCount_ = count; }
     void RefusePrivateData() { refusesPrivateData_ = true; }
+    void FailPresentCount() { failsPresentCount_ = true; }
 
 private:
     static std::string Key(REFGUID guid) { return std::string(reinterpret_cast<const char*>(&guid), sizeof(GUID)); }
@@ -91,6 +94,7 @@ private:
     UINT lastPresentCount_;
     ULONG refs_ = 1;
     bool refusesPrivateData_ = false;
+    bool failsPresentCount_ = false;
     std::map<std::string, std::vector<unsigned char>> data_;
 };
 
@@ -327,6 +331,94 @@ TEST(DxgiColorSpaceKnowledgeTest, KnownEncodingsConvertToCertainContracts) {
     const pc::PresentationContract vulkan = Encoding::Hdr10Pq;
     EXPECT_EQ(vulkan.encoding, Encoding::Hdr10Pq);
     EXPECT_FALSE(vulkan.colorSpaceUnknown) << "routes that know their encoding never raise the flag";
+}
+
+TEST(DxgiColorSpaceKnowledgeTest, UncountedSwapChainObservationsInOnePresentShareFallbackId) {
+    const auto memory = std::make_unique<SharedMemoryLayout>();
+    const uint32_t pid = GetCurrentProcessId();
+    DXGI_SWAP_CHAIN_DESC gameDesc{};
+    gameDesc.BufferDesc.Width = 7680;
+    gameDesc.BufferDesc.Height = 4320;
+    gameDesc.BufferDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    DXGI_SWAP_CHAIN_DESC toolDesc{};
+    toolDesc.BufferDesc.Width = 400;
+    toolDesc.BufferDesc.Height = 300;
+    toolDesc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+
+    FakeCountingSwapChain game(0);
+    ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&game, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
+    FakeCountingSwapChain tool(0);
+    tool.FailPresentCount();
+
+    using DXGIShared::PresentColorScope;
+    {
+        PresentColorScope scope(&game, true);
+        ASSERT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &game, gameDesc));
+        PresentColorScope::Finish(S_OK, memory.get());
+    }
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Hdr);
+
+    // Three observations inside a single Present must count as one Present even when GetLastPresentCount fails.
+    {
+        PresentColorScope scope(&tool, true);
+        EXPECT_FALSE(DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc));
+        EXPECT_FALSE(DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc));
+        EXPECT_FALSE(DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc));
+        PresentColorScope::Finish(S_OK, memory.get());
+    }
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Hdr);
+
+    // A second genuine Present of the smaller window succeeds and takes over.
+    {
+        PresentColorScope scope(&tool, true);
+        EXPECT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc));
+        PresentColorScope::Finish(DXGI_STATUS_OCCLUDED, memory.get());
+    }
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Hdr) << "failed Present must not commit takeover";
+    {
+        PresentColorScope scope(&tool, true);
+        EXPECT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc));
+        PresentColorScope::Finish(S_OK, memory.get());
+    }
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Sdr);
+}
+
+TEST(DxgiColorSpaceKnowledgeTest, SeparateVisibleDxgiWindowsCannotStealOwnership) {
+    const auto memory = std::make_unique<SharedMemoryLayout>();
+    const uint32_t pid = GetCurrentProcessId();
+    const HWND gameWindow = CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, 0, 0, 64, 64, nullptr, nullptr,
+                                            GetModuleHandleW(nullptr), nullptr);
+    const HWND toolWindow = CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, 80, 0, 64, 64, nullptr, nullptr,
+                                            GetModuleHandleW(nullptr), nullptr);
+    ASSERT_TRUE(gameWindow && toolWindow);
+
+    DXGI_SWAP_CHAIN_DESC gameDesc{};
+    gameDesc.BufferDesc.Width = 7680;
+    gameDesc.BufferDesc.Height = 4320;
+    gameDesc.BufferDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    gameDesc.OutputWindow = gameWindow;
+    DXGI_SWAP_CHAIN_DESC toolDesc = gameDesc;
+    toolDesc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    toolDesc.OutputWindow = toolWindow;
+
+    FakeCountingSwapChain game(0);
+    ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&game, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
+    FakeCountingSwapChain tool(0);
+
+    ASSERT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &game, gameDesc));
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Hdr);
+    for (UINT present = 1; present <= 5; ++present) {
+        tool.SetLastPresentCount(present);
+        EXPECT_FALSE(DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc));
+        EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Hdr);
+    }
+
+    // Destroy the game window first so the tool window can take over cleanly and no visible HWND lingers in s_speaker.
+    DestroyWindow(gameWindow);
+    tool.SetLastPresentCount(6);
+    EXPECT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc));
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Sdr);
+    DestroyWindow(toolWindow);
 }
 
 TEST(DxgiColorSpaceKnowledgeTest, DetectsDxgiSrgbRenderTargetFormatsForOverlayMode) {

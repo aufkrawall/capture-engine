@@ -32,13 +32,24 @@ void RecordFirstSight(IDXGISwapChain* swapChain, const FirstSight& sight) {
 }
 
 // The number of the Present this swapchain is in or preparing: all sites of one Present see the same count, the next one
-// a higher one. A swapchain that does not count cannot be told to repeat itself, so each call is a Present then.
+// a higher one. When DXGI does not count, share the enclosing Present's fallback id across all sites of that Present.
 uint64_t PresentOf(IDXGISwapChain* swapChain) {
     UINT presentCount = 0;
     if (SUCCEEDED(swapChain->GetLastPresentCount(&presentCount)))
         return presentCount;
+    if (const uint64_t scopeId = PresentColorScope::CurrentFallbackPresentId(swapChain); scopeId != 0)
+        return scopeId;
     static std::atomic<uint64_t> s_uncounted{uint64_t{1} << 32};
     return s_uncounted.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool DxgiWindowVisible(uintptr_t hwnd) {
+    return IsWindowVisible(reinterpret_cast<HWND>(hwnd)) != FALSE;
+}
+
+ce::SpeakingSwapchain& DxgiSpeakingSwapchain() {
+    static ce::SpeakingSwapchain s_speaker;
+    return s_speaker;
 }
 }  // namespace
 
@@ -139,27 +150,37 @@ void PresentColorScope::Finish(HRESULT result, SharedMemoryLayout* live) {
         return;
     const bool publish = result == S_OK && current->mapping_ == live;
     current->mapping_ = nullptr;
-    if (publish)
+    if (!publish)
+        return;
+    const bool committed = DxgiSpeakingSwapchain().CommitPresent(
+        reinterpret_cast<uintptr_t>(current->chain_), current->picture_.pixels, current->present_,
+        reinterpret_cast<uintptr_t>(ULongToHandle(current->picture_.window)), DxgiWindowVisible);
+    if (committed && current->publishColor_)
         PublishPicture(live, current->chain_, current->picture_, current->format_);
 }
 
 bool ReportPresentedColor(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swapChain,
                           const DXGI_SWAP_CHAIN_DESC& desc) {
-    static ce::SpeakingSwapchain s_speaker;
-    const uint64_t pixels = static_cast<uint64_t>(desc.BufferDesc.Width) * desc.BufferDesc.Height;
-    if (!sharedMemory || !swapChain ||
-        !s_speaker.Speaks(reinterpret_cast<uintptr_t>(swapChain), pixels,
-                          [swapChain] { return PresentOf(swapChain); })) {
+    if (!sharedMemory || !swapChain)
         return false;
-    }
+    const uint64_t swapchainKey = reinterpret_cast<uintptr_t>(swapChain);
+    const uint64_t pixels = static_cast<uint64_t>(desc.BufferDesc.Width) * desc.BufferDesc.Height;
+    const uintptr_t window = reinterpret_cast<uintptr_t>(desc.OutputWindow);
+    uint64_t present = 0;
+    const bool maySpeak = DxgiSpeakingSwapchain().MayPresent(
+        swapchainKey, pixels, [swapChain] { return PresentOf(swapChain); }, present, window, DxgiWindowVisible);
     const DXGI_FORMAT format = desc.BufferDesc.Format;
     const PresentedColor color =
-        ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format));
+        maySpeak ? ce::presentation_color::ReportedColor(ResolveSwapChainPresentationContract(swapChain, format))
+                 : PresentedColor::NotReported;
     const PresentedSwapchain picture{color, HandleToULong(desc.OutputWindow), pixels};
     // Independent FG callbacks can name a different output with no corresponding result here.
-    if (!PresentColorScope::Defer(sharedMemory, swapChain, picture, format))
+    if (PresentColorScope::Defer(sharedMemory, swapChain, picture, format, present, maySpeak))
+        return maySpeak;
+    const bool committed = DxgiSpeakingSwapchain().CommitPresent(swapchainKey, pixels, present, window, DxgiWindowVisible);
+    if (committed && maySpeak)
         PublishPicture(sharedMemory, swapChain, picture, format);
-    return true;
+    return committed && maySpeak;
 }
 
 }  // namespace DXGIShared

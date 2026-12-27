@@ -67,9 +67,11 @@ void LayerIPC_SetLUID(int32_t low, int32_t high);
 // Every present, before anything of it is captured or handed to a new host: takes the layer's place back when another
 // game had it.
 void LayerIPC_ClaimPresentation();
-// Once with each present: whether this swapchain is the one that shows the game (speaking_swapchain.h). Only that one is
-// recorded, photographed and reported; a tool window beside it is not.
-bool LayerIPC_PresentShowsGame(uint64_t swapchain, uint64_t pixels, void* window);
+// Once with each present, before the driver call: whether this swapchain may show the game for this Present without
+// committing ownership (speaking_swapchain.h). `presentOut` identifies this Present for LayerIPC_CommitPresentedSwapchain.
+bool LayerIPC_PresentMayShowGame(uint64_t swapchain, uint64_t pixels, void* window, uint64_t* presentOut);
+// After the driver's Present succeeded: commits swapchain ownership and returns whether this swapchain speaks.
+bool LayerIPC_CommitPresentedSwapchain(uint64_t swapchain, uint64_t pixels, void* window, uint64_t present);
 // The same between two presents: false while another swapchain shows the game.
 bool LayerIPC_ShowsGame(uint64_t swapchain);
 // Every present of that swapchain that reached the screen: tells the host what this process presents and in which window.

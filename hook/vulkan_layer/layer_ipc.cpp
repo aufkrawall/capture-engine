@@ -162,7 +162,10 @@ void LayerIPC_EndSwapchainCreation(VkSwapchainKHR swapchain, VkSwapchainKHR oldS
 void LayerIPC_SwapchainDestroyed(VkSwapchainKHR swapchain) {
     std::lock_guard<std::mutex> lock(g_presentationMutex);
     g_presentationOwnership.Destroyed(swapchain, PublishPresentationOwnership);
-    g_speaker.Ended(LayerLogHandle(swapchain));
+    if (g_speaker.Ended(LayerLogHandle(swapchain))) {
+        if (auto* sharedMemory = g_IPCClient.GetSharedMem())
+            sharedMemory->PresentedColors().Withdraw(GetCurrentProcessId(), PresentedColorObserver::kVulkan);
+    }
 }
 
 bool LayerIPC_Init() {
@@ -524,10 +527,24 @@ void LayerIPC_ClaimPresentation() {
         ReclaimPresentationOwnership(*mem, GetCurrentProcessId());
 }
 
-bool LayerIPC_PresentShowsGame(uint64_t swapchain, uint64_t pixels, void* window) {
+namespace {
+bool VulkanWindowVisible(uintptr_t hwnd) {
+    return IsWindowVisible(reinterpret_cast<HWND>(hwnd)) != FALSE;
+}
+}  // namespace
+
+bool LayerIPC_PresentMayShowGame(uint64_t swapchain, uint64_t pixels, void* window, uint64_t* presentOut) {
     static std::atomic<uint64_t> s_present{0};
-    return g_speaker.Speaks(swapchain, pixels, [] { return ++s_present; }, reinterpret_cast<uintptr_t>(window),
-                            [](uintptr_t hwnd) { return IsWindowVisible(reinterpret_cast<HWND>(hwnd)) != FALSE; });
+    uint64_t present = 0;
+    const bool mayShow = g_speaker.MayPresent(
+        swapchain, pixels, [] { return ++s_present; }, present, reinterpret_cast<uintptr_t>(window), VulkanWindowVisible);
+    if (presentOut)
+        *presentOut = present;
+    return mayShow;
+}
+
+bool LayerIPC_CommitPresentedSwapchain(uint64_t swapchain, uint64_t pixels, void* window, uint64_t present) {
+    return g_speaker.CommitPresent(swapchain, pixels, present, reinterpret_cast<uintptr_t>(window), VulkanWindowVisible);
 }
 
 bool LayerIPC_ShowsGame(uint64_t swapchain) {

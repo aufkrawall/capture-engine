@@ -520,6 +520,56 @@ TEST(SpeakingSwapchainTest, AGameThatLowersItsResolutionSpeaksOn) {
     EXPECT_TRUE(windows.Present(4, 1280ull * 720));
 }
 
+TEST(SpeakingSwapchainTest, FailedPresentDoesNotCommitReplacementSwapchain) {
+    ce::SpeakingSwapchain speaker(ce::SpeakingSwapchain::SameSize::kWaits);
+    uint64_t present = 0;
+    const auto visible = [](uintptr_t) { return true; };
+    uint64_t order = 0;
+    ASSERT_TRUE(speaker.MayPresent(1, 1920ull * 1080, [&] { return ++present; }, order, 10, visible));
+    ASSERT_TRUE(speaker.CommitPresent(1, 1920ull * 1080, order, 10, visible));
+
+    // A larger visible swapchain B qualifies before vkQueuePresentKHR, then its Present fails.
+    EXPECT_TRUE(speaker.MayPresent(2, 3840ull * 2160, [&] { return ++present; }, order, 20, visible));
+    // CommitPresent is intentionally NOT called for the failed Present.
+    EXPECT_TRUE(speaker.MaySpeak(1)) << "A must remain owner after B's failed Present";
+    EXPECT_FALSE(speaker.MaySpeak(2));
+    EXPECT_TRUE(speaker.MayPresent(1, 1920ull * 1080, [&] { return ++present; }, order, 10, visible));
+
+    // Same for a smaller replacement on the same window: a failed second Present must not take over.
+    EXPECT_FALSE(speaker.MayPresent(3, 1280ull * 720, [&] { return ++present; }, order, 10, visible));
+    EXPECT_FALSE(speaker.CommitPresent(3, 1280ull * 720, order, 10, visible));
+    EXPECT_TRUE(speaker.MayPresent(3, 1280ull * 720, [&] { return ++present; }, order, 10, visible));
+    // Failed second Present: no CommitPresent.
+    EXPECT_TRUE(speaker.MaySpeak(1));
+    EXPECT_TRUE(speaker.CommitPresent(1, 1920ull * 1080, ++present, 10, visible));
+    EXPECT_FALSE(speaker.MayPresent(3, 1280ull * 720, [&] { return ++present; }, order, 10, visible))
+        << "A's successful Present cleared the challenger";
+
+    // Ending the speaking swapchain reports true once; ending a non-speaking one reports false.
+    EXPECT_FALSE(speaker.Ended(2));
+    EXPECT_TRUE(speaker.Ended(1));
+    EXPECT_FALSE(speaker.Ended(1));
+    EXPECT_TRUE(speaker.MaySpeak(2));
+}
+
+TEST(SpeakingSwapchainTest, DxgiDifferentVisibleWindowCannotStealBySizeOrRate) {
+    ce::SpeakingSwapchain speaker(ce::SpeakingSwapchain::SameSize::kSpeaks);
+    uint64_t present = 0;
+    const auto visible = [](uintptr_t hwnd) { return hwnd == 10 || hwnd == 20; };
+    ASSERT_TRUE(speaker.Speaks(1, 1920ull * 1080, [&] { return ++present; }, 10, visible));
+    for (int i = 0; i < 10; ++i) {
+        EXPECT_FALSE(speaker.Speaks(2, 1280ull * 720, [&] { return ++present; }, 20, visible));
+        EXPECT_FALSE(speaker.Speaks(3, 1920ull * 1080, [&] { return ++present; }, 20, visible));
+    }
+    EXPECT_TRUE(speaker.MaySpeak(1));
+    // Same-window alias/proxy of the same size speaks immediately.
+    EXPECT_TRUE(speaker.Speaks(4, 1920ull * 1080, [&] { return ++present; }, 10, visible));
+    // Once the previous window is hidden, the other visible window may take over (smaller waits for 2 Presents).
+    const auto onlyTwenty = [](uintptr_t hwnd) { return hwnd == 20; };
+    EXPECT_FALSE(speaker.Speaks(2, 1280ull * 720, [&] { return ++present; }, 20, onlyTwenty));
+    EXPECT_TRUE(speaker.Speaks(2, 1280ull * 720, [&] { return ++present; }, 20, onlyTwenty));
+}
+
 // The layer's place decides about what follows. What the process presents is said once it is on the screen: a swapchain
 // that is out of date fails to present, and had named its colours and window by then. A frame carries its own colours.
 TEST(SharedHdrSourceVulkanTest, TheLayerReportsWhatHasBeenPresented) {
@@ -529,13 +579,25 @@ TEST(SharedHdrSourceVulkanTest, TheLayerReportsWhatHasBeenPresented) {
     EXPECT_LT(claim, source.find("RepublishCaptureTransportForHost("));
     EXPECT_LT(claim, source.find("InitializeCapture("));
     EXPECT_LT(claim, source.find("CaptureFrame("));
+    const size_t mayShow = source.find("LayerIPC_PresentMayShowGame(");
+    ASSERT_NE(mayShow, std::string::npos);
+    EXPECT_EQ(source.find("LayerIPC_PresentShowsGame("), std::string::npos);
     const size_t present = source.find("disp->fp_vkQueuePresentKHR(queue,");
     ASSERT_NE(present, std::string::npos);
     const size_t shown = source.find("ce::vulkan_present::Presented(res,", present);
     ASSERT_NE(shown, std::string::npos);
-    const size_t report = source.find("LayerIPC_ReportPresentedColor(");
+    const size_t commit = source.find("LayerIPC_CommitPresentedSwapchain(", shown);
+    ASSERT_NE(commit, std::string::npos);
+    const size_t report = source.find("LayerIPC_ReportPresentedColor(", commit);
     EXPECT_GT(report, shown);
-    EXPECT_LT(report, shown + 250);
+    EXPECT_LT(report, shown + 300);
+
+    const std::string ipc = ce::test_source::ReadFile("hook/vulkan_layer/layer_ipc.cpp");
+    const size_t destroyed = ipc.find("void LayerIPC_SwapchainDestroyed(");
+    ASSERT_NE(destroyed, std::string::npos);
+    const std::string destroyedBody = ipc.substr(destroyed, ipc.find("\n}\n", destroyed) - destroyed);
+    EXPECT_NE(destroyedBody.find("g_speaker.Ended("), std::string::npos);
+    EXPECT_NE(destroyedBody.find("PresentedColors().Withdraw("), std::string::npos);
 }
 
 // FP16 pixels a game declares nothing about are HDR where the display is, and that is decided when they are recorded.

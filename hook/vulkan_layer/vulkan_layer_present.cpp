@@ -92,8 +92,10 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     }
 
     const uint64_t swapchainPixels = sd ? static_cast<uint64_t>(sd->extent.width) * sd->extent.height : 0;
+    uint64_t presentOrder = 0;
     const bool showsGame =
-        runtimeEligible && LayerIPC_PresentShowsGame(LayerLogHandle(sd->swapchain), swapchainPixels, sd->window);
+        runtimeEligible &&
+        LayerIPC_PresentMayShowGame(LayerLogHandle(sd->swapchain), swapchainPixels, sd->window, &presentOrder);
     if (runtimeEligible)
         LayerIPC_ClaimPresentation();
     if (showsGame) {
@@ -589,8 +591,9 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     perfMetrics.presentCallUs = static_cast<int32_t>(presentCallEndUs - presentCallStartUs);
     NoteVulkanQueueDepthPresentResult(sd, queueDepthTag, res);
     NoteFlipMeteringPresentResult(sd, flipMetering, res);
-    if (showsGame &&
-        ce::vulkan_present::Presented(res, pPresentInfo->pResults ? &pPresentInfo->pResults[mainSwapchain] : nullptr)) {
+    if (runtimeEligible &&
+        ce::vulkan_present::Presented(res, pPresentInfo->pResults ? &pPresentInfo->pResults[mainSwapchain] : nullptr) &&
+        LayerIPC_CommitPresentedSwapchain(LayerLogHandle(sd->swapchain), swapchainPixels, sd->window, presentOrder)) {
         LayerIPC_ReportPresentedColor(
             LayerLogHandle(sd->swapchain), swapchainPixels, sd->window,
             ce::presentation_color::ReportedColor(ce::presentation_color::ResolveVulkan(sd->format, sd->colorSpace)));
