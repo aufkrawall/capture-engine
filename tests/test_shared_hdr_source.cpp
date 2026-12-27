@@ -20,11 +20,12 @@ namespace {
 
 constexpr uint32_t kGame = 100;
 constexpr uint32_t kOther = 200;
+constexpr uint64_t kPixels = 2560ull * 1440;  // of a picture both observers see, where no window tells
 
 class SharedHdrSourceTest : public ::testing::Test {
 protected:
     void Report(uint32_t pid, PresentedColor color) {
-        EXPECT_TRUE(layout_->PresentedColors().Report(pid, {color}));
+        EXPECT_TRUE(layout_->PresentedColors().Report(pid, {color, 0, kPixels}));
     }
 
     const std::unique_ptr<SharedMemoryLayout> layout_ = std::make_unique<SharedMemoryLayout>();
@@ -205,7 +206,7 @@ TEST_F(SharedHdrSourceTest, UndeclaredScRgbIsHdrOnAnHdrDisplayOnly) {
 // a tool window or the swapchain before could have made.
 TEST_F(SharedHdrSourceTest, AFrameIsLabelledByItsOwnSwapchain) {
     const auto flagOf = [&](PresentedColor color, PresentedColorObserver observer) {
-        return layout_->FrameColorCaptureFlag(kGame, color, observer, 0);
+        return layout_->FrameColorCaptureFlag(kGame, color, observer, 0, kPixels);
     };
     Report(kGame, PresentedColor::Hdr);
     EXPECT_EQ(flagOf(PresentedColor::Sdr, PresentedColorObserver::kDxgi), SHARED_FRAME_CAPTURE_NONE);
@@ -224,9 +225,11 @@ TEST_F(SharedHdrSourceTest, AFrameIsLabelledByItsOwnSwapchain) {
 // The driver presents a Vulkan game through DXGI: CE attached too late to see HDR10 set there, and the layer knows it.
 TEST_F(SharedHdrSourceTest, VulkanAnswersWhatDxgiLeavesOpen) {
     Report(kGame, PresentedColor::Undeclared);
-    ASSERT_TRUE(layout_->PresentedColors().Report(kGame, {PresentedColor::Hdr}, PresentedColorObserver::kVulkan));
+    ASSERT_TRUE(layout_->PresentedColors().Report(kGame, {PresentedColor::Hdr, 0, kPixels},
+                                                  PresentedColorObserver::kVulkan));
     EXPECT_EQ(layout_->PresentedColors().Of(kGame), PresentedColor::Hdr);
-    EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Undeclared, PresentedColorObserver::kDxgi, 0),
+    EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Undeclared, PresentedColorObserver::kDxgi, 0,
+                                             kPixels),
               SHARED_FRAME_CAPTURE_PRESENTED_HDR);
     // Its last swapchain is gone: a Direct3D swapchain of the process speaks again.
     layout_->PresentedColors().Withdraw(kGame, PresentedColorObserver::kVulkan);
@@ -243,10 +246,10 @@ TEST_F(SharedHdrSourceTest, TheOrderOfTheTwoReportsDoesNotMatter) {
     for (const PresentedColor dxgi : kColors) {
         for (const PresentedColor vulkan : kColors) {
             auto& reports = layout_->PresentedColors();
-            ASSERT_TRUE(reports.Report(kGame, {dxgi}, PresentedColorObserver::kDxgi));
-            ASSERT_TRUE(reports.Report(kGame, {vulkan}, PresentedColorObserver::kVulkan));
-            ASSERT_TRUE(reports.Report(kOther, {vulkan}, PresentedColorObserver::kVulkan));
-            ASSERT_TRUE(reports.Report(kOther, {dxgi}, PresentedColorObserver::kDxgi));
+            ASSERT_TRUE(reports.Report(kGame, {dxgi, 0, kPixels}, PresentedColorObserver::kDxgi));
+            ASSERT_TRUE(reports.Report(kGame, {vulkan, 0, kPixels}, PresentedColorObserver::kVulkan));
+            ASSERT_TRUE(reports.Report(kOther, {vulkan, 0, kPixels}, PresentedColorObserver::kVulkan));
+            ASSERT_TRUE(reports.Report(kOther, {dxgi, 0, kPixels}, PresentedColorObserver::kDxgi));
             EXPECT_EQ(reports.Of(kGame), reports.Of(kOther));
             EXPECT_EQ(reports.Of(kGame), SettlePresentedColor(dxgi, vulkan));
         }
@@ -401,6 +404,16 @@ TEST_F(SharedHdrSourceTest, UnknownWindowReportsMatchOnlyWhenSizesAgree) {
     EXPECT_EQ(reports.PictureOf(kGame).color, PresentedColor::Hdr);
     EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Hdr, vulkan, kPicture, kLarge),
               SHARED_FRAME_CAPTURE_PRESENTED_HDR);
+
+    // Nor one so small that its size was rounded to "unknown", nor one whose size nobody knows.
+    for (const uint64_t pixels : {32ull * 32, 0ull}) {
+        SCOPED_TRACE(pixels);
+        ASSERT_TRUE(reports.Report(kGame, {PresentedColor::UndeclaredScRgb, 0, pixels}, dxgi));
+        EXPECT_EQ(reports.Of(kGame, dxgi).pixels != 0, pixels != 0);
+        EXPECT_EQ(reports.PictureOf(kGame).color, PresentedColor::Hdr);
+        EXPECT_EQ(layout_->FrameColorCaptureFlag(kGame, PresentedColor::Hdr, vulkan, kPicture, kLarge),
+                  SHARED_FRAME_CAPTURE_PRESENTED_HDR);
+    }
 
     // A matching-size windowless swapchain can still be the same presentation.
     ASSERT_TRUE(reports.Report(kGame, {PresentedColor::UndeclaredScRgb, 0, kLarge}, dxgi));

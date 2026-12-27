@@ -258,6 +258,14 @@ TEST(CapturedHdrGameTest, SameProcessWindowCalibrationDoesNotLeakHdrToAnotherWin
     EXPECT_EQ(SettleTargetWindowColor(windowlessHdr, {}, false, false), PresentedColor::UndeclaredScRgb);
     EXPECT_EQ(SettleTargetWindowColor(windowlessHdr, hdrWindow, false, true), PresentedColor::UndeclaredScRgb);
     EXPECT_EQ(SettleTargetWindowColor(windowlessSmall, hdrWindow, false, true), PresentedColor::Hdr);
+    // So small that its size was rounded to "unknown", which matched every window; and one of unknown size.
+    for (const uint64_t pixels : {32ull * 32, 0ull}) {
+        SCOPED_TRACE(pixels);
+        const PresentedSwapchain tiny{PresentedColor::UndeclaredScRgb, 0, pixels};
+        const PresentedSwapchain windowlessPicture{PresentedColor::Hdr, 0, 3840ull * 2160};
+        EXPECT_EQ(SettleTargetWindowColor(tiny, hdrWindow, false, true), PresentedColor::Hdr);
+        EXPECT_EQ(SettleTargetWindowColor(tiny, windowlessPicture, false, false), PresentedColor::Hdr);
+    }
 
     const HWND w1 = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr,
                                     GetModuleHandleW(nullptr), nullptr);

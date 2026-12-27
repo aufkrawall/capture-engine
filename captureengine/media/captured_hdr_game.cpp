@@ -70,9 +70,7 @@ bool ReportMatchesTargetWindow(const PresentedSwapchain& report, const Presented
         return reportSameRoot;
     if (other.window == 0)
         return true;
-    const uint64_t reportSize = report.pixels >> 12;
-    const uint64_t otherSize = other.pixels >> 12;
-    return otherSameRoot && (reportSize == 0 || otherSize == 0 || reportSize == otherSize);
+    return otherSameRoot && PresentedColorReports::SameKnownSize(report.pixels, other.pixels);
 }
 
 void ResolveCapturedTarget(uint32_t& ownerPid, HWND& targetWindow, HMONITOR& monitor) {
@@ -139,13 +137,9 @@ PresentedColor SettleTargetWindowColor(const PresentedSwapchain& dxgi, const Pre
                                        bool dxgiSameRoot, bool vulkanSameRoot) {
     const bool haveDxgi = ReportMatchesTargetWindow(dxgi, vulkan, dxgiSameRoot, vulkanSameRoot);
     const bool haveVulkan = ReportMatchesTargetWindow(vulkan, dxgi, vulkanSameRoot, dxgiSameRoot);
-    if (!haveDxgi && !haveVulkan)
-        return PresentedColor::NotReported;
-    if (!haveDxgi)
-        return vulkan.color;
-    if (!haveVulkan)
-        return dxgi.color;
-    return SettlePresentedColor(dxgi.color, vulkan.color);
+    return PresentedColorReports::PictureOf(haveDxgi ? dxgi : PresentedSwapchain{},
+                                            haveVulkan ? vulkan : PresentedSwapchain{})
+        .color;
 }
 
 SourcePresentation ReadTargetWindowPresentation(const SharedMemoryLayout& sharedMemory, uint32_t pid,

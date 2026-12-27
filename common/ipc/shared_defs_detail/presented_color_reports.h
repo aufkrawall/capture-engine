@@ -79,7 +79,8 @@ public:
     static constexpr size_t kProcesses = 16;
 
     // The swapchain one observer reported for `pid`. Its parts belong together: they are one 64-bit value, so nobody reads
-    // the window of a new swapchain with the colour of the one before. The size is that to the nearest 4096 pixels below.
+    // the window of a new swapchain with the colour of the one before. The size is that to the nearest 4096 pixels below, and
+    // 4096 for a smaller one: 0 is a size nobody knows.
     PresentedSwapchain Of(uint32_t pid, PresentedColorObserver observer) const {
         for (const Entry& entry : entries_) {
             const uint64_t owner = entry.owner.load(std::memory_order_acquire);
@@ -94,8 +95,9 @@ public:
     // The game's picture. Both observers see the same one where a game is translated to Vulkan or a driver presents
     // Vulkan through DXGI. In two windows they see two, and the larger one is the game's.
     PresentedSwapchain PictureOf(uint32_t pid) const {
-        const PresentedSwapchain dxgi = Of(pid, PresentedColorObserver::kDxgi);
-        const PresentedSwapchain vulkan = Of(pid, PresentedColorObserver::kVulkan);
+        return PictureOf(Of(pid, PresentedColorObserver::kDxgi), Of(pid, PresentedColorObserver::kVulkan));
+    }
+    static PresentedSwapchain PictureOf(const PresentedSwapchain& dxgi, const PresentedSwapchain& vulkan) {
         if (dxgi.color == PresentedColor::NotReported || vulkan.color == PresentedColor::NotReported)
             return dxgi.color != PresentedColor::NotReported ? dxgi : vulkan;
         if (CanBeSameSwapchain(dxgi, vulkan)) {
@@ -124,6 +126,11 @@ public:
             return SettlePresentedColor(other.color, color);
         // DXGI knows what the game declared to it. Only what it left open is asked of the Vulkan swapchain behind it.
         return color == PresentedColor::Undeclared ? SettlePresentedColor(color, other.color) : color;
+    }
+
+    // Whether two pictures are known to be equally large, as far as a report can say.
+    static bool SameKnownSize(uint64_t onePixels, uint64_t otherPixels) {
+        return onePixels != 0 && PackedSize(onePixels) == PackedSize(otherPixels);
     }
 
     // Called with every Present: an unchanged answer writes nothing. False when all entries belong to others.
@@ -239,13 +246,11 @@ private:
     }
 
     // A swapchain for composition names no window. When either side leaves the window unknown, require matching
-    // non-zero packed sizes so an unrelated small composition swapchain cannot merge with the main picture.
+    // known sizes so an unrelated small composition swapchain cannot merge with the main picture.
     static bool CanBeSameSwapchain(const PresentedSwapchain& one, const PresentedSwapchain& other) {
         if (one.window != 0 && other.window != 0)
             return one.window == other.window;
-        const uint64_t oneSize = PackedSize(one.pixels);
-        const uint64_t otherSize = PackedSize(other.pixels);
-        return oneSize == 0 || otherSize == 0 || oneSize == otherSize;
+        return SameKnownSize(one.pixels, other.pixels);
     }
 
     static size_t IndexOf(PresentedColorObserver observer) {
@@ -263,6 +268,8 @@ private:
     static constexpr uint32_t kSizeShift = 12;
     static uint64_t PackedSize(uint64_t pixels) {
         const uint64_t size = pixels >> kSizeShift;
+        if (size == 0)
+            return pixels != 0 ? 1 : 0;
         return size < 0xFFFF ? size : 0xFFFF;
     }
     static uint64_t Pack(const PresentedSwapchain& swapchain, uint8_t tag) {
