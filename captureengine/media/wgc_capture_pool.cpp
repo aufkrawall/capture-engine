@@ -426,7 +426,8 @@ bool WGCCapture::Impl::EnsureTexturePool(uint32_t width,  uint32_t height,  DXGI
 #if HAS_WGC
 
 bool WGCCapture::Impl::ShouldAdmitFrameToPool(int64_t sourceFrameQpc,  int64_t rawSourceFrameQpc,  uint32_t poolSize, 
-                                const std::shared_ptr<WgcPoolLeaseState>& leaseState) {
+                                const std::shared_ptr<WgcPoolLeaseState>& leaseState,
+                                const std::function<bool()>& giveUpWaitingFrame) {
 
 
         const int64_t timingQpc = rawSourceFrameQpc > 0 ? rawSourceFrameQpc : sourceFrameQpc;
@@ -471,6 +472,19 @@ bool WGCCapture::Impl::ShouldAdmitFrameToPool(int64_t sourceFrameQpc,  int64_t r
                 pressureRetainedFrames, retainedFrameCap, lowWaterFrames, recovering, outputFps, inputMin250Fps,
                 inputMin500Fps, ingressCreditFrames_, freeCopySlots, smoothnessReservedFreeSlots_,
                 uniformPlayoutOwnsSurplus, ingressBudgetCreditFrames_);
+            if (!decision.accept && (decision.softReservePressure || decision.hardReservePressure)) {
+                // Only slots are missing. A frame that still waits for the display's answer can give its own to this
+                // newer one, if the rate allows it.
+                auto replacement = ce::capture_policy::DecideWgcIngressReplacement(
+                    pressureRetainedFrames, retainedFrameCap, lowWaterFrames, recovering, outputFps, inputMin250Fps,
+                    inputMin500Fps, ingressCreditFrames_, freeCopySlots, uniformPlayoutOwnsSurplus,
+                    ingressBudgetCreditFrames_);
+                if (replacement.accept && giveUpWaitingFrame()) {
+                    replacement.softReservePressure = decision.softReservePressure;
+                    replacement.hardReservePressure = decision.hardReservePressure;
+                    decision = replacement;
+                }
+            }
             reasonCode = WgcIngressReasonCodeFromText(decision.reason);
             if (decision.accept && outputFps > 0) {
                 ingressBudgetCreditFrames_ = std::max(0.0, ingressBudgetCreditFrames_ - 1.0);
@@ -541,236 +555,6 @@ bool WGCCapture::Impl::ShouldAdmitFrameToPool(int64_t sourceFrameQpc,  int64_t r
                 smoothnessReservedFreeSlots_, decision.softReservePressure ? 1 : 0,
                 decision.hardReservePressure ? 1 : 0, inputMin250Fps, inputMin500Fps, outputFps,
                 static_cast<long long>(sourceFrameQpc), decision.reason);
-        }
-        return false;
-
-}
-
-#endif
-
-
-#if HAS_WGC
-
-bool WGCCapture::Impl::CopyFrameToPool(ID3D11Texture2D* sourceTexture,  const D3D11_TEXTURE2D_DESC& sourceDesc,  int64_t sourceFrameQpc, 
-                         int64_t rawSourceFrameQpc,  ID3D11Texture2D** out,  int64_t& copyCompleteQpc, 
-                         WgcPoolSlotLease& outLease,  uint32_t& outSlot,  uint64_t& outGeneration) {
-
-
-        if (!sourceTexture || !out) {
-            return false;
-        }
-
-        *out = nullptr;
-        copyCompleteQpc = 0;
-        outLease.Reset();
-        outSlot = std::numeric_limits<uint32_t>::max();
-        outGeneration = 0;
-
-        if (!EnsureTexturePool(sourceDesc.Width, sourceDesc.Height, sourceDesc.Format)) {
-            return false;
-        }
-
-        const uint32_t poolSize = static_cast<uint32_t>(texturePool_.size());
-        if (poolSize == 0) {
-            return false;
-        }
-        const auto leaseState = poolLeaseState_;
-        if (!ShouldAdmitFrameToPool(sourceFrameQpc, rawSourceFrameQpc, poolSize, leaseState)) {
-            return false;
-        }
-
-        const uint32_t startIndex = poolWriteIndex_.fetch_add(1, std::memory_order_relaxed) % poolSize;
-        const uint64_t poolGeneration = poolGeneration_;
-        for (uint32_t attempt = 0; attempt < poolSize; ++attempt) {
-            const uint32_t idx = (startIndex + attempt) % poolSize;
-            if (!leaseState || !leaseState->TryAcquire(idx)) {
-                poolSlotOverwritePreventedCount_.fetch_add(1, std::memory_order_relaxed);
-                continue;
-            }
-            WgcPoolSlotLease slotLease(leaseState, idx, poolGeneration);
-            ID3D11Texture2D* copyTarget = captureTexturePool_[idx] ? captureTexturePool_[idx] : texturePool_[idx];
-            IDXGIKeyedMutex* writeMutex = captureTextureMutexPool_[idx];
-            bool mutexAcquired = false;
-
-            if (writeMutex) {
-                HRESULT kmHr = writeMutex->AcquireSync(0, 0);
-                if (kmHr != S_OK) {
-                    // A free lease proves that no queued/reservoir/encoder
-                    // consumer can still use this slot. Key 1 therefore means
-                    // the previously published frame was discarded before
-                    // consumption; reclaim it instead of permanently
-                    // poisoning the slot for all future producer writes.
-                    kmHr = writeMutex->AcquireSync(1, 0);
-                    if (kmHr == S_OK) {
-                        const uint32_t reclaimed =
-                            keyedMutexAbandonedReclaimCount_.fetch_add(1, std::memory_order_relaxed) + 1;
-                        if (reclaimed <= 4) {
-                            LogInfo(
-                                "[WGC] Reclaimed abandoned published pool slot %u at key 1 "
-                                "(generation=%llu reclaim=%u)",
-                                idx, static_cast<unsigned long long>(poolGeneration), reclaimed);
-                        }
-                    }
-                }
-                if (kmHr != S_OK) {
-                    keyedMutexAcquireFailCount_.fetch_add(1, std::memory_order_relaxed);
-                    slotLease.Reset();
-                    continue;
-                }
-                mutexAcquired = true;
-            }
-
-            LARGE_INTEGER copyStart = {};
-            LARGE_INTEGER copyEnd = {};
-            QueryPerformanceCounter(&copyStart);
-            // Same-device capture shares the encoder's immediate context: keep
-            // this slot's draw sequence apart from the encoder thread's.
-            const bool lockEncoderContext =
-                SharesEncoderContext() && mediaPipeline && ce::mediaengine_api::MediaEngine_LockD3D11 &&
-                    ce::mediaengine_api::MediaEngine_UnlockD3D11;
-            if (lockEncoderContext) {
-                ce::mediaengine_api::MediaEngine_LockD3D11(mediaPipeline);
-            }
-            BeginGpuTimingSample();
-
-            const bool compactRetainedCopy = IsCompactRetainedCopy(sourceDesc.Format, poolFormat_);
-            const bool canonicalRetainedCopy = compactRetainedCopy || useDuplicationBackend_;
-            bool usedConversionStaging = false;
-            bool copySucceeded = true;
-            if (canonicalRetainedCopy && IsRetainedYuvRoute(sourceDesc.Format)) {
-                copySucceeded = ConvertFrameToRetainedYuvSlot(sourceTexture, sourceDesc, idx, &usedConversionStaging);
-            } else if (canonicalRetainedCopy) {
-                const bool linearToSrgb =
-                    ce::video_format::ShouldApplySdrLinearToSrgbBeforeRgb10(sourceDesc.Format, captureIsHDR_);
-                ID3D11RenderTargetView* targetRtv =
-                    idx < poolRenderTargetViews_.size() ? poolRenderTargetViews_[idx] : nullptr;
-                copySucceeded =
-                    RenderFrameToPoolSlot(sourceTexture, sourceDesc, targetRtv, linearToSrgb, &usedConversionStaging);
-            } else {
-                d3dContext_->CopyResource(copyTarget, sourceTexture);
-            }
-            EndGpuTimingSample();
-            if (lockEncoderContext) {
-                ce::mediaengine_api::MediaEngine_UnlockD3D11(mediaPipeline);
-            }
-            if (mutexAcquired) {
-                if (skipSplitDeviceFlush_) {
-                    splitDeviceFlushSkippedCount_.fetch_add(1, std::memory_order_relaxed);
-                } else {
-                    d3dContext_->Flush();
-                    splitDeviceFlushCount_.fetch_add(1, std::memory_order_relaxed);
-                }
-                // A successful frame is published at key 1. Conversion
-                // failures return key 0 to the producer so an
-                // uninitialized surface can never enter the consumer state.
-                const uint64_t releaseKey = copySucceeded ? 1 : 0;
-                const HRESULT releaseHr = writeMutex->ReleaseSync(releaseKey);
-                if (releaseHr != S_OK) {
-                    keyedMutexReleaseFailCount_.fetch_add(1, std::memory_order_relaxed);
-                    LogWarn("[WGC] Shared texture ReleaseSync failed for slot %u: 0x%08lX", idx,
-                            (unsigned long)releaseHr);
-                    slotLease.Reset();
-                    continue;
-
-#endif
-#if HAS_WGC
-                }
-            }
-
-            if (!copySucceeded) {
-                skippedFrameCount_.fetch_add(1, std::memory_order_relaxed);
-                poolDropCount_.fetch_add(1, std::memory_order_relaxed);
-                slotLease.Reset();
-                static std::atomic<uint32_t> conversionFailLogCount{0};
-                const uint32_t failLog = conversionFailLogCount.fetch_add(1, std::memory_order_relaxed) + 1;
-                if (failLog <= 4) {
-                    LogWarn(
-                        "[WGC] Retained-copy conversion failed; dropped WGC frame "
-                        "(sourceFmt=%s retainedFmt=%s slot=%u generation=%llu frameQpc=%lld)",
-                        DxgiFormatName(sourceDesc.Format), DxgiFormatName(poolFormat_), idx,
-                        static_cast<unsigned long long>(poolGeneration), static_cast<long long>(sourceFrameQpc));
-                }
-                return false;
-            }
-
-            QueryPerformanceCounter(&copyEnd);
-
-            int64_t copyUs = 0;
-            if (qpcFreq_ > 0) {
-                copyUs = ((copyEnd.QuadPart - copyStart.QuadPart) * 1000000) / qpcFreq_;
-            }
-            if (canonicalRetainedCopy) {
-                lastPoolConvertUs_.store(copyUs, std::memory_order_relaxed);
-            } else {
-                lastPoolConvertUs_.store(0, std::memory_order_relaxed);
-            }
-            const int64_t previousSlotWriteQpc = poolSlotLastWriteQpc_[idx];
-            poolSlotLastWriteQpc_[idx] = copyEnd.QuadPart;
-            if (previousSlotWriteQpc > 0 && copyEnd.QuadPart > previousSlotWriteQpc && qpcFreq_ > 0) {
-                const int64_t slotRewriteUs = ((copyEnd.QuadPart - previousSlotWriteQpc) * 1000000) / qpcFreq_;
-                lastPoolSlotRewriteUs_.store(slotRewriteUs, std::memory_order_relaxed);
-                if (slotRewriteUs < 5000) {
-                    const uint32_t fastRewrite = poolSlotFastRewriteCount_.fetch_add(1, std::memory_order_relaxed) + 1;
-                    if (fastRewrite <= 5) {
-                        LogWarn("[WGC] Texture pool slot %u rewritten after %lldus", idx, (long long)slotRewriteUs);
-                    }
-                }
-            }
-            lastCopyUs_.store(copyUs, std::memory_order_relaxed);
-            const int64_t timingSourceQpc = rawSourceFrameQpc > 0 ? rawSourceFrameQpc : sourceFrameQpc;
-            RecordSourceTimingSample(timingSourceQpc);
-            RecordSourceToCopyLatency(timingSourceQpc, copyEnd.QuadPart);
-
-            lastCapturedQPC_ = sourceFrameQpc;
-            if (targetIntervalQPC_ > 0) {
-                if (nextCaptureQPC_ <= 0) {
-                    nextCaptureQPC_ = sourceFrameQpc + targetIntervalQPC_;
-                } else {
-                    do {
-                        nextCaptureQPC_ += targetIntervalQPC_;
-                    } while (nextCaptureQPC_ <= sourceFrameQpc);
-                }
-            } else {
-                nextCaptureQPC_ = 0;
-            }
-
-            texturePool_[idx]->AddRef();
-            *out = texturePool_[idx];
-            outLease = std::move(slotLease);
-            outSlot = idx;
-            outGeneration = poolGeneration;
-            copyCompleteQpc = copyEnd.QuadPart;
-            static std::atomic<uint32_t> copiedLogCount{0};
-            const uint32_t copiedLog = copiedLogCount.fetch_add(1, std::memory_order_relaxed) + 1;
-            if (copiedLog <= 8 || (copiedLog % 1000u) == 0u) {
-                LogInfo(
-                    "[WGC] Pool frame copied: slot=%u generation=%llu copyUs=%lld sourceQpc=%lld rawQpc=%lld "
-                    "sourceFmt=%s retainedFmt=%s compactRetained=%d dupCanonical=%d staging=%d "
-                    "copyCpuSubmitUs=%lld convertCpuSubmitUs=%lld timingBasis=cpu_wall "
-                    "leasedMax=%u freeMin=%u",
-                    idx, static_cast<unsigned long long>(poolGeneration), static_cast<long long>(copyUs),
-                    static_cast<long long>(sourceFrameQpc), static_cast<long long>(rawSourceFrameQpc),
-                    DxgiFormatName(sourceDesc.Format), DxgiFormatName(poolFormat_), compactRetainedCopy ? 1 : 0,
-                    useDuplicationBackend_ ? 1 : 0, usedConversionStaging ? 1 : 0, static_cast<long long>(copyUs),
-                    static_cast<long long>(lastPoolConvertUs_.load(std::memory_order_relaxed)),
-                    leaseState ? leaseState->leasedMax.load(std::memory_order_relaxed) : 0u,
-                    leaseState ? leaseState->freeMin.load(std::memory_order_relaxed) : 0u);
-            }
-            return true;
-        }
-
-        skippedFrameCount_.fetch_add(1, std::memory_order_relaxed);
-        poolDropCount_.fetch_add(1, std::memory_order_relaxed);
-        poolSaturatedDropCount_.fetch_add(1, std::memory_order_relaxed);
-        static std::atomic<int> contentionLogCount{0};
-        if (contentionLogCount.fetch_add(1, std::memory_order_relaxed) < 5) {
-            LogWarn(
-                "[WGC] Texture pool saturated: safely dropped WGC frame instead of overwriting a live slot "
-                "(copyPoolSlots=%u generation=%llu leasedMax=%u freeMin=%u overwritePrevented=%u frameQpc=%lld)",
-                poolSize, static_cast<unsigned long long>(poolGeneration),
-                leaseState ? leaseState->leasedMax.load(std::memory_order_relaxed) : 0u,
-                leaseState ? leaseState->freeMin.load(std::memory_order_relaxed) : 0u,
-                poolSlotOverwritePreventedCount_.load(std::memory_order_relaxed), (long long)sourceFrameQpc);
         }
         return false;
 

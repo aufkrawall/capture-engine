@@ -129,6 +129,18 @@ inline WgcIngressAdmissionDecision DecideWgcIngressAdmission(
     return decision;
 }
 
+// For a frame refused above for lack of slots that could be written over a frame nobody has taken yet. It adds no
+// retained frame and takes no slot of the reserve, so only the rate still counts.
+inline WgcIngressAdmissionDecision DecideWgcIngressReplacement(
+    uint32_t retainedFrames, uint32_t retainedFrameCap, uint32_t lowWaterFrames, bool recovering, uint32_t outputFps,
+    uint32_t recentInputMin250Fps, uint32_t recentInputMin500Fps, double admissionCreditFrames, uint32_t freeCopySlots,
+    bool uniformPlayoutOwnsSurplus, double budgetCreditFrames) {
+    return DecideWgcIngressAdmission(retainedFrames > 0 ? retainedFrames - 1 : 0, retainedFrameCap, lowWaterFrames,
+                                     recovering, outputFps, recentInputMin250Fps, recentInputMin500Fps,
+                                     admissionCreditFrames, freeCopySlots + 1, /*reservedFreeCopySlots=*/0,
+                                     uniformPlayoutOwnsSurplus, budgetCreditFrames);
+}
+
 inline int64_t GetWgcActiveDelayResidualToleranceQpc(int64_t targetIntervalTicks) {
     if (targetIntervalTicks <= 0) {
         return 0;

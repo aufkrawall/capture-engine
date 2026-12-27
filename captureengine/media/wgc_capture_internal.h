@@ -5,6 +5,7 @@ class WGCCapture;
 #include "display_color.h"
 #include "hdr_switch_watch.h"
 #include "wgc_capture.h"
+#include "wgc_waiting_frames.h"
 
 #include <avrt.h>
 
@@ -28,9 +29,9 @@ class WGCCapture;
 
 #include <cstring>
 
-#include <deque>
-
 #include <exception>
+
+#include <functional>
 
 #include <memory>
 
@@ -319,8 +320,19 @@ public:
     winrt::IDirect3DDevice winrtDevice_{nullptr};
 
     ID3D11Texture2D* latestFrame_ = nullptr;
-    std::deque<WGCCapturedFrame> pendingFrames_;
-    static constexpr size_t kMaxPendingFrames = 48;
+    struct ReleaseFrameTexture {
+        void operator()(WGCCapturedFrame& frame) const { SafeRelease(frame.texture); }
+    };
+    ce::wgc::WaitingFrames<WGCCapturedFrame, ReleaseFrameTexture> waitingFrames_;
+    // What waitingFrames_ asks about the display.
+    struct DisplayState {
+        Impl& impl;
+        bool Changed() const { return impl.hdrSwitch_.Stale(); }
+        bool Confirmed() const {
+            const HMONITOR confirmed = impl.confirmedMonitor_.load(std::memory_order_acquire);
+            return confirmed && !impl.displays_.HasPendingChange(confirmed, impl.captureIsHDR_);
+        }
+    };
 
     // Texture pool for zero-copy pipeline: each frame gets its own texture
     // so the encoder can consume frame N while frame N+1 is being copied. The
@@ -363,7 +375,6 @@ public:
     int32_t cachedWidth_ = 0;
     int32_t cachedHeight_ = 0;
 
-    std::mutex frameMutex_;
     std::mutex frameProcessingMutex_;
     std::mutex callbackDrainMutex_;
     int64_t lastFrameTime_ = 0;
@@ -644,17 +655,11 @@ public:
     bool InitializeDevices(ID3D11Device* encoderDevice);
     void ReleaseCapturedFrame(WGCCapturedFrame& frame);
     void ResetStats();
-    void ReleasePendingFramesLocked();
-    void EnqueueFrameInternal(WGCCapturedFrame&& frame);
-    void QueuePendingFrame(WGCCapturedFrame&& frame);
-    // The oldest queued frame, unless it still waits for the display's answer. Caller holds frameMutex_.
-    bool TakeConfirmedFrameLocked(WGCCapturedFrame& frame);
-    // Makes room in the pool for a newer frame: the newest one is what a still picture leaves behind.
-    bool ReleaseOldestUnconfirmedFrame();
-    // Hands the queued frames to the direct callback, in order. Caller holds callbackDrainMutex_.
-    void DispatchPendingFrames();
-    // The owner thread's turn, after it asked the display: a held frame must not wait for the next one to arrive.
+    // Hands the waiting frames to the direct callback, in order.
+    void DispatchWaitingFrames();
+    // The owner thread's turn, after it asked the display: a waiting frame must not need another one to arrive.
     void DeliverHeldFrames();
+    static void LogFramesOfBeforeTheSwitch();
     void RecordInputFrameEvent();
     void RecordDeliveredFrameEvent();
     void RecordSourceTimingSample(int64_t sourceFrameQpc);
@@ -672,10 +677,23 @@ public:
     void UpdateCaptureFormatSelection();
     bool EnsureTexturePool(uint32_t width, uint32_t height, DXGI_FORMAT sourceFormat = DXGI_FORMAT_B8G8R8A8_UNORM);
     bool ShouldAdmitFrameToPool(int64_t sourceFrameQpc, int64_t rawSourceFrameQpc, uint32_t poolSize,
-                                const std::shared_ptr<WgcPoolLeaseState>& leaseState);
+                                const std::shared_ptr<WgcPoolLeaseState>& leaseState,
+                                const std::function<bool()>& giveUpWaitingFrame);
+    struct PoolCopy {
+        ID3D11Texture2D* texture = nullptr;  // with a reference for the caller
+        int64_t completeQpc = 0;
+        WgcPoolSlotLease lease;
+    };
     bool CopyFrameToPool(ID3D11Texture2D* sourceTexture, const D3D11_TEXTURE2D_DESC& sourceDesc, int64_t sourceFrameQpc,
-                         int64_t rawSourceFrameQpc, ID3D11Texture2D** out, int64_t& copyCompleteQpc,
-                         WgcPoolSlotLease& outLease, uint32_t& outSlot, uint64_t& outGeneration);
+                         int64_t rawSourceFrameQpc, PoolCopy& out);
+    struct SlotCopyTiming {
+        int64_t startQpc = 0;
+        int64_t endQpc = 0;
+        bool usedStaging = false;
+    };
+    // `holdsWaitingFrame`: the slot has a frame nobody has taken yet, which stays usable if this one cannot be copied.
+    ce::wgc::SlotWrite WriteFrameToSlot(ID3D11Texture2D* sourceTexture, const D3D11_TEXTURE2D_DESC& sourceDesc,
+                                        uint32_t slot, bool holdsWaitingFrame, SlotCopyTiming& timing);
 
     // Shared source-agnostic frame admission (timestamp ordering, duplicate
     // normalization, pacing, external throttle, staleness). Used by both the
@@ -697,9 +715,11 @@ public:
     // only needs to stay valid for the duration of this call (the GPU copy is
     // submitted synchronously), which is exactly the DXGI duplication
     // Acquire/Release contract as well as the WinRT surface lifetime.
+    // The frame joins waitingFrames_ at once, so that a full pool can also replace one of the same callback.
+    // `dispatch`: it goes on to the direct callback from there.
     bool DeliverSourceTexture(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& desc,
-                              const SourceFramePreflight& pre, WGCCapturedFrame* outputFrame);
-    bool ProcessCapturedFrame(const winrt::Direct3D11CaptureFrame& winrtFrame, WGCCapturedFrame* outputFrame);
+                              const SourceFramePreflight& pre, bool dispatch);
+    bool ProcessCapturedFrame(const winrt::Direct3D11CaptureFrame& winrtFrame, bool dispatch);
 
     // DXGI duplication sink: mirrors OnFrameArrived's locking, instrumentation,
     // and pull/callback dual-mode dispatch for the duplication capture thread.

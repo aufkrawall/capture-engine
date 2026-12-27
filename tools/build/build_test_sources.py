@@ -273,7 +273,8 @@ TESTS_ONLY_MEDIA_ROLE_SOURCES = (
     "wgc_capture_duplication.cpp",
     "wgc_capture_frame.cpp", "wgc_capture_frame_pump.cpp", "wgc_capture_helpers.cpp",
     "wgc_capture_impl_format.cpp", "wgc_capture_impl_gpu_timing.cpp", "wgc_capture_impl_pool.cpp",
-    "wgc_capture_init.cpp", "wgc_capture_pool.cpp", "wgc_capture_pool_budget.cpp", "wgc_capture_queue.cpp",
+    "wgc_capture_init.cpp", "wgc_capture_pool.cpp", "wgc_capture_pool_budget.cpp", "wgc_capture_pool_copy.cpp",
+    "wgc_capture_queue.cpp",
     "wgc_capture_raii_guards.cpp", "wgc_capture_retained_yuv.cpp", "wgc_capture_session.cpp",
     "wgc_capture_state.cpp", "wgc_capture_stats.cpp", "wgc_ended_capture.cpp",
 )

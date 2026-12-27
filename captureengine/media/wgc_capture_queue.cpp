@@ -111,12 +111,7 @@ void WGCCapture::Impl::ResetStats() {
             nextCaptureQPC_ = 0;
             ApplyProducerInterval();
         }
-        std::lock_guard<std::mutex> lock(frameMutex_);
-        while (!pendingFrames_.empty()) {
-            WGCCapturedFrame stale = std::move(pendingFrames_.front());
-            pendingFrames_.pop_front();
-            ReleaseCapturedFrame(stale);
-        }
+        waitingFrames_.Clear();
 
 }
 
@@ -125,123 +120,38 @@ void WGCCapture::Impl::ResetStats() {
 
 #if HAS_WGC
 
-void WGCCapture::Impl::ReleasePendingFramesLocked() {
+void WGCCapture::Impl::DispatchWaitingFrames() {
 
-        while (!pendingFrames_.empty()) {
-            WGCCapturedFrame stale = std::move(pendingFrames_.front());
-            pendingFrames_.pop_front();
-            ReleaseCapturedFrame(stale);
-        }
-
-}
-
-#endif
-
-
-#if HAS_WGC
-
-void WGCCapture::Impl::EnqueueFrameInternal(WGCCapturedFrame&& frame) {
-
-        if (!frame.texture) {
-            return;
-        }
-
-        const int64_t frameKey = frame.rawTimestamp > 0 ? frame.rawTimestamp : frame.timestamp;
-        if (!pendingFrames_.empty()) {
-            WGCCapturedFrame& lastPending = pendingFrames_.back();
-            const int64_t lastKey = lastPending.rawTimestamp > 0 ? lastPending.rawTimestamp : lastPending.timestamp;
-            if (frameKey > 0 && lastKey > 0 && frameKey == lastKey && !frame.duplicateSourceTimestamp) {
-                ReleaseCapturedFrame(lastPending);
-                lastPending = std::move(frame);
-                return;
-            }
-        }
-
-        pendingFrames_.push_back(std::move(frame));
-        while (pendingFrames_.size() > kMaxPendingFrames) {
-            WGCCapturedFrame stale = std::move(pendingFrames_.front());
-            pendingFrames_.pop_front();
-            ReleaseCapturedFrame(stale);
-        }
-
-}
-
-#endif
-
-
-#if HAS_WGC
-
-void WGCCapture::Impl::QueuePendingFrame(WGCCapturedFrame&& frame) {
-
-        std::lock_guard<std::mutex> lock(frameMutex_);
-        EnqueueFrameInternal(std::move(frame));
-
-}
-
-bool WGCCapture::Impl::TakeConfirmedFrameLocked(WGCCapturedFrame& frame) {
-
-        return TakeConfirmedFrame(
-            pendingFrames_,
-            [this] {
-                const HMONITOR confirmed = confirmedMonitor_.load(std::memory_order_acquire);
-                return confirmed && !hdrSwitch_.Stale() && !displays_.HasPendingChange(confirmed, captureIsHDR_);
-            },
-            frame);
-
-}
-
-bool WGCCapture::Impl::ReleaseOldestUnconfirmedFrame() {
-
-        std::lock_guard<std::mutex> lock(frameMutex_);
-        if (pendingFrames_.empty() || !pendingFrames_.front().displayUnconfirmed) {
-            return false;
-        }
-        WGCCapturedFrame oldest = std::move(pendingFrames_.front());
-        pendingFrames_.pop_front();
-        ReleaseCapturedFrame(oldest);
-        return true;
-
-}
-
-void WGCCapture::Impl::DispatchPendingFrames() {
-
-        for (;;) {
-            WGCCapturedFrame frame;
-            {
-                std::lock_guard<std::mutex> lock(frameMutex_);
-                if (!TakeConfirmedFrameLocked(frame)) {
-                    return;
-                }
-            }
+        const auto end = waitingFrames_.DeliverAll(DisplayState{*this}, [this](WGCCapturedFrame&& frame) {
             const auto deliver = frameCallback_.load(std::memory_order_acquire);
             if (!deliver) {
                 ReleaseCapturedFrame(frame);
-                continue;
+                return;
             }
             deliver(frame.texture, frame.width, frame.height, frame.timestamp, frame.rawTimestamp, frame.isHDR,
                     frame.cursorEmbedded, frame.duplicateSourceTimestamp, frame.cursorObservation, frame.captureLeft,
                     frame.captureTop, frame.sourceEpoch, std::move(frame.poolLease), frame.sourceFrameSpan);
+        });
+        if (end == ce::wgc::FrameTake::Discarded) {
+            LogFramesOfBeforeTheSwitch();
+        }
+
+}
+
+void WGCCapture::Impl::LogFramesOfBeforeTheSwitch() {
+
+        static std::atomic<uint32_t> logCount{0};
+        if (logCount.fetch_add(1, std::memory_order_relaxed) < 8) {
+            LogInfo("[WGC] Dropped the waiting frames: they have the colours of before the HDR switch");
         }
 
 }
 
 void WGCCapture::Impl::DeliverHeldFrames() {
 
-        if (!frameCallback_.load(std::memory_order_acquire)) {
-            return;  // whoever pulls the frames takes them itself
-        }
-        {
-            std::lock_guard<std::mutex> lock(frameMutex_);
-            if (hdrSwitch_.Stale()) {
-                ReleasePendingFramesLocked();
-            }
-            if (pendingFrames_.empty()) {
-                return;
-            }
-        }
-        std::lock_guard<std::mutex> drainLock(callbackDrainMutex_);
-        if (alive_.load(std::memory_order_acquire)) {
-            DispatchPendingFrames();
+        // Without a direct callback, whoever pulls the frames takes them itself.
+        if (alive_.load(std::memory_order_acquire) && frameCallback_.load(std::memory_order_acquire)) {
+            DispatchWaitingFrames();
         }
 
 }

@@ -116,24 +116,9 @@ size_t WGCCapture::Impl::DrainPendingFrames(std::vector<WGCCapturedFrame>& frame
 
         MaybePerformDeferredHDRRecheck();
         frames.clear();
-        std::lock_guard<std::mutex> lock(frameMutex_);
-        if (hdrSwitch_.Stale()) {
-            // Labelled with the colours of before the switch. The last good frame is repeated until the capture that
-            // is made anew delivers.
-            if (!pendingFrames_.empty()) {
-                static std::atomic<uint32_t> s_staleLogCount{0};
-                if (s_staleLogCount.fetch_add(1, std::memory_order_relaxed) < 8)
-                    LogInfo("[WGC] Dropping %zu frame(s) of before the HDR switch", pendingFrames_.size());
-            }
-            while (!pendingFrames_.empty()) {
-                WGCCapturedFrame stale = std::move(pendingFrames_.front());
-                pendingFrames_.pop_front();
-                ReleaseCapturedFrame(stale);
-            }
-            return 0;
-        }
         WGCCapturedFrame next;
-        while (TakeConfirmedFrameLocked(next)) {
+        ce::wgc::FrameTake take = waitingFrames_.TakeNext(DisplayState{*this}, next);
+        for (; take == ce::wgc::FrameTake::Taken; take = waitingFrames_.TakeNext(DisplayState{*this}, next)) {
             frames.push_back(std::move(next));
             if (maxFrames > 0 && frames.size() > maxFrames) {
                 WGCCapturedFrame stale = std::move(frames.front());
@@ -141,7 +126,13 @@ size_t WGCCapture::Impl::DrainPendingFrames(std::vector<WGCCapturedFrame>& frame
                 ReleaseCapturedFrame(stale);
             }
         }
-        if (!pendingFrames_.empty()) {
+        if (take == ce::wgc::FrameTake::Discarded) {
+            // Also those taken just now. The last good frame is repeated until the capture that is made anew delivers.
+            LogFramesOfBeforeTheSwitch();
+            for (WGCCapturedFrame& stale : frames)
+                ReleaseCapturedFrame(stale);
+            frames.clear();
+        } else if (take == ce::wgc::FrameTake::AwaitsDisplay) {
             // The display changed again since it was asked above. Whoever waits for a frame comes back for these.
             RequestHDRRecheck();
             if (frameArrivedEvent_)

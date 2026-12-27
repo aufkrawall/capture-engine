@@ -2,9 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
-#include <deque>
 #include <mutex>
-#include <utility>
 
 // The first frame of a screen recording decides about the colours of its file, and Windows does not always say at once what
 // the display shows, as during a mode switch. The first frames wait for that, but not for long. Safe to use from several
@@ -98,23 +96,4 @@ private:
 // whose format contradicts the capture, or any while that is being looked into is of no use any more.
 inline bool ShouldHoldBackWgcFrame(bool hdrSwitchStale, bool formatContradictsContract, bool recheckUrgent) {
     return hdrSwitchStale || formatContradictsContract || recheckUrgent;
-}
-
-// The next frame of `queue`, oldest first. Frames marked `displayUnconfirmed` arrived while nobody could say whether the
-// display still shows what the capture was made for, which is so for a moment every two seconds. They wait in the queue
-// until it is confirmed: a picture that stands still is delivered only once and would never come again.
-// `displayIsConfirmed` is asked after they were queued, so its answer covers all of them.
-template <typename Frame, typename DisplayIsConfirmed>
-bool TakeConfirmedFrame(std::deque<Frame>& queue, DisplayIsConfirmed&& displayIsConfirmed, Frame& next) {
-    if (queue.empty())
-        return false;
-    if (queue.front().displayUnconfirmed) {
-        if (!displayIsConfirmed())
-            return false;
-        for (Frame& frame : queue)
-            frame.displayUnconfirmed = false;
-    }
-    next = std::move(queue.front());
-    queue.pop_front();
-    return true;
 }
