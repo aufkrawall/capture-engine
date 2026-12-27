@@ -226,6 +226,7 @@ public:
     int outputsAskedFor = 0;
     std::vector<std::string> measured;  // the outputs whose delay was asked for
     std::vector<std::string> refused;   // devices whose capture cannot even be started
+    bool announcesReconnects = true;    // false: a device that comes back delivers sound without a record of the change
     std::function<void()> whenFoundEmpty;  // runs once, right after a capture told the engine that it has nothing
 
     Device& Add(Device device) {
@@ -337,7 +338,8 @@ inline void Capture::Service() {
             start.recordType = AudioPacketRecordType::EpochStart;
             start.captureEpoch = epoch_;
             start.endpointKey = program_ ? 0 : Machine::KeyOf(active_->id);
-            queue_.push_back(std::move(start));
+            if (epoch_ == 1 || machine_.announcesReconnects)
+                queue_.push_back(std::move(start));
             // The stream hears the device from now on.
             const double since = static_cast<double>(now - kBoot - active_->phase) / kSecond;
             const double rate = active_->rate * (1.0 + active_->clockPpm * 1e-6);
