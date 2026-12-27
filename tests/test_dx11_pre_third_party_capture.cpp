@@ -319,6 +319,19 @@ TEST(Dx11PreThirdPartySourceTest, TheSnapshotReportsTheColourBeforeItCopies) {
     const size_t report = source.find("DXGIShared::ReportPresentedColor(live.shm, swapChain, desc);", branch);
     ASSERT_NE(report, std::string::npos);
     EXPECT_LT(report, source.find("taken = live.holdVideoForOwnOverlay", branch));
+
+    const size_t shotBranch = source.find("if (plan.triggerScreenshot)");
+    ASSERT_NE(shotBranch, std::string::npos);
+    const size_t shotGate = source.find("DXGIShared::ReportPresentedColor(live.shm, swapChain, desc);", shotBranch);
+    ASSERT_NE(shotGate, std::string::npos);
+    EXPECT_LT(shotGate, source.find("HoldScreenshot(", shotBranch));
+
+    const std::string held = ReadHookSource("dx11_held_clean_capture.cpp");
+    const size_t holdFn = held.find("bool HoldScreenshot(");
+    ASSERT_NE(holdFn, std::string::npos);
+    const size_t holdGate = held.find("DXGIShared::ReportPresentedColor(shm, swapChain, presented)", holdFn);
+    ASSERT_NE(holdGate, std::string::npos);
+    EXPECT_LT(holdGate, held.find("HoldScreenshot11(", holdFn));
 }
 
 // A slot another tool owns for good, or a chain that never names its context, cannot be fixed by

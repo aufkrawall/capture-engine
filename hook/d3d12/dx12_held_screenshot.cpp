@@ -160,6 +160,9 @@ bool DX12_HoldScreenshotForOwnOverlay(IDXGISwapChain* swapChain, SharedMemoryLay
                                       ID3D12CommandQueue* queue, ExecuteCommandListsPtr executeCommandLists) {
     if (!swapChain || !shm || !queue || requestId == 0)
         return false;
+    DXGI_SWAP_CHAIN_DESC presented{};
+    if (FAILED(swapChain->GetDesc(&presented)) || !DXGIShared::ReportPresentedColor(shm, swapChain, presented))
+        return false;
     // One that never met an overlay pass - its Present did not reach CE - is read back as it is first. This request
     // replaced its request, so it is taken whichever thread held it.
     if (std::unique_ptr<HeldScreenshot> stale = TakeHeld())

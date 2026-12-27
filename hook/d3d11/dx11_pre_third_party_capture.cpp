@@ -480,9 +480,12 @@ void RunPreThirdPartySnapshot(const ce::third_party_capture::PreOverlayTriggerPl
         // completion it already sent as failed. An attempt that reached neither
         // leaves the Present site's own screenshot in place.
         const uint64_t requestId = live.pendingScreenshotRequestId;
-        const bool held = live.holdScreenshotForOwnOverlay &&
+        DXGI_SWAP_CHAIN_DESC desc{};
+        const bool screenshotEligible =
+            SUCCEEDED(swapChain->GetDesc(&desc)) && DXGIShared::ReportPresentedColor(live.shm, swapChain, desc);
+        const bool held = screenshotEligible && live.holdScreenshotForOwnOverlay &&
                           ce::dx11_held_clean_capture::HoldScreenshot(swapChain, live.shm, requestId);
-        if (held || CaptureRequestedDX11Screenshot(swapChain, live.shm, requestId)) {
+        if (screenshotEligible && (held || CaptureRequestedDX11Screenshot(swapChain, live.shm, requestId))) {
             UpdateFrameState([requestId](ce::third_party_capture::FrameCaptureState& state) {
                 ce::third_party_capture::NotePreThirdPartyScreenshotCaptured(state, requestId);
             });

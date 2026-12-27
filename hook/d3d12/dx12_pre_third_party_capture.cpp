@@ -608,21 +608,27 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
     }
 
     bool screenshotHeld = false;
+    bool screenshotEligible = false;
     if (plan.triggerScreenshot) {
-        // CE's own overlay composites after this copy as well: with screenshot_include_overlay the copy waits for
-        // this Present's overlay pass in a render-target texture, and is read back after it.
-        screenshotHeld = ce::third_party_capture::ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay,
-                                                                                   cfg.screenshotIncludeOverlay) &&
-                         DX12_HoldScreenshotForOwnOverlay(swapChain, shm, pendingScreenshotRequestId, queue,
-                                                          originalEcl);
-        if (!screenshotHeld)
-            CaptureRequestedDX12Screenshot(swapChain, shm, pendingScreenshotRequestId, queue);
-        g_tracking.NoteScreenshotCaptured(pendingScreenshotRequestId);
+        DXGI_SWAP_CHAIN_DESC desc{};
+        screenshotEligible =
+            SUCCEEDED(swapChain->GetDesc(&desc)) && DXGIShared::ReportPresentedColor(shm, swapChain, desc);
+        if (screenshotEligible) {
+            // CE's own overlay composites after this copy as well: with screenshot_include_overlay the copy waits for
+            // this Present's overlay pass in a render-target texture, and is read back after it.
+            screenshotHeld = ce::third_party_capture::ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay,
+                                                                                       cfg.screenshotIncludeOverlay) &&
+                             DX12_HoldScreenshotForOwnOverlay(swapChain, shm, pendingScreenshotRequestId, queue,
+                                                              originalEcl);
+            if (!screenshotHeld)
+                CaptureRequestedDX12Screenshot(swapChain, shm, pendingScreenshotRequestId, queue);
+            g_tracking.NoteScreenshotCaptured(pendingScreenshotRequestId);
+        }
     }
 
     // What this call took is what the Present site will not copy, so the screenshot's precedence
     // question (CE's own overlay versus the exclusion) is settled here, once per chain.
-    LogScreenshotOverlaySuperseded(swapChain, cfg, plan.triggerScreenshot && !screenshotHeld);
+    LogScreenshotOverlaySuperseded(swapChain, cfg, plan.triggerScreenshot && screenshotEligible && !screenshotHeld);
 
     LogPreThirdPartyCapture(overlayListBatch ? "module-created command list" : "overlay-owned submission", swapChain,
                             queue, g_tracking.FrameState(), callerModulePath);

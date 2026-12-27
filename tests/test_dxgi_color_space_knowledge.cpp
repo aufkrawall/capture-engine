@@ -51,8 +51,15 @@ public:
     HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, UINT size, const void* data) override {
         if (refusesPrivateData_)
             return E_NOTIMPL;
+        if (refusesNonEmptyPrivateData_ && size != 0)
+            return E_OUTOFMEMORY;
+        const std::string key = Key(guid);
+        if (size == 0) {
+            data_.erase(key);
+            return S_OK;
+        }
         const auto* bytes = static_cast<const unsigned char*>(data);
-        data_[Key(guid)] = std::vector<unsigned char>(bytes, bytes + size);
+        data_[key] = std::vector<unsigned char>(bytes, bytes + size);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID, const IUnknown*) override { return E_NOTIMPL; }
@@ -86,16 +93,109 @@ public:
 
     void SetLastPresentCount(UINT count) { lastPresentCount_ = count; }
     void RefusePrivateData() { refusesPrivateData_ = true; }
+    void RefuseNonEmptyPrivateData(bool refuse) { refusesNonEmptyPrivateData_ = refuse; }
     void FailPresentCount() { failsPresentCount_ = true; }
 
-private:
+protected:
     static std::string Key(REFGUID guid) { return std::string(reinterpret_cast<const char*>(&guid), sizeof(GUID)); }
 
     UINT lastPresentCount_;
     ULONG refs_ = 1;
     bool refusesPrivateData_ = false;
+    bool refusesNonEmptyPrivateData_ = false;
     bool failsPresentCount_ = false;
     std::map<std::string, std::vector<unsigned char>> data_;
+};
+
+// Minimal IDXGISwapChain3 stub with distinct SetColorSpace1 vtable targets.
+class FakeColorSpaceSwapChain : public IDXGISwapChain3 {
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (!out)
+            return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IDXGIObject) || riid == __uuidof(IDXGISwapChain) ||
+            riid == __uuidof(IDXGISwapChain1) || riid == __uuidof(IDXGISwapChain2) ||
+            riid == __uuidof(IDXGISwapChain3)) {
+            *out = static_cast<IDXGISwapChain3*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs_; }
+    HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, UINT size, const void* data) override {
+        const std::string key(reinterpret_cast<const char*>(&guid), sizeof(GUID));
+        if (size == 0) {
+            data_.erase(key);
+            return S_OK;
+        }
+        const auto* bytes = static_cast<const unsigned char*>(data);
+        data_[key] = std::vector<unsigned char>(bytes, bytes + size);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID, const IUnknown*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, UINT* size, void* data) override {
+        const std::string key(reinterpret_cast<const char*>(&guid), sizeof(GUID));
+        const auto it = data_.find(key);
+        if (it == data_.end())
+            return DXGI_ERROR_NOT_FOUND;
+        if (*size < it->second.size())
+            return DXGI_ERROR_MORE_DATA;
+        *size = static_cast<UINT>(it->second.size());
+        std::memcpy(data, it->second.data(), it->second.size());
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetParent(REFIID, void**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetDevice(REFIID, void**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE Present(UINT, UINT) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetBuffer(UINT, REFIID, void**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL, IDXGIOutput*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL*, IDXGIOutput**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT, UINT, UINT, DXGI_FORMAT, UINT) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* count) override {
+        *count = 0;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetHwnd(HWND*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID, void**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE Present1(UINT, UINT, const DXGI_PRESENT_PARAMETERS*) override { return E_NOTIMPL; }
+    BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported() override { return FALSE; }
+    HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetSourceSize(UINT, UINT) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetSourceSize(UINT*, UINT*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetMaximumFrameLatency(UINT*) override { return E_NOTIMPL; }
+    HANDLE STDMETHODCALLTYPE GetFrameLatencyWaitableObject() override { return nullptr; }
+    HRESULT STDMETHODCALLTYPE SetMatrixTransform(const DXGI_MATRIX_3X2_F*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetMatrixTransform(DXGI_MATRIX_3X2_F*) override { return E_NOTIMPL; }
+    UINT STDMETHODCALLTYPE GetCurrentBackBufferIndex() override { return 0; }
+    HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE, UINT*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*,
+                                             IUnknown* const*) override {
+        return E_NOTIMPL;
+    }
+
+private:
+    ULONG refs_ = 1;
+    std::map<std::string, std::vector<unsigned char>> data_;
+};
+
+class OtherColorSpaceSwapChain final : public FakeColorSpaceSwapChain {
+public:
+    HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE) override { return S_OK; }
 };
 
 }  // namespace
@@ -159,8 +259,16 @@ TEST(DxgiColorSpaceKnowledgeTest, AChainSeenFromItsFirstPresentKeepsItsDefault) 
 // A game can set HDR10 between creating its swapchain and its first Present. A swapchain first met at that Present used
 // to count as SDR for certain.
 TEST(DxgiColorSpaceKnowledgeTest, AChainWhoseCreationNobodySawIsUnknownFromItsFirstPresent) {
-    const PFN_SetColorSpace1 previous = DXGIShared::dxgi_shared_oSetColorSpace1Trampoline.exchange(
-        +[](IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE) -> HRESULT { return S_OK; });
+    const PFN_SetColorSpace1 previousTrampoline = DXGIShared::dxgi_shared_oSetColorSpace1Trampoline.load();
+    void* const previousTarget = DXGIShared::dxgi_shared_oSetColorSpace1Target.load();
+    FakeColorSpaceSwapChain created;
+    OtherColorSpaceSwapChain otherImpl;
+    void* const watchedMethod = DXGIShared::ReadSwapChainSetColorSpace1Method(&created);
+    ASSERT_NE(watchedMethod, nullptr);
+    ASSERT_NE(watchedMethod, DXGIShared::ReadSwapChainSetColorSpace1Method(&otherImpl));
+    DXGIShared::PublishSetColorSpace1Trampoline(
+        reinterpret_cast<void*>(+[](IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE) -> HRESULT { return S_OK; }), watchedMethod);
+
     FakeCountingSwapChain met(0);
     EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&met), ColorSpaceKnowledge::kUnknown);
     DXGIShared::NoteSwapChainPresentedThroughCe(&met);
@@ -169,12 +277,16 @@ TEST(DxgiColorSpaceKnowledgeTest, AChainWhoseCreationNobodySawIsUnknownFromItsFi
     EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&met), ColorSpaceKnowledge::kUnknown)
         << "a later creation hook cannot vouch for what was missed";
 
-    FakeCountingSwapChain created(0);
     DXGIShared::NoteSwapChainCreated(S_OK, &created);
     DXGIShared::NoteSwapChainPresentedThroughCe(&created);
     EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&created), ColorSpaceKnowledge::kDefault);
 
-    DXGIShared::dxgi_shared_oSetColorSpace1Trampoline.store(nullptr);
+    // A different swapchain implementation whose SetColorSpace1 vtable slot is not the hooked target stays unknown.
+    DXGIShared::NoteSwapChainCreated(S_OK, &otherImpl);
+    DXGIShared::NoteSwapChainPresentedThroughCe(&otherImpl);
+    EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&otherImpl), ColorSpaceKnowledge::kUnknown);
+
+    DXGIShared::PublishSetColorSpace1Trampoline(nullptr, nullptr);
     FakeCountingSwapChain unwatched(0);
     DXGIShared::NoteSwapChainCreated(S_OK, &unwatched);
     EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&unwatched), ColorSpaceKnowledge::kUnknown)
@@ -189,7 +301,23 @@ TEST(DxgiColorSpaceKnowledgeTest, AChainWhoseCreationNobodySawIsUnknownFromItsFi
     DXGIShared::NoteSwapChainWrapped(&running);
     EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&running), ColorSpaceKnowledge::kUnknown)
         << "wrapped long after its creation";
-    DXGIShared::dxgi_shared_oSetColorSpace1Trampoline.store(previous);
+    DXGIShared::PublishSetColorSpace1Trampoline(reinterpret_cast<void*>(previousTrampoline), previousTarget);
+}
+
+TEST(DxgiColorSpaceKnowledgeTest, FailedColorSpaceUpdateClearsPreviousCertainSdr) {
+    FakeCountingSwapChain chain(0);
+    DXGIShared::NoteSwapChainWrapped(&chain);
+    ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&chain, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709));
+    ASSERT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&chain), ColorSpaceKnowledge::kTracked);
+
+    chain.RefuseNonEmptyPrivateData(true);
+    EXPECT_FALSE(DXGIShared::RecordSwapChainColorSpace(&chain, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
+    DXGI_COLOR_SPACE_TYPE tracked = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    EXPECT_FALSE(DXGIShared::QuerySwapChainColorSpace(&chain, tracked))
+        << "stale SDR must not remain readable after a failed HDR update";
+    EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&chain), ColorSpaceKnowledge::kUnknown);
+    const auto contract = DXGIShared::ResolveSwapChainPresentationContract(&chain, DXGI_FORMAT_R10G10B10A2_UNORM);
+    EXPECT_TRUE(contract.colorSpaceUnknown);
 }
 
 // A swapchain that keeps no private data or counts no Presents says nothing about itself.

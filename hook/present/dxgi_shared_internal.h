@@ -580,7 +580,9 @@ HRESULT SetSwapChainColorSpaceFromWrapper(IDXGISwapChain3* callableSwapChain, ID
 }
 
 namespace DXGIShared {
-void PublishSetColorSpace1Trampoline(void* trampoline, void*);
+void PublishSetColorSpace1Trampoline(void* trampoline, void* target);
+void* ReadSwapChainSetColorSpace1Method(IDXGISwapChain* swapChain);
+void ClearSwapChainFirstSightCertainty(IDXGISwapChain* swapChain);
 }
 
 namespace DXGIShared {

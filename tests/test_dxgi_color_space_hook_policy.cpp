@@ -100,9 +100,9 @@ TEST(DxgiColorSpaceHookPolicyTest, InstallerSamplesOwnershipAndPublishesTheBodyH
     const size_t bodyReturn = source.find("return true;", decide);
     ASSERT_NE(bodyReturn, std::string::npos);
     EXPECT_LT(bodyReturn, prepend);
-    // Both sites publish the same callable original before exposing the detour.
-    const size_t bodyPublish = source.find("PublishSetColorSpace1Trampoline, nullptr", deep);
-    const size_t entryPublish = source.find("PublishSetColorSpace1Trampoline, nullptr", prepend);
+    // Both sites publish the same callable original and target address before exposing the detour.
+    const size_t bodyPublish = source.find("PublishSetColorSpace1Trampoline, colorSpaceAddress", deep);
+    const size_t entryPublish = source.find("PublishSetColorSpace1Trampoline, colorSpaceAddress", prepend);
     ASSERT_NE(bodyPublish, std::string::npos);
     ASSERT_NE(entryPublish, std::string::npos);
     EXPECT_LT(bodyPublish, decide);
@@ -127,9 +127,12 @@ TEST(DxgiColorSpaceHookPolicyTest, BodyHookUsesTheExistingColorTrackingAndRemova
         ASSERT_NE(remove, std::string::npos);
         const size_t all = teardown.find("InlineHook::RemoveAll();", remove);
         const size_t clear = teardown.find("dxgi_shared_oSetColorSpace1Trampoline.store(nullptr", remove);
+        const size_t clearTarget = teardown.find("dxgi_shared_oSetColorSpace1Target.store(nullptr", remove);
         ASSERT_NE(all, std::string::npos);
         ASSERT_NE(clear, std::string::npos);
+        ASSERT_NE(clearTarget, std::string::npos);
         EXPECT_LT(all, clear);
+        EXPECT_LT(all, clearTarget);
     }
     const std::string inlineHook = ReadSource("hook/hooking/inline_hook.cpp");
     const size_t removeAll = inlineHook.find("void RemoveAll() {");

@@ -180,8 +180,32 @@ HRESULT SetSwapChainColorSpaceFromWrapper(IDXGISwapChain3* callableSwapChain, ID
 }
 
 namespace DXGIShared {
-void PublishSetColorSpace1Trampoline(void* trampoline, void*) {
-    dxgi_shared_oSetColorSpace1Trampoline.store(reinterpret_cast<PFN_SetColorSpace1>(trampoline), std::memory_order_release);
+void* ReadSwapChainSetColorSpace1Method(IDXGISwapChain* swapChain) {
+    if (!swapChain) {
+        return nullptr;
+    }
+    IDXGISwapChain3* colorSpaceSwapChain = nullptr;
+    if (FAILED(swapChain->QueryInterface(IID_PPV_ARGS(&colorSpaceSwapChain))) || !colorSpaceSwapChain) {
+        return nullptr;
+    }
+    void** colorSpaceVtable = *reinterpret_cast<void***>(colorSpaceSwapChain);
+    void* colorSpaceAddress =
+        colorSpaceVtable && IsReadableMemory(reinterpret_cast<const void*>(&colorSpaceVtable[38]), sizeof(void*))
+            ? colorSpaceVtable[38]
+            : nullptr;
+    colorSpaceSwapChain->Release();
+    return colorSpaceAddress;
+}
+
+void PublishSetColorSpace1Trampoline(void* trampoline, void* target) {
+    if (trampoline) {
+        dxgi_shared_oSetColorSpace1Target.store(target, std::memory_order_release);
+    }
+    dxgi_shared_oSetColorSpace1Trampoline.store(reinterpret_cast<PFN_SetColorSpace1>(trampoline),
+                                                std::memory_order_release);
+    if (!trampoline) {
+        dxgi_shared_oSetColorSpace1Target.store(nullptr, std::memory_order_release);
+    }
 }
 }
 
@@ -191,7 +215,19 @@ bool InstallSetColorSpace1InlineHook(IDXGISwapChain* pSwapChain, const char* sou
         return false;
     }
     if (dxgi_shared_oSetColorSpace1Trampoline.load(std::memory_order_acquire)) {
-        return true;
+        void* const hookedTarget = dxgi_shared_oSetColorSpace1Target.load(std::memory_order_acquire);
+        void* const method = ReadSwapChainSetColorSpace1Method(pSwapChain);
+        if (method && hookedTarget && (method == hookedTarget || method == reinterpret_cast<void*>(DetourSetColorSpace1))) {
+            return true;
+        }
+        static ce::log_meter::ChangeGate s_unmatchedTargetGate;
+        if (const auto verdict = s_unmatchedTargetGate.Observe(ce::log_meter::FieldKey(method, hookedTarget))) {
+            HookLogImportant(
+                "DXGI: SetColorSpace1 inline hook covers %p, not %s swapchain %p method=%p; leaving it uncertain%s",
+                hookedTarget, source ? source : "unknown", pSwapChain, method,
+                ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
+        return false;
     }
 
     // Inline-hook the real DXGI implementation only. Hooking the wrapper method
@@ -261,7 +297,7 @@ bool InstallSetColorSpace1InlineHook(IDXGISwapChain* pSwapChain, const char* sou
         // took the entry instead (Talos + Steam, 20261024_124142, `unstable-thread-snapshot` at bootstrap).
         colorSpaceTrampoline = InlineHook::InstallDeepHookPublishedWithRetry(
             "DXGI", "SetColorSpace1", colorSpaceAddress, reinterpret_cast<void*>(DetourSetColorSpace1),
-            PublishSetColorSpace1Trampoline, nullptr,
+            PublishSetColorSpace1Trampoline, colorSpaceAddress,
             ce::dxgi_color_space_hook::SetColorSpace1BelowChainPatchSpan(foreignEntryJumpVisible, loadedOverlayCount));
     }
     if (!ce::dxgi_color_space_hook::ShouldPrependSetColorSpace1Entry(entryForeignOwned, colorSpaceTrampoline != nullptr)) {
@@ -282,7 +318,7 @@ bool InstallSetColorSpace1InlineHook(IDXGISwapChain* pSwapChain, const char* sou
         }
     }
     if (!InlineHook::InstallPublished(colorSpaceAddress, reinterpret_cast<void*>(DetourSetColorSpace1),
-                                      &colorSpaceTrampoline, PublishSetColorSpace1Trampoline, nullptr)) {
+                                      &colorSpaceTrampoline, PublishSetColorSpace1Trampoline, colorSpaceAddress)) {
         if (dxgi_shared_oSetColorSpace1Trampoline.load(std::memory_order_acquire)) {
             return true;
         }

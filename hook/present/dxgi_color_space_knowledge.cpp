@@ -51,7 +51,35 @@ ce::SpeakingSwapchain& DxgiSpeakingSwapchain() {
     static ce::SpeakingSwapchain s_speaker;
     return s_speaker;
 }
+bool IsSwapChainSetColorSpace1Watched(IDXGISwapChain* swapChain) {
+    if (!swapChain)
+        return false;
+    if (IsWrappedSwapChainObject(swapChain))
+        return true;
+    if (!dxgi_shared_oSetColorSpace1Trampoline.load(std::memory_order_acquire))
+        return false;
+    void* const hookedTarget = dxgi_shared_oSetColorSpace1Target.load(std::memory_order_acquire);
+    if (!hookedTarget)
+        return false;
+    void* const method = ReadSwapChainSetColorSpace1Method(swapChain);
+    return method && (method == hookedTarget || method == reinterpret_cast<void*>(DetourSetColorSpace1));
+}
 }  // namespace
+
+void ClearSwapChainFirstSightCertainty(IDXGISwapChain* swapChain) {
+    if (!swapChain)
+        return;
+    // Remove first: DXGI frees private data even when allocating a replacement fails (e.g. E_OUTOFMEMORY).
+    if (SUCCEEDED(swapChain->SetPrivateData(kCESwapChainFirstSightGuid, 0, nullptr)))
+        return;
+    FirstSight sight;
+    if (QueryFirstSight(swapChain, &sight)) {
+        sight.watchedSinceCreation = 0;
+        RecordFirstSight(swapChain, sight);
+    } else {
+        RecordFirstSight(swapChain, FirstSight{UINT32_MAX, 0});
+    }
+}
 
 void NoteSwapChainCreated(HRESULT hr, IUnknown* created) {
     IDXGISwapChain* swapChain = nullptr;
@@ -60,8 +88,7 @@ void NoteSwapChainCreated(HRESULT hr, IUnknown* created) {
     // Several creation hooks can sit in one chain of calls; the innermost one is the first to see it.
     FirstSight sight;
     if (!QueryFirstSight(swapChain, &sight)) {
-        sight.watchedSinceCreation =
-            dxgi_shared_oSetColorSpace1Trampoline.load(std::memory_order_acquire) || IsWrappedSwapChainObject(swapChain);
+        sight.watchedSinceCreation = IsSwapChainSetColorSpace1Watched(swapChain) ? 1u : 0u;
         RecordFirstSight(swapChain, sight);
     }
     swapChain->Release();

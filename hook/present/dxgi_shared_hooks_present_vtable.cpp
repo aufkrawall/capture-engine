@@ -244,6 +244,7 @@ bool TryForwardReentrantPresent1VTableCall(IDXGISwapChain* swapchain, UINT inter
 void RemovePresentHooks() {
     InlineHook::RemoveAll();
     dxgi_shared_oSetColorSpace1Trampoline.store(nullptr, std::memory_order_release);
+    dxgi_shared_oSetColorSpace1Target.store(nullptr, std::memory_order_release);
 
     dxgi_shared_s_slRoutingActive.store(false, std::memory_order_release);
     dxgi_shared_oPresentBypass = nullptr;
@@ -403,6 +404,7 @@ namespace DXGIShared {
 void RemoveSwapchainVTableHooks() {
     InlineHook::RemoveAll();
     dxgi_shared_oSetColorSpace1Trampoline.store(nullptr, std::memory_order_release);
+    dxgi_shared_oSetColorSpace1Target.store(nullptr, std::memory_order_release);
 
     dxgi_shared_s_slRoutingActive.store(false, std::memory_order_release);
     dxgi_shared_oPresentBypass = nullptr;
