@@ -618,6 +618,43 @@ TEST(DxgiColorSpaceKnowledgeTest, ReleasingSpeakingSwapChainReleasesOwnershipWhi
     DestroyWindow(nextWindow);
 }
 
+TEST(DxgiColorSpaceKnowledgeTest, FailedLifetimeSentinelRegistrationKeepsOwnership) {
+    const auto memory = std::make_unique<SharedMemoryLayout>();
+    const uint32_t pid = GetCurrentProcessId();
+    const HWND gameWindow = CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, 0, 0, 64, 64, nullptr, nullptr,
+                                            GetModuleHandleW(nullptr), nullptr);
+    const HWND toolWindow = CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VISIBLE, 80, 0, 64, 64, nullptr, nullptr,
+                                            GetModuleHandleW(nullptr), nullptr);
+    ASSERT_TRUE(gameWindow && toolWindow);
+
+    DXGI_SWAP_CHAIN_DESC gameDesc{};
+    gameDesc.BufferDesc.Width = 3840;
+    gameDesc.BufferDesc.Height = 2160;
+    gameDesc.BufferDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    gameDesc.OutputWindow = gameWindow;
+    DXGI_SWAP_CHAIN_DESC toolDesc = gameDesc;
+    toolDesc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    toolDesc.OutputWindow = toolWindow;
+
+    FakeCountingSwapChain game(0);
+    ASSERT_TRUE(DXGIShared::RecordSwapChainColorSpace(&game, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
+    game.RefusePrivateData();
+    FakeCountingSwapChain tool(0);
+
+    // Failed SetPrivateDataInterface must not release ownership of the still-live swapchain.
+    ASSERT_TRUE(DXGIShared::ReportPresentedColor(memory.get(), &game, gameDesc));
+    EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Hdr);
+    for (UINT present = 1; present <= 5; ++present) {
+        tool.SetLastPresentCount(present);
+        EXPECT_FALSE(DXGIShared::ReportPresentedColor(memory.get(), &tool, toolDesc));
+        EXPECT_EQ(memory->PresentedColors().Of(pid), PresentedColor::Hdr);
+    }
+
+    DXGIShared::NoteSwapChainEnded(&game);
+    DestroyWindow(gameWindow);
+    DestroyWindow(toolWindow);
+}
+
 TEST(DxgiColorSpaceKnowledgeTest, DetectsDxgiSrgbRenderTargetFormatsForOverlayMode) {
     EXPECT_TRUE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
     EXPECT_TRUE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB));

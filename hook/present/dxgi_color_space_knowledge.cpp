@@ -93,16 +93,21 @@ public:
     ULONG STDMETHODCALLTYPE Release() override {
         const ULONG remaining = static_cast<ULONG>(refs_.fetch_sub(1, std::memory_order_acq_rel) - 1);
         if (remaining == 0) {
-            if (const auto speaker = speaker_.lock())
-                EndSpeakingSwapchainKey(*speaker, swapchainKey_);
+            if (armed_.load(std::memory_order_acquire)) {
+                if (const auto speaker = speaker_.lock())
+                    EndSpeakingSwapchainKey(*speaker, swapchainKey_);
+            }
             delete this;
         }
         return remaining;
     }
 
+    void Arm() { armed_.store(true, std::memory_order_release); }
+
 private:
     const uint64_t swapchainKey_;
     std::weak_ptr<ce::SpeakingSwapchain> speaker_;
+    std::atomic<bool> armed_{false};
     std::atomic<ULONG> refs_{1};
 };
 
@@ -118,7 +123,17 @@ void AttachSpeakerLifetimeSentinel(IDXGISwapChain* swapChain, uint64_t swapchain
     auto* sentinel = new (std::nothrow) SwapChainSpeakerLifetimeSentinel(swapchainKey, DxgiSpeakingSwapchainShared());
     if (!sentinel)
         return;
-    swapChain->SetPrivateDataInterface(kCESwapChainSpeakerLifetimeGuid, sentinel);
+    const HRESULT hr = swapChain->SetPrivateDataInterface(kCESwapChainSpeakerLifetimeGuid, sentinel);
+    if (SUCCEEDED(hr)) {
+        sentinel->Arm();
+    } else {
+        // Registration failed: keep ownership of the live swapchain instead of letting the local Release() end it.
+        static std::atomic<uint32_t> s_failLogs{0};
+        if (s_failLogs.fetch_add(1, std::memory_order_relaxed) < 8) {
+            HookLogImportant("DXGI: Failed to register speaking-swapchain lifetime sentinel hr=0x%08lX sc=%p",
+                             static_cast<unsigned long>(hr), static_cast<void*>(swapChain));
+        }
+    }
     sentinel->Release();
 }
 bool IsSwapChainSetColorSpace1Watched(IDXGISwapChain* swapChain) {
