@@ -268,7 +268,8 @@ from then on. Rules:
   (`LayerIPC_PresentShowsGame`, once per Present; `LayerIPC_ShowsGame` between Presents). While a Vulkan window is visible,
   a different window of equal or smaller size cannot take over by presenting faster. A replacement in the same window
   can still lower the resolution. DXGI shows one swapchain under several addresses, so the
-  same size speaks at once. A destroyed or replaced swapchain ends its claim (`SpeakingSwapchain::Ended`).
+  same size speaks at once. A destroyed or replaced swapchain ends its claim (`SpeakingSwapchain::Ended`). Its report is
+  withdrawn in the same step, and reports go through `PublishIfSpeaking`, so a replacement's is never withdrawn with it.
 - DXGI and the Vulkan layer watch the same process (DXVK, NVIDIA's DXGI transport), so an entry has one half for each
   (`PresentedColorObserver`) and `SettlePresentedColor` joins them: the Vulkan swapchain decides while there is one, since
   its colour space is never in doubt; DXGI only adds what it left undeclared. With one value the last of the two to

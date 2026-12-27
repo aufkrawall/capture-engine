@@ -578,6 +578,35 @@ TEST(SpeakingSwapchainTest, NobodyWaitsForOneThatHasEnded) {
     EXPECT_TRUE(presents(2, 500));
 }
 
+// The replacement presented on another thread right when the old swapchain was destroyed: its report was withdrawn as if it
+// were the old one's, and an HDR game counted as one that reports nothing until its next Present.
+TEST(SpeakingSwapchainTest, TheEndOfASwapchainLeavesTheReportOfItsReplacement) {
+    ce::SpeakingSwapchain speaker;
+    uint64_t reported = 0;
+    ASSERT_TRUE(speaker.CommitPresent(1, 1000, 1));
+    ASSERT_TRUE(speaker.PublishIfSpeaking(1, [&] { reported = 1; }));
+    EXPECT_FALSE(speaker.Ended(2, [&] { reported = 0; })) << "another one ended";
+    EXPECT_EQ(reported, 1u);
+
+    std::thread replacement;
+    EXPECT_TRUE(speaker.Ended(1, [&] {
+        // It speaks from here on, and its report waits for this one to be gone.
+        EXPECT_TRUE(speaker.CommitPresent(2, 1000, 2));
+        replacement = std::thread([&] { EXPECT_TRUE(speaker.PublishIfSpeaking(2, [&] { reported = 2; })); });
+        reported = 0;
+    }));
+    replacement.join();
+    EXPECT_EQ(reported, 2u);
+
+    EXPECT_FALSE(speaker.PublishIfSpeaking(1, [&] { reported = 1; })) << "a late report of the old one";
+    EXPECT_FALSE(speaker.Ended(1, [&] { reported = 0; }));
+    EXPECT_FALSE(speaker.WithdrawIfNobodySpeaks([&] { reported = 0; }));
+    EXPECT_EQ(reported, 2u);
+    speaker.Ended(2);  // replaced, its report left in place
+    EXPECT_TRUE(speaker.WithdrawIfNobodySpeaks([&] { reported = 0; }));
+    EXPECT_EQ(reported, 0u);
+}
+
 TEST(SpeakingSwapchainTest, AGameThatLowersItsResolutionSpeaksOn) {
     PresentingSwapchains windows;
     EXPECT_TRUE(windows.Present(1, 3840ull * 2160));
@@ -668,7 +697,7 @@ TEST(SharedHdrSourceVulkanTest, TheLayerReportsWhatHasBeenPresented) {
     const size_t destroyed = ipc.find("void LayerIPC_SwapchainDestroyed(");
     ASSERT_NE(destroyed, std::string::npos);
     const std::string destroyedBody = ipc.substr(destroyed, ipc.find("\n}\n", destroyed) - destroyed);
-    EXPECT_NE(destroyedBody.find("g_speaker.Ended("), std::string::npos);
+    EXPECT_NE(destroyedBody.find("g_speaker.Ended(handle, withdraw)"), std::string::npos);
     EXPECT_NE(destroyedBody.find("g_retiredSpeakerPendingWithdraw.compare_exchange_strong("), std::string::npos);
     EXPECT_NE(destroyedBody.find("PresentedColors().Withdraw("), std::string::npos);
     const size_t commitIpc = ipc.find("bool LayerIPC_CommitPresentedSwapchain(");

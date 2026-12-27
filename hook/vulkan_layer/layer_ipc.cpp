@@ -169,13 +169,15 @@ void LayerIPC_SwapchainDestroyed(VkSwapchainKHR swapchain) {
     g_presentationOwnership.Destroyed(swapchain, PublishPresentationOwnership);
     const uint64_t handle = LayerLogHandle(swapchain);
     uint64_t retired = handle;
-    const bool endedActive = g_speaker.Ended(handle);
-    const bool endedRetired =
-        handle != 0 && g_retiredSpeakerPendingWithdraw.compare_exchange_strong(retired, 0, std::memory_order_acq_rel);
-    if (endedActive || endedRetired) {
+    const auto withdraw = [] {
         if (auto* sharedMemory = g_IPCClient.GetSharedMem())
             sharedMemory->PresentedColors().Withdraw(GetCurrentProcessId(), PresentedColorObserver::kVulkan);
-    }
+    };
+    const bool endedActive = g_speaker.Ended(handle, withdraw);
+    const bool endedRetired =
+        handle != 0 && g_retiredSpeakerPendingWithdraw.compare_exchange_strong(retired, 0, std::memory_order_acq_rel);
+    if (endedRetired && !endedActive)
+        g_speaker.WithdrawIfNobodySpeaks(withdraw);
 }
 
 bool LayerIPC_Init() {
@@ -572,9 +574,11 @@ void LayerIPC_ReportPresentedColor(uint64_t swapchain, uint64_t pixels, void* wi
     const uint32_t pid = GetCurrentProcessId();
     PresentedColorReports& reports = mem->PresentedColors();
     const PresentedColor before = reports.Of(pid, PresentedColorObserver::kVulkan).color;
-    const bool taken =
-        reports.Report(pid, {presents, HandleToULong(window), pixels}, PresentedColorObserver::kVulkan);
-    if (presents == before)
+    bool taken = false;
+    const bool speaks = g_speaker.PublishIfSpeaking(swapchain, [&] {
+        taken = reports.Report(pid, {presents, HandleToULong(window), pixels}, PresentedColorObserver::kVulkan);
+    });
+    if (!speaks || presents == before)
         return;
     static ce::log_meter::ChangeGate s_gate;
     if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapchain, presents, before, taken))) {
