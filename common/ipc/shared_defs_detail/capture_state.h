@@ -563,6 +563,8 @@ struct alignas(8) CaptureState {
             completionEvent.size() >= sizeof(screenshotCompletionEventName)) {
             return false;
         }
+        if (screenshotStatus.load(std::memory_order_acquire) == static_cast<uint32_t>(ScreenshotRequestStatus::Cancelling))
+            return false;  // the last one's end is still being written
         screenshotRequestId.store(0, std::memory_order_release);
         // A restarted controller numbers requests from one again.
         screenshotCompletedRequestId.store(0, std::memory_order_relaxed);
@@ -617,33 +619,17 @@ struct alignas(8) CaptureState {
     // when it transitioned Pending -> Failed (ERROR_CANCELLED). When provided, copies the completion event name so the
     // caller can wake the waiter immediately without polling.
     bool CancelPendingScreenshotIfNotFor(uint32_t activePid, uint32_t activeAttachment,
-                                         char* eventNameOut = nullptr, size_t eventNameCap = 0) {
-        const uint64_t request = screenshotRequestId.load(std::memory_order_acquire);
-        if (request == 0)
-            return false;
-        const uint32_t target = screenshotTargetPid.load(std::memory_order_acquire);
-        const uint32_t targetAttachment = screenshotTargetAttachment.load(std::memory_order_acquire);
-        if (target != 0 && target == activePid && (targetAttachment == 0 || targetAttachment == activeAttachment))
-            return false;
-        uint32_t pending = static_cast<uint32_t>(ScreenshotRequestStatus::Pending);
-        constexpr auto kFailed = static_cast<uint32_t>(ScreenshotRequestStatus::Failed);
-        if (!screenshotStatus.compare_exchange_strong(pending, kFailed, std::memory_order_acq_rel))
-            return false;
-        if (screenshotRequestId.load(std::memory_order_acquire) != request) {
-            uint32_t failed = kFailed;
-            screenshotStatus.compare_exchange_strong(failed, pending, std::memory_order_acq_rel);
-            return false;
-        }
-        if (eventNameOut && eventNameCap > 0) {
-            std::strncpy(eventNameOut, screenshotCompletionEventName, eventNameCap - 1);
-            eventNameOut[eventNameCap - 1] = '\0';
-        }
-        screenshotError.store(1223u, std::memory_order_relaxed);  // ERROR_CANCELLED
-        screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None), std::memory_order_relaxed);
-        screenshotCompletedRequestId.store(request, std::memory_order_release);
-        screenshotRequestId.store(0, std::memory_order_release);
-        return true;
-    }
+                                         char* eventNameOut = nullptr, size_t eventNameCap = 0);
+    // Its two steps: the request that is this caller's alone to end (0: none), and what the waiter gets to see.
+    uint64_t BeginScreenshotCancellation(uint32_t activePid, uint32_t activeAttachment);
+    void FinishScreenshotCancellation(uint64_t requestId, char* eventNameOut = nullptr, size_t eventNameCap = 0);
+
+    // Whether the last request is still being answered or ended. The next one has to wait for that.
+    bool ScreenshotRequestInProgress() const;
+    // The controller ends its request. False when somebody else has: then the fields are not the caller's to write.
+    bool TakeBackScreenshotRequest(uint64_t requestId);
+    // After TakeBackScreenshotRequest() only.
+    void ClearTakenScreenshotRequest();
 
     // Withdraws the request meant for a game that has ended. The status leaves its waiting state last: until then
     // nobody makes another request. When provided, copies the completion event name so the caller can wake a waiter
@@ -793,3 +779,5 @@ struct alignas(8) CaptureState {
 // Note: valid flag is atomic for proper cross-process visibility
 
 #pragma pack(pop)
+
+#include "screenshot_request.h"

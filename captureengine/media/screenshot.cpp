@@ -116,19 +116,11 @@ void SignalNamedScreenshotEvent(const char* eventName) {
     }
 }
 
-void ResetScreenshotRequestState(SharedMemoryLayout* sharedMemory) {
-    if (!sharedMemory)
-        return;
-    sharedMemory->runtimeState.screenshotRequestId.store(0, std::memory_order_release);
-    sharedMemory->runtimeState.screenshotCompletedRequestId.store(0, std::memory_order_release);
-    sharedMemory->runtimeState.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Idle),
-                                                      std::memory_order_release);
-    sharedMemory->runtimeState.screenshotError.store(ERROR_SUCCESS, std::memory_order_relaxed);
-    sharedMemory->runtimeState.screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None),
-                                                           std::memory_order_relaxed);
-    memset(sharedMemory->runtimeState.screenshotPath, 0, sizeof(sharedMemory->runtimeState.screenshotPath));
-    memset(sharedMemory->runtimeState.screenshotCompletionEventName, 0,
-           sizeof(sharedMemory->runtimeState.screenshotCompletionEventName));
+// Ends `requestId` and leaves the protocol clean for the next one. Nothing happens when somebody else has ended it: that
+// one still writes the outcome, or a newer request is in place.
+void ResetScreenshotRequestState(SharedMemoryLayout* sharedMemory, uint64_t requestId) {
+    if (sharedMemory && sharedMemory->runtimeState.TakeBackScreenshotRequest(requestId))
+        sharedMemory->runtimeState.ClearTakenScreenshotRequest();
 }
 
 // The desktop readback paths (WGC monitor item / GDI) capture this display.
@@ -184,7 +176,8 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
     if (!IsSourceProcessAlive(sourcePid)) {
         LogInfo("[Screenshot] Injected source PID %lu is gone; selecting desktop capture without a hook wait",
                 static_cast<unsigned long>(sourcePid));
-        ResetScreenshotRequestState(sharedMemory);
+        ResetScreenshotRequestState(sharedMemory,
+                                    sharedMemory->runtimeState.screenshotRequestId.load(std::memory_order_acquire));
         return false;
     }
     // HDR state and SDR white must be those of the display the game shows its picture on.
@@ -192,9 +185,7 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
     // A game that ends takes its hook along: the wait ends with it. Not every game lets itself be opened.
     const HandleGuard sourceProcess(OpenProcess(SYNCHRONIZE, FALSE, sourcePid));
 
-    const auto currentStatus = static_cast<ScreenshotRequestStatus>(
-        sharedMemory->runtimeState.screenshotStatus.load(std::memory_order_acquire));
-    if (currentStatus == ScreenshotRequestStatus::Pending || currentStatus == ScreenshotRequestStatus::Writing)
+    if (sharedMemory->runtimeState.ScreenshotRequestInProgress())
         return false;
 
     const uint32_t processId = GetCurrentProcessId();
@@ -245,19 +236,15 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
         const auto payloadKind = static_cast<ScreenshotPayloadKind>(
             sharedMemory->runtimeState.screenshotPayloadKind.load(std::memory_order_acquire));
         const uint32_t error = sharedMemory->runtimeState.screenshotError.load(std::memory_order_acquire);
-        const bool requestStillOurs =
-            sharedMemory->runtimeState.screenshotRequestId.load(std::memory_order_acquire) == requestId;
-        if (requestStillOurs)
-            sharedMemory->runtimeState.screenshotRequestId.store(0, std::memory_order_release);
 
         if (!completed || status != ScreenshotRequestStatus::Succeeded || payloadKind != ScreenshotPayloadKind::RawV2) {
             LogWarn("[Screenshot] Hook request %llu failed (wait=%lu status=%u error=%u)",
                     static_cast<unsigned long long>(requestId), waitResult, static_cast<unsigned>(status), error);
             CleanupHookPayload(partPath);
-            if (requestStillOurs)
-                ResetScreenshotRequestState(sharedMemory);
+            ResetScreenshotRequestState(sharedMemory, requestId);
             return false;
         }
+        sharedMemory->runtimeState.TakeBackScreenshotRequest(requestId);
 
         const std::filesystem::path readyPath = ReadyPathForPart(partPath);
         if (!readyPath.empty() && ReadRawScreenshot(readyPath, requestId, screenshot)) {

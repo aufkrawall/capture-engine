@@ -118,7 +118,7 @@ TEST(ScreenshotSourceTest, DesktopScreenshotSkipsDeadInjectedSourceWithoutWaitin
     const size_t sourcePid = body.find("sharedMemory->ReadSourcePresentation()");
     const size_t idleCheck = body.find("if (sourcePid == 0)", sourcePid);
     const size_t livenessCheck = body.find("IsSourceProcessAlive(sourcePid)", idleCheck);
-    const size_t deadSourceReset = body.find("ResetScreenshotRequestState(sharedMemory)", livenessCheck);
+    const size_t deadSourceReset = body.find("ResetScreenshotRequestState(sharedMemory,", livenessCheck);
     const size_t requestPublish = body.find("PostScreenshotRequest(requestId, sourcePid,", deadSourceReset);
     const size_t sourceCancel = body.find("CancelPendingScreenshotIfNotFor(", requestPublish);
     const size_t wait = body.find("WaitForMultipleObjects", sourceCancel);
@@ -176,7 +176,7 @@ TEST(ScreenshotSourceTest, FailedHookRequestLeavesCleanProtocolState) {
 
     const size_t failureLog = body.find("Hook request %llu failed");
     const size_t cleanup = body.find("CleanupHookPayload(partPath)", failureLog);
-    const size_t failureReset = body.find("ResetScreenshotRequestState(sharedMemory)", cleanup);
+    const size_t failureReset = body.find("ResetScreenshotRequestState(sharedMemory, requestId)", cleanup);
     ASSERT_NE(failureLog, std::string::npos);
     ASSERT_NE(cleanup, std::string::npos);
     ASSERT_NE(failureReset, std::string::npos);
