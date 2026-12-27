@@ -23,6 +23,12 @@ float SdrWhiteLevel::NitsOf(HMONITOR monitor, uint64_t nowMs) {
     if (!monitor)
         return current_.nits;
     if (monitor != current_.monitor) {
+        {
+            // Also a question that still runs: back on its display, its answer would be older than the one below.
+            std::lock_guard<std::mutex> lock(mutex_);
+            ++selection_;
+            answered_ = false;
+        }
         Adopt(AskWindows(monitor));
         askedMs_ = nowMs;
         return current_.nits;
@@ -32,14 +38,15 @@ float SdrWhiteLevel::NitsOf(HMONITOR monitor, uint64_t nowMs) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (answered_) {
             answered_ = false;
-            // An answer for the display of before the game moved is of no use. No answer keeps the last one.
-            if (fresh_.monitor == monitor && fresh_.known)
+            // An answer to a question from before the game moved is of no use. No answer keeps the last one.
+            if (fresh_.selection == selection_ && fresh_.known)
                 Adopt(fresh_);
         }
         if (work_ && !asking_ && nowMs - askedMs_ >= kAskAgainMs) {
             askAgain = true;
             asking_ = true;
             wanted_ = monitor;
+            wantedSelection_ = selection_;
         }
     }
     if (askAgain) {
@@ -64,11 +71,14 @@ void SdrWhiteLevel::Forget() {
 void CALLBACK SdrWhiteLevel::AskOnPoolThread(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK) {
     auto* self = static_cast<SdrWhiteLevel*>(context);
     HMONITOR monitor = nullptr;
+    uint64_t selection = 0;
     {
         std::lock_guard<std::mutex> lock(self->mutex_);
         monitor = self->wanted_;
+        selection = self->wantedSelection_;
     }
-    const Answer answer = self->AskWindows(monitor);
+    Answer answer = self->AskWindows(monitor);
+    answer.selection = selection;
     std::lock_guard<std::mutex> lock(self->mutex_);
     self->fresh_ = answer;
     self->answered_ = true;
@@ -76,7 +86,7 @@ void CALLBACK SdrWhiteLevel::AskOnPoolThread(PTP_CALLBACK_INSTANCE, void* contex
 }
 
 SdrWhiteLevel::Answer SdrWhiteLevel::AskWindows(HMONITOR monitor) const {
-    Answer answer{monitor, kUnknownNits, false};
+    Answer answer{monitor, kUnknownNits, false, 0};
     float nits = 0.0f;
     if (ask_(monitor, &nits)) {
         answer.nits = std::clamp(nits, 80.0f, 1000.0f);

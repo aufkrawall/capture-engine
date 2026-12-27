@@ -36,6 +36,7 @@ private:
         HMONITOR monitor = nullptr;
         float nits = kUnknownNits;
         bool known = false;
+        uint64_t selection = 0;  // selection_ when Windows was asked on the pool thread
     };
 
     static void CALLBACK AskOnPoolThread(PTP_CALLBACK_INSTANCE, void* context, PTP_WORK);
@@ -48,7 +49,9 @@ private:
     uint64_t askedMs_ = 0;
 
     std::mutex mutex_;  // guards the ones below, shared with the pool thread
+    uint64_t selection_ = 0;  // counts the changes of display; a question from before one is not answered any more
     HMONITOR wanted_ = nullptr;
+    uint64_t wantedSelection_ = 0;
     bool asking_ = false;
     bool answered_ = false;
     Answer fresh_;
