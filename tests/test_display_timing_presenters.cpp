@@ -105,10 +105,10 @@ TEST_F(RendererSearchTest, ARendererTheHookAnnouncedIsKept) {
 
 TEST(PresenterCensusTest, CountsAFrameOnceAndStartsEachWindowEmpty) {
     Census census;
-    census.ObserveRuntimePresent(kGame);
+    census.ObserveRuntimePresent(kGame, 0);
     EXPECT_FALSE(census.TakeWindow(1000)) << "the first window starts here";
     for (int i = 0; i < 5; ++i) {
-        census.ObserveRuntimePresent(kGame);
+        census.ObserveRuntimePresent(kGame, 0);
         census.ObservePresentPacket(kGame);
         census.ObservePresentPacket(kRenderer);  // DirectDraw: no runtime event
     }
@@ -123,6 +123,24 @@ TEST(PresenterCensusTest, CountsAFrameOnceAndStartsEachWindowEmpty) {
     if (!next)
         FAIL() << "missing next presentation window";
     EXPECT_TRUE(next->presenters.empty());
+}
+
+// A Present that only asks whether the window is visible was counted as a frame: a renderer that asks before every frame
+// ran at twice its rate, and a game that only asks looked as if it presented itself, so its renderer was not searched.
+TEST(PresenterCensusTest, AQuestionAboutTheWindowIsNoFrame) {
+    Census census;
+    EXPECT_FALSE(census.TakeWindow(1000));
+    for (int i = 0; i < 20; ++i) {
+        census.ObserveRuntimePresent(kGame, DXGI_PRESENT_TEST);
+        census.ObserveRuntimePresent(kRenderer, DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_WAIT);
+        census.ObserveRuntimePresent(kRenderer, DXGI_PRESENT_DO_NOT_WAIT);
+        census.ObservePresentPacket(kRenderer);
+    }
+    const auto window = census.TakeWindow(1000 + kWindowMs);
+    if (!window)
+        FAIL() << "missing presentation window";
+    EXPECT_EQ(window->PresentsOf(kGame), 0u);
+    EXPECT_EQ(window->PresentsOf(kRenderer), 20u);
 }
 
 TEST(PresenterCensusTest, IsBounded) {
