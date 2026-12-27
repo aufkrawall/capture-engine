@@ -259,14 +259,18 @@ bool WebUiThumbnailRoutes::AskAgent(std::string_view path, uint32_t width, uint3
     // the agent up.
     for (int question = 1;; ++question) {
         reply = agent->Call(request);
-        if (reply.status != AgentStatus::Refused || AgentRefusalCodeOf(reply) != AgentRefusalCode::StillWorking)
+        const AgentRefusalCode refusal =
+            reply.status == AgentStatus::Refused ? AgentRefusalCodeOf(reply) : AgentRefusalCode::None;
+        if (refusal != AgentRefusalCode::StillWorking && refusal != AgentRefusalCode::NotStarted)
             break;
         if (question == thumbnail_api::kMaxQuestions) {
             WebUiRouter::WriteError(out, 503, thumbnail_api::kNotReadyCode, "The picture of this file is not ready yet.");
             return false;
         }
-        // Somebody's Refresh has started the build; the questions after it only collect what it found.
-        request.fields.resize(3);
+        // Somebody's Refresh has started the build; the questions after it only collect what it found. While no build
+        // has begun it is still to be asked for: the agent would answer from memory that the file has no picture.
+        if (refusal == AgentRefusalCode::StillWorking)
+            request.fields.resize(3);
     }
     if (AgentStatusIsOk(static_cast<uint16_t>(reply.status)))
         return true;

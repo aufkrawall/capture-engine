@@ -170,6 +170,38 @@ TEST_F(ThumbnailBuildTest, ASlowFileWithoutAPictureIsRemembered) {
     EXPECT_EQ(stuck.calls, 1);
 }
 
+TEST_F(ThumbnailBuildTest, ARefreshThatFoundNoFreeSlotSaysThatNothingHasBegun) {
+    StuckProducer stuck;
+    options_.shell = stuck.Shell(L"stuck", false);
+    AgentThumbnail body(options_);
+    AgentFrame refresh = Request(clip_);
+    refresh.fields.push_back(1);
+    ASSERT_EQ(AgentRefusalCodeOf(Collect(body)), AgentRefusalCode::None) << "remembered as a file without a picture";
+    ASSERT_EQ(stuck.calls, 1);
+
+    for (size_t slot = 0; slot < kMaxThumbnailBuilds; ++slot) {
+        const std::filesystem::path slow = base_ / ("stuck" + std::to_string(slot) + ".mp4");
+        ASSERT_TRUE(WriteBytes(slow, "never read"));
+        ExpectStillWorking(body.Thumbnail(Request(slow)));
+    }
+    const AgentFrame busy = body.Thumbnail(refresh);
+    EXPECT_EQ(busy.status, AgentStatus::Refused);
+    EXPECT_EQ(AgentRefusalCodeOf(busy), AgentRefusalCode::NotStarted);
+    std::string bytes;
+    AgentCodecError error = AgentCodecError::None;
+    EXPECT_TRUE(EncodeAgentFrame(busy, AgentDirection::Response, bytes, error));
+
+    stuck.release.set_value();
+    AgentFrame reply;
+    do {
+        reply = body.Thumbnail(refresh);
+    } while (AgentRefusalCodeOf(reply) == AgentRefusalCode::NotStarted);
+    if (AgentRefusalCodeOf(reply) == AgentRefusalCode::StillWorking)
+        reply = Collect(body);
+    EXPECT_EQ(AgentRefusalCodeOf(reply), AgentRefusalCode::None);
+    EXPECT_EQ(stuck.calls, static_cast<int>(kMaxThumbnailBuilds) + 2) << "the file was looked at again";
+}
+
 TEST_F(ThumbnailBuildTest, OneSlowFileDoesNotHoldUpAnother) {
     StuckProducer stuck;
     ThumbnailBuilder builder(stuck.Shell(L"stuck", true), {}, Encoder());

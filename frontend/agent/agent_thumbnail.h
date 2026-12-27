@@ -52,6 +52,8 @@
 //     report says whether the shell answered nothing or a codec was missing;
 //   - still_working: the picture is not ready yet (AgentRefusalCode::StillWorking). It is being built on its own thread
 //     (agent_thumbnail_build.h) and the same request asks for it again;
+//   - not_started: every build slot was taken all the while (AgentRefusalCode::NotStarted). Nothing was begun, so a
+//     request to look at the file again has to say so again;
 //   - cache: the cache folder could not be named, created or read (AgentStatus::Internal);
 //   - encode: the picture could not be written, or the path to it could not be described to the page
 //     (AgentStatus::Internal).
