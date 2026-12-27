@@ -321,6 +321,9 @@ success. The next transport generation follows existing cache invalidation. Repe
 and wait-failure diagnostics use `ChangeGate`, include transport generation and report suppressed
 counts; failed repeat allocation also records the encoder device's removal reason. Normal success
 adds no copies or blocking waits. `FrameFenceFailureTest` covers completion boundaries and wiring.
+A producer's fence is only opened through a duplicate made for this process. Its handle value is never
+opened as it is: here it names nothing or another object. A frame whose fence cannot be duplicated is deferred
+(`FrameFenceAcquisitionTest`).
 
 ## Submission and commitment ownership (2026-10-05)
 

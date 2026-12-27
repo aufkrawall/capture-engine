@@ -142,9 +142,6 @@ bool IsConfiguredNvencMultipassActive(const VideoConfig& config);
 void LogFinalDurationSummary(AVFormatContext* fmtCtx, int64_t finalDurationUs, uint32_t muxBackpressureEvents, uint32_t peakQueueBytes, uint32_t peakQueuePackets, bool encoderOverloaded, bool muxOverloaded);
 
 // `failures` is the calling encoder's cache (VideoEncoder::diagnostics.handleFailures).
-extern "C" __attribute__((noinline)) HRESULT __cdecl CallOpenSharedFence(HandleFailureCache& failures, ID3D11Device5* dev,
-                                                                         HANDLE h, ID3D11Fence** out);
-
 extern "C" __attribute__((noinline)) HRESULT __cdecl CallOpenSharedResource(HandleFailureCache& failures,
                                                                             ID3D11Device5* dev, HANDLE h, REFIID riid,
                                                                             void** out);
