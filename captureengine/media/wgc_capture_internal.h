@@ -594,7 +594,7 @@ public:
     bool NeedsReset() const;
     bool KnowsDisplay() const { return displayKnown_.load(std::memory_order_acquire); }
     std::string ConsumeResetReason();
-    void PerformHDRRecheck();
+    bool PerformHDRRecheck();
 
     // Every delivered frame asks for a look at the display (HDR switched in Windows), which keeps the DXGI probe off
     // the WinRT callback hot path.

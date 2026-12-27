@@ -95,6 +95,10 @@ TEST(VideoFormatPolicyTest, SdrSourceInAnHdrRecordingIsConvertedToHdr10) {
     EXPECT_TRUE(vf::IsSdrToHdr10(vf::RgbColorTransform::kLinearSdrToHdr10));
     EXPECT_FALSE(vf::IsSdrToHdr10(vf::RgbColorTransform::kScRgbToHdr10));
     EXPECT_FALSE(vf::IsSdrToHdr10(vf::RgbColorTransform::kNone));
+    EXPECT_FALSE(vf::NeedsSdrWhiteLevelForConversion(false, false));
+    EXPECT_TRUE(vf::NeedsSdrWhiteLevelForConversion(false, true));
+    EXPECT_TRUE(vf::NeedsSdrWhiteLevelForConversion(true, false));
+    EXPECT_TRUE(vf::NeedsSdrWhiteLevelForConversion(true, true));
 }
 
 TEST(VideoFormatPolicyTest, ForcedSdrOutputToneMapsBothHdrSourceContracts) {

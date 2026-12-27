@@ -152,6 +152,10 @@ inline bool IsSdrToHdr10(RgbColorTransform transform) {
     return transform == RgbColorTransform::kSrgbToHdr10 || transform == RgbColorTransform::kLinearSdrToHdr10;
 }
 
+inline bool NeedsSdrWhiteLevelForConversion(bool sourceIsHdr, bool outputIsHdr) {
+    return sourceIsHdr || outputIsHdr;
+}
+
 inline RgbColorTransform GetRgbColorTransform(DXGI_FORMAT textureFormat, bool isHdr) {
     if (!IsFp16RgbInputFormat(textureFormat)) {
         return RgbColorTransform::kNone;

@@ -12,6 +12,7 @@ bool DependsOnDisplay(PresentedColor color) {
 }
 
 constexpr uint64_t kHdr = 2;
+constexpr uint64_t kForceRefreshMs = 2000;
 
 // Handles have 32 significant bits.
 uint64_t AnswerKey(HMONITOR monitor) {
@@ -21,30 +22,37 @@ uint64_t AnswerKey(HMONITOR monitor) {
 }  // namespace
 
 SourceDisplay::SourceDisplay()
-    : SourceDisplay(Desktop{
-          [](const SourcePresentation& source) {
-              const HMONITOR monitor = MonitorOfSource(source);
-              return monitor ? monitor : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
-          },
-          [displays = std::make_shared<ce::display_color::Displays>()](HMONITOR monitor, uint64_t nowMs) {
-              return displays->ModeOf(monitor, nowMs);
-          },
-      }) {}
+    : SourceDisplay([] {
+          auto displays = std::make_shared<ce::display_color::Displays>();
+          return Desktop{
+              [](const SourcePresentation& source) {
+                  const HMONITOR monitor = MonitorOfSource(source);
+                  return monitor ? monitor : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+              },
+              [displays](HMONITOR monitor, uint64_t nowMs) { return displays->ModeOf(monitor, nowMs); },
+              [displays]() { displays->AskAgain(); },
+          };
+      }()) {}
 
 void SourceDisplay::Watch(const SourcePresentation& source, uint64_t nowMs, bool atOnce) {
+    const uint64_t lastForced = forcedRefreshMs_.load(std::memory_order_relaxed);
+    const bool forceRefresh = atOnce || lastForced == 0 || nowMs - lastForced >= kForceRefreshMs;
     if (!DependsOnDisplay(source.color)) {
         answer_.store(0, std::memory_order_release);
         // Listing the displays for the first time takes long enough to hold up the frames of a game that reports later.
         if (atOnce) {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (desktop_.askAgain)
+                desktop_.askAgain();
+            forcedRefreshMs_.store(nowMs, std::memory_order_relaxed);
             desktop_.modeOf(desktop_.monitorOf(source), nowMs);
         }
         return;
     }
     const HMONITOR monitor = desktop_.monitorOf(source);
     const bool answered = (answer_.load(std::memory_order_acquire) & ~kHdr) == AnswerKey(monitor);
-    if (atOnce || !answered || nowMs - lookedMs_.load(std::memory_order_relaxed) >= kLookEveryMs)
-        LookAgain(source, monitor, nowMs);
+    if (forceRefresh || !answered || nowMs - lookedMs_.load(std::memory_order_relaxed) >= kLookEveryMs)
+        LookAgain(source, monitor, nowMs, forceRefresh);
 }
 
 bool SourceDisplay::IsHdr(const SourcePresentation& source, uint64_t nowMs, HMONITOR presentedOn) {
@@ -61,11 +69,16 @@ bool SourceDisplay::IsHdr(const SourcePresentation& source, uint64_t nowMs, HMON
     }
     if ((answer & ~kHdr) == AnswerKey(monitor))
         return (answer & kHdr) != 0;
-    return LookAgain(source, monitor, nowMs);
+    return LookAgain(source, monitor, nowMs, false);
 }
 
-bool SourceDisplay::LookAgain(const SourcePresentation& source, HMONITOR monitor, uint64_t nowMs) {
+bool SourceDisplay::LookAgain(const SourcePresentation& source, HMONITOR monitor, uint64_t nowMs, bool forceRefresh) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (forceRefresh) {
+        if (desktop_.askAgain)
+            desktop_.askAgain();
+        forcedRefreshMs_.store(nowMs, std::memory_order_relaxed);
+    }
     const ce::display_color::Mode mode = desktop_.modeOf(monitor, nowMs);
     lookedMs_.store(nowMs, std::memory_order_relaxed);
     const uint64_t before = answer_.load(std::memory_order_acquire);

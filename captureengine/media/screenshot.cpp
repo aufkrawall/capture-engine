@@ -383,9 +383,98 @@ HMONITOR ResolveWgcTargetMonitor(HWND targetWindow) {
     return ResolveDesktopCaptureMonitor();
 }
 
-// Asked before a capture, which takes a moment: the image shows what was on the screen when it began.
-bool HdrGameFillsMonitor(const ActiveInjectSource& source, HMONITOR monitor) {
-    return source.isHdr && ProcessFillsMonitor(source.pid, monitor);
+// Reads what `pid` presents on `monitor`, independent of which process currently owns the session source.
+bool ProcessPresentsHdrOn(uint32_t pid, HMONITOR monitor, PresentedColor* colorOut = nullptr,
+                          ce::display_color::Mode* displayModeOut = nullptr) {
+    if (colorOut)
+        *colorOut = PresentedColor::NotReported;
+    const ce::display_color::Mode displayMode = DisplayModeOf(monitor);
+    if (displayModeOut)
+        *displayModeOut = displayMode;
+    if (pid == 0 || !IsSourceProcessAlive(pid))
+        return false;
+    HandleGuard discovery(OpenFileMappingW(FILE_MAP_READ, FALSE, SHARED_MEM_DISCOVERY));
+    if (!discovery.get())
+        return false;
+    auto* discoveryInfo =
+        static_cast<DiscoveryInfo*>(MapViewOfFile(discovery.get(), FILE_MAP_READ, 0, 0, sizeof(DiscoveryInfo)));
+    if (!discoveryInfo)
+        return false;
+    MappedViewGuard discoveryView(discoveryInfo);
+    if (!ValidateDiscoveryInfo(discoveryInfo) || discoveryInfo->GetInjectPid() == 0)
+        return false;
+
+    wchar_t sharedMemoryName[64]{};
+    GenerateSharedMemName(sharedMemoryName, std::size(sharedMemoryName), discoveryInfo->GetInjectPid());
+    HandleGuard mapping(OpenFileMappingW(FILE_MAP_READ, FALSE, sharedMemoryName));
+    if (!mapping.get())
+        return false;
+    auto* sharedMemory =
+        static_cast<SharedMemoryLayout*>(MapViewOfFile(mapping.get(), FILE_MAP_READ, 0, 0, sizeof(SharedMemoryLayout)));
+    if (!sharedMemory)
+        return false;
+    MappedViewGuard sharedMemoryView(sharedMemory);
+    if (!ValidateSharedMemory(sharedMemory) || sharedMemory->GetVersion() != SHARED_MEMORY_VERSION)
+        return false;
+    const SourcePresentation source = sharedMemory->ReadProcessPresentation(pid);
+    if (colorOut)
+        *colorOut = source.color;
+    return PresentsHdrOn(source.color, source.color == PresentedColor::UndeclaredScRgb &&
+                                           displayMode != ce::display_color::Mode::kSdr);
+}
+
+struct WgcTargetCalibration {
+    uint32_t ownerPid = 0;
+    HMONITOR monitor = nullptr;
+    ce::display_color::Mode displayMode = ce::display_color::Mode::kUnknown;
+    PresentedColor color = PresentedColor::NotReported;
+    bool showsHdrGame = false;
+
+    bool operator==(const WgcTargetCalibration&) const = default;
+};
+
+WgcTargetCalibration ObserveWgcTargetCalibration(HWND targetWindow, HMONITOR targetMonitor, bool windowMode) {
+    WgcTargetCalibration state;
+    if (windowMode && targetWindow && IsWindow(targetWindow)) {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(targetWindow, &owner);
+        state.ownerPid = owner;
+        state.monitor = MonitorFromWindow(targetWindow, MONITOR_DEFAULTTONEAREST);
+    } else {
+        state.monitor = targetMonitor ? targetMonitor : ResolveDesktopCaptureMonitor();
+        state.ownerPid = FindProcessFillingMonitor(state.monitor);
+    }
+    state.showsHdrGame = ProcessPresentsHdrOn(state.ownerPid, state.monitor, &state.color, &state.displayMode);
+    return state;
+}
+
+// Validates target ownership, display mode, and HDR presentation before and after WGC capture so a game switch,
+// monitor move, or HDR toggle during the frame wait cannot calibrate the saved image from stale state.
+bool CaptureValidatedWgcScreenshot(RawScreenshot& screenshot, WgcScreenshotSource& taken, HWND targetWindow,
+                                   HMONITOR targetMonitor, bool& showsHdrGame) {
+    constexpr int kValidationAttempts = 2;
+    showsHdrGame = false;
+    const bool windowMode = targetWindow != nullptr;
+    for (int attempt = 0; attempt < kValidationAttempts; ++attempt) {
+        const WgcTargetCalibration before = ObserveWgcTargetCalibration(targetWindow, targetMonitor, windowMode);
+        if (!TryWgcScreenshot(screenshot, taken, windowMode ? nullptr : targetMonitor, targetWindow))
+            return false;
+        const WgcTargetCalibration after =
+            ObserveWgcTargetCalibration(targetWindow, taken.monitor ? taken.monitor : targetMonitor, windowMode);
+        showsHdrGame = after.showsHdrGame;
+        if (before == after)
+            return true;
+        LogWarn("[Screenshot] WGC target changed during capture (attempt %d of %d: pid %u->%u hmon 0x%p->0x%p "
+                "color %s->%s display %s->%s)",
+                attempt + 1, kValidationAttempts, before.ownerPid, after.ownerPid, before.monitor, after.monitor,
+                PresentedColorName(before.color), PresentedColorName(after.color),
+                ce::display_color::ModeName(before.displayMode), ce::display_color::ModeName(after.displayMode));
+        if (attempt + 1 == kValidationAttempts) {
+            taken.colorsUnverified = true;
+            return true;
+        }
+    }
+    return false;
 }
 
 // The screen has moved on while the hook's image was on its way: it is only asked for the game that made that one, and
@@ -558,15 +647,14 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         const ActiveInjectSource activeSource = QueryActiveInjectSource();
         const HWND targetWindow = ResolveWgcTargetWindow(activeSource);
         const HMONITOR targetMonitor = ResolveWgcTargetMonitor(targetWindow);
-        const bool hdrGameFillsMonitor = HdrGameFillsMonitor(activeSource, targetMonitor);
         WgcScreenshotSource taken;
         bool captured = false;
-        bool capturedWindow = false;
+        bool showsHdrGame = false;
         const char* sourceLabel = "WGC monitor";
         if (resolvedMethod == ce::screenshot::ScreenshotCaptureMethod::WgcWindow) {
-            if (targetWindow && TryWgcScreenshot(screenshot, taken, nullptr, targetWindow)) {
+            if (targetWindow && CaptureValidatedWgcScreenshot(screenshot, taken, targetWindow, targetMonitor,
+                                                              showsHdrGame)) {
                 captured = true;
-                capturedWindow = true;
                 sourceLabel = "WGC window";
             } else {
                 LogWarn("[Screenshot] WGC window capture %s; falling back to WGC monitor capture",
@@ -574,11 +662,8 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
             }
         }
         if (!captured)
-            captured = TryWgcScreenshot(screenshot, taken, targetMonitor);
+            captured = CaptureValidatedWgcScreenshot(screenshot, taken, nullptr, targetMonitor, showsHdrGame);
         if (captured) {
-            const bool showsHdrGame = capturedWindow
-                                          ? activeSource.isHdr && IsWindowOwnedByPid(targetWindow, activeSource.pid)
-                                          : hdrGameFillsMonitor;
             if (SaveWgcScreenshot(outputDirectory, screenshot, published, outputColorSpace,
                                   taken.monitor ? taken.monitor : targetMonitor, showsHdrGame)) {
                 LogPublication(sourceLabel, published);
@@ -641,11 +726,13 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
     // GDI cuts an HDR desktop off at white, so it is used for a display that is known to be SDR.
     const ce::display_color::Mode fallbackDisplay = DisplayModeOf(fallbackMonitor);
     if (fallbackDisplay != ce::display_color::Mode::kSdr) {
-        const bool showsHdrGame = HdrGameFillsMonitor(QueryActiveInjectSource(), fallbackMonitor);
-        LogInfo("[Screenshot] Desktop display is %s; using WGC readback (hdrGame=%d gameMonitor=%d)",
-                ce::display_color::ModeName(fallbackDisplay), showsHdrGame ? 1 : 0, hookedGame.monitor ? 1 : 0);
+        bool showsHdrGame = false;
         WgcScreenshotSource taken;
-        if (TryWgcScreenshot(screenshot, taken, fallbackMonitor)) {
+        const bool captured = CaptureValidatedWgcScreenshot(screenshot, taken, nullptr, fallbackMonitor, showsHdrGame);
+        LogInfo("[Screenshot] Desktop display is %s; using WGC readback (hdrGame=%d gameMonitor=%d captured=%d)",
+                ce::display_color::ModeName(fallbackDisplay), showsHdrGame ? 1 : 0, hookedGame.monitor ? 1 : 0,
+                captured ? 1 : 0);
+        if (captured) {
             if (SaveWgcScreenshot(outputDirectory, screenshot, published, outputColorSpace,
                                   taken.monitor ? taken.monitor : fallbackMonitor, showsHdrGame)) {
                 LogPublication("WGC", published);

@@ -115,6 +115,13 @@ void Displays::AskAgain() {
     askAgain_ = true;
 }
 
+bool Displays::HasPendingChange() {
+    std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+    if (!lock.owns_lock())
+        return false;
+    return askAgain_ || (complete_ && !outputs_->IsCurrent());
+}
+
 void Displays::List(uint64_t nowMs) {
     std::vector<DXGI_OUTPUT_DESC1> listed;
     complete_ = outputs_->List(listed);

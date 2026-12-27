@@ -46,6 +46,7 @@ void WGCCapture::Impl::UpdateCaptureFormatSelection() {
 
 
         hdrSwitch_.Reset();
+        hdrRecheckUrgent_.store(false, std::memory_order_release);
         outputBitsPerColor_ = 8;
         outputColorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
 

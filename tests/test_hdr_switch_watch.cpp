@@ -75,3 +75,11 @@ TEST(DisplayAnswerWaitTest, AStillPictureIsAskedForAgain) {
     EXPECT_FALSE(wait.EndsWithoutFrame(true, 1005)) << "once";
     EXPECT_FALSE(wait.HoldsBack(false, 1006));
 }
+
+TEST(HdrSwitchWatchTest, HoldsBackFramesOnEveryTransitionSignal) {
+    EXPECT_FALSE(ShouldHoldBackWgcFrame(false, false, false, false));
+    EXPECT_TRUE(ShouldHoldBackWgcFrame(true, false, false, false));
+    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, true, false, false));
+    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, false, true, false));
+    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, false, false, true));
+}

@@ -45,6 +45,9 @@ public:
     Mode ModeOf(HMONITOR monitor, uint64_t nowMs = GetTickCount64());
     // Makes the next question go to Windows, whether or not it reported a change.
     void AskAgain();
+    // Non-blocking check for callback threads: true if a forced refresh is pending or DXGI reports a display change.
+    // Returns false when another thread is already refreshing the list.
+    bool HasPendingChange();
 
 private:
     // How soon an incomplete answer is asked for again: listing the displays takes too long for every frame.

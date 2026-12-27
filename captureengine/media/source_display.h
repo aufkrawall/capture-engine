@@ -20,6 +20,8 @@ public:
         // The display `source` shows its picture on now.
         std::function<HMONITOR(const SourcePresentation& source)> monitorOf;
         std::function<ce::display_color::Mode(HMONITOR monitor, uint64_t nowMs)> modeOf;
+        // Invalidates any cached display inventory so the next modeOf call re-queries Windows.
+        std::function<void()> askAgain;
     };
 
     SourceDisplay();
@@ -39,11 +41,12 @@ public:
 private:
     static constexpr uint64_t kLookEveryMs = 100;
 
-    bool LookAgain(const SourcePresentation& source, HMONITOR monitor, uint64_t nowMs);
+    bool LookAgain(const SourcePresentation& source, HMONITOR monitor, uint64_t nowMs, bool forceRefresh);
 
     std::mutex mutex_;  // one look at a time
     Desktop desktop_;
     std::atomic<uint64_t> answer_{0};  // display << 32 | HDR << 1 | 1; 0: none
     std::atomic<uint64_t> lookedMs_{0};
+    std::atomic<uint64_t> forcedRefreshMs_{0};
     uint64_t logged_ = 0;
 };

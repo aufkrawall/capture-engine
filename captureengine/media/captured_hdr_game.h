@@ -38,6 +38,9 @@ bool IsSeeThroughWindow(HWND window);
 // monitor changes nothing; a window laid over the game does.
 bool ProcessFillsMonitor(uint32_t pid, HMONITOR monitor);
 
+// The owner PID of the topmost opaque window covering `monitor`, or 0 when the desktop shows through.
+uint32_t FindProcessFillingMonitor(HMONITOR monitor);
+
 // Keeps MediaSessionState::sourceDisplay up to date with what the attached game presents. Called like
 // WatchCapturedHdrGame.
 void WatchSourceDisplay(bool atOnce);

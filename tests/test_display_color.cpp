@@ -72,7 +72,13 @@ TEST(DisplayColorTest, WindowsIsAskedOnceWhileNothingChanges) {
     EXPECT_EQ(windows.listed, 1);
 
     displays.AskAgain();
+    EXPECT_TRUE(displays.HasPendingChange());
     EXPECT_EQ(displays.ModeOf(kGameMonitor, 9000), dc::Mode::kHdr);
+    EXPECT_FALSE(displays.HasPendingChange());
+    EXPECT_EQ(windows.listed, 2);
+
+    windows.Set(kGameMonitor, false);
+    EXPECT_TRUE(displays.HasPendingChange()) << "callback path detects DXGI change without calling List";
     EXPECT_EQ(windows.listed, 2);
 }
 

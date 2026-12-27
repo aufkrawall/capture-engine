@@ -35,7 +35,21 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
             return false;
         }
 
-        if (hdrSwitch_.Stale() || displayAnswer_.HoldsBack(KnowsDisplay(), GetTickCount64())) {
+        // A delivered format family crossing the HDR boundary of the capture
+        // contract means the display's advanced-color state changed under this
+        // capture; confirm immediately and hold the frame back instead of
+        // labeling it with the stale captureIsHDR_ on either CFR or VFR routes.
+        const bool formatContradicts = ce::capture_retarget::SourceFormatFamilyContradictsHdrContract(
+            DxgiSourceFormatFamily(desc.Format), DxgiSourceFormatFamily(captureDxgiFormat_),
+            captureIsHDR_.load(std::memory_order_relaxed));
+        if (formatContradicts) {
+            RequestHDRRecheckUrgent(desc.Format);
+        }
+
+        const bool displayChanged = KnowsDisplay() && displays_.HasPendingChange();
+        if (ShouldHoldBackWgcFrame(hdrSwitch_.Stale(), formatContradicts,
+                                   hdrRecheckUrgent_.load(std::memory_order_acquire), displayChanged) ||
+            displayAnswer_.HoldsBack(KnowsDisplay(), GetTickCount64())) {
             RequestHDRRecheck();  // the display may switch back, or be known by then
             return false;
         }
@@ -43,16 +57,6 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
         if (!formatDetected_) {
             formatDetected_ = true;
             LogInfo("[WGC] Source format: fmt=%d %ux%u", desc.Format, desc.Width, desc.Height);
-        }
-
-        // A delivered format family crossing the HDR boundary of the capture
-        // contract means the display's advanced-color state changed under this
-        // capture; confirm immediately instead of labeling frames with the
-        // stale captureIsHDR_ until the periodic probe runs.
-        if (ce::capture_retarget::SourceFormatFamilyContradictsHdrContract(
-                DxgiSourceFormatFamily(desc.Format), DxgiSourceFormatFamily(captureDxgiFormat_),
-                captureIsHDR_.load(std::memory_order_relaxed))) {
-            RequestHDRRecheckUrgent(desc.Format);
         }
 
         ID3D11Texture2D* copiedTexture = nullptr;

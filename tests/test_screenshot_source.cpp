@@ -165,21 +165,36 @@ TEST(ScreenshotSourceTest, ExplicitWgcCaptureMethodBypassesHookAndSupportsMonito
 }
 
 // The hook of an HDR game that did not deliver leaves the game on the screen. Its picture used to be judged by how
-// bright the frame was, so a dark scene was calibrated as the SDR desktop.
+// bright the frame was, so a dark scene was calibrated as the SDR desktop. Both explicit WGC and automatic fallback now
+// resolve HDR calibration from the captured window/monitor owner and validate it across the capture.
 TEST(ScreenshotSourceTest, TheDesktopFallbackOfAutoAlsoKnowsTheHdrGame) {
     const std::string source = ReadScreenshotSource();
     const size_t fallback = source.find("Desktop display is %s; using WGC readback");
     ASSERT_NE(fallback, std::string::npos);
-    const size_t asked = source.rfind("HdrGameFillsMonitor(QueryActiveInjectSource(), fallbackMonitor)", fallback);
-    ASSERT_NE(asked, std::string::npos) << "before the capture, which takes a moment";
-    EXPECT_GT(asked, source.rfind("if (fallbackDisplay != ce::display_color::Mode::kSdr)", fallback));
+    const size_t validated =
+        source.rfind("CaptureValidatedWgcScreenshot(screenshot, taken, nullptr, fallbackMonitor, showsHdrGame)", fallback);
+    ASSERT_NE(validated, std::string::npos) << "auto fallback validates the captured monitor owner across WGC readback";
+    EXPECT_GT(validated, source.rfind("if (fallbackDisplay != ce::display_color::Mode::kSdr)", fallback));
     // The game may be on another display than the primary one, which was judged and captured instead.
     EXPECT_NE(source.find("fallbackMonitor = hookedGame.monitor ? hookedGame.monitor : desktopMonitor;"),
               std::string::npos);
     EXPECT_NE(source.find("TakeGdiScreenshot(screenshot, fallbackMonitor)", fallback), std::string::npos);
-    const size_t capture = source.find("TryWgcScreenshot(screenshot, taken, fallbackMonitor)", fallback);
+    EXPECT_NE(source.substr(validated, 450).find("showsHdrGame)"), std::string::npos);
+
+    const size_t helper = source.find("bool CaptureValidatedWgcScreenshot(");
+    ASSERT_NE(helper, std::string::npos);
+    const std::string helperBody = source.substr(helper, source.find("\n}\n", helper) - helper);
+    const size_t before = helperBody.find("const WgcTargetCalibration before = ObserveWgcTargetCalibration(");
+    const size_t capture = helperBody.find("TryWgcScreenshot(screenshot, taken,");
+    const size_t after = helperBody.find("const WgcTargetCalibration after =");
+    ASSERT_NE(before, std::string::npos);
     ASSERT_NE(capture, std::string::npos);
-    EXPECT_NE(source.substr(capture, 300).find("showsHdrGame)"), std::string::npos);
+    ASSERT_NE(after, std::string::npos);
+    EXPECT_LT(before, capture);
+    EXPECT_LT(capture, after);
+    EXPECT_NE(helperBody.find("taken.colorsUnverified = true;"), std::string::npos);
+    EXPECT_NE(source.find("sharedMemory->ReadProcessPresentation(pid);"), std::string::npos);
+    EXPECT_NE(source.find("FindProcessFillingMonitor(state.monitor);"), std::string::npos);
 }
 
 // The hook's image takes its time. By then another window can be in front, or another game attached, and a second image

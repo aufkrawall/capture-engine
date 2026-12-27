@@ -35,39 +35,41 @@ bool IsLayeredSeeThrough(HWND window) {
 }
 
 struct FillSearch {
-    uint32_t pid = 0;
     HMONITOR monitor = nullptr;
-    bool found = false;
+    uint32_t ownerPid = 0;
 };
 
 BOOL CALLBACK VisitFromTheTop(HWND window, LPARAM parameter) {
     auto& search = *reinterpret_cast<FillSearch*>(parameter);
     if (!IsWindowVisible(window) || IsIconic(window) || !CoversMonitor(window, search.monitor))
         return TRUE;
+    if (IsSeeThroughWindow(window))
+        return TRUE;
     DWORD owner = 0;
     GetWindowThreadProcessId(window, &owner);
-    if (owner == search.pid) {
-        search.found = true;
-        return FALSE;
-    }
-    return IsSeeThroughWindow(window) ? TRUE : FALSE;
+    search.ownerPid = owner;
+    return FALSE;
 }
 
-bool FillsTheCapture(uint32_t pid) {
+void ResolveCapturedTarget(uint32_t& ownerPid, HMONITOR& monitor) {
+    ownerPid = 0;
+    monitor = nullptr;
     HWND window = nullptr;
-    HMONITOR monitor = nullptr;
     {
         const auto capture = MediaState().wgcCap.Read();
         if (!capture)
-            return false;
+            return;
         capture->GetTargetIdentity(&window, &monitor);
     }
     if (window) {
         DWORD owner = 0;
         GetWindowThreadProcessId(window, &owner);
-        return owner == pid;
+        ownerPid = owner;
+        monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        return;
     }
-    return ProcessFillsMonitor(pid, monitor ? monitor : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY));
+    monitor = monitor ? monitor : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    ownerPid = FindProcessFillingMonitor(monitor);
 }
 
 }  // namespace
@@ -91,12 +93,16 @@ bool IsSeeThroughWindow(HWND window) {
            ce::screen_grab_privacy::IsWindowCloaked(window) || ce::screen_grab_privacy::IsIgnoredShellWindow(window);
 }
 
-bool ProcessFillsMonitor(uint32_t pid, HMONITOR monitor) {
-    if (pid == 0 || !monitor)
-        return false;
-    FillSearch search{pid, monitor, false};
+uint32_t FindProcessFillingMonitor(HMONITOR monitor) {
+    if (!monitor)
+        return 0;
+    FillSearch search{monitor, 0};
     EnumWindows(VisitFromTheTop, reinterpret_cast<LPARAM>(&search));
-    return search.found;
+    return search.ownerPid;
+}
+
+bool ProcessFillsMonitor(uint32_t pid, HMONITOR monitor) {
+    return pid != 0 && FindProcessFillingMonitor(monitor) == pid;
 }
 
 void WatchSourceDisplay(bool atOnce) {
@@ -112,20 +118,28 @@ void WatchCapturedHdrGame(bool atOnce) {
         return;
     media.capturedHdrGameLookedMs = nowMs;
 
+    uint32_t capturedPid = 0;
+    HMONITOR capturedMonitor = nullptr;
+    ResolveCapturedTarget(capturedPid, capturedMonitor);
+
     CapturedHdrGame::Observation now;
-    if (media.pSharedMem) {
-        const SourcePresentation source = media.pSharedMem->ReadSourcePresentation();
-        now.pid = source.source.pid;
-        media.sourceDisplay->Watch(source, nowMs, atOnce);
-        now.hdr = PresentsHdrOn(source.color, source.color == PresentedColor::UndeclaredScRgb &&
-                                                  media.sourceDisplay->IsHdr(source, nowMs));
+    if (media.pSharedMem && capturedPid != 0) {
+        // Resolve the captured window/monitor owner directly so another game becoming session source cannot
+        // strip absolute HDR calibration from the picture actually being recorded.
+        const SourcePresentation target = media.pSharedMem->ReadProcessPresentation(capturedPid);
+        now.pid = capturedPid;
+        now.fillsCapture = true;
+        if (target.color == PresentedColor::UndeclaredScRgb && capturedPid == media.pSharedMem->GetSourcePid())
+            media.sourceDisplay->Watch(target, nowMs, atOnce);
+        now.hdr = PresentsHdrOn(target.color, target.color == PresentedColor::UndeclaredScRgb &&
+                                                  media.sourceDisplay->IsHdr(target, nowMs, capturedMonitor));
     }
-    // Without an HDR game there is nothing to look for among the windows.
-    now.fillsCapture = (now.hdr || media.capturedHdrGame.Active()) && FillsTheCapture(now.pid);
     if (!media.capturedHdrGame.Observe(now, nowMs))
         return;
     const bool active = media.capturedHdrGame.Active();
     media.capturesHdrGame.store(active, std::memory_order_release);
-    LogInfo("[Media] The captured picture is %s (attached pid=%u hdr=%d fills=%d); an SDR recording is calibrated for it",
-            active ? "an HDR game" : "the desktop", now.pid, now.hdr ? 1 : 0, now.fillsCapture ? 1 : 0);
+    LogInfo("[Media] The captured picture is %s (target pid=%u hmon=0x%p hdr=%d fills=%d); an SDR recording is "
+            "calibrated for it",
+            active ? "an HDR game" : "the desktop", now.pid, capturedMonitor, now.hdr ? 1 : 0,
+            now.fillsCapture ? 1 : 0);
 }
