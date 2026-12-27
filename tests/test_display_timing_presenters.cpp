@@ -114,12 +114,14 @@ TEST(PresenterCensusTest, CountsAFrameOnceAndStartsEachWindowEmpty) {
     }
     EXPECT_FALSE(census.TakeWindow(1000 + kWindowMs - 1));
     const auto window = census.TakeWindow(1000 + kWindowMs);
-    ASSERT_TRUE(window);
+    if (!window)
+        FAIL() << "missing first complete presentation window";
     EXPECT_EQ(window->PresentsOf(kGame), 5u);
     EXPECT_EQ(window->PresentsOf(kRenderer), 5u);
     EXPECT_EQ(window->PresentsOf(kDesktop), 0u);
     const auto next = census.TakeWindow(1000 + 2 * kWindowMs);
-    ASSERT_TRUE(next);
+    if (!next)
+        FAIL() << "missing next presentation window";
     EXPECT_TRUE(next->presenters.empty());
 }
 
@@ -129,7 +131,8 @@ TEST(PresenterCensusTest, IsBounded) {
     for (uint32_t processId = 1; processId <= kMaxProcesses + 10; ++processId)
         census.ObservePresentPacket(processId);
     const auto window = census.TakeWindow(1000 + kWindowMs);
-    ASSERT_TRUE(window);
+    if (!window)
+        FAIL() << "missing presentation window at the process limit";
     EXPECT_EQ(window->presenters.size(), kMaxProcesses);
 }
 

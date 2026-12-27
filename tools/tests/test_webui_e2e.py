@@ -254,7 +254,8 @@ class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, She
         # A user saw a red message go before it could be read. Revert: errors left after four seconds like any toast.
         errors = "[...document.querySelectorAll('.toast--error')].map(t => t.textContent)"
         self.page.evaluate("(() => { window.__timeouts = []; window.__setTimeout = window.setTimeout; "
-                           "window.setTimeout = (run, ms) => { window.__timeouts.push(ms); return window.__setTimeout(run, ms); }; "
+                           "window.setTimeout = (run, ms) => { window.__timeouts.push(ms); "
+                           "return window.__setTimeout(run, ms); }; "
                            "ce.shell.toast('First failure', 'error'); ce.shell.toast('First failure', 'error'); "
                            "window.setTimeout = window.__setTimeout; })()")
         self.assertEqual(self.page.evaluate(errors), ["First failure"], "the same failure is shown once")

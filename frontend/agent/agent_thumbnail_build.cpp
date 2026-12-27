@@ -7,6 +7,7 @@
 #include <objbase.h>
 
 #include <algorithm>
+#include <stdexcept>
 #include <utility>
 
 namespace ce::frontend::agent {
@@ -62,12 +63,12 @@ std::optional<ThumbnailBuild> ThumbnailBuilder::Build(const ThumbnailJob& job, s
         slots_.push_back(std::make_unique<Slot>());
         slot = slots_.back().get();
         slot->key = job.key;
-        slot->thread = std::thread([this, slot, job] {
-            ThumbnailBuild build = Produce(job);
+        slot->thread = std::thread([this, slot](const ThumbnailJob& work) {
+            ThumbnailBuild build = Produce(work);
             std::lock_guard<std::mutex> done(mutex_);
             slot->build = std::move(build);
             finished_.notify_all();
-        });
+        }, job);
     }
     if (!finished_.wait_until(lock, deadline, [slot] { return slot->build.has_value(); }))
         return std::nullopt;
@@ -93,6 +94,8 @@ ThumbnailBuilder::Slot* ThumbnailBuilder::FindLocked(const ThumbnailKey& key) co
 ThumbnailBuild ThumbnailBuilder::CollectLocked(const Slot* slot) {
     const auto found = std::find_if(slots_.begin(), slots_.end(),
                                     [slot](const std::unique_ptr<Slot>& candidate) { return candidate.get() == slot; });
+    if (found == slots_.end() || !(*found)->build.has_value())
+        throw std::logic_error("Cannot collect an unfinished thumbnail");
     // The build was reported under the lock this call holds, so the thread has nothing left to wait for.
     (*found)->thread.join();
     ThumbnailBuild build = std::move(*(*found)->build);

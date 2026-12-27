@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <future>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -39,7 +40,7 @@ using ce::frontend::agent::ThumbnailBuildResult;
 using ce::frontend::agent::ThumbnailImage;
 using ce::frontend::agent::ThumbnailJob;
 
-bool WriteBytes(const std::filesystem::path& path, const std::string& bytes) {
+bool WriteBytes(const std::filesystem::path& path, std::string_view bytes) {
     const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return false;
@@ -51,7 +52,8 @@ bool WriteBytes(const std::filesystem::path& path, const std::string& bytes) {
 
 // The start of a 320x180 JPEG, up to its frame header. A build that finishes between two requests is answered from the
 // cache, which reads the size back: bytes without a header are no picture there, and the file would be built again.
-const std::string kPicture("\xFF\xD8\xFF\xC0\x00\x11\x08\x00\xB4\x01\x40\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01", 21);
+constexpr std::string_view kPicture(
+    "\xFF\xD8\xFF\xC0\x00\x11\x08\x00\xB4\x01\x40\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01", 21);
 
 AgentFrame Request(const std::filesystem::path& path) {
     AgentFrame frame;
@@ -184,7 +186,8 @@ TEST_F(ThumbnailBuildTest, OneSlowFileDoesNotHoldUpAnother) {
     constexpr std::chrono::milliseconds kShort{1};
     EXPECT_FALSE(builder.Build(job(L"stuck1", 1), kShort).has_value());
     const auto other = builder.Build(job(L"other", 2), ce::test_support::kHangLimit);
-    ASSERT_TRUE(other.has_value());
+    if (!other)
+        FAIL() << "the second thumbnail did not finish";
     EXPECT_EQ(other->result, ThumbnailBuildResult::Written);
     // Slow files take the slots one by one and no more than there are; then every file waits.
     for (uint64_t index = 3; index < 2 + kMaxThumbnailBuilds; ++index)
@@ -196,7 +199,8 @@ TEST_F(ThumbnailBuildTest, OneSlowFileDoesNotHoldUpAnother) {
     while (finished < kMaxThumbnailBuilds)
         finished += builder.TakeFinished().size();
     const auto late = builder.Build(job(L"late", 90), ce::test_support::kHangLimit);
-    ASSERT_TRUE(late.has_value());
+    if (!late)
+        FAIL() << "the queued thumbnail did not finish";
     EXPECT_EQ(late->result, ThumbnailBuildResult::Written);
     EXPECT_EQ(stuck.calls, static_cast<int>(kMaxThumbnailBuilds) + 2) << "a file without a slot was not started";
 }
