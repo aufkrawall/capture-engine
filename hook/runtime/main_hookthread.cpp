@@ -1,6 +1,7 @@
 #include "main_internal.h"
 #include "hook/runtime/hook_clock.h"
 #include "common/platform/path_utils.h"
+#include "attach_report.h"
 #include "child_inject_policy.h"
 #include "hook/overlay/overlay_gpu_timing.h"
 #include "hook/pacing/pacing_trace.h"
@@ -704,6 +705,7 @@ void InstallHookThreadHooks() {
                                  : ce::nv_lod_spread::Mode::kOff);
 
   HookLogImportant("HookThread: IAT hooks installed");
+  ce::attach_report::LogGraphicsModules();
 
   // Install the graphics hooks before any optional engine-memory discovery.
   // UE5 CVar discovery can take several seconds in large shipping modules;

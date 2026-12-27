@@ -1,4 +1,5 @@
 #include "dx12_ffx_presentation.h"
+#include "dx12_hook_fsr_layer_order.h"
 #include "dx12_hook_internal.h"
 #include "hook/sharpen/gamma_external_submission.h"
 #include "hook/sharpen/sharpen_request.h"
@@ -7,14 +8,14 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <memory>
+#include <new>
 
 namespace {
 
 constexpr size_t kMaxObservedECLBatches = 128;
 constexpr size_t kCombinedECLBatchCapacity = 129;
 
-// Unpadded (40 bytes on x64): the per-thread trace holds 128 of them, and the hook DLL's thread-local template has a
-// hard ceiling (16 KiB; a 48-byte entry took it to 17184 bytes).
 struct ObservedECLBatch {
     uintptr_t callSite = 0;
     ID3D12CommandQueue* queue = nullptr;
@@ -23,11 +24,9 @@ struct ObservedECLBatch {
     bool relayed = false;
     bool fromNestedPresenter = false;  // callSite is in the nested presenter's image (DX12FFXPresentation)
 };
-static_assert(sizeof(ObservedECLBatch) <= 3 * sizeof(uintptr_t) + 2 * sizeof(uint64_t),
-              "the presenter trace counts against the TLS template ceiling");
+using ObservedECLBatches = std::array<ObservedECLBatch, kMaxObservedECLBatches>;
 
 struct PresenterFrameTrace {
-    std::array<ObservedECLBatch, kMaxObservedECLBatches> batches = {};
     size_t count = 0;
     bool overflow = false;
     bool appendSucceeded = false;
@@ -44,10 +43,14 @@ struct EmbeddedBatchSubmitContext {
     ID3D12CommandQueue* queue = nullptr;
     UINT commandListCount = 0;
     ID3D12CommandList* const* commandLists = nullptr;
+    DX12FsrBatchCopy copy;
     bool submitted = false;
 };
 
 thread_local PresenterFrameTrace t_PresenterFrameTrace;
+// The trace's first `count` batches. On the heap from a thread's first batch on: few threads submit while FSR runs without
+// a callback, and what is thread-local costs its size in every thread of the game (llm-wiki/binary-size.md, 16 KiB).
+thread_local std::unique_ptr<ObservedECLBatches> t_ObservedBatches;
 thread_local EmbeddedBatchSubmitContext* t_EmbeddedBatchSubmitContext = nullptr;
 // The runtime's Present call site its last Present found on this thread: a relayed batch there is inside that call.
 thread_local uintptr_t t_LastRuntimePresentSite = 0;
@@ -149,7 +152,10 @@ uintptr_t RecordECLBatch(ID3D12CommandQueue* queue, const void* callSite) {
         AdvanceFFXComposingFrame(t_FFXForwardFrame, /*atFirstSubmission=*/true);
     }
     const auto immediateSite = reinterpret_cast<uintptr_t>(callSite);
-    if (t_PresenterFrameTrace.count == t_PresenterFrameTrace.batches.size()) {
+    if (!t_ObservedBatches) {
+        t_ObservedBatches.reset(new (std::nothrow) ObservedECLBatches());
+    }
+    if (!t_ObservedBatches || t_PresenterFrameTrace.count == kMaxObservedECLBatches) {
         t_PresenterFrameTrace.overflow = true;
         return immediateSite;
     }
@@ -177,7 +183,7 @@ uintptr_t RecordECLBatch(ID3D12CommandQueue* queue, const void* callSite) {
     } else if (t_PresenterFrameTrace.lastCompositionFrame != 0) {
         composingFrame = t_PresenterFrameTrace.lastCompositionFrame;
     }
-    t_PresenterFrameTrace.batches[t_PresenterFrameTrace.count++] = {
+    (*t_ObservedBatches)[t_PresenterFrameTrace.count++] = {
         submitSite, queue, composingFrame, immediateSite, relayed, fromNested};
     return submitSite;
 }
@@ -190,7 +196,7 @@ size_t AttributionBatchIndex() {
     uintptr_t runtimeEnd = 0;
     if (DX12_GetPresentingFFXRuntimeImage(&runtimeBase, &runtimeEnd)) {
         for (size_t i = t_PresenterFrameTrace.count; i-- > 0;) {
-            const auto& batch = t_PresenterFrameTrace.batches[i];
+            const auto& batch = (*t_ObservedBatches)[i];
             if (!batch.relayed && IsInRuntimeImage(batch.callSite, runtimeBase, runtimeEnd)) {
                 return i;
             }
@@ -203,7 +209,7 @@ bool OutputAttributionForBatch(size_t index, DX12FFXOutputAttribution* out) {
     if (!out || t_PresenterFrameTrace.overflow || index >= t_PresenterFrameTrace.count) {
         return false;
     }
-    out->frame = t_PresenterFrameTrace.batches[index].composingFrame;
+    out->frame = (*t_ObservedBatches)[index].composingFrame;
     out->record = g_FFXFrameOwners.Lookup(out->frame);
     out->topmostDrawn = t_PresenterFrameTrace.overlayDrawn;
     return out->frame != 0;
@@ -232,7 +238,8 @@ bool SubmitOverlayInsideObservedBatch(ID3D12CommandQueue* queue, ID3D12CommandLi
     }
 
     if (!DX12_SubmitFSRBatchWithCapture(g_TopmostBatchSwapChain, queue, context->commandListCount,
-                                      context->commandLists, overlayCommandList, context->original, postProcessList))
+                                      context->commandLists, overlayCommandList, context->original, postProcessList,
+                                      context->copy))
         return false;
     context->submitted = true;
     return true;
@@ -331,8 +338,7 @@ bool DX12_TryAppendNoCallbackFSRTopmostOverlayToECL(
         hdr = ResolveSwapchainOutputHDRState(g_TopmostBatchSwapChain, desc.BufferDesc.Format, nullptr);
     }
 
-    EmbeddedBatchSubmitContext submitContext = {
-        original, queue, commandListCount, commandLists, false};
+    EmbeddedBatchSubmitContext submitContext = {original, queue, commandListCount, commandLists, {}, false};
     t_EmbeddedBatchSubmitContext = &submitContext;
     auto submitContextGuard = ce::make_scope_guard([]() { t_EmbeddedBatchSubmitContext = nullptr; });
 
@@ -361,11 +367,29 @@ bool DX12_TryAppendNoCallbackFSRTopmostOverlayToECL(
     request.presentationQueue = queue;
     request.targetState = D3D12_RESOURCE_STATE_PRESENT;
     request.renderOverlay = renderOverlay;
-    if (renderOverlay)
-        request.graphOutput = NextGraphOutput();
     request.applyPostProcess = renderOverlay;
-    request.routeName = renderOverlay ? "no-callback-fsr-topmost-same-batch"
-                                      : "no-callback-fsr-topmost-activation-probe";
+    const bool frameAttributed = frameOwner.owner != ce::dx12_overlay_policy::FFXFrameOverlayOwner::kUnknown;
+    ce::dx12_ffx_suspend_overlay::OutputRequest copyPaint;
+    if (renderOverlay) {
+        request.graphOutput = NextGraphOutput();
+        // While overlays draw in the Present chain, this batch only finishes the picture and carries the route's
+        // marker; the overlay follows them (dx12_hook_fsr_layer_order.h).
+        const DX12FsrOverlayPlacement placement = DX12_PlaceFsrFinalBatchOverlay(
+            {g_TopmostBatchSwapChain, queue, hdr, frameAttributed, request.graphOutput});
+        request.overlayAtPresent = placement.atPresent;
+        request.renderOverlay = !placement.atPresent;
+        submitContext.copy.allowed = !placement.copyAtPresent;
+        if (placement.paintCopy) {
+            copyPaint.swapChain = g_TopmostBatchSwapChain;
+            copyPaint.queue = queue;
+            copyPaint.hdr = hdr;
+            copyPaint.graphOutput = request.graphOutput;
+            submitContext.copy.paint = &copyPaint;
+        }
+    }
+    request.routeName = request.renderOverlay      ? "no-callback-fsr-topmost-same-batch"
+                        : request.overlayAtPresent ? "no-callback-fsr-topmost-at-present"
+                                                   : "no-callback-fsr-topmost-activation-probe";
     request.submitPreparedCommandLists = &SubmitOverlayInsideObservedBatch;
     const auto* captureShm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
     const auto captureConfig = GetActiveDX12OverlayConfig(g_IPC ? g_IPC->GetSharedMem() : nullptr);
@@ -397,23 +421,29 @@ bool DX12_TryAppendNoCallbackFSRTopmostOverlayToECL(
     }
 
     t_PresenterFrameTrace.appendSucceeded = true;
-    t_PresenterFrameTrace.overlayDrawn = renderOverlay;
+    t_PresenterFrameTrace.overlayDrawn = request.renderOverlay;
     const uint64_t submitCount = g_TopmostBatchSubmitCount.fetch_add(1, std::memory_order_relaxed) + 1;
     if (submitCount <= 10 || (submitCount % 300) == 0) {
         HookLogImportant(
             "[OVERLAY LAYER] CE appended a %s to the stable final foreign/runtime ECL batch under no-callback FSR "
             "(sc=%p queue=%p callSite=%p ordinal=%u lists=%u submit=%llu) — same ExecuteCommandLists call, "
             "inline GPU completion marker, no queue Signal%s",
-            renderOverlay ? "topmost overlay" : "marker-only activation probe",
+            request.renderOverlay      ? "topmost overlay"
+            : request.overlayAtPresent ? "marker"
+                                       : "marker-only activation probe",
             g_TopmostBatchSwapChain, queue, callSite, currentOrdinal, commandListCount,
             static_cast<unsigned long long>(submitCount),
-            renderOverlay ? "; CE is topmost across injected overlays/effects" : "; UI baseline remains sole owner");
+            request.renderOverlay      ? "; CE is the last layer unless the Present chain draws"
+            : request.overlayAtPresent ? "; the overlay follows the Present chain's overlays"
+                                       : "; UI baseline remains sole owner");
     }
-    if (renderOverlay) {
-        NoteDX12OverlayRendered(DX12OverlayRenderRoute::kBelowForeignChainRuntimeOwnedFSR,
-                                frameOwner.owner != ce::dx12_overlay_policy::FFXFrameOverlayOwner::kUnknown);
-    }
+    if (request.renderOverlay)
+        NoteDX12OverlayRendered(DX12OverlayRenderRoute::kBelowForeignChainRuntimeOwnedFSR, frameAttributed);
     return true;
+}
+
+void DX12_NoteNoCallbackFSRTopmostDrawnAtPresent() {
+    t_PresenterFrameTrace.overlayDrawn = true;
 }
 
 void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool routeEligible,
@@ -438,7 +468,7 @@ void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool rou
     if (routeEligible && swapChain && traceUsable) {
         std::array<ce::dx12_overlay_policy::PresenterBatch, kMaxObservedECLBatches> batches = {};
         for (size_t i = 0; i < t_PresenterFrameTrace.count; ++i) {
-            const ObservedECLBatch& batch = t_PresenterFrameTrace.batches[i];
+            const ObservedECLBatch& batch = (*t_ObservedBatches)[i];
             batches[i] = {batch.callSite, reinterpret_cast<uintptr_t>(batch.queue),
                           runtimeImageKnown && IsInRuntimeImage(batch.callSite, runtimeBase, runtimeEnd),
                           batch.relayed, ownerQueue != nullptr && batch.queue == ownerQueue, batch.fromNestedPresenter};
@@ -461,7 +491,7 @@ void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool rou
             uint64_t key = ce::log_meter::FieldKey(
                 swapChain, t_PresenterFrameTrace.count, t_PresenterFrameTrace.overflow, runtimePresentSite, runtimeBase);
             for (size_t i = 0; i < t_PresenterFrameTrace.count; ++i) {
-                const auto& batch = t_PresenterFrameTrace.batches[i];
+                const auto& batch = (*t_ObservedBatches)[i];
                 ce::log_meter::MixFieldBytes(key, batch.callSite);
                 ce::log_meter::MixFieldBytes(key, batch.queue);
                 ce::log_meter::MixFieldBytes(key, batch.relayed);
@@ -489,7 +519,7 @@ void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool rou
                 // missed queue-proxy return address. Never include the full per-output stack in the log.
                 const size_t reported = std::min(t_PresenterFrameTrace.count, size_t{8});
                 for (size_t i = 0; i < reported; ++i) {
-                    const auto& batch = t_PresenterFrameTrace.batches[i];
+                    const auto& batch = (*t_ObservedBatches)[i];
                     char site[MAX_PATH + 32] = {};
                     char submitter[MAX_PATH + 32] = {};
                     DX12_DescribeCodeAddress(batch.callSite, site, sizeof(site));
@@ -536,8 +566,8 @@ void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool rou
             "[OVERLAY LAYER] No-callback FSR: %zu submission(s) now follow the runtime's last batch on its presenter "
             "(sc=%p callSite=%p) — %s",
             batchesAfterAnchor, swapChain, reinterpret_cast<void*>(observed.callSite),
-            batchesAfterAnchor != 0 ? "Present-chain overlays draw above CE while they draw"
-                                    : "CE is the last layer again");
+            batchesAfterAnchor != 0 ? "Present-chain overlays draw; CE's overlay moves behind them, to the Present"
+                                    : "nothing draws after the runtime any more");
     }
     const ce::dx12_overlay_policy::FinalECLBatchSignature previousSignature =
         presentationChanged ? ce::dx12_overlay_policy::FinalECLBatchSignature{} : g_LastObservedSignature;
@@ -572,8 +602,8 @@ void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool rou
                 stableFrames >= 2 ? "STABLE" : "learning", swapChain, anchorQueue,
                 reinterpret_cast<void*>(observed.callSite), observed.ordinal, t_PresenterFrameTrace.count,
                 batchesAfterAnchor,
-                t_PresenterFrameTrace.batches[anchorIndex].fromNestedPresenter ? "nested-presenter"
-                : t_PresenterFrameTrace.batches[anchorIndex].relayed           ? "runtime-via-queue-proxy"
+                (*t_ObservedBatches)[anchorIndex].fromNestedPresenter ? "nested-presenter"
+                : (*t_ObservedBatches)[anchorIndex].relayed           ? "runtime-via-queue-proxy"
                 : runtimeImageKnown                                            ? "runtime-image"
                                                                                : "last-batch",
                 static_cast<unsigned long>(GetCurrentThreadId()), stableFrames,

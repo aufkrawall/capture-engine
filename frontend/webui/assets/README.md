@@ -37,6 +37,7 @@ and `src` here is relative.
   republished on a `BroadcastChannel`. Inert if it is ever loaded as a page script.
 - `js/home.js` - the Home page: recording hero with its live strip, hooked game, setup health, recent captures.
   `ce.home.mount(host)` returns `{ destroy }`.
+- `js/toasts.js` - the short lines at the bottom right; a failure stays until it is closed.
 - `js/thumbnails.js` - the pictures of the Library's and Home's tiles: one request at a time, visible tiles first.
 - `js/library_grid.js` - the Library's filter row, day sections and tiles: a new listing changes only the tiles that
   differ, and tiles are built as a person scrolls. `js/library_item.js` words one record of the listing (no DOM).
@@ -83,7 +84,7 @@ and `src` here is relative.
 - `layout/settings_layout.json` - where every settings key appears: pages, tabs, cards and rows, plus the keys the
   pages deliberately do not show. `frontend/webui/webui_layout.h` validates it for the server and
   `tests/test_webui_settings_layout.cpp` checks it against the settings schema.
-- `js/boot.js` - theme before first paint, sidebar, navigation, page mounting, the connection footer, toasts,
+- `js/boot.js` - theme before first paint, sidebar, navigation, page mounting, the connection footer,
   banners and the `Ctrl+K` command palette; `ce.shell`.
 - `README.md` - this page.
 

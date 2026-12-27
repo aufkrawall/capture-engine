@@ -1,6 +1,7 @@
 #include "dxgi_shared_forwarded_present.h"
 #include "dxgi_shared_internal.h"
 #include "dxgi_present_color_scope.h"
+#include "hook/d3d12/dx12_hook_fsr_layer_order.h"
 #include "hook/fg/fg_transition_trace.h"
 #include "hook/streamline/streamline_runtime_policy.h"
 #include "d3d11_prerender_present_scope.h"
@@ -74,6 +75,8 @@ HRESULT STDMETHODCALLTYPE DetourPresent1(IDXGISwapChain* pSwapChain, UINT SyncIn
         ce::present_stage_cost::StageScope postPresentStage(ce::present_stage_cost::Stage::kPostPresent);
         DX12_EndOverlayPresentScope();
     });
+    // Before any route decides about this Present: an FSR overlay that waited for it goes to the queue now.
+    DX12_SettleFsrOverlayAtPresent(pSwapChain);
 
     // The interposer's private output chain is not the application's, whatever API created it, so
     // how CE may draw there is resolved for every API here — see ExecutePresentCore.

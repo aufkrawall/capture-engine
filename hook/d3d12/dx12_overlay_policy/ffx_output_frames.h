@@ -31,6 +31,7 @@ enum class FFXFrameOverlayOwner : uint8_t {
     kNone,         // the prework drew nothing (failed composite): only a topmost draw can cover it
     kBaseline,     // drawn into the frame's own copy of the UI resource or into its proxy backbuffer
     kTopmost,      // the UI baseline is retired for this frame; the final-batch route draws its outputs
+    kAtPresent,    // presented without interpolation: drawn on the back buffer at that Present (fsr_layer_order.h)
 };
 
 struct FFXFrameOwnerRecord {
@@ -45,6 +46,8 @@ inline const char* FFXFrameOverlayOwnerName(FFXFrameOverlayOwner owner) {
             return "ui-baseline";
         case FFXFrameOverlayOwner::kTopmost:
             return "topmost";
+        case FFXFrameOverlayOwner::kAtPresent:
+            return "at-present";
         default:
             return "unknown";
     }

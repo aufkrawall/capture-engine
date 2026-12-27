@@ -1,4 +1,5 @@
 #include "dx12_hook_internal.h"
+#include "dx12_api_label.h"
 #include "dx12_hook_ffx_shared.h"
 
 namespace {
@@ -109,6 +110,16 @@ bool DX12_EnsureOverlayAdapterReadyForFFXPresentCallback(
 
     return EnsureOverlayAdapterReadyForFFXPresentTarget(
         device, callbackQueue.Get(), resourceDesc, "live app-callback", true, desc->frameID);
+}
+
+OverlayAdapter& DX12_PrepareFFXCallbackOverlayForDraw() {
+    OverlayAdapter& adapter = dx12_hook_g_FFXPresentOverlayAdapter;
+    adapter.SetIPCClient(g_IPC);
+    if (auto* perf = DXGIShared::GetPerformanceMetrics()) {
+        adapter.SetMetrics(perf);
+    }
+    adapter.SetGraphicsAPI(Dx12OverlayApiLabel().c_str());
+    return adapter;
 }
 
 bool DX12_PrewarmFFXPresentCallbackOverlayAdapter(IDXGISwapChain* presentedSwapChain,

@@ -2,7 +2,8 @@
 
 bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISwapChain* pSwapChain,
                                      UINT backBufferIndex, int64_t timestampQpc,
-                                     SharedCaptureExecuteCommandListsPtr executeCommandLists, Handoff handoff) {
+                                     SharedCaptureExecuteCommandListsPtr executeCommandLists, Handoff handoff,
+                                     PaintCopyPtr paintCopy) {
     std::unique_lock<std::recursive_mutex> stateLock(m_StateLock, std::try_to_lock);
     if (!stateLock.owns_lock())
         return false;
@@ -174,6 +175,10 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
     m_CommandList->ResourceBarrier(2, postCopyBarriers);
     if (timed)
         m_CopyGpuTimer.EndCopy(m_CommandList.Get(), writeIdx);
+    if (paintCopy && !paintCopy(m_CommandList.Get(), m_SharedResources[writeIdx].Get())) {
+        m_CommandList->Close();
+        return false;
+    }
 
     const bool held = handoff == Handoff::kHeld && !m_InlineCompletion;
     UINT64 fenceVal = m_FenceValue.fetch_add(1, std::memory_order_relaxed) + 1;

@@ -47,6 +47,8 @@
 //     Catches a fallback that never opens the file, one that answers the source size instead of the box, and one that
 //     forgets to force the alpha byte.
 #include "frontend/agent/agent_thumbnail.h"
+#include "frontend/agent/agent_codec_log.h"
+#include "tests/hang_limit.h"
 #include "tests/running_test_folder.h"
 
 #include <gtest/gtest.h>
@@ -64,6 +66,7 @@ extern "C" {
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -208,6 +211,7 @@ AgentThumbnailOptions OptionsOf(const AgentRoots& roots, const std::filesystem::
     AgentThumbnailOptions options;
     options.roots = roots;
     options.cache_root = cache_root.wstring();
+    options.answer_wait = ce::test_support::kHangLimit;
     options.shell = [&scripted](const std::wstring&, uint32_t width, uint32_t height, ThumbnailImage& out,
                                 std::string& why) {
         ++scripted.shell_calls;
@@ -725,6 +729,15 @@ TEST_F(AgentThumbnailTest, DecodesAKeyframeFromAPictureInAContainer) {
     ASSERT_TRUE(DecodeKeyframe(container.wstring(), 640, 640, kept, why)) << why;
     EXPECT_EQ(kept.width, 64u);
     EXPECT_EQ(kept.height, 36u);
+    // The level is the process's own, and builds run beside each other: the last one puts back what was there.
+    const int level = av_log_get_level();
+    {
+        auto first = std::make_unique<ce::frontend::agent::QuietCodecLog>();
+        const ce::frontend::agent::QuietCodecLog second;
+        first.reset();
+        EXPECT_EQ(av_log_get_level(), AV_LOG_QUIET);
+    }
+    EXPECT_EQ(av_log_get_level(), level);
 }
 
 TEST_F(AgentThumbnailTest, TheProductsOwnStepsStoreASmallJpegOfALargeScreenshot) {

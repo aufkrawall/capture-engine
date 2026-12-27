@@ -475,6 +475,8 @@ const sandbox = {
     location: { hash: '#home' },
     document: { hidden: false, addEventListener: function () {}, removeEventListener: function () {} },
     queueMicrotask: function (fn) { Promise.resolve().then(fn); },
+    setTimeout: function () { return 0; },
+    clearTimeout: function () {},
     ce: {
         dom: dom,
         format: {

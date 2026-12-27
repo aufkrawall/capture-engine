@@ -1,5 +1,6 @@
 #include "dxgi_shared_internal.h"
 #include "dxgi_present_color_scope.h"
+#include "hook/d3d12/dx12_hook_fsr_layer_order.h"
 #include "hook/fg/fg_transition_trace.h"
 #include "hook/streamline/streamline_runtime_policy.h"
 #include "scanout_stall_report.h"
@@ -454,6 +455,8 @@ HRESULT STDMETHODCALLTYPE DetourPresent(IDXGISwapChain* pSwapChain, UINT SyncInt
         ce::present_stage_cost::StageScope postPresentStage(ce::present_stage_cost::Stage::kPostPresent);
         DX12_EndOverlayPresentScope();
     });
+    // Before any route decides about this Present: an FSR overlay that waited for it goes to the queue now.
+    DX12_SettleFsrOverlayAtPresent(pSwapChain);
 
     static std::atomic<int> s_entryCount{0};
     int entryNum = s_entryCount.fetch_add(1, std::memory_order_relaxed) + 1;

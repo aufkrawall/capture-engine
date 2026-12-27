@@ -191,7 +191,7 @@ TEST(DXGISharedSourceTest, ProxyBackbufferOverlayUsesTargetCompatibleOwnerQueueF
     // The backbuffer composite must resolve against the actual target resource and use the selected owner
     // queue. It must not use the foreign dedicated-queue path or wait on the CPU.
     const size_t fn = text.find("bool DX12_CompositeOverlayOntoSuspendBackbuffer(IDXGISwapChain* proxy, "
-                                "const char* routeName) {");
+                                "const char* routeName, bool overlayAtPresent) {");
     ASSERT_NE(fn, std::string::npos);
     size_t fnEnd = text.find("\n}\n", fn);
     if (fnEnd == std::string::npos) {

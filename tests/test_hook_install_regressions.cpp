@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 
+#include "hook/runtime/attach_report.h"
 #include "hook/runtime/child_inject_policy.h"
 #include "hook/hooking/hook_jump_policy.h"
 #include "source_fragment_reader.h"
@@ -73,6 +74,11 @@ TEST(HookInstallRegressionTest, QuotedPathWithArgumentsResolvesToTheProgramFileN
               "C:\\Games\\foo\\game.exe");
     EXPECT_EQ(ce::child_inject_policy::ProgramFileName(nullptr, "\"C:\\Games\\foo\\game.exe\" -dx12"), "game.exe");
     EXPECT_EQ(ce::child_inject_policy::ProgramFileName(nullptr, "\"C:\\Games\\foo\\game.exe\""), "game.exe");
+}
+
+TEST(HookInstallRegressionTest, TheAttachReportTellsWindowsLibrariesFromTheGames) {
+    EXPECT_EQ(ce::attach_report::Describe({}), "none");
+    EXPECT_EQ(ce::attach_report::Describe({{"ddraw.dll", false}, {"d3d12.dll", true}}), "ddraw=game d3d12=windows");
 }
 
 TEST(HookInstallRegressionTest, UnquotedPathWithArgumentsResolvesToTheProgramFileName) {

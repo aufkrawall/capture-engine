@@ -626,43 +626,6 @@ return ProcessFrameFlow::kOverlayDone;
     return ProcessFrameFlow::kContinue;
 }
 
-bool FrameProcessSession::TryCompositeOverlayBelowForeignChainForRuntimeOwnedFSR() {
-    const bool foreignOverlayLoaded =
-        ce::overlay_compat::CountLoadedTrackedOverlayModules(ce::overlay_compat::TrackedOverlaySubset::kOverlay) > 0;
-    const bool nativeFSRActive =
-        g_FGCompat.IsFSRFGApiActive() || ce::fg_runtime::RuntimeModeUsesFSR(g_FGCompat.GetRuntimeMode());
-    // The normal session queue deliberately changes after transition cooldowns. This independent route must
-    // instead pin the queue captured for the presented FSR swapchain itself; otherwise its eligibility expires
-    // with the cooldown and the callback/UI baseline falls back below Steam.
-    ID3D12CommandQueue* presentationQueue = nullptr;
-    {
-        std::lock_guard<std::recursive_mutex> queueLock(g_CommandQueueMutex);
-        presentationQueue = dx12_hook_g_SwapchainQueue;
-        if (presentationQueue) {
-            presentationQueue->AddRef();
-        }
-    }
-    const bool submitQueueIsSwapchainQueue = presentationQueue != nullptr;
-    const auto decision = ce::dx12_overlay_policy::DecideBelowForeignChainFSRDeepDraw(
-        DXGIShared::IsPresentInterceptedBelowForeignChain(), foreignOverlayLoaded, nativeFSRActive,
-        HookHasRuntimeOwnedNativeFGPresentPath(),
-        dx12_hook_g_NativeFSRInternalNoCallbackComposition.load(std::memory_order_acquire),
-        dx12_hook_g_LastFFXPresentCallbackTickMs.load(std::memory_order_acquire) != 0, IsFFXPresentCallbackStalled(),
-        dx12_hook_g_ExplicitNativeFSROffPendingRuntimeOwnedTeardown.load(std::memory_order_acquire),
-        ShouldQuiesceCESideEffectsForProtectedOfficialFFXStartup(), presentationQueue != nullptr,
-        submitQueueIsSwapchainQueue, dx12_hook_g_DeviceRemoved.load(std::memory_order_relaxed), HookIsShuttingDown());
-    if (decision == ce::dx12_overlay_policy::BelowForeignChainFSRDeepDrawDecision::kUnavailable) {
-        if (presentationQueue) {
-            presentationQueue->Release();
-        }
-        DX12_ResetBelowForeignChainFSRTopmostSubmitProof("deep Present route became unavailable");
-        return false;
-    }
-    const bool rendered = DX12_CompositeOverlayBelowForeignChainForRuntimeOwnedFSR(pSwapChain, presentationQueue);
-    presentationQueue->Release();
-    return rendered;
-}
-
 struct FrameProcessSession::DrawOperations {
     using CostScope = ce::present_stage_cost::StageScope;
     using CostStage = ce::present_stage_cost::Stage;

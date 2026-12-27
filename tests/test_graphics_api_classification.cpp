@@ -291,7 +291,7 @@ TEST(GraphicsApiClassificationSourceTest, EveryLabelAndClassifierTakesTheSharedD
               std::string::npos);
     EXPECT_NE(read("present/dxgi_shared.cpp").find("ClassifySwapChainAPICached(pSwapChain)"), std::string::npos);
     // No D3D12 overlay path names its API by itself.
-    for (const char* file : {"d3d12/dx12_hook_ffx.cpp", "d3d12/dx12_hook_ffx_ui_composite.cpp",
+    for (const char* file : {"d3d12/dx12_hook_ffx_overlay_adapter.cpp", "d3d12/dx12_hook_ffx_ui_composite.cpp",
                              "d3d12/dx12_streamline_ui_overlay.cpp", "d3d12/dx12_hook_overlay_render.cpp",
                              "d3d12/dx12_hook_postsl_render_route.cpp",
                              "d3d12/dx12_hook_process_session_draw_record.cpp"}) {

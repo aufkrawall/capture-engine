@@ -265,7 +265,6 @@ bool AgentHost::StartLocked(std::string& error) {
         TeardownLocked();
         return false;
     }
-    restart_.NoteRestart(now_ms());
     Log(0, "started pid " + std::to_string(process_id_) + " on " + ToNarrow(pipe_name_));
     return true;
 }
@@ -609,16 +608,49 @@ bool AgentHost::ReadFrameLocked(AgentDirection direction, AgentFrame& frame, int
     }
 }
 
+int64_t AgentCallBudgetMs(AgentOp op, int64_t call_timeout_ms) {
+    if (call_timeout_ms < kAgentCallTimeoutMs)
+        return call_timeout_ms;
+    int64_t budget = 0;
+    switch (op) {
+        case AgentOp::PickFolder:
+            budget = 300000;
+            break;
+        case AgentOp::MediaSegment:
+        case AgentOp::DiscoverGames:
+            budget = 30000;
+            break;
+        case AgentOp::OpenForRead:
+        case AgentOp::ListFolder:
+        case AgentOp::Rename:
+        case AgentOp::Recycle:
+        case AgentOp::Reveal:
+        case AgentOp::Launch:
+        case AgentOp::Thumbnail:
+        case AgentOp::ProbeMedia:
+        case AgentOp::FindGameExecutable:
+        case AgentOp::OpenExternal:
+            budget = 15000;
+            break;
+        case AgentOp::Hello:
+        case AgentOp::ListWindows:
+            break;
+    }
+    return (std::max)(budget, call_timeout_ms);
+}
+
 AgentFrame AgentHost::Call(const AgentFrame& request) {
+    const AgentCallQueue::Turn turn(calls_);
     std::lock_guard<std::mutex> lock(mutex_);
     ReapLocked();
     const int64_t now = now_ms();
     if (pipe_ == nullptr) {
-        // A crashed agent is replaced at most once per restart window; a crash loop must not become a launch loop.
+        // A lost agent is replaced here, up to the restart policy; a crash loop must not become a launch loop.
         RestartLocked(now);
         if (pipe_ == nullptr)
             return MakeAgentRefusal(HeaderOf(request), AgentStatus::Unavailable,
-                                    "The desktop-user agent is not running.");
+                                    started_once_ ? "The desktop-user agent is restarting. Try again in a few seconds."
+                                                  : "The desktop-user agent is not running.");
     }
     ++call_count_;
     const std::string op_name = AgentOpName(static_cast<uint16_t>(request.op));
@@ -632,26 +664,21 @@ AgentFrame AgentHost::Call(const AgentFrame& request) {
             Log(1, line + ::ce::frontend::SuppressedNote(gate.suppressed));
         return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, line);
     }
-    // Interactive or heavy ops need longer budgets when using the default timeout, while short test timeouts stay honored.
-    int64_t op_timeout = options_.call_timeout_ms;
-    if (op_timeout >= 5000) {
-        if (request.op == AgentOp::PickFolder) op_timeout = (std::max)(op_timeout, int64_t{300000});
-        else if (request.op == AgentOp::MediaSegment) op_timeout = (std::max)(op_timeout, int64_t{30000});
-        else if (request.op == AgentOp::DiscoverGames) op_timeout = (std::max)(op_timeout, int64_t{15000});
-    }
-    const int64_t deadline = now + op_timeout;
+    // Read again: replacing a lost agent above may have taken seconds that are not this request's.
+    const int64_t asked = now_ms();
+    const int64_t deadline = asked + AgentCallBudgetMs(request.op, options_.call_timeout_ms);
     std::string error;
     AgentFrame reply;
     if (!WriteFrameLocked(bytes, deadline, error) ||
         !ReadFrameLocked(AgentDirection::Response, reply, deadline, error)) {
-        const std::string line = "op " + op_name + " failed: " + error;
+        const std::string line = "op " + op_name + " failed after " + std::to_string(now_ms() - asked) + " ms: " + error;
         const std::string key = op_name + "/io";
         const auto gate = failure_gate_.Observe(key, line, now);
         if (gate)
             Log(1, line + ::ce::frontend::SuppressedNote(gate.suppressed));
         TeardownLocked();
         return MakeAgentRefusal(HeaderOf(request), AgentStatus::Internal,
-                                "The desktop-user agent stopped answering.");
+                                "The desktop-user agent stopped answering. Try again.");
     }
     if (reply.request_id != request.request_id || reply.op != request.op) {
         Log(2, "the agent answered a different request than op " + op_name);

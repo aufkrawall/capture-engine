@@ -13,6 +13,7 @@
 #include <atomic>
 #include <vector>
 #include "common/overlay/custom_overlay.h"
+#include "dx12_draw_record.h"
 #include "retired_font_atlases.h"
 #include "upload_slot_geometry.h"
 #include "hook/d3d12/dx12_overlay_policy/upload_slot_guard.h"
@@ -75,6 +76,13 @@ public:
         return !fontUploaded.load(std::memory_order_acquire) && uploadBuffer && fontTexture;
     }
     bool HasInlineUploadsInFlight() const;
+    // What the newest Render put into its command list, for a caller that may drop that list instead of submitting it.
+    const DX12DrawRecord& LastDraw() const {
+        return lastDraw;
+    }
+    // The list carrying `draw` will never run on the GPU: its upload slot is free again and an atlas upload it held
+    // is recorded anew by the next draw.
+    void AbandonDraw(const DX12DrawRecord& draw);
 
 private:
     friend void RetireDX12Backend(DX12Backend* backend);
@@ -152,6 +160,7 @@ private:
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fontTextureFootprint = {};
     D3D12_RESOURCE_DESC fontTextureDesc = {};
 
+    DX12DrawRecord lastDraw;
     bool initialized = false;
 };
 

@@ -191,6 +191,21 @@ TEST_F(LegacyD3DTextureBindingsTest, AStageOutsideTheTrackedRangeRevokesTheResto
     EXPECT_EQ(bindings.Get(ce::legacy_d3d::kTextureStageCount), nullptr);
 }
 
+TEST_F(LegacyD3DTextureBindingsTest, OnADeviceOlderThanCeOnlyAStageBoundSinceIsKnown) {
+    Bindings bindings;
+    EXPECT_FALSE(bindings.Knows(0)) << "the device may hold a texture CE has never seen";
+    ASSERT_TRUE(bindings.Bind(1, CreateSurface(1)));
+    EXPECT_FALSE(bindings.Knows(0));
+
+    // Binding nothing is an answer too: there is nothing to put back.
+    ASSERT_TRUE(bindings.Bind(0, nullptr));
+    EXPECT_TRUE(bindings.Knows(0));
+    EXPECT_FALSE(bindings.Knows(ce::legacy_d3d::kTextureStageCount));
+
+    bindings.ReleaseAll();
+    EXPECT_FALSE(bindings.Knows(0));
+}
+
 TEST_F(LegacyD3DTextureBindingsTest, ReleaseAllDropsEveryOwnedReferenceAndRestoresTheProof) {
     Bindings bindings;
     void* first = CreateSurface(1);

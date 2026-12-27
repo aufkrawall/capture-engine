@@ -31,6 +31,7 @@
 #include <string_view>
 #include <vector>
 
+#include "frontend/agent/agent_call_queue.h"
 #include "frontend/agent/agent_link.h"
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/app/log_change_gate.h"
@@ -151,21 +152,34 @@ AgentAdmission DecideAgentAdmission(const AgentAdmissionInput& input);
 // by this job - which is why the flag is here, named, rather than inside SpawnAgent where nobody would find it.
 JOBOBJECT_EXTENDED_LIMIT_INFORMATION AgentJobLimits();
 
-// At most one agent start per `min_interval_ms`, measured on the injected clock. A crash loop of a process that
-// starts and dies in a millisecond would otherwise be an unbounded launch loop.
+// At most two replacements of an agent in any `min_interval_ms`, measured on the injected clock. A crash loop of a
+// process that starts and dies in a millisecond would otherwise be an unbounded launch loop. One lost agent is not that
+// loop: it is replaced at once, however recently it was started, because until then no page action that needs it works.
 class AgentRestartPolicy {
 public:
     explicit AgentRestartPolicy(int64_t min_interval_ms = 10000) : min_interval_ms_(min_interval_ms) {}
     bool MayRestart(int64_t now_ms) const {
-        return last_restart_ms_ < 0 || now_ms - last_restart_ms_ >= min_interval_ms_;
+        return before_last_ms_ < 0 || now_ms - before_last_ms_ >= min_interval_ms_;
     }
-    void NoteRestart(int64_t now_ms) { last_restart_ms_ = now_ms; }
+    // A replacement, never the first start.
+    void NoteRestart(int64_t now_ms) {
+        before_last_ms_ = last_restart_ms_;
+        last_restart_ms_ = now_ms;
+    }
     int64_t last_restart_ms() const { return last_restart_ms_; }
 
 private:
     int64_t min_interval_ms_;
     int64_t last_restart_ms_ = -1;
+    int64_t before_last_ms_ = -1;
 };
+
+// How long one request may take before the agent counts as stuck and is replaced. `call_timeout_ms` is what an op gets
+// that touches no file; one that does may have to wait for a drive to spin up or a share to answer, and a dialog waits
+// for a person. A shorter `call_timeout_ms` than the shipped one is a test's, and every op keeps to it.
+int64_t AgentCallBudgetMs(AgentOp op, int64_t call_timeout_ms);
+
+constexpr int64_t kAgentCallTimeoutMs = 5000;
 
 struct AgentHostOptions {
     std::wstring executable;    // "" = this process's own image, which is the shipped case
@@ -178,7 +192,7 @@ struct AgentHostOptions {
     std::vector<std::string> roots;
     // Single files the agent may read and do nothing else with (--file=): the settings file, whose folder is not a root.
     std::vector<std::string> files;
-    int64_t call_timeout_ms = 5000;
+    int64_t call_timeout_ms = kAgentCallTimeoutMs;
     int64_t connect_timeout_ms = 5000;
     int64_t exit_wait_ms = 2000;
     int64_t restart_min_interval_ms = 10000;
@@ -228,6 +242,7 @@ private:
                             std::string& error);
 
     AgentHostOptions options_;
+    AgentCallQueue calls_;      // whose request is next; taken before mutex_
     mutable std::mutex mutex_;  // the seam is called from several web UI server threads
     HANDLE pipe_ = nullptr;
     HANDLE process_ = nullptr;

@@ -17,8 +17,11 @@ struct CaptureBatch {
     UINT count = 0;
     ExecuteCommandListsPtr original = nullptr;
     ID3D12CommandList* overlay = nullptr;
+    const ce::dx12_ffx_suspend_overlay::OutputRequest* paint = nullptr;
+    ce::dx12_ffx_suspend_overlay::PreparedOutput painted;
     bool includeOverlay = false;
     bool submitted = false;
+    bool copied = false;
 };
 
 thread_local CaptureBatch* t_batch = nullptr;
@@ -29,6 +32,7 @@ void SubmitBatch(ID3D12CommandQueue* queue, CaptureBatch& batch, ID3D12CommandLi
     batch.lists[batch.count++] = batch.overlay;
     if (copy && batch.includeOverlay)
         batch.lists[batch.count++] = copy;
+    batch.copied = copy != nullptr;
     ScopedCEOverlayECLSubmission guard("no-callback-fsr-capture-same-batch");
     batch.original(queue, batch.count, batch.lists.data());
     ce::sharpen::NotifyRuntimePostProcessSubmitted(queue, batch.count, batch.lists.data());
@@ -47,12 +51,16 @@ void STDMETHODCALLTYPE SubmitEmbeddedCopy(ID3D12CommandQueue* queue, UINT count,
         SubmitBatch(queue, *t_batch, lists[0]);
 }
 
+bool PaintEmbeddedCopy(ID3D12GraphicsCommandList* list, ID3D12Resource* copy) {
+    return t_batch && ce::dx12_ffx_suspend_overlay::PaintOutputCopy(*t_batch->paint, list, copy, &t_batch->painted);
+}
+
 }  // namespace
 
 bool DX12_SubmitFSRBatchWithCapture(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue,
                                   UINT count, ID3D12CommandList* const* lists,
                                   ID3D12CommandList* overlayList, ExecuteCommandListsPtr original,
-                                  ID3D12CommandList* postProcessList) {
+                                  ID3D12CommandList* postProcessList, DX12FsrBatchCopy copy) {
     if (!queue || !original || !overlayList || (count != 0 && !lists) || count > kBatchCapacity - 3 || t_batch)
         return false;
     CaptureBatch batch;
@@ -66,21 +74,25 @@ bool DX12_SubmitFSRBatchWithCapture(IDXGISwapChain* swapChain, ID3D12CommandQueu
         batch.lists[batch.count++] = postProcessList;
 
     auto* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-    if (shm && g_IPC->IsRecording() && shm->InjectVideoWantedFrom(GetCurrentProcessId()) &&
+    if (copy.allowed && shm && g_IPC->IsRecording() && shm->InjectVideoWantedFrom(GetCurrentProcessId()) &&
         !ShouldSkipCaptureForTargetCadence()) {
         const auto config = GetActiveDX12OverlayConfig(shm);
         batch.includeOverlay = config.showOverlay && config.captureIncludeOverlay;
+        batch.paint = copy.paint;
         t_batch = &batch;
         auto scope = ce::make_scope_guard([] { t_batch = nullptr; });
         const bool published = PublishDX12CapturedFrame(swapChain, shm, queue, false, 0, nullptr,
-                                                        &SubmitEmbeddedCopy, true);
+                                                        &SubmitEmbeddedCopy, true, DX12CaptureHandoff::kPublish,
+                                                        batch.paint ? &PaintEmbeddedCopy : nullptr);
+        if (batch.painted.renderer && !batch.copied)
+            ce::dx12_ffx_suspend_overlay::DiscardPreparedOutput(batch.painted);
         static ce::log_meter::ChangeGate diagnostic;
-        const auto verdict = diagnostic.Observe(published ? 1 : 0);
+        const auto verdict = diagnostic.Observe(ce::log_meter::FieldKey(published, batch.paint != nullptr));
         if (verdict) {
-            HookLogImportant("DX12: FSR final-output capture %s (sc=%p queue=%p overlay=%d repeats=%llu) "
-                             "— copy in existing ECL batch, inline completion, no queue Signal",
+            HookLogImportant("DX12: FSR final-output capture %s (sc=%p queue=%p overlay=%d drawnOntoCopy=%d "
+                             "repeats=%llu) — copy in existing ECL batch, inline completion, no queue Signal",
                              published ? "publishing" : "deferred", swapChain, queue,
-                             batch.includeOverlay ? 1 : 0,
+                             batch.includeOverlay ? 1 : 0, batch.paint ? 1 : 0,
                              static_cast<unsigned long long>(verdict.suppressed));
         }
     }
@@ -93,7 +105,9 @@ bool DX12_SubmitFSRBatchWithCapture(IDXGISwapChain* swapChain, ID3D12CommandQueu
 
 bool DX12_RenderFSRProxyWithCapture(const ce::dx12_ffx_suspend_overlay::RenderRequest& source) {
     auto* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-    if (!shm || !g_IPC->IsRecording() || !shm->InjectVideoWantedFrom(GetCurrentProcessId()) ||
+    // Without the overlay, which already waits for the Present, the frame a recording starts with is no picture of it.
+    if (source.overlayAtPresent || !shm || !g_IPC->IsRecording() ||
+        !shm->InjectVideoWantedFrom(GetCurrentProcessId()) ||
         (!DX12_IsNativeFSRFGSuspendedDisablePending() && !DX12_IsNativeFSRStartupConfigureArmingPending()))
         return ce::dx12_ffx_suspend_overlay::Render(source);
     // The disabled runtime presents the proxy 1:1. Put its capture in the

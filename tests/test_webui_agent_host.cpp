@@ -11,8 +11,13 @@
 
 #include <gtest/gtest.h>
 
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
+
+#include "frontend/agent/agent_call_queue.h"
+#include "frontend/agent/agent_thumbnail.h"
 
 namespace {
 
@@ -356,18 +361,72 @@ TEST(WebUiAgentHost, TheAgentJobKeepsItsLifetimeRulesAndLetsALaunchedProgramOut)
     EXPECT_EQ(limits.ProcessMemoryLimit, static_cast<SIZE_T>(1) << 30);
 }
 
-TEST(WebUiAgentHost, TheRestartWindowHoldsAtOncePerTenSeconds) {
+TEST(WebUiAgentHost, ALostAgentIsReplacedAtOnceAndACrashLoopIsNot) {
+    // Revert: an agent lost five seconds after its start stayed away for five more, and the Games page refused to add a
+    // game meanwhile (a 0.1.7169 session: lost at 33.2 s, "choose/no_agent" at 35.2 s, replaced at 38.4 s).
     AgentRestartPolicy policy;  // the default window: ten seconds
     EXPECT_TRUE(policy.MayRestart(0));
     policy.NoteRestart(0);
-    EXPECT_FALSE(policy.MayRestart(0));
+    EXPECT_TRUE(policy.MayRestart(1)) << "one lost agent is no crash loop";
+    policy.NoteRestart(1);
+    EXPECT_FALSE(policy.MayRestart(1));
     EXPECT_FALSE(policy.MayRestart(9999));
     EXPECT_TRUE(policy.MayRestart(10000));
     policy.NoteRestart(10000);
-    EXPECT_FALSE(policy.MayRestart(10001));
+    EXPECT_FALSE(policy.MayRestart(10000)) << "never more than two in any ten seconds";
+    EXPECT_TRUE(policy.MayRestart(10001));
+    policy.NoteRestart(12000);
     // A clock that went backwards must not read as "long ago".
     EXPECT_FALSE(policy.MayRestart(5));
-    EXPECT_EQ(policy.last_restart_ms(), 10000);
+    EXPECT_EQ(policy.last_restart_ms(), 12000);
+}
+
+TEST(WebUiAgentHost, AnOpThatMayWaitForADriveIsNotTakenForAStuckAgent) {
+    using ce::frontend::agent::AgentCallBudgetMs;
+    using ce::frontend::agent::kAgentCallTimeoutMs;
+    for (const AgentOp op : {AgentOp::OpenForRead, AgentOp::ListFolder, AgentOp::Rename, AgentOp::Recycle,
+                             AgentOp::Thumbnail, AgentOp::ProbeMedia, AgentOp::FindGameExecutable})
+        EXPECT_GE(AgentCallBudgetMs(op, kAgentCallTimeoutMs), 15000) << static_cast<int>(op);
+    EXPECT_GE(AgentCallBudgetMs(AgentOp::PickFolder, kAgentCallTimeoutMs), 300000) << "a person is choosing";
+    EXPECT_EQ(AgentCallBudgetMs(AgentOp::ListWindows, kAgentCallTimeoutMs), kAgentCallTimeoutMs);
+    EXPECT_EQ(AgentCallBudgetMs(AgentOp::PickFolder, 50), 50) << "a test's short timeout is kept";
+    // A picture is asked for with a wait of its own, far inside the time after which the agent counts as stuck.
+    EXPECT_LT(ce::frontend::agent::kThumbnailAnswerWait.count() * 5,
+              AgentCallBudgetMs(AgentOp::Thumbnail, kAgentCallTimeoutMs));
+}
+
+TEST(WebUiAgentHost, CallsTakeTheirTurnInTheOrderTheyCame) {
+    // Revert: with a mutex alone, the thread that collects a slow picture took it again before a waiting one woke up.
+    ce::frontend::agent::AgentCallQueue queue;
+    std::mutex order_mutex;
+    std::vector<int> order;
+    const auto call = [&](int name) {
+        const ce::frontend::agent::AgentCallQueue::Turn turn(queue);
+        std::lock_guard<std::mutex> lock(order_mutex);
+        order.push_back(name);
+    };
+    const auto queued = [&queue](uint64_t count) {
+        while (queue.size() < count)
+            std::this_thread::yield();
+    };
+    std::thread first;
+    std::thread second;
+    std::thread again;
+    {
+        const ce::frontend::agent::AgentCallQueue::Turn turn(queue);
+        first = std::thread(call, 1);
+        queued(2);
+        second = std::thread(call, 2);
+        queued(3);
+        again = std::thread(call, 3);
+        queued(4);
+        EXPECT_TRUE(order.empty());
+    }
+    first.join();
+    second.join();
+    again.join();
+    EXPECT_EQ(order, (std::vector<int>{1, 2, 3}));
+    EXPECT_EQ(queue.size(), 0u);
 }
 
 TEST(WebUiAgentHost, ThePipeIsCreatedOnceAndItsDaclIsTheOneAskedFor) {

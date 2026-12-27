@@ -41,9 +41,11 @@ void DisplayTimingService::Impl::HandleEvent(EVENT_RECORD* event) {
             }
             return;
         }
-        if ((header.EventDescriptor.Id == kRuntimePresentStart ||
-             header.EventDescriptor.Id == kRuntimeMpoPresentStart) &&
-            IsTrackedProcess(header.ProcessId)) {
+        const bool presentStart = header.EventDescriptor.Id == kRuntimePresentStart ||
+                                  header.EventDescriptor.Id == kRuntimeMpoPresentStart;
+        if (presentStart)
+            presenters_.ObserveRuntimePresent(header.ProcessId);
+        if (presentStart && IsTrackedProcess(header.ProcessId)) {
             // SyncInterval >= 1 is what makes a flip unable to tear; the
             // refresh bound applies to nothing else.
             uint32_t syncInterval = 0;
@@ -201,6 +203,7 @@ void DisplayTimingService::Impl::HandleQueuePacket(EVENT_RECORD* event) {
         !ReadProperty(event, L"bPresent", isPresent) || isPresent == 0) {
         return;
     }
+    presenters_.ObservePresentPacket(event->EventHeader.ProcessId);
     // The compositor is followed only while it carries a composed process.
     const bool compositor = composed_.IsCompositor(event->EventHeader.ProcessId);
     if (!compositor && !IsTrackedProcess(event->EventHeader.ProcessId))

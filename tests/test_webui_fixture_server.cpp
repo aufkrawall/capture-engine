@@ -487,14 +487,14 @@ public:
         status_.recording.audio_warnings = on ? CE_AUDIO_WARNING_MICROPHONE_SILENT : 0;
         status_.gpu_scheduling_stuck = on;
     }
-    void SetTarget(bool on) {
+    void SetTarget(bool on, bool silent) {
         std::lock_guard<std::mutex> lock(mutex_);
         has_target_ = on;
         target_ = TargetSnapshot{};
         if (on) {
             target_.pid = 4242;
             target_.process_name = "Game-Win64-Shipping.exe";
-            target_.graphics_api = CE_GRAPHICS_API_D3D12;
+            target_.graphics_api = silent ? CE_GRAPHICS_API_NONE : CE_GRAPHICS_API_D3D12;
             target_.fg_kind = CE_FG_DLSS;
             target_.fg_factor = 2;
             target_.fps_milli = 141000;
@@ -691,7 +691,7 @@ int ServeWebUiFixture() {
         } else if (command == "hotkey") {
             runtime.CaptureHotkey(first);
         } else if (command == "target") {
-            runtime.SetTarget(first == "on");
+            runtime.SetTarget(first == "on" || first == "silent", first == "silent");
         } else if (command == "toast") {
             const std::string text = line.size() > 6 ? line.substr(6) : std::string();
             std::string escaped;

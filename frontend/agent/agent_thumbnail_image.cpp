@@ -32,6 +32,7 @@ extern "C" {
 #include <utility>
 #include <vector>
 
+#include "frontend/agent/agent_codec_log.h"
 #include "frontend/agent/agent_paths.h"
 
 namespace ce::frontend::agent {
@@ -108,25 +109,6 @@ struct ScalerCloser {
     }
 };
 using Scaler = std::unique_ptr<SwsContext, ScalerCloser>;
-
-// FFmpeg writes its diagnostics to stderr and several demuxers and decoders name the file they could not read. This
-// process logs through the tray's [WebUI.Agent] lines and none of them may carry a path, so the level is quieted for
-// the duration of one decode and put back afterwards - the same borrow agent_probe_media.cpp takes, and safe for the
-// same reason: the agent's session runs on one thread and has no other libavcodec user.
-class QuietCodecLog {
-public:
-    QuietCodecLog() : previous_(av_log_get_level()) {
-        av_log_set_level(AV_LOG_QUIET);
-    }
-    ~QuietCodecLog() {
-        av_log_set_level(previous_);
-    }
-    QuietCodecLog(const QuietCodecLog&) = delete;
-    QuietCodecLog& operator=(const QuietCodecLog&) = delete;
-
-private:
-    int previous_ = 0;
-};
 
 // The largest scaling of a source that fits the box, never enlarged: a 640-pixel-wide recording asked for a 320 tile is
 // halved, and a 200-pixel-wide clip asked for the same tile keeps its own 200 pixels instead of being blown up into a
@@ -281,7 +263,7 @@ bool DecodeKeyframe(const std::wstring& path, uint32_t box_width, uint32_t box_h
         why = "the path is not UTF-8";
         return false;
     }
-    QuietCodecLog quiet;
+    const QuietCodecLog quiet;
     AVFormatContext* raw = nullptr;
     const int opened = avformat_open_input(&raw, utf8.c_str(), nullptr, nullptr);
     Demuxer demuxer(raw);

@@ -117,7 +117,23 @@ void DisplayTimingService::Impl::Start() {
             queryStatus);
 }
 
-void DisplayTimingService::Impl::UpdateTargets(const std::vector<DisplayTimingTarget>& targets) {
+void DisplayTimingService::Impl::UpdateTargets(const std::vector<DisplayTimingTarget>& requested) {
+    std::vector<DisplayTimingTarget> targets = requested;
+    const uint64_t nowMs = GetTickCount64();
+    std::optional<display_timing_presenters::Window> window;
+    if (consuming_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        window = presenters_.TakeWindow(nowMs);
+    }
+    // Outside the lock: it may read the process list, and the trace callback must not wait for that.
+    rendererSearch_.Resolve(targets, window, nowMs);
+    std::vector<std::pair<SharedDisplayTiming*, uint64_t>> reports;
+    for (const auto& target : targets) {
+        const uint32_t renderer = window && target.output ? rendererSearch_.FoundFor(target.sourcePid) : 0;
+        if (renderer != 0)
+            reports.emplace_back(target.output, rendererReports_.Describe(renderer, *window));
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
 
     for (const auto& oldTarget : targets_) {
@@ -142,6 +158,8 @@ void DisplayTimingService::Impl::UpdateTargets(const std::vector<DisplayTimingTa
             outputs_.Track(target.output);
         }
     }
+    for (const auto& [output, report] : reports)
+        output->rendererOutput.store(report, std::memory_order_release);
     targets_ = targets;
 }
 

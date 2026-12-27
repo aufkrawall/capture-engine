@@ -50,11 +50,14 @@
 //   - no_picture: the shell has no thumbnail and the file has no frame this build decodes. Both reasons are logged, so
 //   a
 //     report says whether the shell answered nothing or a codec was missing;
+//   - still_working: the picture is not ready yet (AgentRefusalCode::StillWorking). It is being built on its own thread
+//     (agent_thumbnail_build.h) and the same request asks for it again;
 //   - cache: the cache folder could not be named, created or read (AgentStatus::Internal);
 //   - encode: the picture could not be written, or the path to it could not be described to the page
 //     (AgentStatus::Internal).
 // Every other value is the path admission's own (agent_paths.h), answered with AgentStatus::Refused.
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -64,6 +67,7 @@
 #include "frontend/agent/agent_probe_media.h"
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/agent/agent_server.h"
+#include "frontend/agent/agent_thumbnail_build.h"
 #include "frontend/agent/agent_thumbnail_cache.h"
 #include "frontend/agent/agent_thumbnail_image.h"
 #include "frontend/app/log_change_gate.h"
@@ -76,14 +80,8 @@ constexpr uint32_t kThumbnailWidths[] = {96, 160, 320, 640};
 constexpr size_t kThumbnailWidthCount = sizeof(kThumbnailWidths) / sizeof(kThumbnailWidths[0]);
 // What a request that asks for no width gets: the tile a Library grid draws.
 constexpr uint32_t kDefaultThumbnailWidth = 320;
-
-// Where an image is written: the caller writes it (the encoder streams straight into the file), so the body never holds
-// a second copy of the bytes and a failure to write is one answer rather than a buffer that silently stayed empty.
-using ThumbnailEncoder = std::function<bool(const ThumbnailImage& image, bool png, const std::wstring& path,
-                                            uint64_t& bytes, std::string& why)>;
-// One picture for one file and one box, or false with a `why` fragment for the log.
-using ThumbnailProducer = std::function<bool(const std::wstring& path, uint32_t box_width, uint32_t box_height,
-                                             ThumbnailImage& out, std::string& why)>;
+// Most pictures are built well inside this. It is short because the agent answers nothing else meanwhile.
+constexpr std::chrono::milliseconds kThumbnailAnswerWait{1000};
 
 // The producers, the cache and the log, injected. A default-constructed struct has no roots, no producers and no log,
 // which is the state a test starts from; AgentThumbnailDefaults() fills in the product's own three.
@@ -95,6 +93,8 @@ struct AgentThumbnailOptions {
     ThumbnailProducer shell;
     ThumbnailProducer decode;
     ThumbnailEncoder encode;
+    // How long one request waits for its picture (agent_thumbnail_build.h).
+    std::chrono::milliseconds answer_wait = kThumbnailAnswerWait;
     // One complete line per call, the agent's own sink (0 info, 1 warning, 2 error).
     std::function<void(int32_t, const std::string&)> log;
     // The refusal gate's clock; empty selects GetTickCount64.
@@ -125,6 +125,9 @@ private:
     AgentFrame Refuse(const AgentFrame& request, AgentStatus status, const char* reason, std::string_view sentence);
     // One gated line per refusal, folded per op and reason so a page asking in a loop cannot flood the log.
     void LogRefusal(const AgentFrame& request, const char* reason, int code, bool from_win32 = false);
+    // Records what one finished build left: a picture in the cache, or a file without one. Every build ends here, also
+    // the one whose request was answered before it was done.
+    void Settle(const ThumbnailBuild& build);
     int64_t NowMs() const;
     // The box a request asks for: the width clamped to kThumbnailWidths and the height derived or clamped. False when
     // the request names a size no tile has, which is a value outside what a width can be.
@@ -137,6 +140,7 @@ private:
 
     AgentThumbnailOptions options_;
     ThumbnailCache cache_;
+    ThumbnailBuilder builder_;
     // Set once the folder exists, so a working cache costs one flag read per request and a broken one is reported again
     // rather than remembered as broken for the session.
     bool cache_ready_ = false;

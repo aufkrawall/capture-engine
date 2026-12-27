@@ -49,6 +49,10 @@
         ['benchmark', 'Benchmark']
     ];
 
+    // A hooked game that has not been seen drawing for this long gets a hint. Longer than most games take from their
+    // start to the first picture.
+    const SILENT_GAME_MS = 20000;
+
     const RECENT_LIMIT = 6;
     const KIND_LABELS = Object.freeze({
         recordings: 'Recording',
@@ -410,6 +414,12 @@
             return rows[entry[0]].root;
         }));
         const empty = dom.el('p', { class: 'empty', text: 'No active game' });
+        const silent = dom.el('p', {
+            class: 'empty',
+            hidden: true,
+            text: 'Capture Engine is in this game but has not seen it draw anything yet. If the game was already ' +
+                'running when it was added, restart it once.'
+        });
 
         const injectedBadge = dom.el('span', { class: 'badge badge--info', hidden: true }, [
             ce.icons.create('overlay'),
@@ -424,13 +434,14 @@
             dom.el('h2', { class: 'card__title', text: 'Active game' }),
             dom.el('div', { class: 'card__actions' }, [injectedBadge, safeBadge])
         ]);
-        const body = dom.el('div', { class: 'card__body' }, [empty, list]);
+        const body = dom.el('div', { class: 'card__body' }, [empty, list, silent]);
 
         return {
             root: dom.el('article', { class: 'card' }, [head, body]),
             rows: rows,
             list: list,
             empty: empty,
+            silent: silent,
             injectedBadge: injectedBadge,
             safeBadge: safeBadge
         };
@@ -605,10 +616,31 @@
         let closed = ce.api.connection() === 'closed';
         let destroyed = false;
         let recentRequest = 0;
+        // The hooked game that shows no picture, and the timer behind its hint: no new reading comes while nothing
+        // changes.
+        let silent = { pid: 0, timer: 0, due: false };
+
+        function silentForLong() {
+            const game = status && status.target ? status.target : null;
+            const pid = game && game.injected === true && game.graphicsApi === 'none' ? game.pid : 0;
+            if (pid !== silent.pid) {
+                window.clearTimeout(silent.timer);
+                const watched = { pid: pid, timer: 0, due: false };
+                if (pid !== 0) {
+                    watched.timer = window.setTimeout(function () {
+                        watched.due = true;
+                        refresh();
+                    }, ce.home.silentGameMs);
+                }
+                silent = watched;
+            }
+            return silent.due;
+        }
 
         function refresh() {
             renderHero(hero, status, busy, closed);
             renderTarget(target, status);
+            dom.show(target.silent, silentForLong() && !closed);
             renderHealth(health, status);
         }
 
@@ -703,6 +735,7 @@
         return {
             destroy: function () {
                 destroyed = true;
+                window.clearTimeout(silent.timer);
                 document.removeEventListener('visibilitychange', onVisible);
                 offStatus();
                 offRecording();
@@ -715,6 +748,7 @@
     }
 
     ce.home = {
-        mount: mount
+        mount: mount,
+        silentGameMs: SILENT_GAME_MS
     };
 }(window.ce = window.ce || {}));

@@ -296,11 +296,7 @@ bool DX12_TryRecoverNativeFSRSwapchainPresentationQueue(void* context, void* swa
 
 void DX12_UnregisterNativeFSRSwapchainPresentationQueue(void* context, const char* reason);
 
-bool DX12_CompositeOverlayOntoSuspendBackbuffer(IDXGISwapChain* proxy, const char* routeName);
-bool DX12_CompositeOverlayBelowForeignChainForRuntimeOwnedFSR(IDXGISwapChain* presentedSwapChain,
-                                                              ID3D12CommandQueue* submitQueue);
-bool DX12_ConsumeBelowForeignChainFSRTopmostSubmitProof();
-void DX12_ResetBelowForeignChainFSRTopmostSubmitProof(const char* reason);
+bool DX12_CompositeOverlayOntoSuspendBackbuffer(IDXGISwapChain* proxy, const char* routeName, bool overlayAtPresent);
 void DX12_UpdateFFXPresentCallbackFrameTiming(PerformanceMetrics* metrics,
                                               bool runtimeOwnsNativeFSRPresentation,
                                               bool callbackYieldsToTopmostRoute);
@@ -473,6 +469,8 @@ void LogOverlayCoverageSummary(const char* edge);
 // swapchain); two such draws in one present window are no double draw.
 void NoteDX12OverlayRendered(DX12OverlayRenderRoute route, bool frameAttributed = false);
 void NoteDX12FFXCallbackOverlayOutput(void* output);
+// The callback's overlay was left to this thread's current Present and drawn on `output` there.
+void NoteDX12FFXCallbackOverlayDrawnAtPresent(void* output);
 bool DX12PresentAlreadyCoveredByFFXCallback(ID3D12Resource* output, IDXGISwapChain* swapchain);
 void RequestFGDetectionHeuristicReset(ID3D12CommandQueue* authoritativeBaseline = nullptr);
 void ShutdownDescFreeBackend(const char* reason, bool shutdownMode = false);
@@ -587,10 +585,15 @@ bool DX12_ScreenshotDevicesAreOneDevice(ID3D12Device* resourceDevice, ID3D12Devi
 // presenter. Called from the FFX proxy-present prework on the game thread, before the overlay composite.
 void DX12_ServiceFSRNoCallbackScreenshotIfPending(IDXGISwapChain* proxy);
 bool DX12_RenderFSRProxyWithCapture(const ce::dx12_ffx_suspend_overlay::RenderRequest& request);
+// The recording's copy of the output a batch composes: allowed in it, and what it needs CE's overlay drawn onto it.
+struct DX12FsrBatchCopy {
+    bool allowed = true;
+    const ce::dx12_ffx_suspend_overlay::OutputRequest* paint = nullptr;
+};
 bool DX12_SubmitFSRBatchWithCapture(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue,
                                   UINT count, ID3D12CommandList* const* lists,
                                   ID3D12CommandList* overlayList, ExecuteCommandListsPtr original,
-                                  ID3D12CommandList* postProcessList = nullptr);
+                                  ID3D12CommandList* postProcessList = nullptr, DX12FsrBatchCopy copy = {});
 struct DX12FinalOutputCapturePlan {
     FrameCaptureMetadata metadata{};
     int64_t estimatedIntervalUs = 0;

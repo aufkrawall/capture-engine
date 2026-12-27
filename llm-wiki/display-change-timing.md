@@ -68,8 +68,8 @@ stream is unavailable, denied, failed, or two seconds stale.
   `DisplaySubmissionTracker::Associate` associates the submission directly using the queue packet timestamp as
   `presentStartTimestamp`. This enables `DisplayTimingService` to correlate subsequent flip completions (MPO / sync /
   immediate) and publish displayed frames into shared memory, so the overlay's latency estimator receives display timing
-  and reports estimated latency (`Latency est. XX.X ms`) for Vulkan titles without Reflex/PCL markers. Untracked
-  processes are filtered out in `HandleQueuePacket` before association.
+  and reports estimated latency (`Latency est. XX.X ms`) for Vulkan titles without Reflex/PCL markers. Untracked processes
+  are only counted (`HandleQueuePacket`), to find a silent game's renderer: [split renderers](display-timing-split-renderer.md).
 - **Input retrieval (2026-10-06, ABI 69).** The session also enables `Microsoft-Windows-Win32k` event 0x3f
   `RetrieveInputMessage` (keyword `0x0400000040400000`, the event PresentMon's input-to-photon metrics use; optional,
   `Input-retrieval events are unavailable` when refused). Both CE's own session and the elevation service's

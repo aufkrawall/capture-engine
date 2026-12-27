@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/ipc/display_timing_shared.h"
+#include "renderer_generation.h"
 #include "system_latency_metrics.h"
 #include "hook/overlay/graph_scroll_policy.h"
 #include "hook/overlay/graph_step_audit.h"
@@ -148,7 +149,8 @@ public:
     // preventing the periodic aggregate from ever filling.
     void NotifyFSRFrameGenerationTransition(bool enabled, const char* site);
 
-    // Frame Generation metrics (for displaying base vs output FPS)
+    // Frame Generation metrics (for displaying base vs output FPS): what the generator in this process does. While it
+    // does nothing, a generator found in the game's separate renderer stands.
     // fgType: 0=None, 1=DLSS_FG, 2=FSR_FG, 3=NVIDIA_SM, 4=XeFG (ce::overlay_metrics::FGMetricType)
     void SetFGMetrics(float outputFPS, float baseFPS, int multiplier, int fgType = 0, int reportedMultiplier = 0);
     // Base and output rates under DLSS or FSR frame generation: measured from
@@ -304,6 +306,9 @@ private:
     void UpdateSeries(MetricSeries& series, int64_t currentQpcUs);
     void ApplyRecordingTransition(MetricSeries& series);
     void RefreshEffectiveSource(const SharedDisplayTiming& timing, int64_t currentQpcUs);
+    // Whether display times are still worth waiting for. False once the game has presented for the length of the stale
+    // threshold without any, until the first interval arrives.
+    bool KeepWaitingForDisplay(int64_t currentQpcUs);
     // Any generator's output rate is what the screen shows. Smooth Motion's interposer stream counts what it submits,
     // which vsync can cut down to the panel's rate before it is ever shown.
     bool UsesMeasuredFGRates() const {
@@ -311,6 +316,8 @@ private:
         return (type >= 1 && type <= 4) && m_fgMultiplier.load(std::memory_order_relaxed) >= 2;
     }
     void RefreshMeasuredFGRates(int64_t currentQpcUs);
+    void RefreshRendererGeneration(const SharedDisplayTiming& timing, int64_t currentQpcUs);
+    void StoreFGMetrics(float outputFPS, float baseFPS, int multiplier, int fgType, int reportedMultiplier);
     // Rate-limited cadence-health aggregation line; early-outs to one timestamp
     // comparison on the per-present path.
     void MaybeLogPacingHealth(int64_t currentQpcUs);
@@ -321,6 +328,10 @@ private:
     std::atomic<FrameTimeSource> m_preferredSource{FrameTimeSource::Presentation};
     std::atomic<FrameTimeSource> m_effectiveSource{FrameTimeSource::Presentation};
     std::atomic<FrameTimingState> m_displayTimingState{FrameTimingState::DisplayStarting};
+    // Presenting time spent without display data, guarded by m_displayConsumeMutex.
+    int64_t m_displayWaitUs = 0;
+    int64_t m_displayWaitLastUs = 0;
+    bool m_displayGivenUp = false;
     std::atomic<uint64_t> m_displayHistoryEpoch{0};
     std::mutex m_displayConsumeMutex;
     std::mutex m_presentationUpdateMutex;
@@ -354,6 +365,9 @@ private:
     std::atomic<int> m_fgMultiplier{1};
     std::atomic<int> m_reportedFgMultiplier{1};
     std::atomic<int> m_fgType{0};
+    ce::renderer_generation::Detector m_rendererGeneration;  // guarded by m_displayConsumeMutex
+    std::atomic<bool> m_rendererGenerates{false};
+    std::atomic<bool> m_processGenerates{false};
     std::atomic<float> m_measuredFgOutputFPS{0.0f};
     std::atomic<float> m_measuredFgBaseFPS{0.0f};
     bool m_fgRatesDiverged = false;

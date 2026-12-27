@@ -96,6 +96,11 @@ TEST(FFXOutputFramesPolicyTest, OutputIsCoveredByExactlyOneOwner) {
     // A retired frame's output the route missed (the routing change or teardown cleared it too early).
     EXPECT_FALSE(JudgeFrameExactFFXOutput(FFXFrameOverlayOwner::kTopmost, false).covered);
     EXPECT_FALSE(JudgeFrameExactFFXOutput(FFXFrameOverlayOwner::kNone, false).covered);
+    // Drawn at its Present: covered only once that happened, and never by the final-batch route as well.
+    EXPECT_TRUE(JudgeFrameExactFFXOutput(FFXFrameOverlayOwner::kAtPresent, true).covered);
+    EXPECT_FALSE(JudgeFrameExactFFXOutput(FFXFrameOverlayOwner::kAtPresent, true).doubleDrawn);
+    EXPECT_FALSE(JudgeFrameExactFFXOutput(FFXFrameOverlayOwner::kAtPresent, false).covered);
+    EXPECT_FALSE(ShouldDrawTopmostOnFFXOutput(Owned(FFXFrameOverlayOwner::kAtPresent), true));
 }
 
 // Talos + OptiScaler (session 20261024_010934): an empty UI resource every frame kept the overlay in the proxy

@@ -93,6 +93,7 @@ bool DX12Backend::UploadFontTextureIfNeeded(ID3D12GraphicsCommandList* cmdList) 
     DX12_DEBUG_STEP("UploadFontTextureIfNeeded", "Font upload: Barrier submitted");
 
     fontUploaded.store(true, std::memory_order_release);
+    lastDraw.uploadedFont = true;
     DX12_DEBUG_STEP("UploadFontTextureIfNeeded", "Font upload: COMPLETE - fontUploaded=true");
     return true;
 }
@@ -100,6 +101,7 @@ bool DX12Backend::UploadFontTextureIfNeeded(ID3D12GraphicsCommandList* cmdList) 
 void DX12Backend::Render(const std::vector<DrawVertex>& vertices, const std::vector<uint16_t>& indices,
                          const std::vector<DrawCommand>& commands, int viewportWidth, int viewportHeight) {
     s_RenderCounter++;
+    lastDraw = {};
     DX12_DEBUG_FRAME(s_RenderCounter, "Render: vertices=%zu, indices=%zu, commands=%zu, viewport=%dx%d",
                      vertices.size(), indices.size(), commands.size(), viewportWidth, viewportHeight);
     static std::atomic<int> s_renderImportantLogCount{0};
@@ -248,6 +250,8 @@ void DX12Backend::Render(const std::vector<DrawVertex>& vertices, const std::vec
 
     currentCmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
+    lastDraw.backend = this;
+    lastDraw.commandList = currentCmdList;
     ID3D12PipelineState* lastPSO = nullptr;
     int psoBindCount = 0;
     const DX12RenderProbeMode probeMode = GetDX12RenderProbeMode();
@@ -299,10 +303,14 @@ void DX12Backend::Render(const std::vector<DrawVertex>& vertices, const std::vec
         currentCmdList->OMSetRenderTargets(1, &mirror, FALSE, nullptr);
         drawCommands();
     }
-    if (needsInlineCompletion)
+    if (needsInlineCompletion) {
         MarkInlineUploadComplete(inlineList.Get(), slot);
-    else
+        lastDraw.inlineSlot = slot;
+        lastDraw.inlineGuard = inlineSlots.Guard(static_cast<std::size_t>(slot));
+    }
+    else {
         slotFenceValue[slot] = nextSlotFenceValue;
+    }
     retiredFonts.NoteDraw(
         static_cast<std::size_t>(slot),
         [this](std::size_t other) { return IsUploadSlotProvedFinished(static_cast<int>(other)); },

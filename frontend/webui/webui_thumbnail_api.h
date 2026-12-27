@@ -26,6 +26,8 @@
 //                                             could not write), or an answer this build cannot serve: a size or a type
 //                                             the contract does not have, or a path outside the tray's own cache folder
 //      -> 503 {"error":"agent_unavailable"}   no desktop-user agent is running
+//      -> 503 {"error":"not_ready"}           the picture takes longer than this route waits (kMaxQuestions). The agent
+//                                             finishes it all the same, so a later request finds it in the cache
 //
 //      `path` is the absolute path of the recording, as the listing carried it. It is not resolved by this route: the
 //      agent admits it exactly as it admits every other path, and a path outside the folders the settings name is its
@@ -94,6 +96,11 @@ inline constexpr std::string_view kInvalidRequestCode = "invalid_request";
 inline constexpr std::string_view kAgentUnavailableCode = "agent_unavailable";
 inline constexpr std::string_view kAgentNotImplementedCode = "agent_not_implemented";
 inline constexpr std::string_view kAgentFailedCode = "agent_failed";
+inline constexpr std::string_view kNotReadyCode = "not_ready";
+
+// How often one request asks the agent for a picture that is still being built. The agent waits kThumbnailAnswerWait
+// for it each time, so this is about ten seconds.
+inline constexpr int kMaxQuestions = 10;
 
 // The ceiling on one picture this route will read and send: the agent's own storage bound, so a file it would not have
 // written is one this route would not serve.

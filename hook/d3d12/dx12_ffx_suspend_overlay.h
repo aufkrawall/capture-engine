@@ -3,7 +3,13 @@
 #include <d3d12.h>
 #include <dxgi.h>
 
+#include <cstddef>
+#include <cstdint>
+
+#include "hook/overlay/dx12_draw_record.h"
 #include "hook/overlay/graph_scroll_policy.h"
+
+class OverlayAdapter;
 
 namespace ce::dx12_ffx_suspend_overlay {
 
@@ -25,6 +31,8 @@ struct RenderRequest {
     // False records only the requested clear/transitions, or only the inline completion marker when clear is
     // also false. The FSR handoffs use a marker-only submit to prove the new route before it may blend pixels.
     bool renderOverlay = true;
+    // With renderOverlay false: this output's overlay was prepared for its Present (PrepareOutput).
+    bool overlayAtPresent = false;
     GraphOutputContext graphOutput;
     // True only when targetResource (or the proxy's current backbuffer) is a final presented output backbuffer
     // owned by this route. Must remain false for FFX UI textures and marker-only activation probes.
@@ -62,6 +70,43 @@ struct RenderRequest {
 bool Render(const RenderRequest& request);
 enum class RenderOutcome { kRendered, kBusy, kFailed };
 RenderOutcome RenderWithOutcome(const RenderRequest& request);
+
+// An overlay recorded while the runtime composes an output and submitted only at that output's Present, above whatever
+// else drew in between (dx12_hook_fsr_layer_order.cpp). Nothing here keeps a swapchain or a back buffer alive.
+struct OutputRequest {
+    // Exactly one of the two. The swapchain selects the final-batch route's own renderer, which has to exist already;
+    // the adapter draws for the present callback, through lists EnsureOutputLists created.
+    IDXGISwapChain* swapChain = nullptr;
+    OverlayAdapter* overlay = nullptr;
+    ID3D12CommandQueue* queue = nullptr;  // owns the target's swapchain
+    ID3D12Resource* target = nullptr;     // the back buffer the output is composed into, presented next
+    bool hdr = false;                     // final-batch route only: the adapter's owner sets its own
+    GraphOutputContext graphOutput;
+    bool drawOverlay = true;  // false: only the completion marker, which changes no pixel
+};
+struct PreparedOutput {
+    const void* renderer = nullptr;  // null: nothing is prepared
+    size_t slot = 0;
+    uint32_t marker = 0;
+    ID3D12Resource* target = nullptr;  // identity
+    CustomOverlay::DX12DrawRecord draw;
+};
+// The command lists `overlay` needs to draw a callback output at its Present. Cheap once they exist.
+bool EnsureOutputLists(ID3D12CommandQueue* queue, ID3D12Resource* target, OverlayAdapter* overlay);
+// False when the overlay has to be drawn right away instead; nothing is pending then.
+bool PrepareOutput(const OutputRequest& request, PreparedOutput* prepared);
+// Every successful PrepareOutput ends in one of these. A renderer retired in between still submits: its lists are
+// complete, and the Present they belong to is running. False: not submitted, and discarded.
+bool SubmitPreparedOutput(const PreparedOutput& prepared, SubmitCommandListCallback submit);
+void DiscardPreparedOutput(const PreparedOutput& prepared);
+// How far the GPU got with a submitted output. Unknown once its renderer is gone.
+enum class OutputProgress { kPending, kCompleted, kUnknown };
+OutputProgress ProgressOf(const PreparedOutput& submitted);
+// The same overlay drawn into `list`, onto `copy` (R8/R10/FP16 like the output, in COMMON): the recording's copy of an
+// output whose own overlay follows at the Present. The final-batch renderer only, whose queue `list` has to go to.
+// Discard `painted` when it does not; nothing else has to be done once it was submitted.
+bool PaintOutputCopy(const OutputRequest& request, ID3D12GraphicsCommandList* list, ID3D12Resource* copy,
+                     PreparedOutput* painted);
 
 // Latches true after at least one inline-marker submission for this swapchain key reaches its command-list tail
 // on the GPU. Later in-flight outputs do not erase that route proof; their allocator/upload slots are guarded

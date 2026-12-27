@@ -250,6 +250,20 @@ class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, She
         self.assertIn("Open", actions, "screenshot toast offers Open")
         self.assertIn("Show in folder", actions, "screenshot toast offers Show in folder")
 
+    def test_5c_a_failure_stays_until_it_is_closed(self) -> None:
+        # A user saw a red message go before it could be read. Revert: errors left after four seconds like any toast.
+        errors = "[...document.querySelectorAll('.toast--error')].map(t => t.textContent)"
+        self.page.evaluate("(() => { window.__timeouts = []; window.__setTimeout = window.setTimeout; "
+                           "window.setTimeout = (run, ms) => { window.__timeouts.push(ms); return window.__setTimeout(run, ms); }; "
+                           "ce.shell.toast('First failure', 'error'); ce.shell.toast('First failure', 'error'); "
+                           "window.setTimeout = window.__setTimeout; })()")
+        self.assertEqual(self.page.evaluate(errors), ["First failure"], "the same failure is shown once")
+        self.assertEqual(self.page.evaluate("window.__timeouts"), [], "nothing takes it away on its own")
+        self.page.evaluate("[2, 3, 4].forEach(n => ce.shell.toast('Failure ' + n, 'error'))")
+        self.assertEqual(self.page.evaluate(errors), ["Failure 2", "Failure 3", "Failure 4"], "the newest ones")
+        self.page.evaluate("document.querySelectorAll('.toast--error .toast__close').forEach(b => b.click())")
+        self.assertEqual(self.page.evaluate(errors), [], "and each is closed by its own button")
+
     def test_6_the_theme_survives_a_reload(self) -> None:
         before = self.page.evaluate("document.documentElement.dataset.theme")
         self.page.evaluate(f"{THEME_BUTTON_JS}.click()")

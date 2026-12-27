@@ -9,6 +9,7 @@
 #include "hook/metrics/hook_cpu_cost.h"
 #include "dx12_hook_ecl_forward.h"
 #include "dx12_hook_ecl_shared.h"
+#include "dx12_hook_fsr_layer_order.h"
 
 // Submissions whose queue the frame-generation fast path did not recognise, and which
 // therefore re-ran queue registration. Reported once per second next to ECL timing.
@@ -87,6 +88,10 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
         }
         return;
     }
+
+    // One thread-local read unless this thread is between an FSR output's composition and its Present.
+    if (dx12_hook_s_insideCEOverlayECLDepth == 0)
+        DX12_NoteFsrOutputSubmission(pThis, CE_RETURN_ADDRESS(), ce::dx12_ecl_forward::recursionDepth > 0);
 
     // No-callback FSR composition: configured, or still running for a frame the topmost route owns - the game's
     // switch to a present callback takes effect with its next frame, not with the configure call.

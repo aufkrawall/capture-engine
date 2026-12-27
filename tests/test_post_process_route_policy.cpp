@@ -200,7 +200,7 @@ TEST(PostProcessRoutePolicy, FsrSuspendOverlayOnlyRecordsPostProcessOnFinalDrawn
     EXPECT_FALSE(MayRecordFsrSuspendOverlayPostProcess(
         FsrSuspendOverlayPostProcessInputs{/*applyPostProcess=*/false, /*renderOverlay=*/true,
                                            /*clearTransparent=*/false}));
-    // Marker-only activation probes (no-callback or below-foreign-chain bootstrap): renderOverlay is false.
+    // Marker-only activation probe of the no-callback route: renderOverlay is false.
     EXPECT_FALSE(MayRecordFsrSuspendOverlayPostProcess(
         FsrSuspendOverlayPostProcessInputs{/*applyPostProcess=*/true, /*renderOverlay=*/false,
                                            /*clearTransparent=*/false}));
@@ -211,6 +211,20 @@ TEST(PostProcessRoutePolicy, FsrSuspendOverlayOnlyRecordsPostProcessOnFinalDrawn
     EXPECT_FALSE(MayRecordFsrSuspendOverlayPostProcess(
         FsrSuspendOverlayPostProcessInputs{/*applyPostProcess=*/true, /*renderOverlay=*/true,
                                            /*clearTransparent=*/true}));
+}
+
+// The overlay goes last, at the output's Present (fsr_layer_order.h): the picture is still finished in the runtime's
+// composition, below every other overlay, and only there.
+TEST(PostProcessRoutePolicy, AnOverlayDrawnAtThePresentLeavesThePostProcessInTheComposition) {
+    FsrSuspendOverlayPostProcessInputs in;
+    in.applyPostProcess = true;
+    in.overlayAtPresent = true;
+    EXPECT_TRUE(MayRecordFsrSuspendOverlayPostProcess(in));
+    in.clearTransparent = true;
+    EXPECT_FALSE(MayRecordFsrSuspendOverlayPostProcess(in));
+    in.clearTransparent = false;
+    in.applyPostProcess = false;
+    EXPECT_FALSE(MayRecordFsrSuspendOverlayPostProcess(in)) << "display gamma off, or HDR";
 }
 
 // Talos 20261019_195220: after an explicit Streamline OFF, the PostSL keep-alive drew and sharpened every Present

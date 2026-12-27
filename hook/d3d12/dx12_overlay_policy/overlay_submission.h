@@ -631,6 +631,8 @@ enum class NoCallbackFSRFGOverlayRoute {
 // composites post-interpolation on its own queue with the same game-queue->present sync the game's own HUD
 // already rides. That path never touches AMD's runtime queue, so it is always selected here — never the
 // backbuffer submit.
+// What this rules out is ProcessFrame's submission with its fence Signal and CPU wait. The final-batch route and the
+// list submitted at an output's Present (dx12_hook_fsr_layer_order.h) use that queue with neither.
 //
 // The kMinimalBackbuffer route remains ONLY for a no-callback composition window where AMD does NOT own the
 // swapchain (defensive escape hatch / non-runtime-owned harness paths). There, the backbuffer submit is safe;

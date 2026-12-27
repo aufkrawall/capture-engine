@@ -19,6 +19,8 @@
 #include <unordered_map>
 
 #include "ddraw_hook_internal.h"
+#include "ddraw_hook_overlay_panel.h"
+#include "ddraw_late_attach_policy.h"
 #include "common/overlay/overlay_cpu_raster.h"
 
 // Eight entries cover the configured maximum six-image DirectDraw flip chain
@@ -60,4 +62,7 @@ struct DDrawCapture::DDrawCompositeState {
     // every pass, so the memo never outlives the palette it was built against.
     std::unordered_map<uint32_t, uint8_t> paletteQuantizeCache;
     uint32_t useCounter = 0;
+    ce::ddraw_late_attach::CompositeRoute route;
+    DDrawOverlayPanel panel;
+    int64_t lastPictureUs = 0;  // the previous composited whole picture
 };

@@ -93,6 +93,25 @@ class ShellPageSteps:
         self.page.screenshot("3_telemetry_target")
         self.assertIn("Direct3D 12", self.page.evaluate("document.querySelector('.rows').textContent"))
 
+    def test_3b_a_game_that_shows_nothing_gets_a_hint(self) -> None:
+        hint = ("[...document.querySelectorAll('.card__body .empty')].find("
+                "p => p.textContent.includes('has not seen it draw'))")
+        self.send("target off")
+        self.page.wait_for("!ce.chrome.status()?.target", "no hooked game")
+        self.send("target silent")
+        self.page.wait_for("ce.chrome.status()?.target?.graphicsApi === 'none'", "a hooked game without a picture")
+        self.assertTrue(self.page.evaluate(f"{hint}.hidden"), "a game that is still starting")
+        self.send("target off")
+        self.page.wait_for("!ce.chrome.status()?.target", "no hooked game again")
+        # The readings do not change any more after this one, so the hint has to come on its own.
+        self.page.evaluate("ce.home.silentGameMs = 1")
+        self.send("target silent")
+        self.page.wait_for(f"!{hint}.hidden", "the hint to restart the game")
+        self.page.screenshot("3b_silent_game")
+        self.send("target on")
+        self.page.wait_for(f"{hint}.hidden", "the hint gone with the first picture")
+        self.page.evaluate("ce.home.silentGameMs = 20000")
+
     def test_4_start_and_stop_recording(self) -> None:
         # What the runtime did not measure takes no place; what it did measure appears while the recording runs.
         self.send("telemetry off")

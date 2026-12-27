@@ -207,9 +207,9 @@ void InjectionManager::ScanExistingProcesses() {
                     // the Vulkan layer loads only at a game's vkCreateInstance, and a colour space set before the
                     // hook arrived cannot be read back (session 20261212_092059: "DX12", washed-out HDR shot).
                     LogWarn("[Scan] Late attach to %s (PID: %lu): it was running before it became a target. "
-                            "Overlay and capture work; a Vulkan game gets no Capture Engine Vulkan layer and an HDR "
-                            "colour space set earlier stays unknown until the game restarts with Capture Engine "
-                            "running",
+                            "Whether its overlay and capture start now is in its hook log. Until the game restarts "
+                            "with Capture Engine running, a Vulkan game gets no Capture Engine Vulkan layer and an "
+                            "HDR colour space set earlier stays unknown",
                             name.c_str(), (unsigned long)pe32.th32ProcessID);
                     pendingInjections.push_back(
                         {pe32.th32ProcessID, name, "StartupScan", GetTickCount64() + injection_kPendingInjectionDelayMs});

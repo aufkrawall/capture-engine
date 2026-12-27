@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// The shell: theme, sidebar, navigation, the page and its sections, the connection state, toasts, banners and the
+// The shell: theme, sidebar, navigation, the page and its sections, the connection state, banners and the
 // command palette. The live state chip, the Record button and the search box are js/shell_chrome.js.
 //
 // Ordering matters and is the reason this file starts with the theme rather than with the DOM: the stored
@@ -78,8 +78,7 @@
     // An open tab keeps its session alive, so this mostly follows CaptureEngine exiting or restarting; the idle
     // minute only ends a session no tab was connected to.
     const CLOSED_MESSAGE = 'Capture Engine closed this page. Click the tray icon to open it again.';
-    const TOAST_MS = 4000;
-    const TOAST_ACTION_MS = 7000;
+    const toast = ce.toasts.show;
 
     const els = {};
     const controls = {};
@@ -138,7 +137,6 @@
         els.apply = document.getElementById('apply-host');
         els.connectionText = document.getElementById('connection-text');
         els.connectionDot = document.getElementById('connection-dot');
-        els.toasts = document.getElementById('toasts');
         els.bannerHost = document.getElementById('banner-host');
     }
 
@@ -149,40 +147,6 @@
         els.connectionText.textContent = state === 'closed'
             ? CLOSED_MESSAGE
             : (CONNECTION_TEXT[state] || CONNECTION_TEXT.connecting);
-    }
-
-    function toast(message, kind, actions) {
-        if (typeof message !== 'string' || message === '' || !els.toasts) return;
-        const list = Array.isArray(actions) ? actions.filter(function (item) {
-            return item && typeof item.label === 'string' && typeof item.onClick === 'function';
-        }) : [];
-        let node;
-        if (list.length === 0) {
-            node = dom.el('div', { class: kind === 'error' ? 'toast toast--error' : 'toast', text: message });
-        } else {
-            const buttons = list.map(function (action) {
-                const button = dom.el('button', {
-                    class: 'button button--quiet toast__action',
-                    attrs: { type: 'button' },
-                    text: action.label
-                });
-                button.addEventListener('click', function () {
-                    action.onClick();
-                    node.remove();
-                });
-                return button;
-            });
-            node = dom.el('div', {
-                class: kind === 'error' ? 'toast toast--error toast--actions' : 'toast toast--actions'
-            }, [
-                dom.el('span', { class: 'toast__text', text: message }),
-                dom.el('div', { class: 'toast__actions' }, buttons)
-            ]);
-        }
-        els.toasts.appendChild(node);
-        window.setTimeout(function () {
-            node.remove();
-        }, list.length === 0 ? TOAST_MS : TOAST_ACTION_MS);
     }
 
     function fileActions(folder, payload) {

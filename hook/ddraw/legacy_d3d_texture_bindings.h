@@ -30,6 +30,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 
 namespace ce::legacy_d3d {
 
@@ -56,6 +57,7 @@ public:
             untrackedStageObserved_ = true;
             return false;
         }
+        boundStages_ |= 1u << stage;
         void* const previous = bindings_[stage];
         if (previous == texture) {
             return true;
@@ -75,6 +77,12 @@ public:
 
     void* Get(size_t stage) const {
         return stage < kTextureStageCount ? bindings_[stage] : nullptr;
+    }
+
+    // Whether Bind has seen this stage. On a device that existed before CE only
+    // a stage the application has bound since is known; the rest read as empty.
+    bool Knows(size_t stage) const {
+        return stage < kTextureStageCount && (boundStages_ & (1u << stage)) != 0;
     }
 
     // True while every binding the device holds is one CE owns a reference to.
@@ -97,10 +105,12 @@ public:
             }
         }
         untrackedStageObserved_ = false;
+        boundStages_ = 0;
     }
 
 private:
     std::array<void*, kTextureStageCount> bindings_{};
+    uint32_t boundStages_ = 0;
     bool untrackedStageObserved_ = false;
 };
 
