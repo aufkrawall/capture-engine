@@ -94,11 +94,14 @@ ThumbnailBuilder::Slot* ThumbnailBuilder::FindLocked(const ThumbnailKey& key) co
 ThumbnailBuild ThumbnailBuilder::CollectLocked(const Slot* slot) {
     const auto found = std::find_if(slots_.begin(), slots_.end(),
                                     [slot](const std::unique_ptr<Slot>& candidate) { return candidate.get() == slot; });
-    if (found == slots_.end() || !(*found)->build.has_value())
+    if (found == slots_.end())
+        throw std::logic_error("Cannot collect an unknown thumbnail");
+    auto& ready = (*found)->build;
+    if (!ready)
         throw std::logic_error("Cannot collect an unfinished thumbnail");
+    ThumbnailBuild build = std::move(*ready);
     // The build was reported under the lock this call holds, so the thread has nothing left to wait for.
     (*found)->thread.join();
-    ThumbnailBuild build = std::move(*(*found)->build);
     slots_.erase(found);
     return build;
 }
