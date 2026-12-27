@@ -248,6 +248,35 @@ TEST_F(RecordingRecoveryFailureTest, ASpoolThatCannotBeReadNowIsTriedAgain) {
     }
 }
 
+// Whether there is a spool could not be found out, and that was taken for "there is none": the only copy of the
+// recording was deleted, or the part of it that was on the local drive was left out. A folder in the spool's place
+// refuses to be opened like a file whose drive does not answer.
+TEST_F(RecordingRecoveryFailureTest, ASpoolNobodyCanAskAboutIsNotTakenForNone) {
+    std::string skip;
+    const Bytes recording = Crashed(L"mkv", {{"pcm_s16le", 3.0}}, &skip);
+    if (!skip.empty())
+        GTEST_SKIP() << skip;
+    for (const bool targetGone : {false, true}) {
+        SCOPED_TRACE(targetGone ? "the staging file is gone" : "the staging file has the beginning");
+        const std::filesystem::path staging = Save(targetGone ? Bytes{} : recording, L"mkv");
+        if (targetGone)
+            std::filesystem::remove(staging);
+        const std::filesystem::path spool = ce::mux::SpoolPathForStaging(staging, SpoolDirectory());
+        std::filesystem::create_directories(spool);
+        const RecoveryReport blocked = ce::media::RecoverInterruptedRecording(staging, nullptr, SpoolDirectory());
+        EXPECT_EQ(blocked.outcome, RecoveryOutcome::kFailed) << blocked.detail;
+        EXPECT_FALSE(ce::media::RecoveryIsTerminal(blocked.outcome)) << "asked again at the next start";
+        EXPECT_EQ(std::filesystem::exists(staging), !targetGone);
+
+        std::filesystem::remove(spool);
+        ASSERT_EQ(WriteSpool(staging, 0, recording, {}), spool);
+        const RecoveryReport report = ce::media::RecoverInterruptedRecording(staging, nullptr, SpoolDirectory());
+        ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+        EXPECT_GT(report.endUs, 2000000);
+        std::filesystem::remove(report.output);
+    }
+}
+
 // FFmpeg says "end of file" to a fragment it cannot parse, with the rest of the recording behind it.
 TEST_F(RecordingRecoveryFailureTest, ADamagedRecordingIsRepairedUpToTheDamageAndKept) {
     std::string skip;

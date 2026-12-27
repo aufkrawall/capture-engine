@@ -34,6 +34,10 @@ using ce::media::RecoveryOutcome;
 using ce::media::RecoveryReport;
 using namespace ce::test::recording;
 
+bool SpoolExists(const std::filesystem::path& staging, const std::filesystem::path& spoolDirectory) {
+    return std::filesystem::exists(ce::mux::SpoolPathForStaging(staging, spoolDirectory));
+}
+
 class RecordingRecoveryTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -261,7 +265,7 @@ TEST_F(RecordingRecoveryTest, ResilientOutputSinkReplaysSpooledTailAndTrailerWhe
 
     EXPECT_TRUE(sink.UsedSpool());
     EXPECT_FALSE(sink.HasPendingSpool());
-    EXPECT_FALSE(ce::mux::HasSpoolForStaging(staging, spoolDir));
+    EXPECT_FALSE(SpoolExists(staging, spoolDir));
 
     int64_t durationUs = 0;
     bool seekable = false;
@@ -320,7 +324,7 @@ TEST_F(RecordingRecoveryTest, UnreachableTargetAtCloseKeepsFinalizedSpoolAndReco
     EXPECT_EQ(sink.Close(&format->pb), 0);
     avformat_free_context(format);
     EXPECT_TRUE(sink.HasPendingSpool());
-    EXPECT_TRUE(ce::mux::HasSpoolForStaging(staging, spoolDir));
+    EXPECT_TRUE(SpoolExists(staging, spoolDir));
 
     if (blocker != INVALID_HANDLE_VALUE) {
         UnlockFile(blocker, 0, 0, 0xFFFFFFFFu, 0xFFFFFFFFu);
@@ -331,7 +335,7 @@ TEST_F(RecordingRecoveryTest, UnreachableTargetAtCloseKeepsFinalizedSpoolAndReco
     ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
     EXPECT_EQ(report.detail, "") << "a recording that was cut off is not a damaged one";
     EXPECT_FALSE(std::filesystem::exists(staging));
-    EXPECT_FALSE(ce::mux::HasSpoolForStaging(staging, spoolDir));
+    EXPECT_FALSE(SpoolExists(staging, spoolDir));
     ASSERT_TRUE(std::filesystem::exists(report.output));
 
     int64_t durationUs = 0;

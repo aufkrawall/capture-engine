@@ -66,7 +66,9 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
   the middle, packets without a usable common end and a file over 1 MiB without a readable packet keep the original as
   `capture_incomplete_*`.
 - **A damaged spool** gives back the records in front of the damage; the spool stays, because what follows the damage
-  exists nowhere else. A spool or size that cannot be read at the moment is `kFailed`, not corruption.
+  exists nowhere else. A spool or size that cannot be read at the moment is `kFailed`, not corruption. Whether there is a
+  spool is only known from opening it: "not found" means none, every other error means unknown and `kFailed`. There is no
+  separate existence check any more, because its error read as "none" and the spool was deleted.
 - **Runtime:** `ce::role::RecoverInterruptedRecordings` walks the journal (loads mediaengine scoped, only with entries);
   the engine runs it on a worker after READY, after a failed recording, and after any degraded/failed finalization
   (`engine_recovery.cpp`, `Engine::ReportFinalizations`), publishes `CE_EVENT_RECORDING_RECOVERED`, cancels at

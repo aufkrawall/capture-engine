@@ -25,14 +25,13 @@ std::filesystem::path SpoolDirectoryForThisUser();
 std::filesystem::path SpoolPathForStaging(const std::filesystem::path& stagingPath,
                                           const std::filesystem::path& spoolDirectory = {});
 
-bool HasSpoolForStaging(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory = {});
-
 // What a spool can do for a staging file that no longer exists.
 enum class SpoolContent {
     kNothing,     // there is none, or its writer ended before the first record
     kWholeFile,   // it holds the file from its first byte
     kTail,        // it holds what follows a beginning that was only in the staging file
-    kUnreadable,  // it is there but cannot be read (now), which says nothing about what it holds
+    // It cannot be read now, or nobody can say whether there is one. That says nothing about what it holds.
+    kUnreadable,
 };
 SpoolContent InspectSpool(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory = {});
 void RemoveSpoolForStaging(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory = {});

@@ -18,6 +18,10 @@ extern "C" {
 
 namespace {
 
+bool SpoolExists(const std::filesystem::path& staging, const std::filesystem::path& spoolDirectory) {
+    return std::filesystem::exists(ce::mux::SpoolPathForStaging(staging, spoolDirectory));
+}
+
 class ResilientOutputSinkTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -65,7 +69,7 @@ protected:
         ASSERT_TRUE(sink.IsSpooling());
         ASSERT_EQ(sink.Close(&io), 0);
         ASSERT_TRUE(sink.HasPendingSpool());
-        ASSERT_TRUE(ce::mux::HasSpoolForStaging(staging_, options_.spoolDirectory));
+        ASSERT_TRUE(SpoolExists(staging_, options_.spoolDirectory));
     }
 
     void ExpectRecoveryPayload() {
@@ -77,7 +81,7 @@ protected:
         std::ifstream file(staging_, std::ios::binary);
         const std::string actual{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         EXPECT_EQ(actual, kPayload);
-        EXPECT_FALSE(ce::mux::HasSpoolForStaging(staging_, options_.spoolDirectory));
+        EXPECT_FALSE(SpoolExists(staging_, options_.spoolDirectory));
     }
 
     static void Write(AVIOContext* io, const std::string& bytes) {
@@ -113,7 +117,7 @@ TEST_F(ResilientOutputSinkTest, OpeningNextRecordingPreservesPreviousRecoverySpo
     std::ofstream(next, std::ios::binary).close();
     AVIOContext* io = nullptr;
     ASSERT_EQ(sink.Open(next, &io, options_), 0);
-    EXPECT_TRUE(ce::mux::HasSpoolForStaging(staging_, options_.spoolDirectory));
+    EXPECT_TRUE(SpoolExists(staging_, options_.spoolDirectory));
     sink.Discard(&io);
     ExpectRecoveryPayload();
 }
@@ -130,7 +134,7 @@ TEST_F(ResilientOutputSinkTest, ExplicitCancellationDiscardsPendingSpool) {
     ce::mux::ResilientOutputSink sink;
     WriteAndClose(sink);
     sink.Discard();
-    EXPECT_FALSE(ce::mux::HasSpoolForStaging(staging_, options_.spoolDirectory));
+    EXPECT_FALSE(SpoolExists(staging_, options_.spoolDirectory));
 }
 
 TEST_F(ResilientOutputSinkTest, LiveReplayRetainsTheDestinationAndSupportsAnotherOutageAndTrailerPatch) {
@@ -148,7 +152,7 @@ TEST_F(ResilientOutputSinkTest, LiveReplayRetainsTheDestinationAndSupportsAnothe
     Write(io, "-second");
     ASSERT_FALSE(sink.IsSpooling());
     EXPECT_EQ(TargetBytes(), "first-second");
-    EXPECT_FALSE(ce::mux::HasSpoolForStaging(staging_, options_.spoolDirectory));
+    EXPECT_FALSE(SpoolExists(staging_, options_.spoolDirectory));
 
     LockTarget();
     Write(io, "-third");
