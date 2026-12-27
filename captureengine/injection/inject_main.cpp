@@ -66,7 +66,14 @@ static bool IsProcessAlive(uint32_t processId) {
 // Retires the source whose process was found to have ended. A game that has attached since keeps its place and all it
 // published (SharedMemoryLayout::RetireSource). Returns whether there is no source any more.
 static bool RetireEndedHookSource(SharedMemoryLayout* sharedMemory, const SourceClaim& ended) {
-    const bool retired = sharedMemory->RetireSource(ended);
+    char cancelledEvent[128]{};
+    const bool retired = sharedMemory->RetireSource(ended, cancelledEvent, sizeof(cancelledEvent));
+    if (cancelledEvent[0] != '\0') {
+        if (HANDLE event = OpenEventA(EVENT_MODIFY_STATE, FALSE, cancelledEvent)) {
+            SetEvent(event);
+            CloseHandle(event);
+        }
+    }
     if (retired)
         ClearPublicationTarget();
     LogInfo("[Inject] Hook source process exited (PID: %lu attachment=%lu); %s",

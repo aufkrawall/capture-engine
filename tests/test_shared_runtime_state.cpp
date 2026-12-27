@@ -744,7 +744,9 @@ TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWri
     const SourceClaim gameA = layout->BeginSource(100);
     ASSERT_TRUE(layout->runtimeState.PostScreenshotRequest(9, gameA.pid, "path", "Local\\CE_NoSuchEvent",
                                                            gameA.attachment));
-    layout->BeginSource(200);
+    char cancelledEvent[128]{};
+    layout->BeginSource(200, cancelledEvent, sizeof(cancelledEvent));
+    EXPECT_STREQ(cancelledEvent, "Local\\CE_NoSuchEvent");
     EXPECT_EQ(layout->runtimeState.screenshotRequestId.load(), 0u);
     EXPECT_EQ(layout->runtimeState.screenshotCompletedRequestId.load(), 9u);
     EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Failed));
@@ -755,7 +757,18 @@ TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWri
     ASSERT_TRUE(layout->runtimeState.PostScreenshotRequest(10, gameA2.pid, "path", "Local\\CE_NoSuchEvent",
                                                            gameA2.attachment));
     ASSERT_TRUE(layout->ClaimScreenshotRequest(gameA2.pid, 10));
-    layout->BeginSource(200);
+    char writingEvent[128]{};
+    layout->BeginSource(200, writingEvent, sizeof(writingEvent));
+    EXPECT_STREQ(writingEvent, "");
     EXPECT_EQ(layout->runtimeState.screenshotRequestId.load(), 10u);
     EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Writing));
+
+    // Withdrawing a same-PID request on reattachment also returns its event name so a waiter without SYNCHRONIZE wakes.
+    const SourceClaim gameB = layout->BeginSource(300);
+    ASSERT_TRUE(layout->runtimeState.PostScreenshotRequest(11, gameB.pid, "path", "Local\\CE_ReattachEvent",
+                                                           gameB.attachment));
+    char withdrawnEvent[128]{};
+    layout->AttachSource(300, withdrawnEvent, sizeof(withdrawnEvent));
+    EXPECT_STREQ(withdrawnEvent, "Local\\CE_ReattachEvent");
+    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Idle));
 }

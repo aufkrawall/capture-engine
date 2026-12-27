@@ -463,22 +463,25 @@ public:
         return source_.Get().pid;
     }
     // A hook attached and makes its process the source, whoever was before.
-    SourceClaim BeginSource(uint32_t pid) {
-        ForgetProcessBefore(pid);
+    SourceClaim BeginSource(uint32_t pid, char* cancelledScreenshotEvent = nullptr,
+                            size_t cancelledScreenshotEventCap = 0) {
+        ForgetProcessBefore(pid, cancelledScreenshotEvent, cancelledScreenshotEventCap);
         const SourceClaim claim = source_.Begin(pid);
-        CancelStalePendingScreenshot();
+        CancelStalePendingScreenshot(cancelledScreenshotEvent, cancelledScreenshotEventCap);
         return claim;
     }
     // The same, unless a recording is made of another game: that one keeps the place, as its recording would stand still
     // without it. False then; TakeSourcePlace() tries again later.
-    bool AttachSource(uint32_t pid) {
-        ForgetProcessBefore(pid);
-        return TakeSourcePlace(pid);
+    bool AttachSource(uint32_t pid, char* cancelledScreenshotEvent = nullptr,
+                      size_t cancelledScreenshotEventCap = 0) {
+        ForgetProcessBefore(pid, cancelledScreenshotEvent, cancelledScreenshotEventCap);
+        return TakeSourcePlace(pid, cancelledScreenshotEvent, cancelledScreenshotEventCap);
     }
-    bool TakeSourcePlace(uint32_t pid) {
+    bool TakeSourcePlace(uint32_t pid, char* cancelledScreenshotEvent = nullptr,
+                         size_t cancelledScreenshotEventCap = 0) {
         if (!source_.BeginUnlessHeld(pid))
             return false;
-        CancelStalePendingScreenshot();
+        CancelStalePendingScreenshot(cancelledScreenshotEvent, cancelledScreenshotEventCap);
         return true;
     }
     // Before a frame of `source` goes into a recording, which keeps to its game from then on. False: another game has the
@@ -504,20 +507,22 @@ public:
         return source_.ClaimVacant(pid);
     }
     // The hook of `pid` stops speaking for its process. What another game has published since stays.
-    void ReleaseSource(uint32_t pid) {
+    void ReleaseSource(uint32_t pid, char* cancelledScreenshotEvent = nullptr,
+                       size_t cancelledScreenshotEventCap = 0) {
         presentedColors_.Withdraw(pid);
         if (source_.Release(pid))
-            CancelStalePendingScreenshot();
+            CancelStalePendingScreenshot(cancelledScreenshotEvent, cancelledScreenshotEventCap);
     }
     // The source's process has ended, and with it everything it published. False, and nothing touched, when the next
     // game had already taken its place.
-    bool RetireSource(const SourceClaim& ended) {
+    bool RetireSource(const SourceClaim& ended, char* cancelledScreenshotEvent = nullptr,
+                      size_t cancelledScreenshotEventCap = 0) {
         if (!source_.Retire(ended))
             return false;
         presentedColors_.Withdraw(ended.pid);
         uint32_t adapterOwner = ended.pid;
         luidSourcePid_.compare_exchange_strong(adapterOwner, 0, std::memory_order_acq_rel);
-        runtimeState.WithdrawScreenshotRequestOf(ended.pid);
+        runtimeState.WithdrawScreenshotRequestOf(ended.pid, cancelledScreenshotEvent, cancelledScreenshotEventCap);
         return true;
     }
     // What ended processes left behind that never were the source, or are it no more. The host asks for it regularly.
@@ -586,14 +591,17 @@ public:
 private:
     // A process id may have been another game's: its report would speak for the new one until that presents, and a
     // screenshot asked of it would show the new one.
-    void ForgetProcessBefore(uint32_t pid) {
+    void ForgetProcessBefore(uint32_t pid, char* cancelledScreenshotEvent = nullptr,
+                             size_t cancelledScreenshotEventCap = 0) {
         presentedColors_.Withdraw(pid);
-        runtimeState.WithdrawScreenshotRequestOf(pid);
+        runtimeState.WithdrawScreenshotRequestOf(pid, cancelledScreenshotEvent, cancelledScreenshotEventCap);
     }
 
-    void CancelStalePendingScreenshot() {
+    void CancelStalePendingScreenshot(char* cancelledScreenshotEvent = nullptr,
+                                      size_t cancelledScreenshotEventCap = 0) {
         const SourceClaim source = GetSource();
-        runtimeState.CancelPendingScreenshotIfNotFor(source.pid, source.attachment);
+        runtimeState.CancelPendingScreenshotIfNotFor(source.pid, source.attachment, cancelledScreenshotEvent,
+                                                     cancelledScreenshotEventCap);
     }
 
 public:

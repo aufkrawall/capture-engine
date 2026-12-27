@@ -93,20 +93,27 @@ TEST(ScreenshotSourceTest, DesktopScreenshotSkipsDeadInjectedSourceWithoutWaitin
     const size_t livenessCheck = body.find("IsSourceProcessAlive(sourcePid)", idleCheck);
     const size_t deadSourceReset = body.find("ResetScreenshotRequestState(sharedMemory)", livenessCheck);
     const size_t requestPublish = body.find("PostScreenshotRequest(requestId, sourcePid,", deadSourceReset);
-    const size_t wait = body.find("WaitForMultipleObjects", requestPublish);
-    const size_t sourceCancel = body.find("CancelPendingScreenshotIfNotFor(", wait);
+    const size_t sourceCancel = body.find("CancelPendingScreenshotIfNotFor(", requestPublish);
+    const size_t wait = body.find("WaitForMultipleObjects", sourceCancel);
+    const size_t completedCheck = body.find("screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId",
+                                            wait);
     ASSERT_NE(sourcePid, std::string::npos);
     ASSERT_NE(idleCheck, std::string::npos);
     ASSERT_NE(livenessCheck, std::string::npos);
     ASSERT_NE(deadSourceReset, std::string::npos);
     ASSERT_NE(requestPublish, std::string::npos);
-    ASSERT_NE(wait, std::string::npos);
     ASSERT_NE(sourceCancel, std::string::npos);
+    ASSERT_NE(wait, std::string::npos);
+    ASSERT_NE(completedCheck, std::string::npos);
     EXPECT_LT(idleCheck, livenessCheck);
     EXPECT_LT(livenessCheck, deadSourceReset);
     EXPECT_LT(deadSourceReset, requestPublish);
-    EXPECT_LT(requestPublish, wait);
-    EXPECT_LT(wait, sourceCancel);
+    EXPECT_LT(requestPublish, sourceCancel);
+    EXPECT_LT(sourceCancel, wait);
+    EXPECT_LT(wait, completedCheck);
+    EXPECT_EQ(body.find("sliceMs"), std::string::npos) << "wait must be event-driven, not 100 ms polled";
+    EXPECT_EQ(body.find("waitResult == WAIT_OBJECT_0 &&"), std::string::npos)
+        << "must trust authoritative screenshotCompletedRequestId even if the wait ended via exit or deadline";
 }
 
 TEST(ScreenshotSourceTest, SourceLivenessHelperOnlyTreatsProvenDeadProcessesAsDead) {

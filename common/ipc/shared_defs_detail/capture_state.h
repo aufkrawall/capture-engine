@@ -612,8 +612,10 @@ struct alignas(8) CaptureState {
     }
 
     // Cancels a Pending screenshot request whose target no longer matches the active session source, returning true
-    // when it transitioned Pending -> Failed (ERROR_CANCELLED).
-    bool CancelPendingScreenshotIfNotFor(uint32_t activePid, uint32_t activeAttachment) {
+    // when it transitioned Pending -> Failed (ERROR_CANCELLED). When provided, copies the completion event name so the
+    // caller can wake the waiter immediately without polling.
+    bool CancelPendingScreenshotIfNotFor(uint32_t activePid, uint32_t activeAttachment,
+                                         char* eventNameOut = nullptr, size_t eventNameCap = 0) {
         const uint64_t request = screenshotRequestId.load(std::memory_order_acquire);
         if (request == 0)
             return false;
@@ -630,6 +632,10 @@ struct alignas(8) CaptureState {
             screenshotStatus.compare_exchange_strong(failed, pending, std::memory_order_acq_rel);
             return false;
         }
+        if (eventNameOut && eventNameCap > 0) {
+            std::strncpy(eventNameOut, screenshotCompletionEventName, eventNameCap - 1);
+            eventNameOut[eventNameCap - 1] = '\0';
+        }
         screenshotError.store(1223u, std::memory_order_relaxed);  // ERROR_CANCELLED
         screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None), std::memory_order_relaxed);
         screenshotCompletedRequestId.store(request, std::memory_order_release);
@@ -638,14 +644,22 @@ struct alignas(8) CaptureState {
     }
 
     // Withdraws the request meant for a game that has ended. The status leaves its waiting state last: until then
-    // nobody makes another request.
-    void WithdrawScreenshotRequestOf(uint32_t pid) {
+    // nobody makes another request. When provided, copies the completion event name so the caller can wake a waiter
+    // that could not open a SYNCHRONIZE handle to the ended process.
+    void WithdrawScreenshotRequestOf(uint32_t pid, char* eventNameOut = nullptr, size_t eventNameCap = 0) {
         uint64_t request = screenshotRequestId.load(std::memory_order_acquire);
-        if (pid == 0 || request == 0 || screenshotTargetPid.load(std::memory_order_acquire) != pid ||
-            !screenshotRequestId.compare_exchange_strong(request, 0, std::memory_order_acq_rel)) {
+        if (pid == 0 || request == 0 || screenshotTargetPid.load(std::memory_order_acquire) != pid)
             return;
-        }
+        char localEvent[sizeof(screenshotCompletionEventName)]{};
+        std::memcpy(localEvent, screenshotCompletionEventName, sizeof(localEvent));
+        localEvent[sizeof(localEvent) - 1] = '\0';
+        if (!screenshotRequestId.compare_exchange_strong(request, 0, std::memory_order_acq_rel))
+            return;
         screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Idle), std::memory_order_release);
+        if (eventNameOut && eventNameCap > 0) {
+            std::strncpy(eventNameOut, localEvent, eventNameCap - 1);
+            eventNameOut[eventNameCap - 1] = '\0';
+        }
     }
 
     bool IsInjectVideoCaptureRequested() const {

@@ -147,8 +147,20 @@ void MarkHookLifecycleBootstrapComplete() {
   g_HookLifecycleBootstrapComplete.store(true, std::memory_order_release);
 }
 
+void SignalCancelledScreenshotEvent(const char* eventName) {
+  if (!eventName || eventName[0] == '\0')
+    return;
+  HANDLE event = OpenEventA(EVENT_MODIFY_STATE, FALSE, eventName);
+  if (event) {
+    SetEvent(event);
+    CloseHandle(event);
+  }
+}
+
 void AttachAsSessionSource(SharedMemoryLayout& sharedMemory) {
-  const bool attached = sharedMemory.AttachSource(GetCurrentProcessId());
+  char cancelledEvent[128]{};
+  const bool attached = sharedMemory.AttachSource(GetCurrentProcessId(), cancelledEvent, sizeof(cancelledEvent));
+  SignalCancelledScreenshotEvent(cancelledEvent);
   g_SourcePlaceWanted.store(!attached, std::memory_order_release);
   if (!attached) {
     HookLogImportant("[InjectLifecycle] A recording of another game is running (source PID %u): this one is followed "
@@ -170,9 +182,12 @@ void ServiceSessionSource() {
   DWORD foregroundPid = 0;
   if (const HWND foreground = HookForegroundWindow())
     GetWindowThreadProcessId(foreground, &foregroundPid);
+  char cancelledEvent[128]{};
   if (ce::vulkan_renderer_policy::ShouldClaimVacantSource(
           g_InheritedRendererProcess.load(std::memory_order_acquire), foregroundPid, self) &&
-      (source == 0 ? sharedMemory->ClaimVacantSource(self) : sharedMemory->TakeSourcePlace(self))) {
+      (source == 0 ? sharedMemory->ClaimVacantSource(self)
+                   : sharedMemory->TakeSourcePlace(self, cancelledEvent, sizeof(cancelledEvent)))) {
+    SignalCancelledScreenshotEvent(cancelledEvent);
     HookLogImportant("[InjectLifecycle] %s and this game is in front: it is the source %s (presents %s)",
                      source == 0 ? "The session had no source" : "The recording of the other game has ended",
                      source == 0 ? "again" : "now", PresentedColorName(sharedMemory->PresentedColors().Of(self)));
@@ -200,7 +215,9 @@ bool DeactivateHookRuntimeAndWaitForHost(const char* reason, bool previousHostDi
   if (oldSharedMemory && !launcherOnly) {
     oldSharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectOverlayActive, false);
     oldSharedMemory->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagInjectOverlayPending, false);
-    oldSharedMemory->ReleaseSource(GetCurrentProcessId());
+    char cancelledEvent[128]{};
+    oldSharedMemory->ReleaseSource(GetCurrentProcessId(), cancelledEvent, sizeof(cancelledEvent));
+    SignalCancelledScreenshotEvent(cancelledEvent);
   }
   if (g_InjectDormantEvent) {
     SetEvent(g_InjectDormantEvent);

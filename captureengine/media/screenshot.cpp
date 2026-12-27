@@ -106,6 +106,15 @@ bool IsSourceProcessAlive(uint32_t processId) {
     return alive;
 }
 
+void SignalNamedScreenshotEvent(const char* eventName) {
+    if (!eventName || eventName[0] == '\0')
+        return;
+    if (HANDLE event = OpenEventA(EVENT_MODIFY_STATE, FALSE, eventName)) {
+        SetEvent(event);
+        CloseHandle(event);
+    }
+}
+
 void ResetScreenshotRequestState(SharedMemoryLayout* sharedMemory) {
     if (!sharedMemory)
         return;
@@ -212,33 +221,23 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
                                                               source.source.attachment))
             return false;
 
-        const HANDLE waits[] = {completionEvent.get(), sourceProcess.get()};
-        const DWORD waitCount = sourceProcess.get() ? 2u : 1u;
-        const uint64_t waitDeadline = GetTickCount64() + kHookScreenshotTimeoutMs;
-        DWORD waitResult = WAIT_TIMEOUT;
-        for (;;) {
-            const uint64_t now = GetTickCount64();
-            if (now >= waitDeadline)
-                break;
-            const DWORD sliceMs = static_cast<DWORD>((std::min<uint64_t>)(100u, waitDeadline - now));
-            waitResult = WaitForMultipleObjects(waitCount, waits, FALSE, sliceMs);
-            if (waitResult != WAIT_TIMEOUT)
-                break;
-            // Source transitioned away while the request was still pending (e.g. another game attached while A stayed
-            // alive): cancel immediately instead of waiting out the full 15 s hook timeout.
-            if (sharedMemory->GetSource() != source.source ||
-                sharedMemory->runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId) {
-                const auto pendingStatus = static_cast<ScreenshotRequestStatus>(
-                    sharedMemory->runtimeState.screenshotStatus.load(std::memory_order_acquire));
-                if (pendingStatus != ScreenshotRequestStatus::Writing) {
-                    const SourceClaim active = sharedMemory->GetSource();
-                    sharedMemory->runtimeState.CancelPendingScreenshotIfNotFor(active.pid, active.attachment);
-                    break;
-                }
+        // Close the TOCTOU window where another game became the session source after ReadSourcePresentation() and
+        // before PostScreenshotRequest(); if a transition already occurred, cancel and signal immediately.
+        const SourceClaim activeAfterPost = sharedMemory->GetSource();
+        if (activeAfterPost != source.source) {
+            char cancelledEvent[128]{};
+            if (sharedMemory->runtimeState.CancelPendingScreenshotIfNotFor(
+                    activeAfterPost.pid, activeAfterPost.attachment, cancelledEvent, sizeof(cancelledEvent))) {
+                SignalNamedScreenshotEvent(cancelledEvent);
             }
         }
+
+        const HANDLE waits[] = {completionEvent.get(), sourceProcess.get()};
+        const DWORD waitCount = sourceProcess.get() ? 2u : 1u;
+        const DWORD waitResult = WaitForMultipleObjects(waitCount, waits, FALSE, kHookScreenshotTimeoutMs);
+        // Trust the authoritative release-published terminal request id regardless of which wait handle fired, so a
+        // screenshot completed just as the target exited or the deadline elapsed is never discarded.
         const bool completed =
-            waitResult == WAIT_OBJECT_0 &&
             sharedMemory->runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId;
         const auto status = static_cast<ScreenshotRequestStatus>(
             sharedMemory->runtimeState.screenshotStatus.load(std::memory_order_acquire));
