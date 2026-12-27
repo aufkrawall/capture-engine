@@ -241,6 +241,28 @@ TEST_F(PreparedDx12ScreenshotTest, APreparedRequestIsServedByNobodyElseAndItsRea
     EXPECT_FALSE(held.Submit(queue_.Get())) << "submitted once";
 }
 
+// Both paths had seen the request as pending. The second one found the worker taken by the first and reported the first
+// one's request as busy, which woke the controller before the picture was there.
+TEST_F(PreparedDx12ScreenshotTest, ASecondPathCannotEndTheRequestTheFirstOneClaimed) {
+    constexpr uint64_t requestId = 43;
+    ASSERT_TRUE(PrepareRequest(directory_ / L"competing.part", requestId));
+    PreparedDx12Screenshot first;
+    ASSERT_TRUE(Prepare(first, requestId));
+
+    PreparedDx12Screenshot second;
+    EXPECT_FALSE(Prepare(second, requestId));
+    // What the callers do when their capture came to nothing.
+    CompleteScreenshotRequest(&shared_, requestId, ScreenshotRequestStatus::Failed, ERROR_READ_FAULT);
+    EXPECT_EQ(Status(), ScreenshotRequestStatus::Writing);
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().error, 0u);
+    EXPECT_EQ(WaitForSingleObject(event_.get(), 0), static_cast<DWORD>(WAIT_TIMEOUT));
+
+    ASSERT_TRUE(first.Submit(queue_.Get()));
+    ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
+    EXPECT_EQ(Status(), ScreenshotRequestStatus::Succeeded);
+    EXPECT_TRUE(std::filesystem::exists(directory_ / L"competing.ready"));
+}
+
 TEST_F(PreparedDx12ScreenshotTest, ABusyWorkerRefusesBeforeAnyGpuWorkAndKeepsNoReference) {
     constexpr uint64_t requestId = 37;
     ASSERT_TRUE(PrepareRequest(directory_ / L"busy.part", requestId));

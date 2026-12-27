@@ -574,9 +574,12 @@ struct alignas(8) CaptureState {
     uint64_t ScreenshotRequestFor(uint32_t pid, uint32_t currentSourceAttachment = 0) const;
     // `pid` starts to answer `requestId`: the only one, and not one that has replaced it since.
     bool ClaimScreenshotRequest(uint32_t pid, uint64_t requestId, uint32_t currentSourceAttachment = 0);
-    // Publishes how `requestId` ended. False when it has ended or been replaced: then nothing is written.
+    // For the one whose claim of `requestId` succeeded, and nobody else: how it ended. False when the controller or the end
+    // of the game was first, or another request is in place: then nothing is written.
     bool FinishScreenshotRequest(uint64_t requestId, ScreenshotRequestStatus status, uint32_t error,
                                  ScreenshotPayloadKind payload);
+    // For one that cannot answer `requestId` and has not claimed it. False, too, when another one has: its answer counts.
+    bool RefuseScreenshotRequest(uint64_t requestId, ScreenshotRequestStatus status, uint32_t error);
     // The controller stops waiting for `requestId` and gets what has become of it by now. Idle: somebody withdrew it.
     ScreenshotRequestState TakeScreenshotResult(uint64_t requestId);
     // Whatever request there is, nobody waits for it.

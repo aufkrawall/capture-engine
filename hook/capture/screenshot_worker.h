@@ -70,10 +70,13 @@ struct ScreenshotTask {
 
 size_t ScreenshotBoundedStringLength(const char* text, size_t capacity);
 
-// False when the request has ended or been replaced: then nothing is written or signaled.
+// For the claimed request of a ScreenshotTask. False when it has ended or been replaced: nothing is written or signaled.
 bool CompleteScreenshotRequestForEvent(SharedMemoryLayout* sharedMemory, uint64_t requestId,
                                        ScreenshotRequestStatus status, uint32_t error,
                                        ScreenshotPayloadKind payloadKind, const char* eventName);
+// For a request nobody has claimed yet. False, too, when another capture path has.
+bool RefuseScreenshotRequestForEvent(SharedMemoryLayout* sharedMemory, uint64_t requestId,
+                                     ScreenshotRequestStatus status, uint32_t error, const char* eventName);
 
 // Claims the worker before any GPU work is recorded. A copy that has been
 // submitted can then never be stranded by a busy queue: releasing resources the

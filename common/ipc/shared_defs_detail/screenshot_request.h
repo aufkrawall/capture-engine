@@ -10,6 +10,9 @@
 // So exactly one of several that end a request does, there is no moment in which it has half ended, and one that was held up
 // cannot touch a request posted since. As separate fields, each of them checked the number and then wrote the others.
 //
+// Several capture paths of a game can see one request. The claim makes it one path's: only that one finishes it, and the
+// others can refuse it only while nobody has claimed it.
+//
 // Path, event name and target are written while no request is in place. Read them before the exchange that depends on them:
 // if it succeeds, they were this request's.
 namespace ce::screenshot_request {
@@ -20,6 +23,10 @@ inline constexpr uint64_t kMaxId = 0xFFFFFF;  // of one controller; it counts fr
 inline constexpr uint64_t Pack(const ScreenshotRequestState& state) {
     return (state.id << 40) | (static_cast<uint64_t>(state.payload) << 36) |
            (static_cast<uint64_t>(state.status) << 32) | state.error;
+}
+
+inline constexpr uint64_t Unfinished(uint64_t id, ScreenshotRequestStatus status) {
+    return Pack({id, status, ScreenshotPayloadKind::None, 0});
 }
 
 inline constexpr ScreenshotRequestState Unpack(uint64_t value) {
@@ -57,10 +64,8 @@ inline bool CaptureState::PostScreenshotRequest(uint64_t requestId, uint32_t tar
     std::memcpy(screenshotCompletionEventName, completionEvent.data(), completionEvent.size());
     screenshotTargetPid.store(targetPid, std::memory_order_relaxed);
     screenshotTargetAttachment.store(targetAttachment, std::memory_order_relaxed);
-    ScreenshotRequestState posted;
-    posted.id = requestId;
-    posted.status = ScreenshotRequestStatus::Pending;
-    screenshotRequest.store(ce::screenshot_request::Pack(posted), std::memory_order_release);
+    screenshotRequest.store(ce::screenshot_request::Unfinished(requestId, ScreenshotRequestStatus::Pending),
+                            std::memory_order_release);
     return true;
 }
 
@@ -78,26 +83,26 @@ inline uint64_t CaptureState::ScreenshotRequestFor(uint32_t pid, uint32_t curren
 inline bool CaptureState::ClaimScreenshotRequest(uint32_t pid, uint64_t requestId, uint32_t currentSourceAttachment) {
     if (requestId == 0 || ScreenshotRequestFor(pid, currentSourceAttachment) != requestId)
         return false;
-    ScreenshotRequestState state;
-    state.id = requestId;
-    state.status = ScreenshotRequestStatus::Pending;
-    uint64_t pending = ce::screenshot_request::Pack(state);
-    state.status = ScreenshotRequestStatus::Writing;
-    return screenshotRequest.compare_exchange_strong(pending, ce::screenshot_request::Pack(state),
-                                                     std::memory_order_acq_rel);
+    uint64_t pending = ce::screenshot_request::Unfinished(requestId, ScreenshotRequestStatus::Pending);
+    return screenshotRequest.compare_exchange_strong(
+        pending, ce::screenshot_request::Unfinished(requestId, ScreenshotRequestStatus::Writing),
+        std::memory_order_acq_rel);
 }
 
 inline bool CaptureState::FinishScreenshotRequest(uint64_t requestId, ScreenshotRequestStatus status, uint32_t error,
                                                   ScreenshotPayloadKind payload) {
-    const uint64_t finished = ce::screenshot_request::Pack({requestId, status, payload, error});
-    uint64_t before = screenshotRequest.load(std::memory_order_acquire);
-    for (;;) {
-        const ScreenshotRequestState state = ce::screenshot_request::Unpack(before);
-        if (requestId == 0 || state.id != requestId || !state.InProgress())
-            return false;
-        if (screenshotRequest.compare_exchange_weak(before, finished, std::memory_order_acq_rel))
-            return true;
-    }
+    uint64_t claimed = ce::screenshot_request::Unfinished(requestId, ScreenshotRequestStatus::Writing);
+    return requestId != 0 &&
+           screenshotRequest.compare_exchange_strong(
+               claimed, ce::screenshot_request::Pack({requestId, status, payload, error}), std::memory_order_acq_rel);
+}
+
+inline bool CaptureState::RefuseScreenshotRequest(uint64_t requestId, ScreenshotRequestStatus status, uint32_t error) {
+    uint64_t pending = ce::screenshot_request::Unfinished(requestId, ScreenshotRequestStatus::Pending);
+    return requestId != 0 &&
+           screenshotRequest.compare_exchange_strong(
+               pending, ce::screenshot_request::Pack({requestId, status, ScreenshotPayloadKind::None, error}),
+               std::memory_order_acq_rel);
 }
 
 inline ScreenshotRequestState CaptureState::TakeScreenshotResult(uint64_t requestId) {

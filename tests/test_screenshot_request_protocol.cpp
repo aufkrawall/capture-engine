@@ -56,7 +56,7 @@ TEST_F(ScreenshotRequestProtocolTest, WhoeverComesTooLateLeavesTheNextRequestAlo
     const std::vector<std::pair<const char*, std::function<bool()>>> late = {
         {"succeeds", [&] { return Finish(1, Status::Succeeded); }},
         {"fails", [&] { return Finish(1, Status::Failed, 5); }},
-        {"is busy", [&] { return Finish(1, Status::Busy, 170); }},
+        {"refuses", [&] { return state_.RefuseScreenshotRequest(1, Status::Busy, 170); }},
         {"claims", [&] { return state_.ClaimScreenshotRequest(kGame, 1); }},
         {"gives up", [&] { return state_.TakeScreenshotResult(1).id != 0; }},
     };
@@ -73,6 +73,8 @@ TEST_F(ScreenshotRequestProtocolTest, WhoeverComesTooLateLeavesTheNextRequestAlo
                 ASSERT_TRUE(state_.ClaimScreenshotRequest(kGame, 2));
             EXPECT_FALSE(act());
             ExpectState(2, answering ? Status::Writing : Status::Pending);
+            if (!answering)
+                ASSERT_TRUE(state_.ClaimScreenshotRequest(kGame, 2));
             ASSERT_TRUE(Finish(2, Status::Succeeded));
             EXPECT_EQ(state_.TakeScreenshotResult(2).payload, ScreenshotPayloadKind::RawV2);
         }
@@ -82,11 +84,11 @@ TEST_F(ScreenshotRequestProtocolTest, WhoeverComesTooLateLeavesTheNextRequestAlo
 TEST_F(ScreenshotRequestProtocolTest, TheFirstToEndARequestDecides) {
     ASSERT_TRUE(Post(1));
     ASSERT_TRUE(state_.CancelPendingScreenshotIfNotFor(kOther, 0));
-    EXPECT_FALSE(Finish(1, Status::Failed, 5)) << "a hook that could not capture, after the cancellation";
+    EXPECT_FALSE(state_.RefuseScreenshotRequest(1, Status::Failed, 5)) << "a hook that could not capture, after the cancellation";
     EXPECT_EQ(state_.ScreenshotRequest().error, 1223u);
 
     ASSERT_TRUE(Post(2));
-    ASSERT_TRUE(Finish(2, Status::Failed, 5));
+    ASSERT_TRUE(state_.RefuseScreenshotRequest(2, Status::Failed, 5));
     EXPECT_FALSE(state_.CancelPendingScreenshotIfNotFor(kOther, 0));
     EXPECT_FALSE(Finish(2, Status::Succeeded));
     EXPECT_EQ(state_.TakeScreenshotResult(2).error, 5u);
@@ -97,6 +99,20 @@ TEST_F(ScreenshotRequestProtocolTest, TheFirstToEndARequestDecides) {
     EXPECT_EQ(state_.TakeScreenshotResult(3).status, Status::Writing);
     EXPECT_FALSE(Finish(3, Status::Succeeded));
     ExpectState(0, Status::Idle);
+}
+
+// Two capture paths of one game saw the request. The one that did not get it reported the other's as busy.
+TEST_F(ScreenshotRequestProtocolTest, OnlyTheClaimantEndsAClaimedRequest) {
+    ASSERT_TRUE(Post(1));
+    EXPECT_FALSE(Finish(1, Status::Succeeded)) << "nobody has claimed it";
+    ExpectState(1, Status::Pending);
+    ASSERT_TRUE(state_.ClaimScreenshotRequest(kGame, 1));
+    for (const Status status : {Status::Busy, Status::Failed})
+        EXPECT_FALSE(state_.RefuseScreenshotRequest(1, status, 170));
+    ExpectState(1, Status::Writing);
+    EXPECT_EQ(state_.ScreenshotRequest().error, 0u);
+    ASSERT_TRUE(Finish(1, Status::Succeeded));
+    EXPECT_EQ(state_.TakeScreenshotResult(1).payload, ScreenshotPayloadKind::RawV2);
 }
 
 TEST_F(ScreenshotRequestProtocolTest, AnEndedGameTakesOnlyAnUnfinishedRequestAlong) {
@@ -111,6 +127,7 @@ TEST_F(ScreenshotRequestProtocolTest, AnEndedGameTakesOnlyAnUnfinishedRequestAlo
     EXPECT_EQ(state_.TakeScreenshotResult(1).status, Status::Idle);
 
     ASSERT_TRUE(Post(2, "second"));
+    ASSERT_TRUE(state_.ClaimScreenshotRequest(kGame, 2));
     ASSERT_TRUE(Finish(2, Status::Succeeded));
     state_.WithdrawScreenshotRequestOf(kGame, event, sizeof(event));
     EXPECT_STREQ(event, "second");

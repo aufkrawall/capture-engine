@@ -7,7 +7,8 @@
   encoder and shaders, and opens the output only after `ResolveFrameInput` and `WaitForFrameFence`. `AwaitingFrame`: the next warm-up
   frame is asked. Moving the header write to the first encode was rejected: it costs ~27 ms on a share, in front of tick 1.
 - Screenshot requests: number, status and result are one atomic value (`screenshot_request.h`), ABI 95. A first version with a
-  `Cancelling` status and ownership through the number still let the hook's completion and its worker write past it.
+  `Cancelling` status and ownership through the number still let the hook's completion and its worker write past it. A second one
+  let a D3D12 path that had not claimed the request end that of the path that had (`Busy` while its readback ran).
 - `SpeakingSwapchain::PublishIfSpeaking` / `Ended(withdraw)`: end plus withdrawal is one step for a publisher. The Vulkan layer had
   the same gap as DXGI (`LayerIPC_SwapchainDestroyed`) and uses the same calls.
 - `SettleTargetWindowColor`: known sizes that differ are two pictures, also with one HWND. `PictureOf()` still joins those.

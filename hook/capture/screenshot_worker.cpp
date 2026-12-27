@@ -347,6 +347,14 @@ bool CompleteScreenshotRequestForEvent(SharedMemoryLayout* sharedMemory, uint64_
     return true;
 }
 
+bool RefuseScreenshotRequestForEvent(SharedMemoryLayout* sharedMemory, uint64_t requestId,
+                                     ScreenshotRequestStatus status, uint32_t error, const char* eventName) {
+    if (!sharedMemory || !sharedMemory->runtimeState.RefuseScreenshotRequest(requestId, status, error))
+        return false;
+    SignalCompletionEvent(eventName);
+    return true;
+}
+
 bool ReserveScreenshotWorkerSlot() {
     std::lock_guard<std::mutex> lock(g_workerMutex);
     ScreenshotWorkerQueue* worker = AcquireWorker();
