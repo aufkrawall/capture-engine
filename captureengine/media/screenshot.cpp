@@ -213,8 +213,30 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
             return false;
 
         const HANDLE waits[] = {completionEvent.get(), sourceProcess.get()};
-        const DWORD waitResult =
-            WaitForMultipleObjects(sourceProcess.get() ? 2 : 1, waits, FALSE, kHookScreenshotTimeoutMs);
+        const DWORD waitCount = sourceProcess.get() ? 2u : 1u;
+        const uint64_t waitDeadline = GetTickCount64() + kHookScreenshotTimeoutMs;
+        DWORD waitResult = WAIT_TIMEOUT;
+        for (;;) {
+            const uint64_t now = GetTickCount64();
+            if (now >= waitDeadline)
+                break;
+            const DWORD sliceMs = static_cast<DWORD>((std::min<uint64_t>)(100u, waitDeadline - now));
+            waitResult = WaitForMultipleObjects(waitCount, waits, FALSE, sliceMs);
+            if (waitResult != WAIT_TIMEOUT)
+                break;
+            // Source transitioned away while the request was still pending (e.g. another game attached while A stayed
+            // alive): cancel immediately instead of waiting out the full 15 s hook timeout.
+            if (sharedMemory->GetSource() != source.source ||
+                sharedMemory->runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId) {
+                const auto pendingStatus = static_cast<ScreenshotRequestStatus>(
+                    sharedMemory->runtimeState.screenshotStatus.load(std::memory_order_acquire));
+                if (pendingStatus != ScreenshotRequestStatus::Writing) {
+                    const SourceClaim active = sharedMemory->GetSource();
+                    sharedMemory->runtimeState.CancelPendingScreenshotIfNotFor(active.pid, active.attachment);
+                    break;
+                }
+            }
+        }
         const bool completed =
             waitResult == WAIT_OBJECT_0 &&
             sharedMemory->runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId;

@@ -465,7 +465,9 @@ public:
     // A hook attached and makes its process the source, whoever was before.
     SourceClaim BeginSource(uint32_t pid) {
         ForgetProcessBefore(pid);
-        return source_.Begin(pid);
+        const SourceClaim claim = source_.Begin(pid);
+        CancelStalePendingScreenshot();
+        return claim;
     }
     // The same, unless a recording is made of another game: that one keeps the place, as its recording would stand still
     // without it. False then; TakeSourcePlace() tries again later.
@@ -474,7 +476,10 @@ public:
         return TakeSourcePlace(pid);
     }
     bool TakeSourcePlace(uint32_t pid) {
-        return source_.BeginUnlessHeld(pid);
+        if (!source_.BeginUnlessHeld(pid))
+            return false;
+        CancelStalePendingScreenshot();
+        return true;
     }
     // Before a frame of `source` goes into a recording, which keeps to its game from then on. False: another game has the
     // place, and the frame does not belong into the recording.
@@ -486,10 +491,13 @@ public:
         source_.LetGo();
     }
     void SetSourcePid(uint32_t pid) {
-        if (pid == 0)
-            source_.Release(source_.Get().pid);
-        else if (source_.Get().pid != pid)
+        if (pid == 0) {
+            if (source_.Release(source_.Get().pid))
+                CancelStalePendingScreenshot();
+        } else if (source_.Get().pid != pid) {
             source_.Begin(pid);
+            CancelStalePendingScreenshot();
+        }
     }
     // Makes `pid` the source when there is none: its game ended or went dormant while this one kept running.
     bool ClaimVacantSource(uint32_t pid) {
@@ -498,7 +506,8 @@ public:
     // The hook of `pid` stops speaking for its process. What another game has published since stays.
     void ReleaseSource(uint32_t pid) {
         presentedColors_.Withdraw(pid);
-        source_.Release(pid);
+        if (source_.Release(pid))
+            CancelStalePendingScreenshot();
     }
     // The source's process has ended, and with it everything it published. False, and nothing touched, when the next
     // game had already taken its place.
@@ -580,6 +589,11 @@ private:
     void ForgetProcessBefore(uint32_t pid) {
         presentedColors_.Withdraw(pid);
         runtimeState.WithdrawScreenshotRequestOf(pid);
+    }
+
+    void CancelStalePendingScreenshot() {
+        const SourceClaim source = GetSource();
+        runtimeState.CancelPendingScreenshotIfNotFor(source.pid, source.attachment);
     }
 
 public:

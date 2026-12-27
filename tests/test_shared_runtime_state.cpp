@@ -736,4 +736,26 @@ TEST(ScreenshotRequestTest, AttachmentScopedRequestRejectsReattachedPid) {
     ASSERT_NE(second.attachment, first.attachment);
     EXPECT_EQ(layout->ScreenshotRequestFor(100), 0u);
     EXPECT_FALSE(layout->ClaimScreenshotRequest(100, 7));
+    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Idle));
+}
+
+TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWritingOne) {
+    const auto layout = std::make_unique<SharedMemoryLayout>();
+    const SourceClaim gameA = layout->BeginSource(100);
+    ASSERT_TRUE(layout->runtimeState.PostScreenshotRequest(9, gameA.pid, "path", "Local\\CE_NoSuchEvent",
+                                                           gameA.attachment));
+    layout->BeginSource(200);
+    EXPECT_EQ(layout->runtimeState.screenshotRequestId.load(), 0u);
+    EXPECT_EQ(layout->runtimeState.screenshotCompletedRequestId.load(), 9u);
+    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Failed));
+    EXPECT_EQ(layout->runtimeState.screenshotError.load(), static_cast<uint32_t>(ERROR_CANCELLED));
+
+    // A request that game A already moved to Writing must not be cancelled mid-write.
+    const SourceClaim gameA2 = layout->BeginSource(100);
+    ASSERT_TRUE(layout->runtimeState.PostScreenshotRequest(10, gameA2.pid, "path", "Local\\CE_NoSuchEvent",
+                                                           gameA2.attachment));
+    ASSERT_TRUE(layout->ClaimScreenshotRequest(gameA2.pid, 10));
+    layout->BeginSource(200);
+    EXPECT_EQ(layout->runtimeState.screenshotRequestId.load(), 10u);
+    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Writing));
 }

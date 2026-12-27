@@ -611,6 +611,32 @@ struct alignas(8) CaptureState {
         return false;
     }
 
+    // Cancels a Pending screenshot request whose target no longer matches the active session source, returning true
+    // when it transitioned Pending -> Failed (ERROR_CANCELLED).
+    bool CancelPendingScreenshotIfNotFor(uint32_t activePid, uint32_t activeAttachment) {
+        const uint64_t request = screenshotRequestId.load(std::memory_order_acquire);
+        if (request == 0)
+            return false;
+        const uint32_t target = screenshotTargetPid.load(std::memory_order_acquire);
+        const uint32_t targetAttachment = screenshotTargetAttachment.load(std::memory_order_acquire);
+        if (target != 0 && target == activePid && (targetAttachment == 0 || targetAttachment == activeAttachment))
+            return false;
+        uint32_t pending = static_cast<uint32_t>(ScreenshotRequestStatus::Pending);
+        constexpr auto kFailed = static_cast<uint32_t>(ScreenshotRequestStatus::Failed);
+        if (!screenshotStatus.compare_exchange_strong(pending, kFailed, std::memory_order_acq_rel))
+            return false;
+        if (screenshotRequestId.load(std::memory_order_acquire) != request) {
+            uint32_t failed = kFailed;
+            screenshotStatus.compare_exchange_strong(failed, pending, std::memory_order_acq_rel);
+            return false;
+        }
+        screenshotError.store(1223u, std::memory_order_relaxed);  // ERROR_CANCELLED
+        screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None), std::memory_order_relaxed);
+        screenshotCompletedRequestId.store(request, std::memory_order_release);
+        screenshotRequestId.store(0, std::memory_order_release);
+        return true;
+    }
+
     // Withdraws the request meant for a game that has ended. The status leaves its waiting state last: until then
     // nobody makes another request.
     void WithdrawScreenshotRequestOf(uint32_t pid) {

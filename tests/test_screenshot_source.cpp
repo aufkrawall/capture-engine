@@ -94,16 +94,19 @@ TEST(ScreenshotSourceTest, DesktopScreenshotSkipsDeadInjectedSourceWithoutWaitin
     const size_t deadSourceReset = body.find("ResetScreenshotRequestState(sharedMemory)", livenessCheck);
     const size_t requestPublish = body.find("PostScreenshotRequest(requestId, sourcePid,", deadSourceReset);
     const size_t wait = body.find("WaitForMultipleObjects", requestPublish);
+    const size_t sourceCancel = body.find("CancelPendingScreenshotIfNotFor(", wait);
     ASSERT_NE(sourcePid, std::string::npos);
     ASSERT_NE(idleCheck, std::string::npos);
     ASSERT_NE(livenessCheck, std::string::npos);
     ASSERT_NE(deadSourceReset, std::string::npos);
     ASSERT_NE(requestPublish, std::string::npos);
     ASSERT_NE(wait, std::string::npos);
+    ASSERT_NE(sourceCancel, std::string::npos);
     EXPECT_LT(idleCheck, livenessCheck);
     EXPECT_LT(livenessCheck, deadSourceReset);
     EXPECT_LT(deadSourceReset, requestPublish);
     EXPECT_LT(requestPublish, wait);
+    EXPECT_LT(wait, sourceCancel);
 }
 
 TEST(ScreenshotSourceTest, SourceLivenessHelperOnlyTreatsProvenDeadProcessesAsDead) {
