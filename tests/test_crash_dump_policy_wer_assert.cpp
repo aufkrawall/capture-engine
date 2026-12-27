@@ -208,6 +208,9 @@ TEST(CrashDumpPolicyTest, TopLevelHandlerTerminationCarriesTheRecordedFaultOfTha
     // Ordinary exit codes after an unwind stay ordinary, and nothing recorded is nothing to attach.
     EXPECT_FALSE(policy::ShouldDumpWithRecordedFault(3, false, true, 3));
     EXPECT_FALSE(policy::ShouldDumpWithRecordedFault(0, true, true, kAccessViolation));
+    // Exit code 0 from inside Windows' unhandled filter: the fault is the reason for that exit.
+    EXPECT_TRUE(policy::ShouldDumpWithRecordedFault(0, true, true, kAccessViolation, true));
+    EXPECT_FALSE(policy::ShouldDumpWithRecordedFault(0, true, false, 0, true));
     EXPECT_FALSE(policy::ShouldDumpWithRecordedFault(kAccessViolation, false, false, kAccessViolation));
 }
 
@@ -227,7 +230,7 @@ TEST(CrashDumpPolicyTest, HandledFaultRecordsDoNotTurnOrdinaryExitIntoAFaultAndA
         policy::IsTerminationFollowingUnresolvedFault(EXCEPTION_ACCESS_VIOLATION, false, true)));
     // Inside exception dispatch (insideExceptionDispatch = true): an ordinary nonzero exit
     // from an __except filter or unhandled-exception filter counts as fault-associated.
-    EXPECT_FALSE(policy::IsTerminationFollowingUnresolvedFault(0, true, true));
+    EXPECT_FALSE(policy::IsTerminationFollowingUnresolvedFault(0, true, false));
     EXPECT_TRUE(policy::IsTerminationFollowingUnresolvedFault(1, true, false));
     EXPECT_TRUE(policy::IsTerminationFollowingUnresolvedFault(1, true, true));
     EXPECT_EQ(policy::PreTerminationDumpScope(false, true), policy::ExternalDumpScope::kFatalAssert);

@@ -513,7 +513,8 @@ Measured volume and the families fixed on 2026-10-02 are in `refactor-roadmap.md
     `forceDump`, and the pre-termination hooks dump a non-zero exit that follows an unresolved fault
     (`IsTerminationFollowingUnresolvedFault`: the terminating thread is still inside exception dispatch - a
     KiUserExceptionDispatcher/RtlRaiseException frame on its stack), using the recorded context. A saved
-    record alone cannot prove an ordinary non-zero exit is crash-associated after handled SEH unwind. A non-zero exit
+    record alone cannot prove an ordinary non-zero exit is crash-associated after handled SEH unwind. Exit code 0 qualifies only
+    inside Windows' `UnhandledExceptionFilter` (a title's crash reporter ending with ExitProcess(0), `20261227_195808`). A non-zero exit
     with the game's D3D12 device removed and no dump captured yet dumps too (`follows_device_removal`; the device is asked
     once, at the first termination hook, never on exit code 0; D3D11 is not asked). Wukong `20260817_052857` is the older regression (RPC_S_CALL_CANCELLED
     dumped twice); the 2026-09-23 audit is the newer one (each handled AV cost a dump stall, the dump budget

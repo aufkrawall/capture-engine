@@ -512,8 +512,10 @@ bool CapturePreTerminationDumpIfNeeded(const char* source, DWORD exitCode, bool 
       !exceptionRecord &&
       ce::crash_first_chance::CopyFaultForCurrentThread(&pendingFaultRecord, &pendingFaultContext);
   const bool insideExceptionDispatch = ce::crash_first_chance::IsCurrentThreadInsideExceptionDispatch();
-  const bool followsUnresolvedFault =
-      ce::crash_dump_policy::IsTerminationFollowingUnresolvedFault(exitCode, insideExceptionDispatch, pendingFault);
+  const bool insideUnhandledFilter =
+      insideExceptionDispatch && ce::crash_first_chance::IsCurrentThreadInsideUnhandledExceptionFilter();
+  const bool followsUnresolvedFault = ce::crash_dump_policy::IsTerminationFollowingUnresolvedFault(
+      exitCode, insideExceptionDispatch, insideUnhandledFilter);
   const bool followsRenderThreadDialog = g_RenderWatchdog.TerminationFollowsRenderThreadDialog();
   const bool diagnosticArmed = ce::crash_first_chance::IsDiagnosticArmEnabled();
   // A clean exit (0) never asks the device anything.
@@ -548,7 +550,7 @@ bool CapturePreTerminationDumpIfNeeded(const char* source, DWORD exitCode, bool 
 
   CONTEXT capturedContext = {};
   if (ce::crash_dump_policy::ShouldDumpWithRecordedFault(exitCode, insideExceptionDispatch, pendingFault,
-                                                         pendingFaultRecord.ExceptionCode)) {
+                                                         pendingFaultRecord.ExceptionCode, insideUnhandledFilter)) {
     exceptionRecord = &pendingFaultRecord;
     contextRecord = &pendingFaultContext;
     HookLogImportant(

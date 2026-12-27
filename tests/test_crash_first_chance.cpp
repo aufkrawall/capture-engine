@@ -220,6 +220,28 @@ TEST(CrashFirstChanceTest, DispatchIsDetectedOnlyWhileAnExceptionIsBeingDispatch
     EXPECT_FALSE(ce::crash_first_chance::IsCurrentThreadInsideExceptionDispatch());
 }
 
+// Windows calls a title's top-level filter - a crash reporter - from inside UnhandledExceptionFilter.
+TEST(CrashFirstChanceTest, TheUnhandledFilterIsDetectedOnlyWhileItRuns) {
+    if (IsDebuggerPresent())
+        GTEST_SKIP() << "UnhandledExceptionFilter hands the exception to the debugger";
+    static bool s_sawUnhandledFilter;
+    s_sawUnhandledFilter = false;
+    EXPECT_FALSE(ce::crash_first_chance::IsCurrentThreadInsideUnhandledExceptionFilter());
+
+    EXCEPTION_RECORD record;
+    CONTEXT context;
+    EXCEPTION_POINTERS pointers = MakeFault(record, context);
+    const auto previous = SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*) -> LONG {
+        s_sawUnhandledFilter = ce::crash_first_chance::IsCurrentThreadInsideUnhandledExceptionFilter();
+        return EXCEPTION_EXECUTE_HANDLER;
+    });
+    UnhandledExceptionFilter(&pointers);
+    SetUnhandledExceptionFilter(previous);
+
+    EXPECT_TRUE(s_sawUnhandledFilter);
+    EXPECT_FALSE(ce::crash_first_chance::IsCurrentThreadInsideUnhandledExceptionFilter());
+}
+
 // Mono's and the JVM's vectored handlers resolve their faults by resuming
 // execution; the continue handler must then forget the recorded fault so a
 // later non-zero exit is not blamed on it.

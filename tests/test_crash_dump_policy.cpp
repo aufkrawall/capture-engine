@@ -442,11 +442,18 @@ TEST(CrashDumpPolicyTest, OnlyCaptureEngineHardwareFaultsGainImmediateCapture) {
 // A recorded fault becomes a dump when the process dies of it: the terminating
 // thread is still inside that exception's dispatch (a game's own unhandled
 // filter or crash reporter calling TerminateProcess), or it recorded a fault no
-// handler resumed from. A clean zero exit never qualifies.
+// handler resumed from. A zero exit qualifies only from inside Windows' own
+// unhandled filter: Horizon Zero Dawn Remastered's crash reporter ends the game
+// with ExitProcess(0) there, and CE's session had no dump (20261227_195808).
 TEST(CrashDumpPolicyTest, TerminationFollowingAnUnresolvedFaultIsDumped) {
     EXPECT_TRUE(policy::IsTerminationFollowingUnresolvedFault(3, true, false));
     EXPECT_FALSE(policy::IsTerminationFollowingUnresolvedFault(1, false, true));
-    EXPECT_FALSE(policy::IsTerminationFollowingUnresolvedFault(0, true, true));
+    EXPECT_FALSE(policy::IsTerminationFollowingUnresolvedFault(0, true, false));
+    EXPECT_TRUE(policy::IsTerminationFollowingUnresolvedFault(0, true, true));
+    EXPECT_FALSE(policy::IsTerminationFollowingUnresolvedFault(0, false, false));
+    EXPECT_TRUE(policy::ShouldCapturePreTerminationDump(true, 0, false, true,
+                                                        policy::TerminationOrigin::kPrimaryModule,
+                                                        policy::IsTerminationFollowingUnresolvedFault(0, true, true)));
     EXPECT_FALSE(policy::IsTerminationFollowingUnresolvedFault(3, false, false));
 
     // Exit code 3 from the game's own image is normally suppressed ...

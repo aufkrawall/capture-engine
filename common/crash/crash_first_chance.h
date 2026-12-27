@@ -47,6 +47,10 @@ bool DescribeFaultForCurrentThread(char* out, size_t outSize);
 // thread's own stack (KiUserExceptionDispatcher / RtlRaiseException frames).
 bool IsCurrentThreadInsideExceptionDispatch();
 
+// True when Windows' own UnhandledExceptionFilter runs on the calling thread: no
+// handler took the exception, and the process is dying of it.
+bool IsCurrentThreadInsideUnhandledExceptionFilter();
+
 // Registers the vectored continue handler that clears a thread's record when
 // any handler resolves the exception by continuing execution, and caches the
 // dispatcher address ranges. Called once from InstallCrashHandler.

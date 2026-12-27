@@ -526,14 +526,12 @@ inline TerminationOrigin ResolveTerminationOriginFromFrames(const TerminationFra
 // ClassifyFirstChanceException): the terminating thread is still inside that
 // exception's dispatch - an unhandled-exception filter or a crash reporter's
 // __except filter calling TerminateProcess. A saved record alone cannot distinguish
-// unresolved faults from handled SEH unwinds. A zero exit code is a clean quit
-// whatever preceded it (games leave catch blocks with exit(0)), so it never
-// qualifies.
+// unresolved faults from handled SEH unwinds; only an active dispatch proves it.
+// Games leave catch blocks with exit(0), so zero is a clean quit unless Windows'
+// unhandled filter is running: Horizon Zero Dawn's crash reporter (20261227_195808).
 inline bool IsTerminationFollowingUnresolvedFault(DWORD exitCode, bool insideExceptionDispatch,
-                                                  bool /*unresolvedFaultPending*/) {
-    // A saved context can survive an SEH unwind. Only an active dispatch proves
-    // that an ordinary nonzero exit belongs to a fault; crash-like exits have their own gate.
-    return exitCode != 0 && insideExceptionDispatch;
+                                                  bool insideUnhandledFilter) {
+    return insideExceptionDispatch && (exitCode != 0 || insideUnhandledFilter);
 }
 
 // Whether a pre-termination dump carries the thread's recorded fault as its exception context. An
@@ -544,8 +542,8 @@ inline bool IsTerminationFollowingUnresolvedFault(DWORD exitCode, bool insideExc
 // thread's newest record replaces older ones, so a matching code is that fault; another code is
 // an earlier, handled one.
 inline bool ShouldDumpWithRecordedFault(DWORD exitCode, bool insideExceptionDispatch, bool faultRecorded,
-                                        DWORD recordedCode) {
-    if (!faultRecorded || exitCode == 0) {
+                                        DWORD recordedCode, bool insideUnhandledFilter = false) {
+    if (!faultRecorded || (exitCode == 0 && !insideUnhandledFilter)) {
         return false;
     }
     return insideExceptionDispatch || (IsCrashLikeProcessExitCode(exitCode) && recordedCode == exitCode);

@@ -59,6 +59,7 @@ struct AddressRange {
     uintptr_t end = 0;
 };
 AddressRange g_DispatcherRanges[2];
+AddressRange g_UnhandledFilterRange;
 std::atomic<bool> g_DispatcherRangesResolved{false};
 std::atomic<bool> g_Installed{false};
 std::atomic<uintptr_t> g_HandlerModuleBegin{0};
@@ -81,9 +82,9 @@ void ResolveHandlerModuleRange() {
     g_HandlerModuleSize.store(nt->OptionalHeader.SizeOfImage, std::memory_order_release);
 }
 
-AddressRange ResolveFunctionRange(HMODULE ntdll, const char* exportName) {
+AddressRange ResolveFunctionRange(HMODULE module, const char* exportName, uintptr_t x86Size = 0x100) {
     AddressRange range;
-    const auto address = reinterpret_cast<uintptr_t>(GetProcAddress(ntdll, exportName));
+    const auto address = reinterpret_cast<uintptr_t>(GetProcAddress(module, exportName));
     if (!address)
         return range;
 #ifdef _WIN64
@@ -94,10 +95,10 @@ AddressRange ResolveFunctionRange(HMODULE ntdll, const char* exportName) {
         return range;
     }
 #endif
-    // No unwind table to ask (x86): both functions are far shorter than this,
-    // and only a return address inside them can match.
+    // No unwind table to ask (x86): the functions are shorter than this, and
+    // only a return address inside them can match.
     range.begin = address;
-    range.end = address + 0x100;
+    range.end = address + x86Size;
     return range;
 }
 
@@ -111,15 +112,29 @@ void ResolveDispatcherRanges() {
     // raises (RaiseException, C++ throw) dispatch from inside RtlRaiseException.
     g_DispatcherRanges[0] = ResolveFunctionRange(ntdll, "KiUserExceptionDispatcher");
     g_DispatcherRanges[1] = ResolveFunctionRange(ntdll, "RtlRaiseException");
+    if (HMODULE kernelBase = GetModuleHandleW(L"kernelbase.dll"))
+        g_UnhandledFilterRange = ResolveFunctionRange(kernelBase, "UnhandledExceptionFilter", 0x400);
     g_DispatcherRangesResolved.store(true, std::memory_order_release);
 }
 
+bool IsInRange(const AddressRange& range, uintptr_t address) {
+    return range.begin != 0 && address >= range.begin && address < range.end;
+}
+
 bool IsInDispatcher(uintptr_t address) {
-    for (const AddressRange& range : g_DispatcherRanges) {
-        if (range.begin != 0 && address >= range.begin && address < range.end)
-            return true;
-    }
-    return false;
+    return IsInRange(g_DispatcherRanges[0], address) || IsInRange(g_DispatcherRanges[1], address);
+}
+
+bool IsInUnhandledFilter(uintptr_t address) {
+    return IsInRange(g_UnhandledFilterRange, address);
+}
+
+bool HasCallerFrame(bool (*matches)(uintptr_t)) {
+    ResolveDispatcherRanges();
+    void* frames[62] = {};
+    const USHORT frameCount = RtlCaptureStackBackTrace(0, static_cast<DWORD>(std::size(frames)), frames, nullptr);
+    return std::any_of(frames, frames + frameCount,
+                       [matches](void* frame) { return matches(reinterpret_cast<uintptr_t>(frame)); });
 }
 
 FaultSlot* FindOwnSlot(DWORD threadId) {
@@ -316,14 +331,11 @@ bool DescribeFaultForCurrentThread(char* out, size_t outSize) {
 }
 
 bool IsCurrentThreadInsideExceptionDispatch() {
-    ResolveDispatcherRanges();
-    void* frames[62] = {};
-    const USHORT frameCount = RtlCaptureStackBackTrace(0, static_cast<DWORD>(std::size(frames)), frames, nullptr);
-    for (USHORT index = 0; index < frameCount; ++index) {
-        if (IsInDispatcher(reinterpret_cast<uintptr_t>(frames[index])))
-            return true;
-    }
-    return false;
+    return HasCallerFrame(IsInDispatcher);
+}
+
+bool IsCurrentThreadInsideUnhandledExceptionFilter() {
+    return HasCallerFrame(IsInUnhandledFilter);
 }
 
 void Install() {
