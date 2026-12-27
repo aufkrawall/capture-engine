@@ -88,9 +88,39 @@ TEST(DisplayAnswerWaitTest, AStillPictureIsAskedForAgain) {
 }
 
 TEST(HdrSwitchWatchTest, HoldsBackFramesOnEveryTransitionSignal) {
-    EXPECT_FALSE(ShouldHoldBackWgcFrame(false, false, false, false));
-    EXPECT_TRUE(ShouldHoldBackWgcFrame(true, false, false, false));
-    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, true, false, false));
-    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, false, true, false));
-    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, false, false, true));
+    EXPECT_FALSE(ShouldHoldBackWgcFrame(false, false, false));
+    EXPECT_TRUE(ShouldHoldBackWgcFrame(true, false, false));
+    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, true, false));
+    EXPECT_TRUE(ShouldHoldBackWgcFrame(false, false, true));
+}
+
+// Frames that arrived while the display was asked about its colours were thrown away. When the picture then stood still,
+// the last one never came again and the recording repeated the one before it.
+TEST(HdrSwitchWatchTest, FramesWaitForTheDisplaysAnswerAndAllOfThemComeInOrder) {
+    struct Frame {
+        int id = 0;
+        bool displayUnconfirmed = false;
+    };
+    std::deque<Frame> queue = {{1, false}, {2, true}, {3, true}, {4, false}};
+    int asked = 0;
+    bool confirmed = false;
+    const auto confirms = [&] {
+        ++asked;
+        return confirmed;
+    };
+    Frame next;
+    ASSERT_TRUE(TakeConfirmedFrame(queue, confirms, next));
+    EXPECT_EQ(next.id, 1);
+    EXPECT_EQ(asked, 0) << "nothing was in doubt";
+    EXPECT_FALSE(TakeConfirmedFrame(queue, confirms, next));
+    EXPECT_EQ(queue.size(), 3u) << "kept, and nothing overtakes them";
+
+    confirmed = true;
+    for (const int id : {2, 3, 4}) {
+        ASSERT_TRUE(TakeConfirmedFrame(queue, confirms, next));
+        EXPECT_EQ(next.id, id);
+        EXPECT_FALSE(next.displayUnconfirmed);
+    }
+    EXPECT_EQ(asked, 2) << "one answer covers all that were waiting";
+    EXPECT_FALSE(TakeConfirmedFrame(queue, confirms, next));
 }

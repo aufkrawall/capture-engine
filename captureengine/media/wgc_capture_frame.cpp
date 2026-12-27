@@ -47,9 +47,9 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
         }
 
         const HMONITOR confirmed = confirmedMonitor_.load(std::memory_order_acquire);
-        const bool displayChanged = confirmed && displays_.HasPendingChange(confirmed, captureIsHDR_);
+        const bool displayUnconfirmed = confirmed && displays_.HasPendingChange(confirmed, captureIsHDR_);
         if (ShouldHoldBackWgcFrame(hdrSwitch_.Stale(), formatContradicts,
-                                   hdrRecheckUrgent_.load(std::memory_order_acquire), displayChanged) ||
+                                   hdrRecheckUrgent_.load(std::memory_order_acquire)) ||
             displayAnswer_.HoldsBack(KnowsDisplay(), GetTickCount64())) {
             RequestHDRRecheck();  // the display may switch back, or be known by then
             // Wake pull-mode waiters (including WGC screenshots) so the deferred HDR recheck runs promptly instead of
@@ -69,8 +69,11 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
         WgcPoolSlotLease poolLease;
         uint32_t poolSlot = std::numeric_limits<uint32_t>::max();
         uint64_t poolGeneration = 0;
-        if (!CopyFrameToPool(texture, desc, pre.sourceFrameQpc, pre.rawSourceFrameQpc, &copiedTexture, copyCompleteQpc,
-                             poolLease, poolSlot, poolGeneration)) {
+        const auto copy = [&] {
+            return CopyFrameToPool(texture, desc, pre.sourceFrameQpc, pre.rawSourceFrameQpc, &copiedTexture,
+                                   copyCompleteQpc, poolLease, poolSlot, poolGeneration);
+        };
+        if (!copy() && !(displayUnconfirmed && ReleaseOldestUnconfirmedFrame() && copy())) {
             return false;
         }
 
@@ -105,32 +108,30 @@ bool WGCCapture::Impl::DeliverSourceTexture(ID3D11Texture2D* texture,  const D3D
         }
         const bool cursorEmbedded = cursorObservation.valid && cursorObservation.embedded;
 
+        WGCCapturedFrame frame;
+        frame.texture = copiedTexture;
+        frame.width = desc.Width;
+        frame.height = desc.Height;
+        frame.timestamp = deliveredTimestamp;
+        frame.rawTimestamp = pre.rawSourceFrameQpc;
+        frame.isHDR = captureIsHDR_;
+        frame.cursorEmbedded = cursorEmbedded;
+        frame.cursorObservation = cursorObservation;
+        frame.captureLeft = captureLeft;
+        frame.captureTop = captureTop;
+        frame.duplicateSourceTimestamp = pre.duplicateSourceTimestamp;
+        frame.sourceFrameSpan = sourceFrameSpan;
+        frame.sourceEpoch = sourceEpoch;
+        frame.displayUnconfirmed = displayUnconfirmed;
+        frame.poolSlot = poolSlot;
+        frame.poolGeneration = poolGeneration;
+        frame.poolLease = std::move(poolLease);
         if (outputFrame) {
-            outputFrame->texture = copiedTexture;
-            outputFrame->width = desc.Width;
-            outputFrame->height = desc.Height;
-            outputFrame->timestamp = deliveredTimestamp;
-            outputFrame->rawTimestamp = pre.rawSourceFrameQpc;
-            outputFrame->isHDR = captureIsHDR_;
-            outputFrame->cursorEmbedded = cursorEmbedded;
-            outputFrame->cursorObservation = cursorObservation;
-            outputFrame->captureLeft = captureLeft;
-            outputFrame->captureTop = captureTop;
-            outputFrame->duplicateSourceTimestamp = pre.duplicateSourceTimestamp;
-            outputFrame->sourceFrameSpan = sourceFrameSpan;
-            outputFrame->sourceEpoch = sourceEpoch;
-            outputFrame->poolSlot = poolSlot;
-            outputFrame->poolGeneration = poolGeneration;
-            outputFrame->poolLease = std::move(poolLease);
+            *outputFrame = std::move(frame);
         } else {
-            auto cb = frameCallback_.load(std::memory_order_acquire);
-            if (cb) {
-                cb(copiedTexture, desc.Width, desc.Height, deliveredTimestamp, pre.rawSourceFrameQpc, captureIsHDR_,
-                   cursorEmbedded, pre.duplicateSourceTimestamp, cursorObservation, captureLeft, captureTop,
-                   sourceEpoch, std::move(poolLease), sourceFrameSpan);
-            } else {
-                SafeRelease(copiedTexture);
-            }
+            // Through the queue, so it never overtakes one that waits for the display's answer.
+            QueuePendingFrame(std::move(frame));
+            DispatchPendingFrames();
         }
 
         callbackFrameCount_.fetch_add(1, std::memory_order_relaxed);

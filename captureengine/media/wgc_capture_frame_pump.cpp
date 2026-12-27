@@ -132,14 +132,20 @@ size_t WGCCapture::Impl::DrainPendingFrames(std::vector<WGCCapturedFrame>& frame
             }
             return 0;
         }
-        while (!pendingFrames_.empty()) {
-            frames.push_back(std::move(pendingFrames_.front()));
-            pendingFrames_.pop_front();
+        WGCCapturedFrame next;
+        while (TakeConfirmedFrameLocked(next)) {
+            frames.push_back(std::move(next));
             if (maxFrames > 0 && frames.size() > maxFrames) {
                 WGCCapturedFrame stale = std::move(frames.front());
                 frames.erase(frames.begin());
                 ReleaseCapturedFrame(stale);
             }
+        }
+        if (!pendingFrames_.empty()) {
+            // The display changed again since it was asked above. Whoever waits for a frame comes back for these.
+            RequestHDRRecheck();
+            if (frameArrivedEvent_)
+                SetEvent(frameArrivedEvent_);
         }
 
         return frames.size();

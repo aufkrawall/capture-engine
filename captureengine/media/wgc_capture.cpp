@@ -445,6 +445,7 @@ bool WGCCapture::NeedsReset() const {
         // frame queue, so service deferred output/HDR probes here as well as
         // from DrainPendingFrames. This remains on the owner/media thread.
         impl_->MaybePerformDeferredHDRRecheck();
+        impl_->DeliverHeldFrames();
         return impl_->NeedsReset();
     }
     return false;

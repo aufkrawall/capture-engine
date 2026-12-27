@@ -647,6 +647,14 @@ public:
     void ReleasePendingFramesLocked();
     void EnqueueFrameInternal(WGCCapturedFrame&& frame);
     void QueuePendingFrame(WGCCapturedFrame&& frame);
+    // The oldest queued frame, unless it still waits for the display's answer. Caller holds frameMutex_.
+    bool TakeConfirmedFrameLocked(WGCCapturedFrame& frame);
+    // Makes room in the pool for a newer frame: the newest one is what a still picture leaves behind.
+    bool ReleaseOldestUnconfirmedFrame();
+    // Hands the queued frames to the direct callback, in order. Caller holds callbackDrainMutex_.
+    void DispatchPendingFrames();
+    // The owner thread's turn, after it asked the display: a held frame must not wait for the next one to arrive.
+    void DeliverHeldFrames();
     void RecordInputFrameEvent();
     void RecordDeliveredFrameEvent();
     void RecordSourceTimingSample(int64_t sourceFrameQpc);

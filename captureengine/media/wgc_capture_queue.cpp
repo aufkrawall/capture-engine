@@ -178,6 +178,74 @@ void WGCCapture::Impl::QueuePendingFrame(WGCCapturedFrame&& frame) {
 
 }
 
+bool WGCCapture::Impl::TakeConfirmedFrameLocked(WGCCapturedFrame& frame) {
+
+        return TakeConfirmedFrame(
+            pendingFrames_,
+            [this] {
+                const HMONITOR confirmed = confirmedMonitor_.load(std::memory_order_acquire);
+                return confirmed && !hdrSwitch_.Stale() && !displays_.HasPendingChange(confirmed, captureIsHDR_);
+            },
+            frame);
+
+}
+
+bool WGCCapture::Impl::ReleaseOldestUnconfirmedFrame() {
+
+        std::lock_guard<std::mutex> lock(frameMutex_);
+        if (pendingFrames_.empty() || !pendingFrames_.front().displayUnconfirmed) {
+            return false;
+        }
+        WGCCapturedFrame oldest = std::move(pendingFrames_.front());
+        pendingFrames_.pop_front();
+        ReleaseCapturedFrame(oldest);
+        return true;
+
+}
+
+void WGCCapture::Impl::DispatchPendingFrames() {
+
+        for (;;) {
+            WGCCapturedFrame frame;
+            {
+                std::lock_guard<std::mutex> lock(frameMutex_);
+                if (!TakeConfirmedFrameLocked(frame)) {
+                    return;
+                }
+            }
+            const auto deliver = frameCallback_.load(std::memory_order_acquire);
+            if (!deliver) {
+                ReleaseCapturedFrame(frame);
+                continue;
+            }
+            deliver(frame.texture, frame.width, frame.height, frame.timestamp, frame.rawTimestamp, frame.isHDR,
+                    frame.cursorEmbedded, frame.duplicateSourceTimestamp, frame.cursorObservation, frame.captureLeft,
+                    frame.captureTop, frame.sourceEpoch, std::move(frame.poolLease), frame.sourceFrameSpan);
+        }
+
+}
+
+void WGCCapture::Impl::DeliverHeldFrames() {
+
+        if (!frameCallback_.load(std::memory_order_acquire)) {
+            return;  // whoever pulls the frames takes them itself
+        }
+        {
+            std::lock_guard<std::mutex> lock(frameMutex_);
+            if (hdrSwitch_.Stale()) {
+                ReleasePendingFramesLocked();
+            }
+            if (pendingFrames_.empty()) {
+                return;
+            }
+        }
+        std::lock_guard<std::mutex> drainLock(callbackDrainMutex_);
+        if (alive_.load(std::memory_order_acquire)) {
+            DispatchPendingFrames();
+        }
+
+}
+
 #endif
 
 

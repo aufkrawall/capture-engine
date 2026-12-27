@@ -243,6 +243,12 @@ TEST(ScreenshotSourceTest, TheDesktopFallbackOfAutoAlsoKnowsTheHdrGame) {
     ASSERT_NE(holdBackReturn, std::string::npos);
     EXPECT_NE(wgcFrame.substr(holdBack, holdBackReturn - holdBack).find("SetEvent(frameArrivedEvent_)"),
               std::string::npos);
+    // A display that is only being asked again costs no frame: it is copied and waits for the answer.
+    const size_t copied = wgcFrame.find("CopyFrameToPool(");
+    const size_t marked = wgcFrame.find("frame.displayUnconfirmed = displayUnconfirmed;");
+    ASSERT_NE(copied, std::string::npos);
+    ASSERT_NE(marked, std::string::npos);
+    EXPECT_LT(copied, marked);
 }
 
 // The hook's image takes its time. By then another window can be in front, or another game attached, and a second image
