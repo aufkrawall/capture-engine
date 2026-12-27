@@ -243,23 +243,14 @@ private:
             if (success)
                 success = WriteTaskPayload(task, error);
 
-            const uint64_t currentRequestId =
-                task.sharedMemory->runtimeState.screenshotRequestId.load(std::memory_order_acquire);
             ReleaseReservation();
-            if (currentRequestId != task.requestId) {
-                DeleteFileW(task.partPath.c_str());
-                DeleteFileW(task.readyPath.c_str());
-                if (currentRequestId == 0) {
-                    uint32_t writing = static_cast<uint32_t>(ScreenshotRequestStatus::Writing);
-                    task.sharedMemory->runtimeState.screenshotStatus.compare_exchange_strong(
-                        writing, static_cast<uint32_t>(ScreenshotRequestStatus::Idle), std::memory_order_acq_rel,
-                        std::memory_order_acquire);
-                }
-            } else {
-                CompleteScreenshotRequestForEvent(
+            if (!CompleteScreenshotRequestForEvent(
                     task.sharedMemory, task.requestId,
                     success ? ScreenshotRequestStatus::Succeeded : ScreenshotRequestStatus::Failed, error,
-                    success ? ScreenshotPayloadKind::RawV2 : ScreenshotPayloadKind::None, task.completionEventName);
+                    success ? ScreenshotPayloadKind::RawV2 : ScreenshotPayloadKind::None, task.completionEventName)) {
+                // Nobody waits for it any more, and the request in place now may be another one.
+                DeleteFileW(task.partPath.c_str());
+                DeleteFileW(task.readyPath.c_str());
             }
         }
     }
@@ -347,20 +338,13 @@ size_t ScreenshotBoundedStringLength(const char* text, size_t capacity) {
     return capacity;
 }
 
-void CompleteScreenshotRequestForEvent(SharedMemoryLayout* sharedMemory, uint64_t requestId,
+bool CompleteScreenshotRequestForEvent(SharedMemoryLayout* sharedMemory, uint64_t requestId,
                                        ScreenshotRequestStatus status, uint32_t error,
                                        ScreenshotPayloadKind payloadKind, const char* eventName) {
-    if (!sharedMemory || requestId == 0 ||
-        sharedMemory->runtimeState.screenshotRequestId.load(std::memory_order_acquire) != requestId) {
-        return;
-    }
-
-    sharedMemory->runtimeState.screenshotError.store(error, std::memory_order_relaxed);
-    sharedMemory->runtimeState.screenshotPayloadKind.store(static_cast<uint32_t>(payloadKind),
-                                                           std::memory_order_relaxed);
-    sharedMemory->runtimeState.screenshotStatus.store(static_cast<uint32_t>(status), std::memory_order_release);
-    sharedMemory->runtimeState.screenshotCompletedRequestId.store(requestId, std::memory_order_release);
+    if (!sharedMemory || !sharedMemory->runtimeState.FinishScreenshotRequest(requestId, status, error, payloadKind))
+        return false;
     SignalCompletionEvent(eventName);
+    return true;
 }
 
 bool ReserveScreenshotWorkerSlot() {

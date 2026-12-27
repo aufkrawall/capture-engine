@@ -6,13 +6,12 @@
 - Inject prewarm opened the output from the warm-up frame's description. It now gets the frame (`VideoFrameSubmissionDesc`), prepares
   encoder and shaders, and opens the output only after `ResolveFrameInput` and `WaitForFrameFence`. `AwaitingFrame`: the next warm-up
   frame is asked. Moving the header write to the first encode was rejected: it costs ~27 ms on a share, in front of tick 1.
-- Screenshot requests: whoever exchanges the id to 0 ends the request (`screenshot_request.h`); new status `Cancelling`, ABI 95.
+- Screenshot requests: number, status and result are one atomic value (`screenshot_request.h`), ABI 95. A first version with a
+  `Cancelling` status and ownership through the number still let the hook's completion and its worker write past it.
 - `SpeakingSwapchain::PublishIfSpeaking` / `Ended(withdraw)`: end plus withdrawal is one step for a publisher. The Vulkan layer had
   the same gap as DXGI (`LayerIPC_SwapchainDestroyed`) and uses the same calls.
 - `SettleTargetWindowColor`: known sizes that differ are two pictures, also with one HWND. `PictureOf()` still joins those.
 - `SdrWhiteLevel`: an answer counts only for the display selection it was asked under.
-- Not changed: a hook that completes a request (`CompleteScreenshotRequestForEvent`) still checks the id and then writes; a
-  controller that gives up in between has the same kind of gap there.
 
 ### 2026-12-27 - Nine findings of a review of everything since 0.1.7169 (branch `fix/release-review-findings`)
 

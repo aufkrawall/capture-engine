@@ -149,8 +149,7 @@ uint64_t GetPendingScreenshotRequestId(SharedMemoryLayout* sharedMemory) {
 
 void CompleteScreenshotRequest(SharedMemoryLayout* sharedMemory, uint64_t requestId, ScreenshotRequestStatus status,
                                uint32_t error, ScreenshotPayloadKind payloadKind) {
-    if (!sharedMemory ||
-        sharedMemory->runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId)
+    if (!sharedMemory)
         return;
     char eventName[128]{};
     const size_t length = ScreenshotBoundedStringLength(sharedMemory->runtimeState.screenshotCompletionEventName,

@@ -71,7 +71,6 @@ protected:
         event_.reset(CreateEventA(nullptr, FALSE, FALSE, eventName_.c_str()));
         if (!event_)
             return false;
-        shared_.runtimeState.screenshotCompletedRequestId.store(0, std::memory_order_release);
         return shared_.runtimeState.PostScreenshotRequest(requestId, GetCurrentProcessId(), utf8Path, eventName_);
     }
 
@@ -110,12 +109,9 @@ TEST_F(ScreenshotWorkerTest, PublishesExactRawPayloadBeforeSignalingSuccess) {
     char wake[128]{};
     ASSERT_TRUE(shared_.RetireSource(source, wake, sizeof(wake)));
     EXPECT_STREQ(wake, eventName_.c_str());
-    EXPECT_EQ(shared_.runtimeState.screenshotRequestId.load(), 0u);
-    EXPECT_EQ(shared_.runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire), requestId);
-    EXPECT_EQ(shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire),
-              static_cast<uint32_t>(ScreenshotRequestStatus::Succeeded));
-    EXPECT_EQ(shared_.runtimeState.screenshotPayloadKind.load(std::memory_order_acquire),
-              static_cast<uint32_t>(ScreenshotPayloadKind::RawV2));
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().id, requestId);
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Succeeded);
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().payload, ScreenshotPayloadKind::RawV2);
     EXPECT_FALSE(std::filesystem::exists(partPath));
     ASSERT_TRUE(std::filesystem::exists(readyPath));
 
@@ -166,12 +162,10 @@ TEST_F(ScreenshotWorkerTest, ReportsWorkerPublicationFailureWithoutLeavingPartFi
                                       ScreenshotColorEncoding::SRGB));
     ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 
-    EXPECT_EQ(shared_.runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire), requestId);
-    EXPECT_EQ(shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire),
-              static_cast<uint32_t>(ScreenshotRequestStatus::Failed));
-    EXPECT_NE(shared_.runtimeState.screenshotError.load(std::memory_order_acquire), ERROR_SUCCESS);
-    EXPECT_EQ(shared_.runtimeState.screenshotPayloadKind.load(std::memory_order_acquire),
-              static_cast<uint32_t>(ScreenshotPayloadKind::None));
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().id, requestId);
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Failed);
+    EXPECT_NE(shared_.runtimeState.ScreenshotRequest().error, ERROR_SUCCESS);
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().payload, ScreenshotPayloadKind::None);
     EXPECT_FALSE(std::filesystem::exists(partPath));
 }
 
@@ -218,8 +212,7 @@ protected:
     }
 
     ScreenshotRequestStatus Status() const {
-        return static_cast<ScreenshotRequestStatus>(
-            shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire));
+        return shared_.runtimeState.ScreenshotRequest().status;
     }
 
     ComPtr<ID3D12Device> device_;

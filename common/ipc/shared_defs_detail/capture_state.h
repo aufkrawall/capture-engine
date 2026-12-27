@@ -77,6 +77,18 @@ inline constexpr bool BelongsToProcess(uint64_t claim, uint32_t processPid) {
 
 #pragma pack(push, 8)
 
+// A screenshot request as one read shows it.
+struct ScreenshotRequestState {
+    uint64_t id = 0;
+    ScreenshotRequestStatus status = ScreenshotRequestStatus::Idle;
+    ScreenshotPayloadKind payload = ScreenshotPayloadKind::None;
+    uint32_t error = 0;
+
+    bool InProgress() const {
+        return status == ScreenshotRequestStatus::Pending || status == ScreenshotRequestStatus::Writing;
+    }
+};
+
 struct alignas(8) CaptureState {
     std::atomic<int64_t> recordingStartTime{0};  // File-output / REC-indicator start time
     std::atomic<double> currentFPS{0.0};         // Atomic to prevent torn reads
@@ -200,15 +212,11 @@ struct alignas(8) CaptureState {
     // Screenshot request/result protocol (host -> hook -> host). screenshotPath is
     // the request-owned .part path; the hook atomically publishes the matching
     // .ready payload before completing and signaling screenshotCompletionEventName.
-    std::atomic<uint64_t> screenshotRequestId{0};
-    std::atomic<uint64_t> screenshotCompletedRequestId{0};
-    std::atomic<uint32_t> screenshotStatus{static_cast<uint32_t>(ScreenshotRequestStatus::Idle)};
+    std::atomic<uint64_t> screenshotRequest{0};  // number, status and result in one (screenshot_request.h)
     // The game the request is for. Only it, or the renderer that presents for it, may answer: another hooked game sees
     // the request as well.
     std::atomic<uint32_t> screenshotTargetPid{0};
     std::atomic<uint32_t> screenshotTargetAttachment{0};
-    std::atomic<uint32_t> screenshotError{0};
-    std::atomic<uint32_t> screenshotPayloadKind{static_cast<uint32_t>(ScreenshotPayloadKind::None)};
     char screenshotPath[512]{};
     char screenshotCompletionEventName[128]{};
 
@@ -555,103 +563,31 @@ struct alignas(8) CaptureState {
                vulkanLayerClaim.compare_exchange_strong(claim, own, std::memory_order_acq_rel);
     }
 
-    // Asks the hook of `targetPid` for a screenshot. One request at a time: the caller has seen the last one end. The id
-    // goes out last, with all it stands for in place. False when a text does not fit.
+    // The screenshot request and its result (screenshot_request.h).
+    ScreenshotRequestState ScreenshotRequest() const;
+    // Asks the hook of `targetPid` for a screenshot. It replaces the last request, whose writers find theirs gone. False when
+    // a text or the number does not fit.
     bool PostScreenshotRequest(uint64_t requestId, uint32_t targetPid, std::string_view path,
-                               std::string_view completionEvent, uint32_t targetAttachment = 0) {
-        if (requestId == 0 || targetPid == 0 || path.size() >= sizeof(screenshotPath) ||
-            completionEvent.size() >= sizeof(screenshotCompletionEventName)) {
-            return false;
-        }
-        if (screenshotStatus.load(std::memory_order_acquire) == static_cast<uint32_t>(ScreenshotRequestStatus::Cancelling))
-            return false;  // the last one's end is still being written
-        screenshotRequestId.store(0, std::memory_order_release);
-        // A restarted controller numbers requests from one again.
-        screenshotCompletedRequestId.store(0, std::memory_order_relaxed);
-        memset(screenshotPath, 0, sizeof(screenshotPath));
-        memcpy(screenshotPath, path.data(), path.size());
-        memset(screenshotCompletionEventName, 0, sizeof(screenshotCompletionEventName));
-        memcpy(screenshotCompletionEventName, completionEvent.data(), completionEvent.size());
-        screenshotTargetPid.store(targetPid, std::memory_order_relaxed);
-        screenshotTargetAttachment.store(targetAttachment, std::memory_order_relaxed);
-        screenshotError.store(0, std::memory_order_relaxed);
-        screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None), std::memory_order_relaxed);
-        screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Pending), std::memory_order_release);
-        screenshotRequestId.store(requestId, std::memory_order_release);
-        return true;
-    }
-
+                               std::string_view completionEvent, uint32_t targetAttachment = 0);
     // The request `pid` is to answer now; 0: none, or it is another game's. When `targetAttachment` is non-zero and
     // `currentSourceAttachment` is provided, rejects a process whose attachment changed (e.g. PID reuse).
-    uint64_t ScreenshotRequestFor(uint32_t pid, uint32_t currentSourceAttachment = 0) const {
-        const uint64_t request = screenshotRequestId.load(std::memory_order_acquire);
-        const uint32_t target = screenshotTargetPid.load(std::memory_order_acquire);
-        const uint32_t targetAttachment = screenshotTargetAttachment.load(std::memory_order_acquire);
-        if (request == 0 || pid == 0 || target == 0 ||
-            screenshotCompletedRequestId.load(std::memory_order_acquire) == request ||
-            screenshotStatus.load(std::memory_order_acquire) !=
-                static_cast<uint32_t>(ScreenshotRequestStatus::Pending)) {
-            return 0;
-        }
-        if (targetAttachment != 0 && currentSourceAttachment != 0 && targetAttachment != currentSourceAttachment) {
-            return 0;
-        }
-        return pid == target || IsVulkanRendererForClient(pid, target) ? request : 0;
-    }
-
+    uint64_t ScreenshotRequestFor(uint32_t pid, uint32_t currentSourceAttachment = 0) const;
     // `pid` starts to answer `requestId`: the only one, and not one that has replaced it since.
-    bool ClaimScreenshotRequest(uint32_t pid, uint64_t requestId, uint32_t currentSourceAttachment = 0) {
-        uint32_t pending = static_cast<uint32_t>(ScreenshotRequestStatus::Pending);
-        constexpr auto kWriting = static_cast<uint32_t>(ScreenshotRequestStatus::Writing);
-        if (requestId == 0 || ScreenshotRequestFor(pid, currentSourceAttachment) != requestId ||
-            !screenshotStatus.compare_exchange_strong(pending, kWriting, std::memory_order_acq_rel)) {
-            return false;
-        }
-        if (screenshotRequestId.load(std::memory_order_acquire) == requestId)
-            return true;
-        uint32_t writing = kWriting;
-        screenshotStatus.compare_exchange_strong(writing, static_cast<uint32_t>(ScreenshotRequestStatus::Pending),
-                                                 std::memory_order_acq_rel);
-        return false;
-    }
-
-    // Cancels a Pending screenshot request whose target no longer matches the active session source, returning true
-    // when it transitioned Pending -> Failed (ERROR_CANCELLED). When provided, copies the completion event name so the
-    // caller can wake the waiter immediately without polling.
-    bool CancelPendingScreenshotIfNotFor(uint32_t activePid, uint32_t activeAttachment,
-                                         char* eventNameOut = nullptr, size_t eventNameCap = 0);
-    // Its two steps: the request that is this caller's alone to end (0: none), and what the waiter gets to see.
-    uint64_t BeginScreenshotCancellation(uint32_t activePid, uint32_t activeAttachment);
-    void FinishScreenshotCancellation(uint64_t requestId, char* eventNameOut = nullptr, size_t eventNameCap = 0);
-
-    // Whether the last request is still being answered or ended. The next one has to wait for that.
-    bool ScreenshotRequestInProgress() const;
-    // The controller ends its request. False when somebody else has: then the fields are not the caller's to write.
-    bool TakeBackScreenshotRequest(uint64_t requestId);
-    // After TakeBackScreenshotRequest() only.
-    void ClearTakenScreenshotRequest();
-
-    // Withdraws the request meant for a game that has ended. The status leaves its waiting state last: until then
-    // nobody makes another request. When provided, copies the completion event name so the caller can wake a waiter
-    // that could not open a SYNCHRONIZE handle to the ended process.
-    void WithdrawScreenshotRequestOf(uint32_t pid, char* eventNameOut = nullptr, size_t eventNameCap = 0) {
-        uint64_t request = screenshotRequestId.load(std::memory_order_acquire);
-        if (pid == 0 || request == 0 || screenshotTargetPid.load(std::memory_order_acquire) != pid)
-            return;
-        char localEvent[sizeof(screenshotCompletionEventName)]{};
-        std::memcpy(localEvent, screenshotCompletionEventName, sizeof(localEvent));
-        localEvent[sizeof(localEvent) - 1] = '\0';
-        if (!screenshotRequestId.compare_exchange_strong(request, 0, std::memory_order_acq_rel))
-            return;
-        // The worker can finish just before exit. Its published result belongs to the waiting controller, even
-        // when retirement is what wakes it. Only an unfinished request needs to leave Pending/Writing.
-        if (screenshotCompletedRequestId.load(std::memory_order_acquire) != request)
-            screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Idle), std::memory_order_release);
-        if (eventNameOut && eventNameCap > 0) {
-            std::strncpy(eventNameOut, localEvent, eventNameCap - 1);
-            eventNameOut[eventNameCap - 1] = '\0';
-        }
-    }
+    bool ClaimScreenshotRequest(uint32_t pid, uint64_t requestId, uint32_t currentSourceAttachment = 0);
+    // Publishes how `requestId` ended. False when it has ended or been replaced: then nothing is written.
+    bool FinishScreenshotRequest(uint64_t requestId, ScreenshotRequestStatus status, uint32_t error,
+                                 ScreenshotPayloadKind payload);
+    // The controller stops waiting for `requestId` and gets what has become of it by now. Idle: somebody withdrew it.
+    ScreenshotRequestState TakeScreenshotResult(uint64_t requestId);
+    // Whatever request there is, nobody waits for it.
+    void DropScreenshotRequest();
+    // Cancels a Pending request whose target no longer matches the active session source (Failed, ERROR_CANCELLED). When
+    // provided, copies the completion event name so the caller can wake the waiter.
+    bool CancelPendingScreenshotIfNotFor(uint32_t activePid, uint32_t activeAttachment, char* eventNameOut = nullptr,
+                                         size_t eventNameCap = 0);
+    // Withdraws an unfinished request meant for a game that has ended; a finished one's result stays for the waiter. Either
+    // way the event name is for waking a waiter that could not open a SYNCHRONIZE handle to the ended process.
+    void WithdrawScreenshotRequestOf(uint32_t pid, char* eventNameOut = nullptr, size_t eventNameCap = 0);
 
     bool IsInjectVideoCaptureRequested() const {
         return captureRequested.load(std::memory_order_acquire) &&

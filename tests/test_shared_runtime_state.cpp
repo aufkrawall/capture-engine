@@ -736,7 +736,7 @@ TEST(ScreenshotRequestTest, AttachmentScopedRequestRejectsReattachedPid) {
     ASSERT_NE(second.attachment, first.attachment);
     EXPECT_EQ(layout->ScreenshotRequestFor(100), 0u);
     EXPECT_FALSE(layout->ClaimScreenshotRequest(100, 7));
-    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Idle));
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Idle);
 }
 
 TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWritingOne) {
@@ -747,10 +747,9 @@ TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWri
     char cancelledEvent[128]{};
     layout->BeginSource(200, cancelledEvent, sizeof(cancelledEvent));
     EXPECT_STREQ(cancelledEvent, "Local\\CE_NoSuchEvent");
-    EXPECT_EQ(layout->runtimeState.screenshotRequestId.load(), 0u);
-    EXPECT_EQ(layout->runtimeState.screenshotCompletedRequestId.load(), 9u);
-    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Failed));
-    EXPECT_EQ(layout->runtimeState.screenshotError.load(), static_cast<uint32_t>(ERROR_CANCELLED));
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().id, 9u);
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Failed);
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().error, static_cast<uint32_t>(ERROR_CANCELLED));
 
     // A request that game A already moved to Writing must not be cancelled mid-write.
     const SourceClaim gameA2 = layout->BeginSource(100);
@@ -760,8 +759,8 @@ TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWri
     char writingEvent[128]{};
     layout->BeginSource(200, writingEvent, sizeof(writingEvent));
     EXPECT_STREQ(writingEvent, "");
-    EXPECT_EQ(layout->runtimeState.screenshotRequestId.load(), 10u);
-    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Writing));
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().id, 10u);
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Writing);
 
     // Withdrawing a same-PID request on reattachment also returns its event name so a waiter without SYNCHRONIZE wakes.
     const SourceClaim gameB = layout->BeginSource(300);
@@ -770,5 +769,5 @@ TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWri
     char withdrawnEvent[128]{};
     layout->AttachSource(300, withdrawnEvent, sizeof(withdrawnEvent));
     EXPECT_STREQ(withdrawnEvent, "Local\\CE_ReattachEvent");
-    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Idle));
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Idle);
 }

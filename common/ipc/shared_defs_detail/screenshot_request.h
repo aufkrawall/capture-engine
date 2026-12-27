@@ -4,74 +4,151 @@
 
 #include "capture_state.h"
 
-// How a screenshot request ends without its picture. Three can end one at any time: the controller that made it (its wait
-// is over), the hook that finds the game replaced (cancel), and the one that finds the game gone (withdraw).
+// The screenshot request between the controller, the hooks that answer it, and those that cancel or withdraw it.
 //
-// Whoever exchanges screenshotRequestId from the request to 0 has ended it and alone writes what follows. The status leaves
-// Pending, Writing or Cancelling last, and nobody posts another request before that. An id read earlier proves nothing: the
-// controller can have reset the request and posted the next one since.
+// Its number, status and result are one 64-bit value, and every step is one exchange of the value it expects for the next.
+// So exactly one of several that end a request does, there is no moment in which it has half ended, and one that was held up
+// cannot touch a request posted since. As separate fields, each of them checked the number and then wrote the others.
+//
+// Path, event name and target are written while no request is in place. Read them before the exchange that depends on them:
+// if it succeeds, they were this request's.
+namespace ce::screenshot_request {
 
-inline bool CaptureState::ScreenshotRequestInProgress() const {
-    switch (static_cast<ScreenshotRequestStatus>(screenshotStatus.load(std::memory_order_acquire))) {
-        case ScreenshotRequestStatus::Pending:
-        case ScreenshotRequestStatus::Writing:
-        case ScreenshotRequestStatus::Cancelling:
-            return true;
-        default:
-            return false;
+// number << 40 | payload << 36 | status << 32 | error
+inline constexpr uint64_t kMaxId = 0xFFFFFF;  // of one controller; it counts from 1
+
+inline constexpr uint64_t Pack(const ScreenshotRequestState& state) {
+    return (state.id << 40) | (static_cast<uint64_t>(state.payload) << 36) |
+           (static_cast<uint64_t>(state.status) << 32) | state.error;
+}
+
+inline constexpr ScreenshotRequestState Unpack(uint64_t value) {
+    ScreenshotRequestState state;
+    state.id = value >> 40;
+    state.payload = static_cast<ScreenshotPayloadKind>((value >> 36) & 0xF);
+    state.status = static_cast<ScreenshotRequestStatus>((value >> 32) & 0xF);
+    state.error = static_cast<uint32_t>(value);
+    return state;
+}
+
+inline void CopyText(char* out, size_t capacity, const char* text) {
+    if (!out || capacity == 0)
+        return;
+    std::strncpy(out, text, capacity - 1);
+    out[capacity - 1] = '\0';
+}
+
+}  // namespace ce::screenshot_request
+
+inline ScreenshotRequestState CaptureState::ScreenshotRequest() const {
+    return ce::screenshot_request::Unpack(screenshotRequest.load(std::memory_order_acquire));
+}
+
+inline bool CaptureState::PostScreenshotRequest(uint64_t requestId, uint32_t targetPid, std::string_view path,
+                                                std::string_view completionEvent, uint32_t targetAttachment) {
+    if (requestId == 0 || requestId > ce::screenshot_request::kMaxId || targetPid == 0 ||
+        path.size() >= sizeof(screenshotPath) || completionEvent.size() >= sizeof(screenshotCompletionEventName)) {
+        return false;
     }
-}
-
-inline bool CaptureState::TakeBackScreenshotRequest(uint64_t requestId) {
-    return requestId != 0 && screenshotRequestId.compare_exchange_strong(requestId, 0, std::memory_order_acq_rel);
-}
-
-inline void CaptureState::ClearTakenScreenshotRequest() {
-    screenshotCompletedRequestId.store(0, std::memory_order_release);
-    screenshotError.store(0, std::memory_order_relaxed);
-    screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None), std::memory_order_relaxed);
+    screenshotRequest.exchange(0, std::memory_order_seq_cst);
     std::memset(screenshotPath, 0, sizeof(screenshotPath));
+    std::memcpy(screenshotPath, path.data(), path.size());
     std::memset(screenshotCompletionEventName, 0, sizeof(screenshotCompletionEventName));
-    screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Idle), std::memory_order_release);
+    std::memcpy(screenshotCompletionEventName, completionEvent.data(), completionEvent.size());
+    screenshotTargetPid.store(targetPid, std::memory_order_relaxed);
+    screenshotTargetAttachment.store(targetAttachment, std::memory_order_relaxed);
+    ScreenshotRequestState posted;
+    posted.id = requestId;
+    posted.status = ScreenshotRequestStatus::Pending;
+    screenshotRequest.store(ce::screenshot_request::Pack(posted), std::memory_order_release);
+    return true;
 }
 
-inline uint64_t CaptureState::BeginScreenshotCancellation(uint32_t activePid, uint32_t activeAttachment) {
-    uint64_t request = screenshotRequestId.load(std::memory_order_acquire);
-    if (request == 0)
-        return 0;
+inline uint64_t CaptureState::ScreenshotRequestFor(uint32_t pid, uint32_t currentSourceAttachment) const {
+    const ScreenshotRequestState request = ScreenshotRequest();
     const uint32_t target = screenshotTargetPid.load(std::memory_order_acquire);
     const uint32_t targetAttachment = screenshotTargetAttachment.load(std::memory_order_acquire);
-    if (target != 0 && target == activePid && (targetAttachment == 0 || targetAttachment == activeAttachment))
+    if (request.status != ScreenshotRequestStatus::Pending || pid == 0 || target == 0)
         return 0;
-    // The status settles it with the hook, which may be about to answer; the id with the controller.
-    uint32_t pending = static_cast<uint32_t>(ScreenshotRequestStatus::Pending);
-    uint32_t cancelling = static_cast<uint32_t>(ScreenshotRequestStatus::Cancelling);
-    if (!screenshotStatus.compare_exchange_strong(pending, cancelling, std::memory_order_acq_rel))
+    if (targetAttachment != 0 && currentSourceAttachment != 0 && targetAttachment != currentSourceAttachment)
         return 0;
-    if (TakeBackScreenshotRequest(request))
-        return request;
-    // It ended meanwhile. The status is either about to be overwritten by the one who ended it, or a newer request's.
-    screenshotStatus.compare_exchange_strong(cancelling, static_cast<uint32_t>(ScreenshotRequestStatus::Pending),
-                                             std::memory_order_acq_rel);
-    return 0;
+    return pid == target || IsVulkanRendererForClient(pid, target) ? request.id : 0;
 }
 
-inline void CaptureState::FinishScreenshotCancellation(uint64_t requestId, char* eventNameOut, size_t eventNameCap) {
-    if (requestId == 0)
-        return;
-    if (eventNameOut && eventNameCap > 0) {
-        std::strncpy(eventNameOut, screenshotCompletionEventName, eventNameCap - 1);
-        eventNameOut[eventNameCap - 1] = '\0';
+inline bool CaptureState::ClaimScreenshotRequest(uint32_t pid, uint64_t requestId, uint32_t currentSourceAttachment) {
+    if (requestId == 0 || ScreenshotRequestFor(pid, currentSourceAttachment) != requestId)
+        return false;
+    ScreenshotRequestState state;
+    state.id = requestId;
+    state.status = ScreenshotRequestStatus::Pending;
+    uint64_t pending = ce::screenshot_request::Pack(state);
+    state.status = ScreenshotRequestStatus::Writing;
+    return screenshotRequest.compare_exchange_strong(pending, ce::screenshot_request::Pack(state),
+                                                     std::memory_order_acq_rel);
+}
+
+inline bool CaptureState::FinishScreenshotRequest(uint64_t requestId, ScreenshotRequestStatus status, uint32_t error,
+                                                  ScreenshotPayloadKind payload) {
+    const uint64_t finished = ce::screenshot_request::Pack({requestId, status, payload, error});
+    uint64_t before = screenshotRequest.load(std::memory_order_acquire);
+    for (;;) {
+        const ScreenshotRequestState state = ce::screenshot_request::Unpack(before);
+        if (requestId == 0 || state.id != requestId || !state.InProgress())
+            return false;
+        if (screenshotRequest.compare_exchange_weak(before, finished, std::memory_order_acq_rel))
+            return true;
     }
-    screenshotError.store(1223u, std::memory_order_relaxed);  // ERROR_CANCELLED
-    screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None), std::memory_order_relaxed);
-    screenshotCompletedRequestId.store(requestId, std::memory_order_release);
-    screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Failed), std::memory_order_release);
+}
+
+inline ScreenshotRequestState CaptureState::TakeScreenshotResult(uint64_t requestId) {
+    uint64_t before = screenshotRequest.load(std::memory_order_acquire);
+    for (;;) {
+        const ScreenshotRequestState state = ce::screenshot_request::Unpack(before);
+        if (requestId == 0 || state.id != requestId)
+            return {};
+        if (screenshotRequest.compare_exchange_weak(before, 0, std::memory_order_acq_rel))
+            return state;
+    }
+}
+
+inline void CaptureState::DropScreenshotRequest() {
+    screenshotRequest.store(0, std::memory_order_release);
 }
 
 inline bool CaptureState::CancelPendingScreenshotIfNotFor(uint32_t activePid, uint32_t activeAttachment,
                                                           char* eventNameOut, size_t eventNameCap) {
-    const uint64_t request = BeginScreenshotCancellation(activePid, activeAttachment);
-    FinishScreenshotCancellation(request, eventNameOut, eventNameCap);
-    return request != 0;
+    uint64_t pending = screenshotRequest.load(std::memory_order_acquire);
+    ScreenshotRequestState state = ce::screenshot_request::Unpack(pending);
+    if (state.status != ScreenshotRequestStatus::Pending)
+        return false;
+    const uint32_t target = screenshotTargetPid.load(std::memory_order_acquire);
+    const uint32_t targetAttachment = screenshotTargetAttachment.load(std::memory_order_acquire);
+    if (target != 0 && target == activePid && (targetAttachment == 0 || targetAttachment == activeAttachment))
+        return false;
+    char event[sizeof(screenshotCompletionEventName)]{};
+    std::memcpy(event, screenshotCompletionEventName, sizeof(event) - 1);
+    state.status = ScreenshotRequestStatus::Failed;
+    state.error = 1223u;  // ERROR_CANCELLED
+    if (!screenshotRequest.compare_exchange_strong(pending, ce::screenshot_request::Pack(state),
+                                                   std::memory_order_acq_rel))
+        return false;
+    ce::screenshot_request::CopyText(eventNameOut, eventNameCap, event);
+    return true;
+}
+
+inline void CaptureState::WithdrawScreenshotRequestOf(uint32_t pid, char* eventNameOut, size_t eventNameCap) {
+    uint64_t before = screenshotRequest.load(std::memory_order_acquire);
+    for (;;) {
+        const ScreenshotRequestState state = ce::screenshot_request::Unpack(before);
+        if (pid == 0 || state.id == 0 || screenshotTargetPid.load(std::memory_order_acquire) != pid)
+            return;
+        char event[sizeof(screenshotCompletionEventName)]{};
+        std::memcpy(event, screenshotCompletionEventName, sizeof(event) - 1);
+        // A finished one is exchanged for itself: that shows that the name belongs to it.
+        if (screenshotRequest.compare_exchange_weak(before, state.InProgress() ? 0 : before,
+                                                    std::memory_order_acq_rel)) {
+            ce::screenshot_request::CopyText(eventNameOut, eventNameCap, event);
+            return;
+        }
+    }
 }

@@ -183,7 +183,7 @@ static constexpr uint32_t SHARED_MEMORY_MAGIC = 0xCECAB001;
 // Version 93: combine the HDR layout with the separate renderer timing report introduced independently on main
 //             as version 89. SharedDisplayTiming now includes rendererOutput.
 // Version 94: per-application Vulkan renderer claims table and attachment-scoped screenshot requests in CaptureState.
-// Version 95: a screenshot request that is being cancelled has a status of its own. The layout is unchanged.
+// Version 95: number, status and result of a screenshot request are one value (CaptureState::screenshotRequest).
 static constexpr uint32_t SHARED_MEMORY_VERSION = 95;
 
 // IPC Constants - base names, actual names are generated with process ID for
@@ -441,7 +441,6 @@ enum class ScreenshotRequestStatus : uint32_t {
     Succeeded = 3,
     Busy = 4,
     Failed = 5,
-    Cancelling = 6,  // somebody ends it and still writes the outcome
 };
 
 enum class ScreenshotPayloadKind : uint32_t {
