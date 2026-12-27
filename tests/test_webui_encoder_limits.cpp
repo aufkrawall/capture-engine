@@ -72,7 +72,7 @@ protected:
     void EachWorkingPair(const Visit& visit) const {
         for (const std::string& encoder : encoders_) {
             for (const std::string& rate_control : rate_controls_) {
-                SCOPED_TRACE(encoder + " " + rate_control);
+                SCOPED_TRACE(::testing::Message() << encoder << ' ' << rate_control);
                 if (Plan(encoder, rate_control, false, false).errors.empty())
                     visit(encoder, rate_control);
             }
@@ -96,7 +96,7 @@ TEST_F(EncoderLimitsTest, EachEncoderIsOfferedTheRateControlsItHas) {
                                         });
         EXPECT_EQ(encoder.ends_with("_mf"), unread) << encoder;
         for (const std::string& rate_control : rate_controls_) {
-            SCOPED_TRACE(encoder + " " + rate_control);
+            SCOPED_TRACE(::testing::Message() << encoder << ' ' << rate_control);
             const EncoderOptionPlan plan = Plan(encoder, rate_control, false, false);
             EXPECT_EQ(Limited("Video.rate_control", rate_control, encoder, rate_control), !plan.errors.empty());
             if (unread) {

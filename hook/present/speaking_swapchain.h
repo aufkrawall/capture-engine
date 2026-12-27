@@ -17,7 +17,7 @@ public:
     // has one name it is another window, and has to wait like a smaller one.
     enum class SameSize : uint8_t { kSpeaks, kWaits };
 
-    explicit SpeakingSwapchain(SameSize sameSize = SameSize::kSpeaks) : sameSize_(sameSize) {}
+    explicit SpeakingSwapchain(SameSize sameSize = SameSize::kSpeaks) noexcept : sameSize_(sameSize) {}
 
     // `swapchain` is a handle or address and never 0. Several sites report one Present (capture and overlay), so a call
     // is no Present: `presentOf()` says which one of the swapchain this is, with a number that only that Present has.
