@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "captureengine/media/screenshot_fallback.h"
+
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -16,6 +18,31 @@ std::string ReadScreenshotSource(const char* name = "screenshot.cpp") {
 }
 
 }  // namespace
+
+TEST(ScreenshotSourceTest, HandoverPreventsDesktopFallbackBeforeAndDuringReadback) {
+    SessionSource session;
+    const SourceClaim game = session.Begin(100);
+    auto read = [&] { return session.Get(); };
+    int captures = 0;
+    auto capture = [&] {
+        ++captures;
+        return true;
+    };
+    using ce::screenshot::CaptureDesktopFallback;
+    EXPECT_TRUE(CaptureDesktopFallback(game, read, capture));
+    EXPECT_FALSE(CaptureDesktopFallback(game, read, [&] {
+        session.Begin(200);
+        return capture();
+    }));
+    EXPECT_FALSE(CaptureDesktopFallback(game, read, capture));
+    session.Begin(100);
+    EXPECT_FALSE(CaptureDesktopFallback(game, read, capture)) << "the same PID has a different attachment";
+    session.Release(100);
+    EXPECT_FALSE(CaptureDesktopFallback(game, read, capture));
+    EXPECT_EQ(captures, 2);
+    EXPECT_TRUE(CaptureDesktopFallback({}, read, capture)) << "a desktop request needs no hook";
+    EXPECT_EQ(captures, 3);
+}
 
 TEST(ScreenshotSourceTest, WgcReadbackUsesTheTextureOwningDevice) {
     const std::string source = ReadScreenshotSource("screenshot_wgc.cpp");

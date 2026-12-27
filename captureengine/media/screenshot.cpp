@@ -14,6 +14,7 @@
 #include "captured_hdr_game.h"
 #include "display_color.h"
 #include "screenshot_encoding.h"
+#include "screenshot_fallback.h"
 #include "screenshot_wgc.h"
 #include "source_window.h"
 
@@ -747,14 +748,16 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         return {false, PublishedScreenshotPaths(published), colorUnverified};
     }
 
-    // A game whose hook did not deliver its screenshot is still on its screen, which need not be the primary one.
+    // A hook failure may coincide with a handover. Check the original attachment around either readback.
     const HMONITOR fallbackMonitor = hookedGame.monitor ? hookedGame.monitor : desktopMonitor;
     // GDI cuts an HDR desktop off at white, so it is used for a display that is known to be SDR.
     const ce::display_color::Mode fallbackDisplay = DisplayModeOf(fallbackMonitor);
     if (fallbackDisplay != ce::display_color::Mode::kSdr) {
         bool showsHdrGame = false;
         WgcScreenshotSource taken;
-        const bool captured = CaptureValidatedWgcScreenshot(screenshot, taken, nullptr, fallbackMonitor, showsHdrGame);
+        const bool captured = ce::screenshot::CaptureDesktopFallback(hookedGame.source, QueryActiveInjectSource, [&] {
+            return CaptureValidatedWgcScreenshot(screenshot, taken, nullptr, fallbackMonitor, showsHdrGame);
+        });
         LogInfo("[Screenshot] Desktop display is %s; using WGC readback (hdrGame=%d gameMonitor=%d captured=%d)",
                 ce::display_color::ModeName(fallbackDisplay), showsHdrGame ? 1 : 0, hookedGame.monitor ? 1 : 0,
                 captured ? 1 : 0);
@@ -773,7 +776,9 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
     }
 
     const bool colorUnverified = fallbackDisplay == ce::display_color::Mode::kUnknown;
-    if (!TakeGdiScreenshot(screenshot, fallbackMonitor) ||
+    if (!ce::screenshot::CaptureDesktopFallback(hookedGame.source, QueryActiveInjectSource, [&] {
+            return TakeGdiScreenshot(screenshot, fallbackMonitor);
+        }) ||
         !SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace)) {
         LogPublication("GDI", published);
         LogError("[Screenshot] GDI capture failed%s",

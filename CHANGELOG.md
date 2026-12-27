@@ -6,6 +6,8 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Automatic screenshots during a game switch** — If the original game stops responding and another takes over, Capture Engine cancels the screenshot instead of saving the replacement game's desktop image.
+
 - **Screenshots when a game closes** — A finished screenshot now survives the game exiting before it is saved. Restarting the controller can no longer make its first request look like an earlier one.
 
 - **Building from a long Windows path** — MediaEngine now links through a response file when the command would exceed the Windows limit, including during sanitizer verification.
