@@ -1,5 +1,6 @@
 // Fake sl.reflex.dll: the Reflex plugin a DLSS-G game calls every frame (slReflexSleep) and on mode changes
-// (slReflexSetOptions). CE hooks both; the fake only records the mode.
+// (slReflexSetOptions). CE hooks both; the fake only records the mode. CE_FLOW_SL_MARKER_API (flow_host.h,
+// StreamlineMarkerApi) also makes it serve slReflexSetMarker, the frame markers' name up to Streamline 2.2.
 
 #define SL_INTERPOSER
 
@@ -8,6 +9,7 @@
 #include <dxgi1_6.h>
 
 #include "sl.h"
+#include "sl_pcl.h"
 #include "sl_reflex.h"
 #include "tests/flow/fakes/fake_runtime_log.h"
 
@@ -35,6 +37,24 @@ sl::Result ReflexGetState(sl::ReflexState& state) {
     return sl::Result::eOk;
 }
 
+bool MarkerApiIs(const char* name) {
+    char mode[32] = {};
+    return GetEnvironmentVariableA("CE_FLOW_SL_MARKER_API", mode, sizeof(mode)) != 0 && std::strcmp(mode, name) == 0;
+}
+
+sl::Result ReflexSetMarker(sl::PCLMarker marker, const sl::FrameToken& frame) {
+    static const auto forward = []() -> PFun_slPCLSetMarker* {
+        if (!MarkerApiIs("reflex-forwards"))
+            return nullptr;
+        using GetPluginFunction_t = void* (*)(const char*);
+        const HMODULE pcl = GetModuleHandleW(L"sl.pcl.dll");
+        const auto lookup = pcl ? reinterpret_cast<GetPluginFunction_t>(GetProcAddress(pcl, "slGetPluginFunction"))
+                                : nullptr;
+        return lookup ? reinterpret_cast<PFun_slPCLSetMarker*>(lookup("slPCLSetMarker")) : nullptr;
+    }();
+    return forward ? forward(marker, frame) : sl::Result::eOk;
+}
+
 }  // namespace
 
 extern "C" __declspec(dllexport) void* slGetPluginFunction(const char* name) {
@@ -46,6 +66,8 @@ extern "C" __declspec(dllexport) void* slGetPluginFunction(const char* name) {
         return reinterpret_cast<void*>(&ReflexSleep);
     if (std::strcmp(name, "slReflexGetState") == 0)
         return reinterpret_cast<void*>(&ReflexGetState);
+    if (std::strcmp(name, "slReflexSetMarker") == 0 && (MarkerApiIs("reflex-only") || MarkerApiIs("reflex-forwards")))
+        return reinterpret_cast<void*>(&ReflexSetMarker);
     return nullptr;
 }
 

@@ -13,6 +13,7 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 - **Bright colours in HDR screenshots** — A saturated light could change the brightness of the SDR image depending on how the game was captured. Game and screen capture now measure bright highlights in the same colour space.
 
 - **The overlay stays after turning DLSS frame generation off:** in games that unload frame generation and then rebuild their output, such as Horizon Zero Dawn Remastered, it was drawn for one more frame and then stayed away.
+- **Measured PC latency in games with an older Streamline version:** games such as Horizon Zero Dawn Remastered report their Reflex frame times under an older function name that Capture Engine did not know. The overlay showed "Latency est." there and now shows "PC Latency~".
 - **Screen capture while switching HDR** — If Windows temporarily loses track of one display, capture now rechecks that display's colours and continues to notice HDR switches on the others.
 
 - **Automatic screenshots during a game switch** — If the original game stops responding and another takes over, Capture Engine cancels the screenshot instead of saving the replacement game's desktop image.

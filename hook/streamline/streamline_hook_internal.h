@@ -379,8 +379,6 @@ struct StreamlineHookState {
     std::atomic<uint32_t> reflexSetOptionsFailedAttempts{0};
     std::atomic<void*> reflexSetConstantsFailedTarget{nullptr};
     std::atomic<uint32_t> reflexSetConstantsFailedAttempts{0};
-    std::atomic<void*> pclSetMarkerFailedTarget{nullptr};
-    std::atomic<uint32_t> pclSetMarkerFailedAttempts{0};
 
     std::atomic<int> reflexSleepUnavailableQueries{0};
     std::atomic<int> reflexSetOptionsUnavailableQueries{0};
@@ -518,8 +516,6 @@ inline std::atomic<void*>& streamline_hook_g_ReflexSetOptionsFailedTarget = g_St
 inline std::atomic<uint32_t>& streamline_hook_g_ReflexSetOptionsFailedAttempts = g_StreamlineHookState.reflexSetOptionsFailedAttempts;
 inline std::atomic<void*>& streamline_hook_g_ReflexSetConstantsFailedTarget = g_StreamlineHookState.reflexSetConstantsFailedTarget;
 inline std::atomic<uint32_t>& streamline_hook_g_ReflexSetConstantsFailedAttempts = g_StreamlineHookState.reflexSetConstantsFailedAttempts;
-inline std::atomic<void*>& streamline_hook_g_PCLSetMarkerFailedTarget = g_StreamlineHookState.pclSetMarkerFailedTarget;
-inline std::atomic<uint32_t>& streamline_hook_g_PCLSetMarkerFailedAttempts = g_StreamlineHookState.pclSetMarkerFailedAttempts;
 
 inline std::atomic<int>& streamline_hook_g_ReflexSleepUnavailableQueries = g_StreamlineHookState.reflexSleepUnavailableQueries;
 inline std::atomic<int>& streamline_hook_g_ReflexSetOptionsUnavailableQueries = g_StreamlineHookState.reflexSetOptionsUnavailableQueries;

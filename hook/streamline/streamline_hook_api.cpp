@@ -160,14 +160,9 @@ slResult Hooked_slGetFeatureFunction(uint32_t feature,  const char* streamline_h
             LogFeatureLookupOutcomeOnce(streamline_hook_g_ReflexSetConstantsLookupLogged, "slReflexSetConstants", originalFunction,
                                         streamline_hook_function, hookReady);
         } else if (strcmp(streamline_hook_functionName, "slReflexSetMarker") == 0) {
-            static ce::log_meter::StreamChangeGate<4> s_reflexMarkerLookupGate;
-            if (const auto verdict = s_reflexMarkerLookupGate.Observe(
-                    ce::log_meter::FieldKey(feature, streamline_hook_functionName),
-                    ce::log_meter::FieldKey(streamline_hook_function))) {
-                HookLogImportant("Streamline Hook: app slGetFeatureFunction observed unhandled %s ptr=%p%s",
-                                 streamline_hook_functionName, streamline_hook_function,
-                                 ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
-            }
+            void* originalFunction = streamline_hook_function;
+            const bool hookReady = MaybeHookReflexSetMarker(streamline_hook_function, allowReturnedWrapperFallback);
+            LogReflexMarkerLookupOutcome(originalFunction, streamline_hook_function, hookReady);
         }
     }
     else if (feature == streamline_hook_kSLFeaturePCL) {

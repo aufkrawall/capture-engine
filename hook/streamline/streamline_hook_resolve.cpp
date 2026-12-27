@@ -679,6 +679,8 @@ bool TryResolvePCLFeatureHook(bool proactiveScan) {
         return ready;
     }
 
+    // Streamline up to 2.2 has no PCL feature and serves the markers through Reflex.
+    const bool reflexMarkerReady = TryResolveReflexSetMarkerHook();
     bool coResidentFoundCandidate = false;
     if (proactiveScan) {
         const void* pinnedModules[kMaxPinnedStreamlineFeatureQueryModules] = {};
@@ -697,7 +699,7 @@ bool TryResolvePCLFeatureHook(bool proactiveScan) {
                                 : streamline_hook_g_PCLUnavailableQueries.fetch_add(1, std::memory_order_acq_rel) + 1;
     LogPCLFeatureResolutionAttempt("primary", primaryInterposer, result, markerFunction, teardownObservedDuringQuery,
                                    inLoadedModule, ownerPath, unavailable, false);
-    return false;
+    return reflexMarkerReady;
 }
 
 uint32_t QueryCapabilityMax(const slViewportHandle& viewport,  const slDLSSGOptions* streamline_hook_options) {

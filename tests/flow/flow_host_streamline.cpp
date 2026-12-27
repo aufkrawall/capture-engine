@@ -177,7 +177,11 @@ bool FlowGame::BindStreamlineDevice() {
         sl.reflexSetOptions = reinterpret_cast<PFun_slReflexSetOptions*>(function);
     if (sl.getFeatureFunction(sl::kFeatureReflex, "slReflexSleep", function) == sl::Result::eOk)
         sl.reflexSleep = reinterpret_cast<PFun_slReflexSleep*>(function);
-    if (sl.getFeatureFunction(sl::kFeaturePCL, "slPCLSetMarker", function) == sl::Result::eOk)
+    // The game's own marker function: a title built against Streamline up to 2.2 asks for the Reflex one only.
+    char markerApi[32] = {};
+    const bool reflexMarkers = GetEnvironmentVariableA("CE_FLOW_SL_MARKER_API", markerApi, sizeof(markerApi)) != 0;
+    if (sl.getFeatureFunction(reflexMarkers ? sl::kFeatureReflex : sl::kFeaturePCL,
+                              reflexMarkers ? "slReflexSetMarker" : "slPCLSetMarker", function) == sl::Result::eOk)
         sl.pclSetMarker = reinterpret_cast<PFun_slPCLSetMarker*>(function);
     if (!sl.dlssgSetOptions || !sl.dlssgGetState || !sl.reflexSetOptions || !sl.reflexSleep || !sl.pclSetMarker)
         return Fail("resolving the DLSS-G, Reflex and PCL functions", E_NOINTERFACE);

@@ -2,6 +2,7 @@
 
 #include "common/logging/log_meter.h"
 #include "common/logging/log_privacy.h"
+#include "hook/metrics/perf_logger.h"
 #include "hook/pacing/reflex_defs.h"
 #include "hook/runtime/hook_common.h"
 
@@ -21,6 +22,8 @@ struct NvApiLatencyProbe {
     uint64_t samplePresentUs = 0;
     uint64_t sampleInputUs = 0;
     uint64_t sampleGpuEndUs = 0;
+    // The newest PresentStart lies within a minute of CE's QPC clock. Without that no display can match the report.
+    bool qpcClock = false;
 };
 
 HMODULE LoadedNvApiModule() {
@@ -98,6 +101,8 @@ bool TryQueryNvApiDevice(PFN_NvAPI_D3D_GetLatency getLatency, IUnknown* device, 
     }
     if (!hasMarkers)
         report = {};
+    const int64_t clockDeltaUs = static_cast<int64_t>(probe.samplePresentUs) - PerfLogger::GetQpcUs();
+    probe.qpcClock = probe.samplePresentUs != 0 && clockDeltaUs > -60'000'000 && clockDeltaUs < 60'000'000;
     return hasMarkers;
 }
 
@@ -107,7 +112,7 @@ void LogNvApiLatencyProbeOnChange(HMODULE nvapiModule, const NvApiLatencyProbe& 
     const uint64_t stateKey = ce::log_meter::FieldKey(
         nvapiModule, probe.resolved, static_cast<int32_t>(probe.status), probe.validFrames > 0,
         probe.sampleSimUs != 0, probe.samplePresentUs != 0, probe.sampleInputUs != 0, probe.sampleGpuEndUs != 0,
-        fallbackTried, fallbackSucceeded);
+        probe.qpcClock, fallbackTried, fallbackSucceeded);
     const auto verdict = s_probeGate.Observe(stateKey);
     if (!verdict)
         return;
@@ -119,10 +124,11 @@ void LogNvApiLatencyProbeOnChange(HMODULE nvapiModule, const NvApiLatencyProbe& 
     }
     HookLogImportant(
         "[SystemLatency] NvAPI_D3D_GetLatency: nvapi=%s resolved=%d status=%d valid=%u simUs=%llu "
-        "presentUs=%llu inputUs=%llu gpuEndUs=%llu fallbackTried=%d fallbackOk=%d%s",
+        "presentUs=%llu inputUs=%llu gpuEndUs=%llu qpcClock=%d fallbackTried=%d fallbackOk=%d%s",
         displayPath.c_str(), probe.resolved ? 1 : 0, static_cast<int>(probe.status), probe.validFrames,
         static_cast<unsigned long long>(probe.sampleSimUs), static_cast<unsigned long long>(probe.samplePresentUs),
         static_cast<unsigned long long>(probe.sampleInputUs), static_cast<unsigned long long>(probe.sampleGpuEndUs),
+        probe.qpcClock ? 1 : 0,
         fallbackTried ? 1 : 0, fallbackSucceeded ? 1 : 0, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
 }
 
@@ -131,9 +137,11 @@ void LogNvApiLatencyProbeOnChange(HMODULE nvapiModule, const NvApiLatencyProbe& 
 bool QueryNativeReport(void* device, NativeReport& report) {
     report = {};
 
-    // Streamline PCL markers do not populate NvAPI_D3D_GetLatency; that API is
-    // explicitly scoped to NvAPI_D3D_SetLatencyMarker. Prefer the game's real
-    // cross-IHV PCL calls captured by the Streamline hook when available.
+    // Prefer the game's own marker calls captured by the Streamline hook: they carry
+    // CE's QPC clock. NvAPI_D3D_GetLatency only knows markers that reached
+    // NvAPI_D3D_SetLatencyMarker (Streamline up to 2.2 sends them there), and current
+    // drivers stamp its report in Unix-epoch microseconds that run tens of
+    // milliseconds apart from the system time, so no display matches it.
     const SupplementalNativeReportProvider supplementalProvider = GetSupplementalNativeReportProvider();
     if (supplementalProvider && supplementalProvider(report))
         return true;

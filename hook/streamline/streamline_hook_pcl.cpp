@@ -15,14 +15,26 @@ namespace {
 
 using PclSetMarkerFn = PFun_slPCLSetMarker*;
 
+// The title's marker call has two names with one signature and the same marker values. Up to Streamline 2.2 it is the
+// Reflex feature's slReflexSetMarker and there is no PCL feature; later it is the PCL feature's slPCLSetMarker. A runtime
+// may serve both and pass one on to the other, so each has its own hook and the outer call of a thread counts.
+struct TitleMarkerHook {
+    const char* name;
+    PclSetMarkerFn original = nullptr;
+    std::atomic<void*> target{nullptr};
+    std::atomic<void*> importFallbackAttemptedTarget{nullptr};
+    std::atomic<void*> failedTarget{nullptr};
+    std::atomic<uint32_t> failedAttempts{0};
+    std::atomic<bool> hooked{false};
+    std::atomic<bool> lookupLogged{false};
+    std::atomic<bool> returnedWrapperLogged{false};
+    std::atomic<bool> proactiveGapLogged{false};
+};
+
 std::mutex g_pclHookMutex;
-PclSetMarkerFn g_originalPclSetMarker = nullptr;
-std::atomic<void*> g_pclSetMarkerTarget{nullptr};
-std::atomic<void*> g_pclImportFallbackAttemptedTarget{nullptr};
-std::atomic<bool> g_pclSetMarkerHooked{false};
-std::atomic<bool> g_pclLookupLogged{false};
-std::atomic<bool> g_pclReturnedWrapperLogged{false};
-std::atomic<bool> g_pclProactiveGapLogged{false};
+TitleMarkerHook g_pclMarkerHook{"slPCLSetMarker"};
+TitleMarkerHook g_reflexMarkerHook{"slReflexSetMarker"};
+thread_local bool t_titleMarkerCallActive = false;
 std::atomic<bool> g_pclReportLogged{false};
 ce::system_latency::PclMarkerHistory g_pclMarkerHistory;
 
@@ -30,20 +42,20 @@ void RegisterPclReportProvider() {
     ce::system_latency::SetSupplementalNativeReportProvider(StreamlineHook::QueryPCLLatencyReport);
 }
 
-PclSetMarkerFn GetCallableOriginalPclSetMarker() {
-    PclSetMarkerFn original = g_originalPclSetMarker;
-    return IsSavedStreamlineOriginalCallable("slPCLSetMarker", reinterpret_cast<void*>(original),
-                                             g_pclSetMarkerTarget.load(std::memory_order_acquire),
-                                             "PCL feature module")
+PclSetMarkerFn GetCallableOriginalSetMarker(const TitleMarkerHook& hook) {
+    PclSetMarkerFn original = hook.original;
+    return IsSavedStreamlineOriginalCallable(hook.name, reinterpret_cast<void*>(original),
+                                             hook.target.load(std::memory_order_acquire), "marker feature module")
                ? original
                : nullptr;
 }
 
+template <TitleMarkerHook& kHook>
 sl::Result Hooked_slPCLSetMarker(sl::PCLMarker marker, const sl::FrameToken& frame) {
-    PclSetMarkerFn original = GetCallableOriginalPclSetMarker();
+    PclSetMarkerFn original = GetCallableOriginalSetMarker(kHook);
     if (!original)
         return static_cast<sl::Result>(streamline_hook_kSlResultErrorInvalidState);
-    if (HookIsShuttingDown())
+    if (HookIsShuttingDown() || t_titleMarkerCallActive)
         return original(marker, frame);
 
     const uint32_t markerValue = static_cast<uint32_t>(marker);
@@ -52,7 +64,9 @@ sl::Result Hooked_slPCLSetMarker(sl::PCLMarker marker, const sl::FrameToken& fra
     const int64_t markerTimeUs = captureMarker ? PerfLogger::GetQpcUs() : 0;
     const uint64_t frameId = captureMarker ? static_cast<uint32_t>(frame) : 0;
 
+    t_titleMarkerCallActive = true;
     const sl::Result result = original(marker, frame);
+    t_titleMarkerCallActive = false;
     if (result == sl::Result::eOk && captureMarker) {
         int64_t simulationStartUs = 0;
         if (g_pclMarkerHistory.Record(markerValue, frameId, markerTimeUs, &simulationStartUs) &&
@@ -79,9 +93,8 @@ sl::Result Hooked_slPCLSetMarker(sl::PCLMarker marker, const sl::FrameToken& fra
         static std::atomic<uint32_t> s_forwardFailureCount{0};
         const uint32_t failureCount = s_forwardFailureCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if (ce::log_meter::ShouldLogCadence(failureCount, 5, 300)) {
-            HookLogImportant("Streamline Hook: slPCLSetMarker forward failed (marker=%u frame=%llu result=%d "
-                             "count=%u)",
-                             markerValue, static_cast<unsigned long long>(frameId), static_cast<int>(result),
+            HookLogImportant("Streamline Hook: %s forward failed (marker=%u frame=%llu result=%d count=%u)",
+                             kHook.name, markerValue, static_cast<unsigned long long>(frameId), static_cast<int>(result),
                              failureCount);
         }
     }
@@ -90,46 +103,44 @@ sl::Result Hooked_slPCLSetMarker(sl::PCLMarker marker, const sl::FrameToken& fra
 
 }  // namespace
 
-bool MaybeHookPCLSetMarker(void*& function, bool fallbackToReturnedWrapper) {
+namespace {
+
+bool MaybeHookTitleMarker(TitleMarkerHook& hook, void* detour, void*& function, bool fallbackToReturnedWrapper) {
     if (!function)
         return false;
 
-    void* detour = reinterpret_cast<void*>(Hooked_slPCLSetMarker);
     if (function == detour) {
-        g_pclSetMarkerHooked.store(true, std::memory_order_release);
+        hook.hooked.store(true, std::memory_order_release);
         RegisterPclReportProvider();
         return true;
     }
 
     {
         std::lock_guard<std::mutex> lock(g_pclHookMutex);
-        if (!g_pclSetMarkerHooked.load(std::memory_order_acquire) ||
-            g_pclSetMarkerTarget.load(std::memory_order_acquire) != function) {
-            const void* previousTarget = g_pclSetMarkerTarget.load(std::memory_order_acquire);
-            InstallInlineHookOnce(function, detour, g_originalPclSetMarker, g_pclSetMarkerHooked,
-                                  g_pclSetMarkerTarget, "slPCLSetMarker",
-                                  &streamline_hook_g_PCLSetMarkerFailedTarget,
-                                  &streamline_hook_g_PCLSetMarkerFailedAttempts);
-            if (!g_pclSetMarkerHooked.load(std::memory_order_acquire)) {
+        if (!hook.hooked.load(std::memory_order_acquire) || hook.target.load(std::memory_order_acquire) != function) {
+            const void* previousTarget = hook.target.load(std::memory_order_acquire);
+            InstallInlineHookOnce(function, detour, hook.original, hook.hooked, hook.target, hook.name,
+                                  &hook.failedTarget, &hook.failedAttempts);
+            if (!hook.hooked.load(std::memory_order_acquire)) {
                 TryInstallFeatureImportFallbackForOwningModule(
-                    function, "slPCLSetMarker", detour, reinterpret_cast<void**>(&g_originalPclSetMarker),
-                    g_pclImportFallbackAttemptedTarget, "slPCLSetMarker");
+                    function, hook.name, detour, reinterpret_cast<void**>(&hook.original),
+                    hook.importFallbackAttemptedTarget, hook.name);
             }
-            if (g_pclSetMarkerHooked.load(std::memory_order_acquire) &&
-                g_pclSetMarkerTarget.load(std::memory_order_acquire) == function && previousTarget != function) {
+            if (hook.hooked.load(std::memory_order_acquire) &&
+                hook.target.load(std::memory_order_acquire) == function && previousTarget != function) {
                 g_pclMarkerHistory.Reset();
                 g_pclReportLogged.store(false, std::memory_order_release);
             }
         }
     }
 
-    const bool hookReady = g_pclSetMarkerHooked.load(std::memory_order_acquire);
+    const bool hookReady = hook.hooked.load(std::memory_order_acquire);
     if (hookReady)
         RegisterPclReportProvider();
     if (fallbackToReturnedWrapper && !hookReady) {
-        if (!g_originalPclSetMarker)
-            g_originalPclSetMarker = reinterpret_cast<PclSetMarkerFn>(function);
-        LogReturnedWrapperFallbackOnce(g_pclReturnedWrapperLogged, "slPCLSetMarker", function, detour, hookReady);
+        if (!hook.original)
+            hook.original = reinterpret_cast<PclSetMarkerFn>(function);
+        LogReturnedWrapperFallbackOnce(hook.returnedWrapperLogged, hook.name, function, detour, hookReady);
         function = detour;
         RegisterPclReportProvider();
         return true;
@@ -137,8 +148,72 @@ bool MaybeHookPCLSetMarker(void*& function, bool fallbackToReturnedWrapper) {
     return hookReady;
 }
 
+bool InvalidateTitleMarkerHookForModule(TitleMarkerHook& hook, const void* moduleBase, size_t moduleSizeBytes,
+                                        const char* moduleBaseName) {
+    if (ce::streamline_runtime_policy::IsStreamlineHookSlotInvalidatedByModuleUnload(
+            hook.failedTarget.load(std::memory_order_acquire), nullptr, moduleBase, moduleSizeBytes)) {
+        hook.failedTarget.store(nullptr, std::memory_order_release);
+        hook.failedAttempts.store(0, std::memory_order_release);
+    }
+    void* target = hook.target.load(std::memory_order_acquire);
+    void* original = reinterpret_cast<void*>(hook.original);
+    if (!ce::streamline_runtime_policy::IsStreamlineHookSlotInvalidatedByModuleUnload(target, original, moduleBase,
+                                                                                      moduleSizeBytes)) {
+        return false;
+    }
+
+    InterlockedExchangePointer(reinterpret_cast<void* volatile*>(&hook.original), nullptr);
+    hook.target.store(nullptr, std::memory_order_release);
+    hook.importFallbackAttemptedTarget.store(nullptr, std::memory_order_release);
+    hook.failedTarget.store(nullptr, std::memory_order_release);
+    hook.failedAttempts.store(0, std::memory_order_release);
+    streamline_hook_g_PCLUnavailableQueries.store(0, std::memory_order_release);
+    hook.hooked.store(false, std::memory_order_release);
+    hook.lookupLogged.store(false, std::memory_order_release);
+    hook.returnedWrapperLogged.store(false, std::memory_order_release);
+    hook.proactiveGapLogged.store(false, std::memory_order_release);
+    HookLogImportant("Streamline Hook: Invalidated %s hook slot for unloaded %s "
+                     "(target=%p original=%p base=%p size=0x%zX)",
+                     hook.name, moduleBaseName ? moduleBaseName : "Streamline module", target, original, moduleBase,
+                     moduleSizeBytes);
+    return true;
+}
+
+}  // namespace
+
+bool MaybeHookPCLSetMarker(void*& function, bool fallbackToReturnedWrapper) {
+    return MaybeHookTitleMarker(g_pclMarkerHook, reinterpret_cast<void*>(&Hooked_slPCLSetMarker<g_pclMarkerHook>),
+                                function, fallbackToReturnedWrapper);
+}
+
+bool MaybeHookReflexSetMarker(void*& function, bool fallbackToReturnedWrapper) {
+    return MaybeHookTitleMarker(g_reflexMarkerHook,
+                                reinterpret_cast<void*>(&Hooked_slPCLSetMarker<g_reflexMarkerHook>), function,
+                                fallbackToReturnedWrapper);
+}
+
+bool TryResolveReflexSetMarkerHook() {
+    if (g_reflexMarkerHook.hooked.load(std::memory_order_acquire))
+        return true;
+    auto getFeature = GetCallableOriginalGetFeatureFunction();
+    if (!getFeature)
+        return false;
+    void* function = nullptr;
+    const uint64_t generation = streamline_hook_g_StreamlineModuleUnloadGeneration.load(std::memory_order_acquire);
+    const slResult result = getFeature(streamline_hook_kSLFeatureReflex, g_reflexMarkerHook.name, function);
+    if (result != streamline_hook_kSlResultOk || !function ||
+        streamline_hook_g_StreamlineModuleUnloadGeneration.load(std::memory_order_acquire) != generation ||
+        !DoesAddressBelongToLoadedModule(function, nullptr, nullptr, 0, nullptr)) {
+        return false;
+    }
+    const bool ready = MaybeHookReflexSetMarker(function, false);
+    if (!ready)
+        LogProactiveFeatureHookGapOnce(g_reflexMarkerHook.proactiveGapLogged, g_reflexMarkerHook.name, function);
+    return ready;
+}
+
 bool IsPCLSetMarkerHookReady() {
-    return g_pclSetMarkerHooked.load(std::memory_order_acquire);
+    return g_pclMarkerHook.hooked.load(std::memory_order_acquire);
 }
 
 bool IsPCLSetMarkerHookComplete() {
@@ -148,17 +223,22 @@ bool IsPCLSetMarkerHookComplete() {
             streamline_hook_g_ReflexSetOptionsHooked.load(std::memory_order_acquire) ||
             streamline_hook_g_ReflexSetConstantsHooked.load(std::memory_order_acquire));
     return ce::streamline_runtime_policy::IsPclFeatureResolutionComplete(
-        pclEligible, g_pclSetMarkerHooked.load(std::memory_order_acquire),
-        streamline_hook_g_PCLSetMarkerFailedAttempts.load(std::memory_order_acquire),
+        pclEligible, IsPCLSetMarkerHookReady(), g_pclMarkerHook.failedAttempts.load(std::memory_order_acquire),
         streamline_hook_g_PCLUnavailableQueries.load(std::memory_order_acquire));
 }
 
 void LogPCLFeatureLookupOutcome(void* originalTarget, void* returnedTarget, bool hookReady) {
-    LogFeatureLookupOutcomeOnce(g_pclLookupLogged, "slPCLSetMarker", originalTarget, returnedTarget, hookReady);
+    LogFeatureLookupOutcomeOnce(g_pclMarkerHook.lookupLogged, g_pclMarkerHook.name, originalTarget, returnedTarget,
+                                hookReady);
+}
+
+void LogReflexMarkerLookupOutcome(void* originalTarget, void* returnedTarget, bool hookReady) {
+    LogFeatureLookupOutcomeOnce(g_reflexMarkerHook.lookupLogged, g_reflexMarkerHook.name, originalTarget,
+                                returnedTarget, hookReady);
 }
 
 void LogPCLProactiveFeatureHookGap(void* target) {
-    LogProactiveFeatureHookGapOnce(g_pclProactiveGapLogged, "slPCLSetMarker", target);
+    LogProactiveFeatureHookGapOnce(g_pclMarkerHook.proactiveGapLogged, g_pclMarkerHook.name, target);
 }
 
 void LogPCLFeatureResolutionAttempt(const char* interposerSource, const void* interposerModule, int result,
@@ -241,29 +321,11 @@ ce::streamline_runtime_policy::CoResidentPclResult TryResolvePCLViaCoResidentInt
         });
 }
 
-bool InvalidatePCLFeatureHookForModule(const void* moduleBase, size_t moduleSizeBytes, const char* moduleBaseName) {
-    void* target = g_pclSetMarkerTarget.load(std::memory_order_acquire);
-    void* original = reinterpret_cast<void*>(g_originalPclSetMarker);
-    if (!ce::streamline_runtime_policy::IsStreamlineHookSlotInvalidatedByModuleUnload(
-            target, original, moduleBase, moduleSizeBytes)) {
-        return false;
-    }
-
-    InterlockedExchangePointer(reinterpret_cast<void* volatile*>(&g_originalPclSetMarker), nullptr);
-    g_pclSetMarkerTarget.store(nullptr, std::memory_order_release);
-    g_pclImportFallbackAttemptedTarget.store(nullptr, std::memory_order_release);
-    streamline_hook_g_PCLSetMarkerFailedTarget.store(nullptr, std::memory_order_release);
-    streamline_hook_g_PCLSetMarkerFailedAttempts.store(0, std::memory_order_release);
-    streamline_hook_g_PCLUnavailableQueries.store(0, std::memory_order_release);
-    g_pclSetMarkerHooked.store(false, std::memory_order_release);
-    g_pclLookupLogged.store(false, std::memory_order_release);
-    g_pclReturnedWrapperLogged.store(false, std::memory_order_release);
-    g_pclProactiveGapLogged.store(false, std::memory_order_release);
-    HookLogImportant(
-        "Streamline Hook: Invalidated slPCLSetMarker hook slot for unloaded %s "
-        "(target=%p original=%p base=%p size=0x%zX)",
-        moduleBaseName ? moduleBaseName : "Streamline module", target, original, moduleBase, moduleSizeBytes);
-    return true;
+int InvalidateMarkerHooksForModule(const void* moduleBase, size_t moduleSizeBytes, const char* moduleBaseName) {
+    int invalidated = 0;
+    for (TitleMarkerHook* hook : {&g_pclMarkerHook, &g_reflexMarkerHook})
+        invalidated += InvalidateTitleMarkerHookForModule(*hook, moduleBase, moduleSizeBytes, moduleBaseName) ? 1 : 0;
+    return invalidated;
 }
 
 void ResetPCLLatencyCapture() {
@@ -282,7 +344,9 @@ bool QueryPCLLatencyReport(ce::system_latency::NativeReport& report) {
     if (!g_pclMarkerHistory.BuildFreshReport(report, PerfLogger::GetQpcUs()))
         return false;
     if (!g_pclReportLogged.exchange(true, std::memory_order_acq_rel)) {
-        HookLogImportant("Streamline Hook: PCL marker latency report available (frames=%zu)", report.count);
+        HookLogImportant("Streamline Hook: PCL marker latency report available (frames=%zu pcl=%d reflex=%d)",
+                         report.count, g_pclMarkerHook.hooked.load(std::memory_order_acquire) ? 1 : 0,
+                         g_reflexMarkerHook.hooked.load(std::memory_order_acquire) ? 1 : 0);
     }
     return true;
 }

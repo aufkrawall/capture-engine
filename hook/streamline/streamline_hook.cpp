@@ -194,8 +194,7 @@ void OnModuleUnloaded(const void* moduleBase, size_t moduleSizeBytes, const char
             "Streamline Hook: Invalidated %s hook slot for unloaded %s (target=%p original=%p base=%p size=0x%zX)",
             slot.name, moduleBaseName, target, original, moduleBase, moduleSizeBytes);
     }
-    if (InvalidatePCLFeatureHookForModule(moduleBase, moduleSizeBytes, moduleBaseName))
-        ++invalidatedSlots;
+    invalidatedSlots += InvalidateMarkerHooksForModule(moduleBase, moduleSizeBytes, moduleBaseName);
 
     std::atomic<void*>* attemptedTargets[] = {
         &streamline_hook_g_DLSSGSetOptionsImportFallbackAttemptedTarget,    &streamline_hook_g_DLSSGGetStateImportFallbackAttemptedTarget,
@@ -220,7 +219,6 @@ void OnModuleUnloaded(const void* moduleBase, size_t moduleSizeBytes, const char
         {&streamline_hook_g_ReflexSleepFailedTarget, &streamline_hook_g_ReflexSleepFailedAttempts},
         {&streamline_hook_g_ReflexSetOptionsFailedTarget, &streamline_hook_g_ReflexSetOptionsFailedAttempts},
         {&streamline_hook_g_ReflexSetConstantsFailedTarget, &streamline_hook_g_ReflexSetConstantsFailedAttempts},
-        {&streamline_hook_g_PCLSetMarkerFailedTarget, &streamline_hook_g_PCLSetMarkerFailedAttempts},
     };
     for (auto& slot : failedSlots) {
         void* target = slot.target->load(std::memory_order_acquire);

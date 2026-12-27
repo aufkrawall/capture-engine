@@ -150,6 +150,13 @@ struct CEFlowLimiterStats {
 using CEFlow_EnableLimiterVirtualWaits_t = void (*)();
 using CEFlow_GetLimiterStats_t = void (*)(CEFlowLimiterStats* out);
 
+// What CE saw of the game's own Streamline latency markers.
+struct CEFlowTitleMarkers {
+    uint32_t reportFrames = 0;   // frames in the marker latency report the overlay reads (0: "Latency est.")
+    uint64_t presentStarts = 0;  // PresentStart markers counted as the game's frames
+};
+using CEFlow_GetTitleMarkers_t = void (*)(CEFlowTitleMarkers* out);
+
 struct CEFlowPublishedFG {
     int type = 0;        // 0 none, 1 DLSS FG, 2 FSR FG, 3 NVIDIA Smooth Motion (PerformanceMetrics::GetFGType)
     int multiplier = 0;  // below 2: frame generation shown as off

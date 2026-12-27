@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <string>
+#include <string_view>
 
 #include "sl.h"
 #include "sl_dlss_g.h"
@@ -120,12 +121,16 @@ sl::Result slInit(const sl::Preferences& preferences, uint64_t) {
     g_common = LoadLibraryW((directory + L"\\sl.common.dll").c_str());
     g_dlssg = LoadLibraryW((directory + L"\\sl.dlss_g.dll").c_str());
     g_reflex = LoadLibraryW((directory + L"\\sl.reflex.dll").c_str());
-    g_pcl = LoadLibraryW((directory + L"\\sl.pcl.dll").c_str());
+    // Streamline up to 2.2 has no PCL plugin: its frame markers are the Reflex feature's slReflexSetMarker.
+    char markerApi[32] = {};
+    GetEnvironmentVariableA("CE_FLOW_SL_MARKER_API", markerApi, sizeof(markerApi));
+    const bool hasPcl = std::string_view(markerApi) != "reflex-only";
+    g_pcl = hasPcl ? LoadLibraryW((directory + L"\\sl.pcl.dll").c_str()) : nullptr;
     g_dlssgFunction = PluginFunctions(g_dlssg);
     g_dlssgEnabled.store(true, std::memory_order_relaxed);
     g_reflexFunction = PluginFunctions(g_reflex);
     g_pclFunction = PluginFunctions(g_pcl);
-    g_initialized = g_common && g_dlssgFunction && g_reflexFunction && g_pclFunction;
+    g_initialized = g_common && g_dlssgFunction && g_reflexFunction && (g_pclFunction || !hasPcl);
     Log(kModule, "slInit common=%p dlss_g=%p reflex=%p pcl=%p", g_common, g_dlssg, g_reflex, g_pcl);
     return g_initialized ? sl::Result::eOk : sl::Result::eErrorInitNotCalled;
 }

@@ -17,6 +17,7 @@
 #include "hook/overrides/published_graphics_config.h"
 #include "hook/overrides/sampler_override/translation_scope.h"
 #include "hook/ngx/ngx_ota_runtime.h"
+#include "hook/streamline/streamline_hook_internal.h"
 #include "hook/streamline/streamline_ota_preferences.h"
 #include "hook/overlay/overlay_compat_detail/routing_policy.h"
 #include "hook/present/dxgi_shared_internal.h"
@@ -498,6 +499,13 @@ extern "C" __declspec(dllexport) void CEFlow_GetLimiterStats(CEFlowLimiterStats*
     out->cadenceTargetFps = cadence.targetFps;
     out->cadenceScale = cadence.cadenceScale;
     out->cadenceGeneration = cadence.generation;
+}
+
+extern "C" __declspec(dllexport) void CEFlow_GetTitleMarkers(CEFlowTitleMarkers* out) {
+    if (!out) return;
+    ce::system_latency::NativeReport report;
+    out->reportFrames = StreamlineHook::QueryPCLLatencyReport(report) ? static_cast<uint32_t>(report.count) : 0;
+    out->presentStarts = streamline_hook_g_TitleFrameMarkerSequence.load(std::memory_order_acquire);
 }
 
 // Evidence-only flow API; no mapped state or mutable atomics escape the hook.

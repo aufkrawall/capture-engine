@@ -63,6 +63,13 @@ enum class DLSSGApiTool {
     kForwards,  // a tool's module wraps them and forwards to Streamline's plugin (OptiScaler over a running DLSS-G)
 };
 
+// How the game's Streamline runtime serves the per-frame latency markers (GameOptions::streamlineMarkerApi).
+enum class StreamlineMarkerApi {
+    kPcl,             // the PCL feature's slPCLSetMarker
+    kReflexOnly,      // Streamline up to 2.2: the Reflex feature's slReflexSetMarker, no PCL feature
+    kReflexForwards,  // the game calls slReflexSetMarker, which passes every marker on to slPCLSetMarker
+};
+
 // A third-party overlay hooked into the Present chain (fakes/overlay/present_chain_layer.cpp), under its module name.
 enum class OverlayStandIn {
     kReShade,   // ReShade64.dll: also wraps the game's and the runtime's queues, exports its add-on API
@@ -138,6 +145,7 @@ struct GameOptions {
     uint32_t fsrPresentChainDepth = 0;
     // streamline: the DLSS-G functions slGetFeatureFunction returns come from a tool's module (fakes/tool).
     DLSSGApiTool dlssgApiTool = DLSSGApiTool::kNone;
+    StreamlineMarkerApi streamlineMarkerApi = StreamlineMarkerApi::kPcl;
     // kXeFG: hand XeFG a swapchain the game created (xefgSwapChainD3D12InitFromSwapChain) instead of a description.
     bool xefgFromSwapchain = false;
     // Overlays wrapped around the swapchain that reaches the screen, outermost first: the game's own (kNative) or the

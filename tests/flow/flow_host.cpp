@@ -302,6 +302,10 @@ bool FlowGame::CreateDeviceAndSwapchain(const GameOptions& options) {
         tool = tool.substr(0, tool.find_last_of('\\')) + "\\optiscaler\\dlssg_api_tool.dll";
         SetEnvironmentVariableA("CE_FLOW_DLSSG_API_TOOL",
                                 options.dlssgApiTool == DLSSGApiTool::kNone ? nullptr : tool.c_str());
+        SetEnvironmentVariableA("CE_FLOW_SL_MARKER_API",
+                                options.streamlineMarkerApi == StreamlineMarkerApi::kReflexOnly       ? "reflex-only"
+                                : options.streamlineMarkerApi == StreamlineMarkerApi::kReflexForwards ? "reflex-forwards"
+                                                                                                      : nullptr);
         SetEnvironmentVariableA("CE_FLOW_DLSSG_API_TOOL_MODE",
                                 options.dlssgApiTool == DLSSGApiTool::kForwards ? "forward" : "answer");
         // Read by the fake FidelityFX runtime at each frame generation enable.

@@ -1,5 +1,21 @@
 # llm-wiki Log
 
+### 2026-12-27 - Horizon Zero Dawn Remastered: overlay gone after DLSS FG off, latency only estimated
+
+- Session `dlssfgdisappear` (0.1.7874, Streamline 2.2.1, Steam overlay). Both were CE's bugs.
+- **Overlay:** 24 s after DLSS FG off the game dropped its chain, unloaded DLSS-G (`not-deferred reason=no-live-chain`) and created
+  the next chain through `sl.interposer.dll` on a new queue. CE took the interposer on the stack for a Streamline handoff. The
+  presenter registry rightly said `application`, so `ArmStreamlineNormalRender` refused it: one prewarmed draw, then `no exact
+  queue-ownership proof` on every Present. Now `IsGameSwapchainCreatePassedOnByStreamline` (DLSS-G unloaded, its plugin not on the
+  stack, no FidelityFX creator) makes such a create the game's, and the normal return after an explicit DLSS OFF handles it.
+  Regression: `FlowDLSSUnloadOrder.TheGamesChainAfterTheUnloadKeepsTheOverlay`.
+- **Latency:** `slPCLSetMarker` does not exist in 2.2.1 (result 31); the game asked for `slReflexSetMarker`, which CE only logged as
+  unhandled. Regression: `FlowDLSS.Markers*`.
+- Found on the way: `NvAPI_D3D_GetLatency` held 64 valid frames all along, in Unix-epoch microseconds. Its newest marker was 7 to
+  52 ms ahead of the log clock in four sessions, so converting it with the system time would give wrong latencies. The probe line
+  now says `qpcClock=`. Open: games that send markers to NVAPI directly need `NvAPI_D3D_SetLatencyMarker` observed instead.
+- **No hardware run yet.**
+
 ### 2026-12-26 - Second review of PR 25: checked first, used later
 
 - Reviewed at `d13950493`. All P0 points hold, most of the others too. Rules are in `recording-output-paths.md`, `screenshots.md` and

@@ -267,6 +267,38 @@ TEST(FlowDLSS, LoadingGapsWhilePostSLSettlesKeepTheOverlayOnEveryOutput) {
     ExpectNoDebugLayerErrors();
 }
 
+// Horizon Zero Dawn Remastered (Streamline 2.2.1, session dlssfgdisappear): the game sends its latency markers through
+// slReflexSetMarker and the runtime has no slPCLSetMarker, so CE saw no marker and showed an estimated latency.
+void ExpectEachTitleFrameMarkedOnce(ce::flow::StreamlineMarkerApi api) {
+    FlowGame game(CurrentTestName());
+    auto options = StreamlineGameOptions();
+    options.streamlineMarkerApi = api;
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
+    const auto readMarkers = reinterpret_cast<CEFlow_GetTitleMarkers_t>(
+        GetProcAddress(GetModuleHandleW(L"capture_hook_x64.dll"), "CEFlow_GetTitleMarkers"));
+    ASSERT_NE(readMarkers, nullptr);
+    ASSERT_TRUE(game.RenderFrames(10)) << game.Error();
+    CEFlowTitleMarkers before;
+    readMarkers(&before);
+    EXPECT_GT(before.reportFrames, 0u) << "logs: " << game.LogDirectory();
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(true)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(100)) << game.Error();
+    CEFlowTitleMarkers after;
+    readMarkers(&after);
+    EXPECT_GT(after.reportFrames, 0u) << "logs: " << game.LogDirectory();
+    EXPECT_EQ(after.presentStarts - before.presentStarts, 100u) << "logs: " << game.LogDirectory();
+    ExpectEveryPresentCoveredOnce(game);
+    ExpectNoDebugLayerErrors();
+}
+
+TEST(FlowDLSS, MarkersSentThroughSlReflexSetMarkerReachTheLatencyReport) {
+    ExpectEachTitleFrameMarkedOnce(ce::flow::StreamlineMarkerApi::kReflexOnly);
+}
+
+TEST(FlowDLSS, MarkersForwardedFromReflexToPclCountOnce) {
+    ExpectEachTitleFrameMarkedOnce(ce::flow::StreamlineMarkerApi::kReflexForwards);
+}
+
 TEST(FlowDLSS, ColdHandoffDrawsTheFirstNativeOutput) {
     FlowGame game(CurrentTestName());
     auto options = StreamlineGameOptions();
