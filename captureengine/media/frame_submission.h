@@ -1,10 +1,16 @@
 #pragma once
 
+#include <cstdint>
+
+#include "common/capture/cursor_capture_state.h"
 #include "mediaengine/engine/frame_submission_result.h"
-#include "mediaengine/engine/video_frame_submission_desc.h"
 
 struct QueuedFrame;
 struct ID3D11Texture2D;
+
+namespace ce::media {
+enum class InjectVideoPreparation : uint32_t;  // MediaEngine_PrepareInjectVideo
+}
 
 namespace ce::media::submission {
 
