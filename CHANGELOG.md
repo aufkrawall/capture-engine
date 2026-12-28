@@ -12,6 +12,7 @@ Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/
 
 - **Bright colours in HDR screenshots** — A saturated light could change the brightness of the SDR image depending on how the game was captured. Game and screen capture now measure bright highlights in the same colour space.
 
+- **Missing CPU temperature, CPU power, fan speed and GPU voltage with the portable version:** some unpackers mark every file as downloaded from the internet, and Windows then refused to load the sensor library. It now loads anyway, and if it still fails, the log names the reason.
 - **The overlay stays after turning DLSS frame generation off:** in games that unload frame generation and then rebuild their output, such as Horizon Zero Dawn Remastered, it was drawn for one more frame and then stayed away.
 - **The overlay stays when you turn HDR on in a game's menu with replaced Streamline files:** when Streamline loaded its frame generation file twice at the start, Capture Engine lost track of it. If the game then rebuilt its output while DLSS frame generation was off or paused, the overlay was missing until frame generation ran again. All functions of such a file are hooked again, also when several of them are done in one step.
 - **A crash dump when a game's own crash reporter ends it:** some games close with the code of a normal exit after a crash, and Capture Engine then took the crash for a normal exit and saved no dump. It now recognises these crashes.

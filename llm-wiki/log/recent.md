@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-28 - Sensor library refused when marked as downloaded
+
+- Tester (0.1.7169 portable, GTX 1050 Ti, Windows 10): no CPU temperature/power, GPU power/voltage. `sensors.log`: `Bridge reported
+  LibraryLoadFailed`, exit code 2, 0.5 s after launch, elevated. The log had no error code, so the mark is the likely cause, not a
+  proven one; a marked copy reproduces it (`0x80131515`).
+- Fixed: `Assembly.UnsafeLoadFrom`, and the token carries the exception's HRESULT (`overlay-rendering.md`).
+- That card also refuses NVML's power query (`metrics=0xc2`). LibreHardwareMonitor asks the same call, so GPU power probably stays blank.
+
 ### 2026-12-27 - Five findings of a review of the commits of 2026-12-27 (branch `fix/december-27-review-findings`)
 
 - All five held against the code. **Written without a build, lint or test run; all of it is still owed, and so is hardware.**

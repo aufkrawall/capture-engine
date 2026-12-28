@@ -93,6 +93,7 @@ public:
     bool Valid() const {
         return type_ != nullptr;
     }
+    // `status` receives the HRESULT of the exception the member threw, not of reflection's wrapper around it.
     Value Invoke(const wchar_t* member, int flags, const Value& target, const Value* arguments,
                  size_t argumentCount, HRESULT* status = nullptr) const;
 
@@ -146,10 +147,13 @@ public:
     // bridge protocol can carry to the parent process.
     bool Start(std::string& failureToken);
 
-    // AppDomain.CreateInstanceFrom: loads the assembly from an explicit path
+    // Assembly.UnsafeLoadFrom: loads the assembly from an explicit path
     // (LoadFrom semantics, so sibling dependency DLLs resolve) and constructs
-    // the named type with its default constructor.
-    Object CreateFromFile(const std::wstring& assemblyPath, const std::wstring& typeName) const;
+    // the named type with its default constructor. Plain LoadFrom refuses a file
+    // that carries Windows' downloaded-from-the-internet mark, which some
+    // unpackers put on every file of the portable archive. On failure `status`
+    // is the HRESULT of the managed exception.
+    Object CreateFromFile(const std::wstring& assemblyPath, const std::wstring& typeName, HRESULT& status) const;
     // AppDomain.CreateInstance: constructs a type from an already-loadable
     // assembly such as mscorlib.
     Object CreateFromAssembly(const std::wstring& assemblyName, const std::wstring& typeName) const;
