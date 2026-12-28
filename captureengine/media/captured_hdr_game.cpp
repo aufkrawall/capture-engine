@@ -137,15 +137,12 @@ PresentedColor SettleTargetWindowColor(const PresentedSwapchain& dxgi, const Pre
                                        bool dxgiSameRoot, bool vulkanSameRoot) {
     const bool haveDxgi = ReportMatchesTargetWindow(dxgi, vulkan, dxgiSameRoot, vulkanSameRoot);
     const bool haveVulkan = ReportMatchesTargetWindow(vulkan, dxgi, vulkanSameRoot, dxgiSameRoot);
-    // The surface can be a child of the window the game gave to DXGI. Both belong to the captured window here, so only
-    // different sizes tell two pictures apart.
-    if (haveDxgi && haveVulkan && dxgi.window != 0 && vulkan.window != 0 &&
-        (dxgi.pixels == 0 || vulkan.pixels == 0 ||
-         PresentedColorReports::SameKnownSize(dxgi.pixels, vulkan.pixels)))
-        return SettlePresentedColor(dxgi.color, vulkan.color);
-    return PresentedColorReports::PictureOf(haveDxgi ? dxgi : PresentedSwapchain{},
-                                            haveVulkan ? vulkan : PresentedSwapchain{})
-        .color;
+    PresentedSwapchain surface = haveVulkan ? vulkan : PresentedSwapchain{};
+    // The surface can be a child of the window the game gave to DXGI. Both belong to the captured window here, so they are
+    // judged like two reports of one window.
+    if (haveDxgi && dxgi.window != 0 && surface.window != 0)
+        surface.window = dxgi.window;
+    return PresentedColorReports::PictureOf(haveDxgi ? dxgi : PresentedSwapchain{}, surface).color;
 }
 
 SourcePresentation ReadTargetWindowPresentation(const SharedMemoryLayout& sharedMemory, uint32_t pid,

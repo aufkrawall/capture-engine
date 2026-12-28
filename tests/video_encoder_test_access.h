@@ -28,6 +28,7 @@ struct VideoEncoderTestAccess {
     static bool RecordingRequested(const VideoEncoder& encoder) {
         return encoder.recordingRequested.load(std::memory_order_acquire);
     }
+    static bool OutputOpen(const VideoEncoder& encoder) { return encoder.fileOpened; }
     static bool OpenOutputAndWriteHeader(VideoEncoder& encoder) { return encoder.OpenOutputAndWriteHeader(); }
     static HandleFailureCache& HandleFailures(VideoEncoder& encoder) { return encoder.diagnostics.handleFailures; }
     static auto& FrameAnalysis(VideoEncoder& encoder) { return encoder.diagnostics.frameAnalysis; }

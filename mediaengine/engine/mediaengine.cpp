@@ -389,17 +389,14 @@ MEDIAENGINE_API bool MediaEngine_PrepareFrameD3D11(MediaEngineHandle engine, voi
     return false;
 }
 
-MEDIAENGINE_API bool MediaEngine_PrepareInjectVideo(MediaEngineHandle engine, int32_t luidLow, int32_t luidHigh,
-                                                    uint32_t width, uint32_t height, uint32_t format, bool isHDR) {
+MEDIAENGINE_API ce::media::InjectVideoPreparation MediaEngine_PrepareInjectVideo(
+    MediaEngineHandle engine, const VideoFrameSubmissionDesc* frame) {
     MediaEngineLease lease(engine);
-    if (!lease)
-        return false;
+    if (!lease || !frame)
+        return ce::media::InjectVideoPreparation::Failed;
     MediaEngineInstance& instance = *lease;
     std::lock_guard<std::recursive_mutex> apiLock(instance.apiMutex);
-    if (instance.engine) {
-        return instance.engine->PrepareInjectVideo(luidLow, luidHigh, width, height, format, isHDR);
-    }
-    return false;
+    return instance.engine ? instance.engine->PrepareInjectVideo(*frame) : ce::media::InjectVideoPreparation::Failed;
 }
 
 MEDIAENGINE_API bool MediaEngine_SubmitFrameWithResultV1(MediaEngineHandle engine, const VideoFrameSubmissionDesc* desc,

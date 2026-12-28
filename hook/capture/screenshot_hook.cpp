@@ -147,18 +147,35 @@ uint64_t GetPendingScreenshotRequestId(SharedMemoryLayout* sharedMemory) {
     return sharedMemory ? sharedMemory->ScreenshotRequestFor(GetCurrentProcessId()) : 0;
 }
 
+namespace {
+
+struct CompletionEventName {
+    char text[128]{};
+};
+
+// Of the request in place. What ends a request signals only if that was still the one.
+CompletionEventName ReadCompletionEventName(const SharedMemoryLayout& sharedMemory) {
+    CompletionEventName name;
+    const size_t length = ScreenshotBoundedStringLength(sharedMemory.runtimeState.screenshotCompletionEventName,
+                                                        sizeof(sharedMemory.runtimeState.screenshotCompletionEventName));
+    if (length < sizeof(name.text))
+        std::copy_n(sharedMemory.runtimeState.screenshotCompletionEventName, length, name.text);
+    return name;
+}
+
+// For the path that claimed the request with this task.
+void FailClaimedScreenshotRequest(const ScreenshotTask& task, ScreenshotRequestStatus status, uint32_t error) {
+    CompleteScreenshotRequestForEvent(task.sharedMemory, task.requestId, status, error, ScreenshotPayloadKind::None,
+                                      task.completionEventName);
+}
+
+}  // namespace
+
 void CompleteScreenshotRequest(SharedMemoryLayout* sharedMemory, uint64_t requestId, ScreenshotRequestStatus status,
-                               uint32_t error, ScreenshotPayloadKind payloadKind) {
-    if (!sharedMemory ||
-        sharedMemory->runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId)
-        return;
-    char eventName[128]{};
-    const size_t length = ScreenshotBoundedStringLength(sharedMemory->runtimeState.screenshotCompletionEventName,
-                                              sizeof(sharedMemory->runtimeState.screenshotCompletionEventName));
-    if (length < sizeof(eventName)) {
-        std::copy_n(sharedMemory->runtimeState.screenshotCompletionEventName, length, eventName);
-    }
-    CompleteScreenshotRequestForEvent(sharedMemory, requestId, status, error, payloadKind, eventName);
+                               uint32_t error) {
+    if (sharedMemory)
+        RefuseScreenshotRequestForEvent(sharedMemory, requestId, status, error,
+                                        ReadCompletionEventName(*sharedMemory).text);
 }
 
 // Resolves the destination paths and header for a request and claims it by
@@ -191,6 +208,8 @@ static bool BuildScreenshotTask(SharedMemoryLayout* sharedMemory, uint64_t reque
         return false;
     }
 
+    // Before the claim, like the path: once it succeeds, both were this request's.
+    std::copy_n(sharedMemory->runtimeState.screenshotCompletionEventName, eventLength, task.completionEventName);
     if (!sharedMemory->ClaimScreenshotRequest(GetCurrentProcessId(), requestId))
         return false;
 
@@ -205,7 +224,6 @@ static bool BuildScreenshotTask(SharedMemoryLayout* sharedMemory, uint64_t reque
     task.header.payloadSize = payloadSize;
     task.header.totalSize = sizeof(ScreenshotRawHeaderV2) + payloadSize;
     task.header.requestId = requestId;
-    std::copy_n(sharedMemory->runtimeState.screenshotCompletionEventName, eventLength, task.completionEventName);
     return true;
 }
 
@@ -223,15 +241,11 @@ bool QueueScreenshotPixels(SharedMemoryLayout* sharedMemory, uint64_t requestId,
     try {
         task.pixels.assign(pixels, pixels + static_cast<size_t>(task.header.payloadSize));
     } catch (...) {
-        CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Failed, ERROR_NOT_ENOUGH_MEMORY);
+        FailClaimedScreenshotRequest(task, ScreenshotRequestStatus::Failed, ERROR_NOT_ENOUGH_MEMORY);
         return false;
     }
 
-    if (!EnqueueScreenshotTask(std::move(task))) {
-        CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Busy, ERROR_BUSY);
-        return false;
-    }
-    return true;
+    return EnqueueScreenshotTask(std::move(task));
 }
 
 bool QueueOwnedScreenshotPixels(SharedMemoryLayout* sharedMemory, uint64_t requestId, std::vector<uint8_t>&& pixels,
@@ -243,16 +257,12 @@ bool QueueOwnedScreenshotPixels(SharedMemoryLayout* sharedMemory, uint64_t reque
                              task))
         return false;
     if (pixels.size() != task.header.payloadSize) {
-        CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Failed, ERROR_INVALID_DATA);
+        FailClaimedScreenshotRequest(task, ScreenshotRequestStatus::Failed, ERROR_INVALID_DATA);
         return false;
     }
 
     task.pixels = std::move(pixels);
-    if (!EnqueueScreenshotTask(std::move(task))) {
-        CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Busy, ERROR_BUSY);
-        return false;
-    }
-    return true;
+    return EnqueueScreenshotTask(std::move(task));
 }
 
 uint32_t ScreenshotHeaderFlagsFor(const ce::presentation_color::PresentationContract& contract) {
@@ -338,8 +348,7 @@ PreparedDx12Screenshot::~PreparedDx12Screenshot() {
         return;
     ReleaseScreenshotDx12Readback(task_->readback);
     ReleaseScreenshotWorkerSlot();
-    CompleteScreenshotRequest(task_->sharedMemory, task_->requestId, ScreenshotRequestStatus::Failed,
-                              ERROR_READ_FAULT);
+    FailClaimedScreenshotRequest(*task_, ScreenshotRequestStatus::Failed, ERROR_READ_FAULT);
 }
 
 bool PreparedDx12Screenshot::Prepare(ID3D12Device* device, ID3D12Resource* source, SharedMemoryLayout* sharedMemory,
@@ -383,7 +392,14 @@ bool PreparedDx12Screenshot::Prepare(ID3D12Device* device, ID3D12Resource* sourc
     bufferDesc.SampleDesc.Count = 1;
     bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 
-    // Claim the worker before recording anything. Once the copy is submitted it
+    // The request first: a path that does not get it leaves the worker and the request to the one that did.
+    std::unique_ptr<ScreenshotTask> task(new (std::nothrow) ScreenshotTask);
+    if (!task || !BuildScreenshotTask(sharedMemory, requestId, static_cast<uint32_t>(sourceDesc.Width),
+                                      sourceDesc.Height, footprint.Footprint.RowPitch, pixelFormat, colorEncoding,
+                                      ScreenshotHeaderFlagsFor(presentation), *task)) {
+        return false;
+    }
+    // Then the worker, before recording anything. Once the copy is submitted it
     // has to be collected somewhere, and the only alternatives - waiting here or
     // releasing resources the GPU still reads - are a freeze and a
     // use-after-free respectively.
@@ -391,15 +407,7 @@ bool PreparedDx12Screenshot::Prepare(ID3D12Device* device, ID3D12Resource* sourc
         HookLogImportant("[Screenshot] D3D12 readback refused for request %llu: an earlier screenshot still holds the "
                          "worker",
                          static_cast<unsigned long long>(requestId));
-        CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Busy, ERROR_BUSY);
-        return false;
-    }
-
-    std::unique_ptr<ScreenshotTask> task(new (std::nothrow) ScreenshotTask);
-    if (!task || !BuildScreenshotTask(sharedMemory, requestId, static_cast<uint32_t>(sourceDesc.Width),
-                                      sourceDesc.Height, footprint.Footprint.RowPitch, pixelFormat, colorEncoding,
-                                      ScreenshotHeaderFlagsFor(presentation), *task)) {
-        ReleaseScreenshotWorkerSlot();
+        FailClaimedScreenshotRequest(*task, ScreenshotRequestStatus::Busy, ERROR_BUSY);
         return false;
     }
     // Claimed: from here on every way out that does not submit returns the slot and completes the request.
@@ -421,8 +429,7 @@ bool PreparedDx12Screenshot::Prepare(ID3D12Device* device, ID3D12Resource* sourc
         HookLogImportant("[Screenshot] D3D12 readback %s failed: hr=0x%08X", stage, static_cast<unsigned>(hr));
         ReleaseScreenshotDx12Readback(task_->readback);
         ReleaseScreenshotWorkerSlot();
-        CompleteScreenshotRequest(task_->sharedMemory, task_->requestId, ScreenshotRequestStatus::Failed,
-                                  ERROR_READ_FAULT);
+        FailClaimedScreenshotRequest(*task_, ScreenshotRequestStatus::Failed, ERROR_READ_FAULT);
         task_.reset();
         return false;
     };
@@ -481,8 +488,7 @@ bool PreparedDx12Screenshot::Submit(ID3D12CommandQueue* queue) {
         readback.Disown();
         ReleaseScreenshotWorkerSlot();
         HookLogImportant("[Screenshot] D3D12 readback fence signal failed; abandoning the request");
-        CompleteScreenshotRequest(task->sharedMemory, task->requestId, ScreenshotRequestStatus::Failed,
-                                  ERROR_READ_FAULT);
+        FailClaimedScreenshotRequest(*task, ScreenshotRequestStatus::Failed, ERROR_READ_FAULT);
         return false;
     }
     readback.submitted = true;

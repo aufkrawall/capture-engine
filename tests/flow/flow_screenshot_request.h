@@ -65,10 +65,10 @@ inline ScreenshotResult TakeScreenshot(FlowGame& game, uint64_t requestId) {
     CloseHandle(completion);
     EXPECT_TRUE(completed) << "the hook never completed the request; logs: " << game.LogDirectory();
 
-    result.status = static_cast<ScreenshotRequestStatus>(state.screenshotStatus.load(std::memory_order_acquire));
-    result.payload = static_cast<ScreenshotPayloadKind>(state.screenshotPayloadKind.load(std::memory_order_acquire));
-    result.error = state.screenshotError.load(std::memory_order_acquire);
-    state.screenshotRequestId.store(0, std::memory_order_release);
+    const ScreenshotRequestState taken = state.TakeScreenshotResult(requestId);
+    result.status = taken.status;
+    result.payload = taken.payload;
+    result.error = taken.error;
     std::filesystem::path readyPath = partPath;
     readyPath.replace_extension(".ready");
     std::ifstream file(readyPath, std::ios::binary);

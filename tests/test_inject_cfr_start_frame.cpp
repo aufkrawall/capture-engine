@@ -242,18 +242,27 @@ TEST(InjectCfrStartFrameSourceTest, InjectWarmupPrewarmsTheEncoderBeforeFrameZer
     ASSERT_NE(prewarm, std::string::npos);
     ASSERT_NE(warmupCommit, std::string::npos);
     EXPECT_LT(prewarm, warmupCommit);
-    EXPECT_NE(inject.find("MediaEngine_PrepareInjectVideo(MediaState().engine, "
-                          "warmupFrame.luidLow"),
-              std::string::npos);
-    EXPECT_NE(inject.find("injectEncoderPrewarmAttempted = true;"), std::string::npos);
+    // A frame that cannot be read leaves the output to the next one.
+    const size_t prepare = inject.find("PrepareInject(warmupFrame)");
+    const size_t awaiting = inject.find("InjectVideoPreparation::AwaitingFrame", prepare);
+    const size_t done = inject.find("injectEncoderPrewarmDone = true;", awaiting);
+    ASSERT_NE(prepare, std::string::npos);
+    ASSERT_NE(awaiting, std::string::npos);
+    EXPECT_NE(done, std::string::npos);
 
-    // The encoder prepares what the first inject frame would: output, header, conversion shaders.
-    const size_t body = encoder.find("bool VideoEncoder::PrepareInjectVideo(");
+    // The encoder prepares what the first inject frame would: conversion shaders, and output and header once the
+    // frame's texture and fence have proven usable (FrameFenceAcquisitionTest).
+    const size_t body = encoder.find("VideoEncoder::PrepareInjectVideo(");
     ASSERT_NE(body, std::string::npos);
+    const size_t shaders = encoder.find("EnsureSwapRBShader()", body);
+    const size_t resolved = encoder.find("ResolveFrameInput(", shaders);
+    const size_t fence = encoder.find("WaitForFrameFence(", resolved);
     const size_t header = encoder.find("OpenOutputAndWriteHeader()", body);
-    const size_t shaders = encoder.find("return EnsureSwapRBShader();", header);
-    EXPECT_NE(header, std::string::npos);
-    EXPECT_NE(shaders, std::string::npos);
+    ASSERT_NE(shaders, std::string::npos);
+    ASSERT_NE(resolved, std::string::npos);
+    ASSERT_NE(fence, std::string::npos);
+    ASSERT_NE(header, std::string::npos);
+    EXPECT_LT(fence, header);
     // Screen-grab prewarm compiles conversion shaders and creates prepared overlay resources.
     const size_t screenGrab = encoder.find("bool VideoEncoder::PrepareFrameD3D11(");
     ASSERT_NE(screenGrab, std::string::npos);

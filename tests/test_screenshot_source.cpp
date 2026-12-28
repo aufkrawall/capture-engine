@@ -118,11 +118,11 @@ TEST(ScreenshotSourceTest, DesktopScreenshotSkipsDeadInjectedSourceWithoutWaitin
     const size_t sourcePid = body.find("sharedMemory->ReadSourcePresentation()");
     const size_t idleCheck = body.find("if (sourcePid == 0)", sourcePid);
     const size_t livenessCheck = body.find("IsSourceProcessAlive(sourcePid)", idleCheck);
-    const size_t deadSourceReset = body.find("ResetScreenshotRequestState(sharedMemory)", livenessCheck);
+    const size_t deadSourceReset = body.find("DropScreenshotRequest()", livenessCheck);
     const size_t requestPublish = body.find("PostScreenshotRequest(requestId, sourcePid,", deadSourceReset);
     const size_t sourceCancel = body.find("CancelPendingScreenshotIfNotFor(", requestPublish);
     const size_t wait = body.find("WaitForMultipleObjects", sourceCancel);
-    const size_t completedCheck = body.find("screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId",
+    const size_t completedCheck = body.find("TakeScreenshotResult(requestId)",
                                             wait);
     ASSERT_NE(sourcePid, std::string::npos);
     ASSERT_NE(idleCheck, std::string::npos);
@@ -140,7 +140,7 @@ TEST(ScreenshotSourceTest, DesktopScreenshotSkipsDeadInjectedSourceWithoutWaitin
     EXPECT_LT(wait, completedCheck);
     EXPECT_EQ(body.find("sliceMs"), std::string::npos) << "wait must be event-driven, not 100 ms polled";
     EXPECT_EQ(body.find("waitResult == WAIT_OBJECT_0 &&"), std::string::npos)
-        << "must trust authoritative screenshotCompletedRequestId even if the wait ended via exit or deadline";
+        << "must trust the published result even if the wait ended via exit or deadline";
 }
 
 TEST(ScreenshotSourceTest, SourceLivenessHelperOnlyTreatsProvenDeadProcessesAsDead) {
@@ -174,13 +174,12 @@ TEST(ScreenshotSourceTest, FailedHookRequestLeavesCleanProtocolState) {
     ASSERT_NE(functionEnd, std::string::npos);
     const std::string body = source.substr(function, functionEnd - function);
 
-    const size_t failureLog = body.find("Hook request %llu failed");
+    const size_t taken = body.find("TakeScreenshotResult(requestId)");  // clears the request (ScreenshotRequestProtocolTest)
+    const size_t failureLog = body.find("Hook request %llu failed", taken);
     const size_t cleanup = body.find("CleanupHookPayload(partPath)", failureLog);
-    const size_t failureReset = body.find("ResetScreenshotRequestState(sharedMemory)", cleanup);
+    ASSERT_NE(taken, std::string::npos);
     ASSERT_NE(failureLog, std::string::npos);
     ASSERT_NE(cleanup, std::string::npos);
-    ASSERT_NE(failureReset, std::string::npos);
-    EXPECT_LT(cleanup, failureReset);
 }
 
 TEST(ScreenshotSourceTest, ExplicitWgcCaptureMethodBypassesHookAndSupportsMonitorAndWindow) {

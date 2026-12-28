@@ -88,6 +88,35 @@ public:
         return false;
     }
 
+    // What the process is said to present belongs to the swapchain that speaks. `publish` runs only while `swapchain` does,
+    // and never in between the end of one that spoke and its `withdraw`: the replacement of a destroyed swapchain can
+    // present on another thread at that moment, and what it had just published was withdrawn.
+    template <typename Publish>
+    bool PublishIfSpeaking(uint64_t swapchain, Publish&& publish) {
+        std::lock_guard<std::mutex> lock(publicationMutex_);
+        if (swapchain == 0 || current_.load(std::memory_order_acquire) != swapchain)
+            return false;
+        publish();
+        return true;
+    }
+    template <typename Withdraw>
+    bool Ended(uint64_t swapchain, Withdraw&& withdraw) {
+        std::lock_guard<std::mutex> lock(publicationMutex_);
+        if (!Ended(swapchain))
+            return false;
+        withdraw();
+        return true;
+    }
+    // For one that ended earlier and whose report was left in place for its replacement.
+    template <typename Withdraw>
+    bool WithdrawIfNobodySpeaks(Withdraw&& withdraw) {
+        std::lock_guard<std::mutex> lock(publicationMutex_);
+        if (current_.load(std::memory_order_acquire) != 0)
+            return false;
+        withdraw();
+        return true;
+    }
+
 private:
     // Several smaller ones can take turns, one of them under two addresses (a runtime's proxy and what it wraps).
     struct Challenger {
@@ -158,6 +187,7 @@ private:
     std::atomic<uint64_t> current_{0};
     std::atomic<uint64_t> pixels_{0};        // of the current one
     std::atomic<bool> challenged_{false};    // a smaller one has presented since the current one did
+    std::mutex publicationMutex_;  // taken before mutex_
     mutable std::mutex mutex_;
     uintptr_t window_ = 0;
     std::array<Challenger, 4> challengers_{};

@@ -309,6 +309,15 @@ TEST(CapturedHdrGameTest, AChildWindowOfTheCapturedOneShowsTheSamePicture) {
         EXPECT_EQ(colorOf(UndeclaredScRgb, 0, child, Hdr, kPixels, captured), UndeclaredScRgb) << "size not known";
         EXPECT_EQ(colorOf(Hdr, kPixels, child, Sdr, kSmall, captured), Hdr) << "a video in the game's window";
         EXPECT_EQ(colorOf(Sdr, kSmall, child, Hdr, kPixels, captured), Hdr);
+        // The same window for both: they were joined whatever their sizes.
+        EXPECT_EQ(colorOf(Hdr, kPixels, game, Sdr, kSmall, captured), Hdr);
+        EXPECT_EQ(colorOf(Sdr, kSmall, game, Hdr, kPixels, captured), Hdr);
+        EXPECT_EQ(colorOf(Sdr, kPixels, game, Hdr, kSmall, captured), Sdr);
+        EXPECT_EQ(colorOf(UndeclaredScRgb, kPixels, game, Hdr, kPixels, captured), UndeclaredScRgb);
+        EXPECT_EQ(colorOf(UndeclaredScRgb, 0, game, Hdr, kPixels, captured), UndeclaredScRgb) << "size not known";
+        // A back buffer the translation scales to the window is one picture, whichever window the surface is in.
+        for (const HWND surface : {game, child})
+            EXPECT_EQ(colorOf(UndeclaredScRgb, kSmall, surface, Hdr, kPixels, captured), UndeclaredScRgb);
     }
     EXPECT_EQ(colorOf(UndeclaredScRgb, kPixels, other, Hdr, kPixels, game), UndeclaredScRgb);
     EXPECT_EQ(colorOf(Sdr, kPixels, other, Hdr, kPixels, game), Sdr) << "another window of the game";

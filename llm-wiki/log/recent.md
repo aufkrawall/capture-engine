@@ -1,5 +1,20 @@
 # llm-wiki Log
 
+### 2026-12-27 - Five findings of a review of the commits of 2026-12-27 (branch `fix/december-27-review-findings`)
+
+- All five held against the code. **Written without a build, lint or test run; all of it is still owed, and so is hardware.**
+- Inject prewarm opened the output from the warm-up frame's description. It now gets the frame (`VideoFrameSubmissionDesc`), prepares
+  encoder and shaders, and opens the output only after `ResolveFrameInput` and `WaitForFrameFence`. `AwaitingFrame`: the next warm-up
+  frame is asked. Moving the header write to the first encode was rejected: it costs ~27 ms on a share, in front of tick 1.
+- Screenshot requests: number, status and result are one atomic value (`screenshot_request.h`), ABI 95. A first version with a
+  `Cancelling` status and ownership through the number still let the hook's completion and its worker write past it. A second one
+  let a D3D12 path that had not claimed the request end that of the path that had (`Busy` while its readback ran).
+- `SpeakingSwapchain::PublishIfSpeaking` / `Ended(withdraw)`: end plus withdrawal is one step for a publisher. The Vulkan layer had
+  the same gap as DXGI (`LayerIPC_SwapchainDestroyed`) and uses the same calls.
+- One window, two known sizes: two pictures only if the colours contradict as well, for the captured window and the source alike.
+  Size alone (the first version, captured window only) would split a back buffer that a translation scales.
+- `SdrWhiteLevel`: an answer counts only for the display selection it was asked under.
+
 ### 2026-12-27 - Nine findings of a review of everything since 0.1.7169 (branch `fix/release-review-findings`)
 
 - All nine held against the code. **Written without a build or a test run; both are still owed, and so is hardware.**

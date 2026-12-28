@@ -182,7 +182,7 @@ bool QueueDirectDrawScreenshot(SharedMemoryLayout* sharedMemory, uint64_t reques
     } else {
         HookLogImportant("[Screenshot] DirectDraw request=%llu was not queued (status=%u)",
                          static_cast<unsigned long long>(requestId),
-                         sharedMemory ? sharedMemory->runtimeState.screenshotStatus.load(std::memory_order_acquire) : 0);
+                         sharedMemory ? static_cast<unsigned>(sharedMemory->runtimeState.ScreenshotRequest().status) : 0u);
     }
     return queued;
 }

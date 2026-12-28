@@ -3,6 +3,19 @@
 #include <cstdint>
 #include "common/capture/cursor_capture_state.h"
 
+namespace ce::media {
+
+// How far an inject recording is prepared before its first frame (MediaEngine_PrepareInjectVideo).
+enum class InjectVideoPreparation : uint32_t {
+    Failed = 0,
+    // Encoder and shaders are ready. The output waits for a frame that can be read: it takes over size and colours of the
+    // frame that opens it, for good.
+    AwaitingFrame = 1,
+    Prepared = 2,
+};
+
+}  // namespace ce::media
+
 // Structured descriptor for submitting a video frame to MediaEngine (inject mode).
 struct VideoFrameSubmissionDesc {
     uint64_t textureHandle = 0;

@@ -75,10 +75,8 @@ protected:
                                       std::to_string(g_sequence.fetch_add(1, std::memory_order_relaxed));
         event_.reset(CreateEventA(nullptr, FALSE, FALSE, eventName.c_str()));
         EXPECT_TRUE(event_ != nullptr);
-        shared_.runtimeState.screenshotRequestId.store(requestId, std::memory_order_release);
-        shared_.runtimeState.screenshotCompletedRequestId.store(0, std::memory_order_release);
-        shared_.runtimeState.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Writing),
-                                                    std::memory_order_release);
+        EXPECT_TRUE(shared_.runtimeState.PostScreenshotRequest(requestId, GetCurrentProcessId(), "path", eventName));
+        EXPECT_TRUE(shared_.runtimeState.ClaimScreenshotRequest(GetCurrentProcessId(), requestId));
 
         ScreenshotTask task;
         task.sharedMemory = &shared_;
@@ -127,12 +125,36 @@ TEST_F(ScreenshotReservationTest, ReservedTaskCompletesAndFreesTheSlotForTheNext
     SubmitReservedScreenshotTask(MakeTask(partPath, requestId, pixels));
     ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 
-    EXPECT_EQ(shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire),
-              static_cast<uint32_t>(ScreenshotRequestStatus::Succeeded));
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Succeeded);
     ASSERT_TRUE(std::filesystem::exists(readyPath));
 
     EXPECT_TRUE(ReserveScreenshotWorkerSlot()) << "the worker must free its slot once the task is finished";
     ReleaseScreenshotWorkerSlot();
+}
+
+// The controller gave up on a request and the next one was being answered already when the first one's worker finished.
+TEST_F(ScreenshotReservationTest, AWorkerThatFinishesLateLeavesTheNextRequestAlone) {
+    directory_ = UniqueDirectory();
+    ASSERT_TRUE(std::filesystem::create_directories(directory_));
+    const std::filesystem::path partPath = directory_ / L"capture.part";
+    auto& state = shared_.runtimeState;
+    ScreenshotTask late = MakeTask(partPath, 51, {9, 8, 7, 6});
+    EXPECT_EQ(state.TakeScreenshotResult(51).status, ScreenshotRequestStatus::Writing);
+    ASSERT_TRUE(state.PostScreenshotRequest(52, GetCurrentProcessId(), "path", "event"));
+    ASSERT_TRUE(state.ClaimScreenshotRequest(GetCurrentProcessId(), 52));
+
+    ASSERT_TRUE(ReserveScreenshotWorkerSlot());
+    SubmitReservedScreenshotTask(std::move(late));
+    ShutdownScreenshotWorker();  // finishes the task first
+    EXPECT_EQ(state.ScreenshotRequest().id, 52u);
+    EXPECT_EQ(state.ScreenshotRequest().status, ScreenshotRequestStatus::Writing);
+    EXPECT_EQ(WaitForSingleObject(event_.get(), 0), static_cast<DWORD>(WAIT_TIMEOUT));
+    EXPECT_FALSE(std::filesystem::exists(partPath));
+    EXPECT_FALSE(std::filesystem::exists(directory_ / L"capture.ready"));
+
+    for (const auto status : {ScreenshotRequestStatus::Failed, ScreenshotRequestStatus::Busy})
+        EXPECT_FALSE(CompleteScreenshotRequestForEvent(&shared_, 51, status, 5, ScreenshotPayloadKind::None, "event"));
+    EXPECT_EQ(state.ScreenshotRequest().status, ScreenshotRequestStatus::Writing);
 }
 
 TEST(ScreenshotDx12ReadbackTest, MovingHandsOverEveryReferenceExactlyOnce) {

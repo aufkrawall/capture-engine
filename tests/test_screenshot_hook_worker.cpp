@@ -71,7 +71,6 @@ protected:
         event_.reset(CreateEventA(nullptr, FALSE, FALSE, eventName_.c_str()));
         if (!event_)
             return false;
-        shared_.runtimeState.screenshotCompletedRequestId.store(0, std::memory_order_release);
         return shared_.runtimeState.PostScreenshotRequest(requestId, GetCurrentProcessId(), utf8Path, eventName_);
     }
 
@@ -110,12 +109,9 @@ TEST_F(ScreenshotWorkerTest, PublishesExactRawPayloadBeforeSignalingSuccess) {
     char wake[128]{};
     ASSERT_TRUE(shared_.RetireSource(source, wake, sizeof(wake)));
     EXPECT_STREQ(wake, eventName_.c_str());
-    EXPECT_EQ(shared_.runtimeState.screenshotRequestId.load(), 0u);
-    EXPECT_EQ(shared_.runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire), requestId);
-    EXPECT_EQ(shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire),
-              static_cast<uint32_t>(ScreenshotRequestStatus::Succeeded));
-    EXPECT_EQ(shared_.runtimeState.screenshotPayloadKind.load(std::memory_order_acquire),
-              static_cast<uint32_t>(ScreenshotPayloadKind::RawV2));
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().id, requestId);
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Succeeded);
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().payload, ScreenshotPayloadKind::RawV2);
     EXPECT_FALSE(std::filesystem::exists(partPath));
     ASSERT_TRUE(std::filesystem::exists(readyPath));
 
@@ -166,12 +162,10 @@ TEST_F(ScreenshotWorkerTest, ReportsWorkerPublicationFailureWithoutLeavingPartFi
                                       ScreenshotColorEncoding::SRGB));
     ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
 
-    EXPECT_EQ(shared_.runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire), requestId);
-    EXPECT_EQ(shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire),
-              static_cast<uint32_t>(ScreenshotRequestStatus::Failed));
-    EXPECT_NE(shared_.runtimeState.screenshotError.load(std::memory_order_acquire), ERROR_SUCCESS);
-    EXPECT_EQ(shared_.runtimeState.screenshotPayloadKind.load(std::memory_order_acquire),
-              static_cast<uint32_t>(ScreenshotPayloadKind::None));
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().id, requestId);
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Failed);
+    EXPECT_NE(shared_.runtimeState.ScreenshotRequest().error, ERROR_SUCCESS);
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().payload, ScreenshotPayloadKind::None);
     EXPECT_FALSE(std::filesystem::exists(partPath));
 }
 
@@ -218,8 +212,7 @@ protected:
     }
 
     ScreenshotRequestStatus Status() const {
-        return static_cast<ScreenshotRequestStatus>(
-            shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire));
+        return shared_.runtimeState.ScreenshotRequest().status;
     }
 
     ComPtr<ID3D12Device> device_;
@@ -246,6 +239,28 @@ TEST_F(PreparedDx12ScreenshotTest, APreparedRequestIsServedByNobodyElseAndItsRea
     EXPECT_EQ(Status(), ScreenshotRequestStatus::Succeeded);
     EXPECT_TRUE(std::filesystem::exists(directory_ / L"held.ready"));
     EXPECT_FALSE(held.Submit(queue_.Get())) << "submitted once";
+}
+
+// Both paths had seen the request as pending. The second one found the worker taken by the first and reported the first
+// one's request as busy, which woke the controller before the picture was there.
+TEST_F(PreparedDx12ScreenshotTest, ASecondPathCannotEndTheRequestTheFirstOneClaimed) {
+    constexpr uint64_t requestId = 43;
+    ASSERT_TRUE(PrepareRequest(directory_ / L"competing.part", requestId));
+    PreparedDx12Screenshot first;
+    ASSERT_TRUE(Prepare(first, requestId));
+
+    PreparedDx12Screenshot second;
+    EXPECT_FALSE(Prepare(second, requestId));
+    // What the callers do when their capture came to nothing.
+    CompleteScreenshotRequest(&shared_, requestId, ScreenshotRequestStatus::Failed, ERROR_READ_FAULT);
+    EXPECT_EQ(Status(), ScreenshotRequestStatus::Writing);
+    EXPECT_EQ(shared_.runtimeState.ScreenshotRequest().error, 0u);
+    EXPECT_EQ(WaitForSingleObject(event_.get(), 0), static_cast<DWORD>(WAIT_TIMEOUT));
+
+    ASSERT_TRUE(first.Submit(queue_.Get()));
+    ASSERT_EQ(WaitForSingleObject(event_.get(), ce::test_support::kHangLimitMs), WAIT_OBJECT_0);
+    EXPECT_EQ(Status(), ScreenshotRequestStatus::Succeeded);
+    EXPECT_TRUE(std::filesystem::exists(directory_ / L"competing.ready"));
 }
 
 TEST_F(PreparedDx12ScreenshotTest, ABusyWorkerRefusesBeforeAnyGpuWorkAndKeepsNoReference) {

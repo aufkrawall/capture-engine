@@ -62,11 +62,13 @@ ce::SpeakingSwapchain& DxgiSpeakingSwapchain() {
 
 void EndSpeakingSwapchainKey(ce::SpeakingSwapchain& speaker, uint64_t swapchainKey,
                              SharedMemoryLayout* fallbackMemory = nullptr) {
-    if (!speaker.Ended(swapchainKey) || HookIsShuttingDown())
-        return;
-    SharedMemoryLayout* const memory = fallbackMemory ? fallbackMemory : GetHookSharedMemory();
-    if (memory)
-        memory->PresentedColors().Withdraw(GetCurrentProcessId(), PresentedColorObserver::kDxgi);
+    speaker.Ended(swapchainKey, [fallbackMemory] {
+        if (HookIsShuttingDown())
+            return;
+        SharedMemoryLayout* const memory = fallbackMemory ? fallbackMemory : GetHookSharedMemory();
+        if (memory)
+            memory->PresentedColors().Withdraw(GetCurrentProcessId(), PresentedColorObserver::kDxgi);
+    });
 }
 
 // Attached to the speaking swapchain via DXGI SetPrivateDataInterface so even unwrapped swapchains release ownership
@@ -246,8 +248,11 @@ static void PublishPicture(SharedMemoryLayout* sharedMemory, IDXGISwapChain* swa
     PresentedColorReports& reports = sharedMemory->PresentedColors();
     const PresentedColor color = picture.color;
     const PresentedColor before = reports.Of(pid, PresentedColorObserver::kDxgi).color;
-    const bool taken = reports.Report(pid, picture, PresentedColorObserver::kDxgi);
-    if (color == before)
+    bool taken = false;
+    const bool speaks = DxgiSpeakingSwapchain().PublishIfSpeaking(
+        reinterpret_cast<uintptr_t>(swapChain),
+        [&] { taken = reports.Report(pid, picture, PresentedColorObserver::kDxgi); });
+    if (!speaks || color == before)
         return;
     static ce::log_meter::ChangeGate s_gate;
     if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(swapChain, format, color, before, taken))) {

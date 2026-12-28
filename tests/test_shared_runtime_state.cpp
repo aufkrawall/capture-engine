@@ -229,21 +229,21 @@ TEST(SharedDefsTest, NameGeneratorsIncludeExpectedPidFormatting) {
     GenerateVulkanDormantEventName(vulkanDormantEventName, std::size(vulkanDormantEventName), 0x1234ABCDu);
 
     // Generated names live in the build's session namespace (session_namespace.h).
-    EXPECT_EQ(std::wcscmp(sharedMemName, CE_SESSION_NAMESPACE L"SM_94_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(SHARED_MEM_DISCOVERY, CE_SESSION_NAMESPACE L"Disc_94"), 0);
+    EXPECT_EQ(std::wcscmp(sharedMemName, CE_SESSION_NAMESPACE L"SM_95_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(SHARED_MEM_DISCOVERY, CE_SESSION_NAMESPACE L"Disc_95"), 0);
     EXPECT_EQ(std::wcscmp(shutdownEventName, CE_SESSION_NAMESPACE L"Shutdown_89ABCDEF"), 0);
     EXPECT_EQ(std::wcscmp(shmemName, CE_SESSION_NAMESPACE L"SHM_00ABCDEF"), 0);
-    EXPECT_EQ(std::wcscmp(hostStoppingEventName, CE_SESSION_NAMESPACE L"InjectHostStopping_94"), 0);
-    EXPECT_EQ(std::wcscmp(injectReactivateEventName, CE_SESSION_NAMESPACE L"InjectReactivate_94_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(vulkanReactivateEventName, CE_SESSION_NAMESPACE L"VulkanReactivate_94_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(injectDormantEventName, CE_SESSION_NAMESPACE L"InjectDormant_94_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(vulkanDormantEventName, CE_SESSION_NAMESPACE L"VulkanDormant_94_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(hostStoppingEventName, CE_SESSION_NAMESPACE L"InjectHostStopping_95"), 0);
+    EXPECT_EQ(std::wcscmp(injectReactivateEventName, CE_SESSION_NAMESPACE L"InjectReactivate_95_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(vulkanReactivateEventName, CE_SESSION_NAMESPACE L"VulkanReactivate_95_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(injectDormantEventName, CE_SESSION_NAMESPACE L"InjectDormant_95_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(vulkanDormantEventName, CE_SESSION_NAMESPACE L"VulkanDormant_95_1234ABCD"), 0);
 }
 
 // The shipped spellings that games, the Vulkan layer and installed peers open.
 TEST(SharedDefsTest, ProductSessionNamesKeepTheirShippedSpelling) {
-    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"SM_94_", L"Local\\CE_SM_94_");
-    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"Disc_94", L"Local\\CE_Disc_94");
+    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"SM_95_", L"Local\\CE_SM_95_");
+    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"Disc_95", L"Local\\CE_Disc_95");
     EXPECT_STREQ(CE_PRODUCT_SESSION_CLAIM_NAME, L"Local\\CaptureEngine_Instance_Mutex");
 }
 
@@ -251,8 +251,8 @@ TEST(SharedDefsTest, ProductSessionNamesKeepTheirShippedSpelling) {
 TEST(SharedDefsTest, TestBuildsNameSessionObjectsOutsideTheShippedNamespace) {
     wchar_t hostStopping[64]{};
     GenerateInjectHostStoppingEventName(hostStopping, std::size(hostStopping));
-    EXPECT_STRNE(SHARED_MEM_DISCOVERY, L"Local\\CE_Disc_94");
-    EXPECT_STRNE(hostStopping, L"Local\\CE_InjectHostStopping_94");
+    EXPECT_STRNE(SHARED_MEM_DISCOVERY, L"Local\\CE_Disc_95");
+    EXPECT_STRNE(hostStopping, L"Local\\CE_InjectHostStopping_95");
     EXPECT_STRNE(CE_SESSION_CLAIM_NAME, CE_PRODUCT_SESSION_CLAIM_NAME);
 }
 
@@ -736,7 +736,7 @@ TEST(ScreenshotRequestTest, AttachmentScopedRequestRejectsReattachedPid) {
     ASSERT_NE(second.attachment, first.attachment);
     EXPECT_EQ(layout->ScreenshotRequestFor(100), 0u);
     EXPECT_FALSE(layout->ClaimScreenshotRequest(100, 7));
-    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Idle));
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Idle);
 }
 
 TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWritingOne) {
@@ -747,10 +747,9 @@ TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWri
     char cancelledEvent[128]{};
     layout->BeginSource(200, cancelledEvent, sizeof(cancelledEvent));
     EXPECT_STREQ(cancelledEvent, "Local\\CE_NoSuchEvent");
-    EXPECT_EQ(layout->runtimeState.screenshotRequestId.load(), 0u);
-    EXPECT_EQ(layout->runtimeState.screenshotCompletedRequestId.load(), 9u);
-    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Failed));
-    EXPECT_EQ(layout->runtimeState.screenshotError.load(), static_cast<uint32_t>(ERROR_CANCELLED));
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().id, 9u);
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Failed);
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().error, static_cast<uint32_t>(ERROR_CANCELLED));
 
     // A request that game A already moved to Writing must not be cancelled mid-write.
     const SourceClaim gameA2 = layout->BeginSource(100);
@@ -760,8 +759,8 @@ TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWri
     char writingEvent[128]{};
     layout->BeginSource(200, writingEvent, sizeof(writingEvent));
     EXPECT_STREQ(writingEvent, "");
-    EXPECT_EQ(layout->runtimeState.screenshotRequestId.load(), 10u);
-    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Writing));
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().id, 10u);
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Writing);
 
     // Withdrawing a same-PID request on reattachment also returns its event name so a waiter without SYNCHRONIZE wakes.
     const SourceClaim gameB = layout->BeginSource(300);
@@ -770,5 +769,5 @@ TEST(ScreenshotRequestTest, SourceTransitionCancelsPendingRequestAndPreservesWri
     char withdrawnEvent[128]{};
     layout->AttachSource(300, withdrawnEvent, sizeof(withdrawnEvent));
     EXPECT_STREQ(withdrawnEvent, "Local\\CE_ReattachEvent");
-    EXPECT_EQ(layout->runtimeState.screenshotStatus.load(), static_cast<uint32_t>(ScreenshotRequestStatus::Idle));
+    EXPECT_EQ(layout->runtimeState.ScreenshotRequest().status, ScreenshotRequestStatus::Idle);
 }

@@ -105,23 +105,47 @@ bool VideoEncoder::PrepareFrameD3D11(ID3D11Texture2D* bgraTexture, uint32_t fram
     return true;
 }
 
-bool VideoEncoder::PrepareInjectVideo(int frameWidth, int frameHeight, int format, bool isHDR) {
+ce::media::InjectVideoPreparation VideoEncoder::PrepareInjectVideo(const VideoFrameSubmissionDesc& frame) {
+    using ce::media::InjectVideoPreparation;
     if (!recordingRequested)
-        return false;
+        return InjectVideoPreparation::Failed;
     if (fileOpened)
-        return true;
-    // The first inject EncodeFrame's own preparation, in its order, minus the frame. At 4K it cost ~120 ms
-    // (header write, conversion shader compile), and the inject live timeline starts where that encode ends.
+        return InjectVideoPreparation::Prepared;
+    // The first inject EncodeFrame's own preparation, minus the frame. At 4K it cost ~120 ms (header write, conversion
+    // shader compile), and the inject live timeline starts where that encode ends.
+    const int frameWidth = static_cast<int>(frame.width);
+    const int frameHeight = static_cast<int>(frame.height);
+    const int format = static_cast<int>(frame.format);
     const bool wants10BitInput =
-        isHDR || ce::video_format::IsHighPrecisionRgbInputFormat(static_cast<DXGI_FORMAT>(format));
-    if (!ReinitForFormatModeChange(isHDR, wants10BitInput, frameWidth, frameHeight) ||
-        !HandleResolutionChange(frameWidth, frameHeight) || !EnsureDevice() || !OpenOutputAndWriteHeader())
-        return false;
+        frame.isHDR || ce::video_format::IsHighPrecisionRgbInputFormat(static_cast<DXGI_FORMAT>(format));
+    if (!ReinitForFormatModeChange(frame.isHDR, wants10BitInput, frameWidth, frameHeight) ||
+        !HandleResolutionChange(frameWidth, frameHeight) || !EnsureDevice())
+        return InjectVideoPreparation::Failed;
     if (!IsDirectRgbD3D11SwFormat(GetActiveD3D11SwFormat()) && !videoProcessorInit && !InitVideoProcessor())
-        return false;
+        return InjectVideoPreparation::Failed;
     if (captureCursor && cursorRenderer && !cursorRenderer->Init(d3d11Device, d3d11Context))
-        return false;
-    return EnsureSwapRBShader();
+        return InjectVideoPreparation::Failed;
+    if (!EnsureSwapRBShader())
+        return InjectVideoPreparation::Failed;
+
+    // The file takes over size and colours of the frame that opens it, for good. A warm-up frame that cannot be read
+    // decides nothing: everything above is made again when the next one differs.
+    const HANDLE fenceHandle = reinterpret_cast<HANDLE>(frame.fenceHandle);
+    ID3D11Texture2D* texture = nullptr;
+    ID3D11Fence* fence = nullptr;
+    FrameStats stats;
+    std::chrono::high_resolution_clock::time_point afterFence;
+    const bool readable =
+        !removedFrameTransport.Matches(static_cast<uintptr_t>(frame.fenceHandle), frame.sourcePid,
+                                       cachedTransportGeneration) &&
+        ResolveFrameInput(reinterpret_cast<HANDLE>(frame.textureHandle), fenceHandle, frame.fenceValue,
+                          frame.sourcePid, format, frame.isShmem, frame.shmemSlot, &texture, &fence) &&
+        WaitForFrameFence(fence, frame.fenceValue, texture, stats, afterFence, fenceHandle, frame.sourcePid);
+    lastFrameDeferred.store(false, std::memory_order_relaxed);  // no submission, so none was deferred
+    if (!readable)
+        return InjectVideoPreparation::AwaitingFrame;
+    texture->Release();
+    return OpenOutputAndWriteHeader() ? InjectVideoPreparation::Prepared : InjectVideoPreparation::Failed;
 }
 
 bool VideoEncoder::EncodeFrameD3D11(ID3D11Texture2D* bgraTexture, int64_t pts, uint32_t frameWidth,

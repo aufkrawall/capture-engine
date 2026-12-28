@@ -19,8 +19,10 @@ struct ScreenshotTask;
 
 uint64_t GetPendingScreenshotRequestId(SharedMemoryLayout* sharedMemory);
 
+// This capture path cannot answer the request. Does nothing when another path has claimed it, or when the functions below
+// have: they complete a request they claimed themselves, also when they return false.
 void CompleteScreenshotRequest(SharedMemoryLayout* sharedMemory, uint64_t requestId, ScreenshotRequestStatus status,
-                               uint32_t error, ScreenshotPayloadKind payloadKind = ScreenshotPayloadKind::None);
+                               uint32_t error);
 
 // `headerFlags` are ScreenshotRawHeaderV2::kFlag* (a colour space the hook could not see, for one).
 bool QueueScreenshotPixels(SharedMemoryLayout* sharedMemory, uint64_t requestId, const uint8_t* pixels, uint32_t width,

@@ -114,12 +114,12 @@ bool MediaEncoderSession::SelectInjectCfrStartFrame() {
 }
 
 void MediaEncoderSession::PrewarmInjectEncoder(const QueuedFrame& warmupFrame) {
-    if (injectEncoderPrewarmAttempted || useScreenGrab || !warmupFrame.isInjectMode || warmupFrame.width == 0 ||
+    if (injectEncoderPrewarmDone || useScreenGrab || !warmupFrame.isInjectMode || warmupFrame.width == 0 ||
         warmupFrame.height == 0) {
         return;
     }
-    injectEncoderPrewarmAttempted = true;
     if (!ce::mediaengine_api::MediaEngine_PrepareInjectVideo) {
+        injectEncoderPrewarmDone = true;
         LogWarn("[EncoderThread] Inject transactional video prewarm unavailable; the first encode opens the output");
         return;
     }
@@ -129,18 +129,29 @@ void MediaEncoderSession::PrewarmInjectEncoder(const QueuedFrame& warmupFrame) {
     LARGE_INTEGER startQpc;
     LARGE_INTEGER endQpc;
     QueryPerformanceCounter(&startQpc);
-    const bool prepared =
-        ce::mediaengine_api::MediaEngine_PrepareInjectVideo(MediaState().engine, warmupFrame.luidLow,
-                                                            warmupFrame.luidHigh,
-                                       warmupFrame.width, warmupFrame.height, warmupFrame.format, warmupFrame.isHDR);
+    const auto preparation = ce::media::submission::PrepareInject(warmupFrame);
     QueryPerformanceCounter(&endQpc);
-    char line[320];
+    if (preparation == ce::media::InjectVideoPreparation::AwaitingFrame) {
+        // Its texture or fence is of no use (yet). The next frame decides about the output's size and colours; without
+        // one the first encode opens it.
+        if (injectEncoderPrewarmUnreadable++ == 0) {
+            LogInfo("[EncoderThread] Inject prewarm: encoder ready in %lldus, output waits for a readable frame "
+                    "(frame=%u pid=%u dimensions=%ux%u format=%u hdr=%d)",
+                    static_cast<long long>(qpcToUs(endQpc.QuadPart - startQpc.QuadPart)), warmupFrame.frameIndex,
+                    warmupFrame.sourcePid, warmupFrame.width, warmupFrame.height, warmupFrame.format,
+                    warmupFrame.isHDR ? 1 : 0);
+        }
+        return;
+    }
+    injectEncoderPrewarmDone = true;
+    const bool prepared = preparation == ce::media::InjectVideoPreparation::Prepared;
+    char line[384];
     snprintf(line, sizeof(line),
              "[EncoderThread] Inject transactional video prewarm %s: elapsed=%lldus dimensions=%ux%u format=%u "
-             "hdr=%d buffered=%zu queued=%zu; timeline remains uncommitted%s",
+             "hdr=%d buffered=%zu queued=%zu unreadableFrames=%u; timeline remains uncommitted%s",
              prepared ? "complete" : "FAILED", static_cast<long long>(qpcToUs(endQpc.QuadPart - startQpc.QuadPart)),
              warmupFrame.width, warmupFrame.height, warmupFrame.format, warmupFrame.isHDR ? 1 : 0,
-             bufferedInjectFrames.size(), MediaState().frameQueue.Size(),
+             bufferedInjectFrames.size(), MediaState().frameQueue.Size(), injectEncoderPrewarmUnreadable,
              prepared ? "" : " (the first encode retries and reports through the normal path)");
     if (prepared) {
         LogInfo("%s", line);

@@ -327,5 +327,5 @@ bool VideoEncoder::ResolveFrameInput(HANDLE sharedHandle, HANDLE fenceHandle, ui
     }
     *outBgraTex = bgraTex;
     *outD3d11Fence = d3d11Fence;
-    return true;
+    return bgraTex != nullptr;  // shared memory without a picture in it: nothing may open the output for that
 }

@@ -46,7 +46,7 @@ std::unique_ptr<HeldScreenshot> TakeHeld() {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_held ||
         (g_held->thread != GetCurrentThreadId() &&
-         g_held->shm->runtimeState.screenshotRequestId.load(std::memory_order_acquire) == g_held->requestId)) {
+         g_held->shm->runtimeState.ScreenshotRequest().id == g_held->requestId)) {
         return nullptr;
     }
     g_anyHeld.store(false, std::memory_order_relaxed);

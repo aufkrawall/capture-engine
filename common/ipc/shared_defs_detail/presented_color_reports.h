@@ -120,7 +120,8 @@ public:
         const bool isVulkan = observer == PresentedColorObserver::kVulkan;
         const PresentedSwapchain other =
             Of(pid, isVulkan ? PresentedColorObserver::kDxgi : PresentedColorObserver::kVulkan);
-        if (!CanBeSameSwapchain({color, window, pixels}, other))
+        const PresentedSwapchain own{color, window, pixels};
+        if (!(isVulkan ? CanBeSameSwapchain(other, own) : CanBeSameSwapchain(own, other)))
             return color;
         if (isVulkan)
             return SettlePresentedColor(other.color, color);
@@ -247,10 +248,24 @@ private:
 
     // A swapchain for composition names no window. When either side leaves the window unknown, require matching
     // known sizes so an unrelated small composition swapchain cannot merge with the main picture.
-    static bool CanBeSameSwapchain(const PresentedSwapchain& one, const PresentedSwapchain& other) {
-        if (one.window != 0 && other.window != 0)
-            return one.window == other.window;
-        return SameKnownSize(one.pixels, other.pixels);
+    static bool CanBeSameSwapchain(const PresentedSwapchain& dxgi, const PresentedSwapchain& vulkan) {
+        if (dxgi.window == 0 || vulkan.window == 0)
+            return SameKnownSize(dxgi.pixels, vulkan.pixels);
+        if (dxgi.window != vulkan.window)
+            return false;
+        // In one window the size alone does not tell: a translation scales a smaller back buffer to the window, and that is
+        // one picture with two sizes. It passes the colours on, though. With other colours as well they are two, such as a
+        // video beside the game's picture.
+        return dxgi.pixels == 0 || vulkan.pixels == 0 || SameKnownSize(dxgi.pixels, vulkan.pixels) ||
+               !ColorsContradict(dxgi.color, vulkan.color);
+    }
+
+    // Whether no translation makes the one of the other. FP16 pixels nobody declared are SDR on an SDR display, but then
+    // that display decides about them as well, so the larger picture's answer is right in either case.
+    static bool ColorsContradict(PresentedColor dxgi, PresentedColor vulkan) {
+        return (dxgi == PresentedColor::Sdr && vulkan == PresentedColor::Hdr) ||
+               (vulkan == PresentedColor::Sdr &&
+                (dxgi == PresentedColor::Hdr || dxgi == PresentedColor::UndeclaredScRgb));
     }
 
     static size_t IndexOf(PresentedColorObserver observer) {

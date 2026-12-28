@@ -51,13 +51,10 @@ protected:
         layout_->PublishAdapter(pid, static_cast<int32_t>(pid), 0);
     }
     void RequestScreenshotOf(uint32_t pid) {
-        auto& state = layout_->runtimeState;
-        state.screenshotTargetPid.store(pid);
-        state.screenshotRequestId.store(7);
-        state.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Pending));
+        ASSERT_TRUE(layout_->runtimeState.PostScreenshotRequest(7, pid, "path", "event"));
     }
     ScreenshotRequestStatus ScreenshotStatus() const {
-        return static_cast<ScreenshotRequestStatus>(layout_->runtimeState.screenshotStatus.load());
+        return layout_->runtimeState.ScreenshotRequest().status;
     }
 
     const std::unique_ptr<SharedMemoryLayout> layout_ = std::make_unique<SharedMemoryLayout>();
@@ -74,7 +71,7 @@ TEST_F(SourceRetirementTest, EverythingTheEndedGamePublishedGoes) {
     EXPECT_EQ(layout_->PresentedColors().WindowOf(kGame), 0u);
     EXPECT_EQ(layout_->GetLuidSourcePid(), 0u);
     // A request left behind by a dying hook must not make the next game's screenshot skip the hook path.
-    EXPECT_EQ(layout_->runtimeState.screenshotRequestId.load(), 0u);
+    EXPECT_EQ(layout_->runtimeState.ScreenshotRequest().id, 0u);
     EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Idle);
 }
 
@@ -83,8 +80,7 @@ TEST_F(SourceRetirementTest, ANewControllerCanReuseACompletedRequestNumber) {
     auto& state = layout_->runtimeState;
     ASSERT_TRUE(state.PostScreenshotRequest(1, kGame, "path", "first", first.attachment));
     ASSERT_TRUE(layout_->ClaimScreenshotRequest(kGame, 1));
-    state.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Succeeded));
-    state.screenshotCompletedRequestId.store(1);
+    ASSERT_TRUE(state.FinishScreenshotRequest(1, ScreenshotRequestStatus::Succeeded, 0, ScreenshotPayloadKind::RawV2));
     ASSERT_TRUE(layout_->AttachSource(kGame));
     EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Succeeded);
     ASSERT_TRUE(state.PostScreenshotRequest(1, kGame, "path", "second", layout_->GetSource().attachment));
@@ -105,7 +101,7 @@ TEST_F(SourceRetirementTest, AGameThatAttachedMeanwhileKeepsEverything) {
     EXPECT_EQ(layout_->GetSourcePid(), kNextGame);
     EXPECT_TRUE(layout_->SourcePresentsHDR());
     EXPECT_EQ(layout_->GetLuidSourcePid(), kNextGame);
-    EXPECT_EQ(layout_->runtimeState.screenshotRequestId.load(), 7u);
+    EXPECT_EQ(layout_->runtimeState.ScreenshotRequest().id, 7u);
     EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Pending);
 }
 
@@ -211,7 +207,7 @@ TEST_F(SourceRetirementTest, AScreenshotOfAnEndedGameIsNotAnsweredByTheNextWithI
     ASSERT_TRUE(layout_->runtimeState.ClaimScreenshotRequest(kGame, 7));
     EXPECT_TRUE(layout_->AttachSource(kNextGame));
     EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Writing);
-    EXPECT_EQ(layout_->runtimeState.screenshotRequestId.load(), 7u);
+    EXPECT_EQ(layout_->runtimeState.ScreenshotRequest().id, 7u);
 
     // An unclaimed Pending request becomes unanswerable once another game becomes the session source, so cancel it
     // instead of letting the caller block until timeout.
@@ -221,8 +217,8 @@ TEST_F(SourceRetirementTest, AScreenshotOfAnEndedGameIsNotAnsweredByTheNextWithI
     EXPECT_EQ(layout_->runtimeState.ScreenshotRequestFor(kGame), 0u);
     EXPECT_EQ(layout_->runtimeState.ScreenshotRequestFor(kNextGame), 0u);
     EXPECT_EQ(ScreenshotStatus(), ScreenshotRequestStatus::Failed);
-    EXPECT_EQ(layout_->runtimeState.screenshotError.load(), 1223u);
-    EXPECT_EQ(layout_->runtimeState.screenshotCompletedRequestId.load(), 7u);
+    EXPECT_EQ(layout_->runtimeState.ScreenshotRequest().error, 1223u);
+    EXPECT_EQ(layout_->runtimeState.ScreenshotRequest().id, 7u);
 }
 
 TEST_F(SourceRetirementTest, WhatEndedProcessesLeftBehindGoesAlsoWhenTheyWereNotTheSource) {

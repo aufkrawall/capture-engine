@@ -116,21 +116,6 @@ void SignalNamedScreenshotEvent(const char* eventName) {
     }
 }
 
-void ResetScreenshotRequestState(SharedMemoryLayout* sharedMemory) {
-    if (!sharedMemory)
-        return;
-    sharedMemory->runtimeState.screenshotRequestId.store(0, std::memory_order_release);
-    sharedMemory->runtimeState.screenshotCompletedRequestId.store(0, std::memory_order_release);
-    sharedMemory->runtimeState.screenshotStatus.store(static_cast<uint32_t>(ScreenshotRequestStatus::Idle),
-                                                      std::memory_order_release);
-    sharedMemory->runtimeState.screenshotError.store(ERROR_SUCCESS, std::memory_order_relaxed);
-    sharedMemory->runtimeState.screenshotPayloadKind.store(static_cast<uint32_t>(ScreenshotPayloadKind::None),
-                                                           std::memory_order_relaxed);
-    memset(sharedMemory->runtimeState.screenshotPath, 0, sizeof(sharedMemory->runtimeState.screenshotPath));
-    memset(sharedMemory->runtimeState.screenshotCompletionEventName, 0,
-           sizeof(sharedMemory->runtimeState.screenshotCompletionEventName));
-}
-
 // The desktop readback paths (WGC monitor item / GDI) capture this display.
 HMONITOR ResolveDesktopCaptureMonitor() {
     return MonitorFromWindow(GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
@@ -184,7 +169,7 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
     if (!IsSourceProcessAlive(sourcePid)) {
         LogInfo("[Screenshot] Injected source PID %lu is gone; selecting desktop capture without a hook wait",
                 static_cast<unsigned long>(sourcePid));
-        ResetScreenshotRequestState(sharedMemory);
+        sharedMemory->runtimeState.DropScreenshotRequest();
         return false;
     }
     // HDR state and SDR white must be those of the display the game shows its picture on.
@@ -192,9 +177,7 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
     // A game that ends takes its hook along: the wait ends with it. Not every game lets itself be opened.
     const HandleGuard sourceProcess(OpenProcess(SYNCHRONIZE, FALSE, sourcePid));
 
-    const auto currentStatus = static_cast<ScreenshotRequestStatus>(
-        sharedMemory->runtimeState.screenshotStatus.load(std::memory_order_acquire));
-    if (currentStatus == ScreenshotRequestStatus::Pending || currentStatus == ScreenshotRequestStatus::Writing)
+    if (sharedMemory->runtimeState.ScreenshotRequest().InProgress())
         return false;
 
     const uint32_t processId = GetCurrentProcessId();
@@ -236,26 +219,14 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
         const HANDLE waits[] = {completionEvent.get(), sourceProcess.get()};
         const DWORD waitCount = sourceProcess.get() ? 2u : 1u;
         const DWORD waitResult = WaitForMultipleObjects(waitCount, waits, FALSE, kHookScreenshotTimeoutMs);
-        // Trust the authoritative release-published terminal request id regardless of which wait handle fired, so a
-        // screenshot completed just as the target exited or the deadline elapsed is never discarded.
-        const bool completed =
-            sharedMemory->runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId;
-        const auto status = static_cast<ScreenshotRequestStatus>(
-            sharedMemory->runtimeState.screenshotStatus.load(std::memory_order_acquire));
-        const auto payloadKind = static_cast<ScreenshotPayloadKind>(
-            sharedMemory->runtimeState.screenshotPayloadKind.load(std::memory_order_acquire));
-        const uint32_t error = sharedMemory->runtimeState.screenshotError.load(std::memory_order_acquire);
-        const bool requestStillOurs =
-            sharedMemory->runtimeState.screenshotRequestId.load(std::memory_order_acquire) == requestId;
-        if (requestStillOurs)
-            sharedMemory->runtimeState.screenshotRequestId.store(0, std::memory_order_release);
-
-        if (!completed || status != ScreenshotRequestStatus::Succeeded || payloadKind != ScreenshotPayloadKind::RawV2) {
+        // What counts is the result in place now, whichever handle ended the wait: a screenshot completed just as the target
+        // exited or the deadline elapsed is not discarded. Taking it also leaves the protocol free for the next request.
+        const ScreenshotRequestState result = sharedMemory->runtimeState.TakeScreenshotResult(requestId);
+        if (result.status != ScreenshotRequestStatus::Succeeded || result.payload != ScreenshotPayloadKind::RawV2) {
             LogWarn("[Screenshot] Hook request %llu failed (wait=%lu status=%u error=%u)",
-                    static_cast<unsigned long long>(requestId), waitResult, static_cast<unsigned>(status), error);
+                    static_cast<unsigned long long>(requestId), waitResult, static_cast<unsigned>(result.status),
+                    result.error);
             CleanupHookPayload(partPath);
-            if (requestStillOurs)
-                ResetScreenshotRequestState(sharedMemory);
             return false;
         }
 

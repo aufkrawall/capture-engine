@@ -30,8 +30,8 @@ typedef bool (*MediaEngine_CanRepeatLastFrame_t)(MediaEngineHandle engine);
 typedef void (*MediaEngine_ResetRepeatFrameCache_t)(MediaEngineHandle engine);
 typedef bool (*MediaEngine_PrepareFrameD3D11_t)(MediaEngineHandle engine, void* texture, uint32_t width,
                                                 uint32_t height, bool isHDR);
-typedef bool (*MediaEngine_PrepareInjectVideo_t)(MediaEngineHandle engine, int32_t luidLow, int32_t luidHigh,
-                                                 uint32_t width, uint32_t height, uint32_t format, bool isHDR);
+typedef ce::media::InjectVideoPreparation (*MediaEngine_PrepareInjectVideo_t)(MediaEngineHandle engine,
+                                                                              const VideoFrameSubmissionDesc* frame);
 typedef bool (*MediaEngine_StartRecording_t)(MediaEngineHandle engine);
 typedef bool (*MediaEngine_StopRecording_t)(MediaEngineHandle engine, bool cancelUncommittedVideo);
 typedef uint32_t (*MediaEngine_GetLastOutputDegradedFlags_t)(MediaEngineHandle engine);
