@@ -177,6 +177,8 @@ TEST(HardwareSensorBridgeTest, BoundsControlMessagesAndStaleSamples) {
     EXPECT_EQ(message.detail, "0.9.6.0");
     ASSERT_TRUE(ce::hardware_sensors::ParseBridgeMessage("CE_LHM_ERROR\tFileLoadException", message));
     EXPECT_EQ(message.kind, ce::hardware_sensors::BridgeMessageKind::Error);
+    ASSERT_TRUE(ce::hardware_sensors::ParseBridgeMessage("CE_LHM_ERROR\tLibraryLoadFailed-0x80131515", message));
+    EXPECT_EQ(message.detail, "LibraryLoadFailed-0x80131515");
     EXPECT_FALSE(ce::hardware_sensors::ParseBridgeMessage("CE_LHM_ERROR\tpath leaked!", message));
     EXPECT_FALSE(ce::hardware_sensors::ParseBridgeMessage(std::string(4097, 'A'), message));
     std::string embeddedNull = "CE_LHM_READY\t0.9.6.0";
@@ -397,7 +399,7 @@ TEST(HardwareSensorBridgeTest, ClrInteropBindsOnlyTheFrozenMscorlibContracts) {
     ASSERT_FALSE(interop.empty());
     EXPECT_NE(interop.find("CLRCreateInstance"), std::string::npos);
     EXPECT_NE(interop.find("v4.0.30319"), std::string::npos);
-    EXPECT_NE(interop.find("CreateInstanceFrom"), std::string::npos);
+    EXPECT_NE(interop.find("UnsafeLoadFrom"), std::string::npos);
     EXPECT_NE(interop.find("InvokeMember"), std::string::npos);
     EXPECT_NE(interop.find("Unwrap"), std::string::npos);
     EXPECT_EQ(interop.find("GetIDsOfNames"), std::string::npos);

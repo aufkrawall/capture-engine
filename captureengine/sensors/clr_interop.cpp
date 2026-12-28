@@ -69,9 +69,34 @@ void DiscardErrorInfo() {
         errorInfo->Release();
 }
 
+// COR_E_TARGETINVOCATION: reflection wraps whatever the invoked member threw in this one.
+constexpr HRESULT kTargetInvocationFailed = static_cast<HRESULT>(0x80131604);
+// COR_E_TYPELOAD.
+constexpr HRESULT kTypeLoadFailed = static_cast<HRESULT>(0x80131522);
+
+// Takes the thread's COM error state and returns the HRESULT of the exception that caused `status`. The error object
+// of a managed exception is that exception itself.
+HRESULT TakeInvocationFailure(HRESULT status) {
+    IErrorInfo* errorInfo = nullptr;
+    if (GetErrorInfo(0, &errorInfo) != S_OK || !errorInfo)
+        return status;
+    if (status == kTargetInvocationFailed) {
+        Value wrapped;
+        wrapped.Address()->vt = VT_UNKNOWN;
+        wrapped.Address()->punkVal = errorInfo;  // owned by the Value from here on
+        const Object cause(Object(std::move(wrapped)).Call(L"GetBaseException"));
+        int32_t code = 0;
+        if (cause.Valid() && cause.Get(L"HResult").AsInt32(code) && FAILED(code))
+            return code;
+        return status;
+    }
+    errorInfo->Release();
+    return status;
+}
+
 }  // namespace
 
-// _AppDomain slot 37 is CreateInstance, slot 38 is CreateInstanceFrom.
+// _AppDomain slot 37 is CreateInstance.
 struct Host::ManagedAppDomainInterface : public IUnknown {
     CE_CLR_RESERVED_SLOT(3) CE_CLR_RESERVED_SLOT(4) CE_CLR_RESERVED_SLOT(5) CE_CLR_RESERVED_SLOT(6)
     CE_CLR_RESERVED_SLOT(7) CE_CLR_RESERVED_SLOT(8) CE_CLR_RESERVED_SLOT(9) CE_CLR_RESERVED_SLOT(10)
@@ -83,7 +108,6 @@ struct Host::ManagedAppDomainInterface : public IUnknown {
     CE_CLR_RESERVED_SLOT(31) CE_CLR_RESERVED_SLOT(32) CE_CLR_RESERVED_SLOT(33) CE_CLR_RESERVED_SLOT(34)
     CE_CLR_RESERVED_SLOT(35) CE_CLR_RESERVED_SLOT(36)
     virtual HRESULT STDMETHODCALLTYPE CreateInstance(BSTR assemblyName, BSTR typeName, IUnknown** handle) = 0;
-    virtual HRESULT STDMETHODCALLTYPE CreateInstanceFrom(BSTR assemblyFile, BSTR typeName, IUnknown** handle) = 0;
 };
 
 // _Type slot 57 is InvokeMember_3, the five-argument reflection entry point.
@@ -322,12 +346,12 @@ Value Type::Invoke(const wchar_t* member, int flags, const Value& target, const 
         SafeArrayPutElement(argumentArray, &position, const_cast<VARIANT*>(&arguments[index].Raw()));
     }
     BSTR memberName = SysAllocString(member);
-    const HRESULT hr =
+    HRESULT hr =
         type_->InvokeMember(memberName, flags, nullptr, target.Raw(), argumentArray, result.Address());
     SysFreeString(memberName);
     SafeArrayDestroy(argumentArray);
     if (FAILED(hr))
-        DiscardErrorInfo();
+        hr = TakeInvocationFailure(hr);
     if (status)
         *status = hr;
     return result;
@@ -460,33 +484,19 @@ bool Host::Start(std::string& failureToken) {
     return true;
 }
 
-Object Host::CreateFromFile(const std::wstring& assemblyPath, const std::wstring& typeName) const {
-    Object empty;
-    if (!appDomain_)
-        return empty;
-    BSTR assembly = SysAllocStringLen(assemblyPath.c_str(), static_cast<UINT>(assemblyPath.size()));
-    BSTR type = SysAllocStringLen(typeName.c_str(), static_cast<UINT>(typeName.size()));
-    IUnknown* handle = nullptr;
-    const HRESULT status = appDomain_->CreateInstanceFrom(assembly, type, &handle);
-    SysFreeString(assembly);
-    SysFreeString(type);
-    if (FAILED(status)) {
-        DiscardErrorInfo();
-        return empty;
-    }
-    IUnknown* objectHandle = QueryManagedInterface(handle, kIidObjectHandle);
-    if (handle)
-        handle->Release();
-    if (!objectHandle)
-        return empty;
-    Value instance;
-    const HRESULT unwrapStatus = static_cast<IManagedObjectHandleSubset*>(objectHandle)->Unwrap(instance.Address());
-    objectHandle->Release();
-    if (FAILED(unwrapStatus)) {
-        DiscardErrorInfo();
-        return empty;
-    }
-    return Object(std::move(instance));
+Object Host::CreateFromFile(const std::wstring& assemblyPath, const std::wstring& typeName, HRESULT& status) const {
+    const Type assemblyType = FindType(L"System.Reflection.Assembly");
+    const Value path = Value::FromString(assemblyPath);
+    const Object assembly(
+        assemblyType.Invoke(L"UnsafeLoadFrom", kBindInvokeMethod | kBindPublic | kBindStatic, Value(), &path, 1, &status));
+    if (FAILED(status))
+        return {};
+    const Value type = Value::FromString(typeName);
+    Object instance(assembly.Call(L"CreateInstance", &type, 1, &status));
+    // Assembly.CreateInstance answers a type it does not have with null, not with an exception.
+    if (SUCCEEDED(status) && !instance.Valid())
+        status = kTypeLoadFailed;
+    return instance;
 }
 
 Object Host::CreateFromAssembly(const std::wstring& assemblyName, const std::wstring& typeName) const {

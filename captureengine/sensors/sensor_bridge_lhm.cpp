@@ -1,6 +1,7 @@
 #include "sensor_bridge_lhm.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <utility>
 #include <vector>
 
@@ -395,9 +396,12 @@ bool LibreHardwareMonitorSession::Start(const std::filesystem::path& pluginDirec
         return false;
 
     const std::filesystem::path libraryPath = pluginDirectory / kLibraryFileName;
-    impl_->computer = impl_->host.CreateFromFile(libraryPath.wstring(), kComputerTypeName);
+    HRESULT loadStatus = E_FAIL;
+    impl_->computer = impl_->host.CreateFromFile(libraryPath.wstring(), kComputerTypeName, loadStatus);
     if (!impl_->computer.Valid()) {
-        failureToken = "LibraryLoadFailed";
+        char token[40] = {};
+        snprintf(token, sizeof(token), "LibraryLoadFailed-0x%08lX", static_cast<unsigned long>(loadStatus));
+        failureToken = token;
         return false;
     }
 
