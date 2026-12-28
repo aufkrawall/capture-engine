@@ -150,7 +150,7 @@ TEST(CaptureCoordinatorSourceTest, SplitDeviceKeyedMutexLifecycleCoversDiscarded
     // of permanently poisoning that pool slot.
     EXPECT_NE(capture.find("writeMutex->AcquireSync(1, 0)"), std::string::npos);
     EXPECT_NE(capture.find("keyedMutexAbandonedReclaimCount_"), std::string::npos);
-    EXPECT_NE(capture.find("const uint64_t releaseKey = copySucceeded ? 1 : 0"), std::string::npos);
+    EXPECT_NE(capture.find("writeMutex->ReleaseSync((copied || holdsWaitingFrame) ? 1 : 0)"), std::string::npos);
 
     // Dynamic-overlay CFR repeats make a second source read after fresh-frame
     // conversion returned the shared surface to key 0. That cache copy must
@@ -471,7 +471,7 @@ TEST(CaptureCoordinatorSourceTest, WgcFramesCarryProducerEpochInsteadOfSamplingC
     EXPECT_NE(coordinator.find("qf.wgcSourceEpoch = sourceEpoch"), std::string::npos);
     EXPECT_NE(coordinator.find("qf.wgcSourceEpoch = frame.sourceEpoch"), std::string::npos);
     EXPECT_EQ(coordinator.find("qf.wgcSourceEpoch = MediaState().wgcSourceEpoch.load"), std::string::npos);
-    EXPECT_NE(capture.find("outputFrame->sourceEpoch = sourceEpoch"), std::string::npos);
+    EXPECT_NE(capture.find("frame.sourceEpoch = sourceEpoch"), std::string::npos);
     EXPECT_NE(capture.find("sourceEpoch_.load(std::memory_order_acquire)"), std::string::npos);
 }
 
