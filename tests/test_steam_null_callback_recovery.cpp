@@ -87,7 +87,8 @@ TEST(SteamNullCallbackRecoveryTest, HandlerRegistrationIsProcessLifetimeAndIdemp
     EXPECT_TRUE(DXGIShared::EnsureSteamNullCallbackRecoveryHandlerRegistered());
 
     namespace fs = std::filesystem;
-    const std::string guard = ce::test_source::ReadFile(fs::current_path() / "hook" / "present" / "dxgi_shared_internal.h");
+    const std::string guard = ce::test_source::ReadFile(
+        fs::current_path() / "hook" / "present" / "dxgi_shared_detail" / "steam_null_callback_guard.h");
     ASSERT_FALSE(guard.empty());
     EXPECT_EQ(guard.find("AddVectoredExceptionHandler"), std::string::npos)
         << "the per-Present guard must not add and remove a process-wide handler";

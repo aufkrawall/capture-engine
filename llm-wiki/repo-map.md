@@ -177,7 +177,7 @@ Output paths: `installed/captureengine/` (runtime + `logs/<session>/`), `install
 | Vulkan layer | `hook/vulkan_layer/` (`layer_gate`, `layer_participation`, `layer_ipc`, `layer_sharpen*`) | `vulkan-*.md`, `post-processing-sharpen.md` |
 | Display timing | `captureengine/display_timing/` | `display-change-timing.md` |
 | CFR/audio pipeline | `mediaengine/engine/`, `mediaengine/audio/`, `common/capture/capture_policy/` | `cfr-capture-sync.md`, `multi-audio-capture.md` |
-| Sensors | `captureengine/sensors/` | `overlay-rendering.md` |
+| Sensors | `captureengine/sensors/` | `overlay-host-telemetry.md` |
 | Elevation, installer | `elevationservice/`, `captureengine/elevation/`, `installer/` | `elevation-and-startup.md`, `installer.md` |
 
 ## Practical notes
