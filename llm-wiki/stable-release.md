@@ -40,6 +40,7 @@ when they succeeded. Classified from the runner's `build/verification/<run>/` (r
 | toolchain drift (doxygen 0xC0000135, mingw-w64 headers vs libvpl) | 41311122823, 41312319058 | 7 | tool probes + closure proofs |
 | test paths past MAX_PATH in the runner's deeper workspace only | 51808758554 (2026-12-25) | 52 | every unit-test run gets a temp folder of the runner's length (`UNIT_TEST_TEMP_LENGTH`), folders come from `tests/running_test_folder.h` |
 | tests that depend on being scheduled promptly | 51820928349, 51836555042 (both cancelled, 2026-12-25) | 45-50 | flow scenarios judged by processor time, one hang limit for waits, logs read after their writer has finished; check with `tools/run_under_load.py` |
+| test that only fails under ASan (synthetic access violation passed to `UnhandledExceptionFilter`; ASan's own filter reports it and aborts) | 52553499103 (2026-12-29) | 75 | not by the preflight: after changing crash-handler tests run `python build.py --sanitize --run-tests --incremental --skip-updates --concise`, then the normal gate, since it leaves sanitizer binaries in `installed/` |
 | real test findings (UBSan enum load, FlowXeFG) | 39943141460, 41095574352, 40093203714 | 25-55 | unchanged: the gate must catch these |
 
 Successful-run time went to the FFmpeg closure (930-1024 s, strictly serial per dependency), the product build
