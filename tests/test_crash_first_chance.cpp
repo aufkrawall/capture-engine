@@ -231,6 +231,9 @@ TEST(CrashFirstChanceTest, TheUnhandledFilterIsDetectedOnlyWhileItRuns) {
     EXCEPTION_RECORD record;
     CONTEXT context;
     EXCEPTION_POINTERS pointers = MakeFault(record, context);
+    // AddressSanitizer's top-level filter reports an access violation as its own finding and ends the process; it
+    // passes a code it does not know on to the filter set below.
+    record.ExceptionCode = kTestFaultCode;
     const auto previous = SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*) -> LONG {
         s_sawUnhandledFilter = ce::crash_first_chance::IsCurrentThreadInsideUnhandledExceptionFilter();
         return EXCEPTION_EXECUTE_HANDLER;
