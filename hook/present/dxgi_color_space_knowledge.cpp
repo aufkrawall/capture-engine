@@ -117,8 +117,9 @@ void AttachSpeakerLifetimeSentinel(IDXGISwapChain* swapChain, uint64_t swapchain
     if (!swapChain)
         return;
     IUnknown* existing = nullptr;
-    UINT size = sizeof(existing);
-    if (SUCCEEDED(swapChain->GetPrivateData(kCESwapChainSpeakerLifetimeGuid, &size, &existing)) && existing) {
+    UINT size = sizeof(IUnknown*);
+    if (SUCCEEDED(swapChain->GetPrivateData(kCESwapChainSpeakerLifetimeGuid, &size, static_cast<void*>(&existing))) &&
+        existing) {
         existing->Release();
         return;
     }

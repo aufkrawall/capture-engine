@@ -36,7 +36,8 @@ void Publish(FrameRingBuffer& ring, uint32_t index) {
 std::unique_ptr<SourceDisplay> HdrDisplay() {
     return std::make_unique<SourceDisplay>(
         SourceDisplay::Desktop{[](const SourcePresentation&) { return HMONITOR{}; },
-                               [](HMONITOR, uint64_t) { return ce::display_color::Mode::kHdr; }});
+                               [](HMONITOR, uint64_t) { return ce::display_color::Mode::kHdr; },
+                               {}});
 }
 
 bool PassesRecordingStartRingCheck(const FrameRingBuffer& ring) {
