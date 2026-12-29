@@ -92,7 +92,7 @@ public:
             *size = sizeof(IUnknown*);
             if (ifaceIt->second)
                 ifaceIt->second->AddRef();
-            std::memcpy(data, &ifaceIt->second, sizeof(IUnknown*));
+            std::memcpy(data, static_cast<const void*>(&ifaceIt->second), sizeof(IUnknown*));
             return S_OK;
         }
         const auto it = data_.find(key);

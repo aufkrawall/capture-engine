@@ -25,6 +25,7 @@ extern "C" {
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
@@ -150,7 +151,7 @@ size_t HighlightBin(ce::hdr_tonemap::RgbLinear rgb, size_t nativeBin) {
     if (nits <= kFloorNits)
         return nativeBin;
     const double aboveFloor = std::min(nits, ce::hdr_tonemap::kPqPeakNits) - kFloorNits;
-    return kNativeBins + static_cast<size_t>(aboveFloor / kStepNits + 0.5);
+    return kNativeBins + static_cast<size_t>(std::lround(aboveFloor / kStepNits));
 }
 
 void ScanHdrPeakRows(const RawScreenshot& screenshot, ScreenshotPixelFormat format, uint32_t firstRow, uint32_t endRow,
