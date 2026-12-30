@@ -518,6 +518,11 @@ through the [security policy](SECURITY.md), not in a public issue.
   it; Direct3D 9Ex games are already fast.
 - **DirectDraw and D3D6-D3D8** are tested mainly through synthetic test applications; real-game coverage so far is
   thin.
+- **Antivirus ransomware protection** (for example in Avast) can block a game from saving and name `captureengine.exe`
+  as the program that tried to change the save file. CaptureEngine does not touch game saves; the antivirus most likely
+  blames it for the game's own write because its hook is loaded into the game. If saving fails, allow
+  `captureengine.exe` in the antivirus, or set `dll_injection=never` in the game's profile to play without injected
+  features.
 - **Installation path:** CaptureEngine cannot run from a folder whose path cannot be expressed in the Windows code page
   unless that volume has 8.3 short names.
 
