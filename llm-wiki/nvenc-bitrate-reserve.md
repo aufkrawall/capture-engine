@@ -1,6 +1,6 @@
 # NVENC Bitrate Reserve (VBR)
 
-Last verified: 2026-12-30 (RTX 5070, synthetic pictures through `VideoEncoder`; no game run yet)
+Last verified: 2026-12-30 (RTX 5070, synthetic pictures through `VideoEncoder`, and one Fortnite recording)
 
 Primary sources:
 - `mediaengine/video/encoder_bitrate_reserve.{h,cpp}`, `av1_show_existing_session.{h,cpp}` (`BoundSavings`, `StartReserve`)
@@ -54,6 +54,13 @@ picture of clips saved from the replay buffer (AV1, HEVC with B-frames).
 Window after 30 s of black, all three codecs alike: 5 s gives 2 s near the maximum, 20 s gives 10 s. 10 s gave none, because its last
 new start fell on the scene's first frame; that is a matter of timing and happens with every window. 5 s was kept.
 
+## Game run (2026-12-30, 0.1.7887, Fortnite, WGC, AV1 4K120, 125/200 Mbps, own B-frames, qres, lookahead)
+
+273 s with 30 s of black while tabbed out. Afterwards 220, 184, 161, 128, 65 Mbps in the first seconds, then 127.5 on average over the
+remaining 233 s, 11 of them above 185. Highest 10 s: 180, highest 30 s: 151, highest 60 s: 135. Before the change 128 s of black were
+followed by 195 for 4.5 minutes. 16 restarts, none refused; keyframes still at most 2.00 s apart; no encoder drops; audio exactly as
+long as the video. `saved=-437 Mbit` in the summary: NVENC had spent that much more than the average since the last restart.
+
 ## Rejected
 
 - **Lowering the maximum:** NVENC still wants to spend, so ordinary play would use up every burst.
@@ -89,6 +96,5 @@ Whether they save up quiet parts as NVENC does is **unknown**. The user decided 
 
 ## Open
 
-- First game recording: after a black or menu stretch `peak10s` in `[VideoEncoder] Video bitrate:` should stay clearly below the maximum
-  more often, and no visible step at the keyframes of a still menu.
+- Whether a step is visible at the keyframes of a still menu has not been judged by eye.
 - The report of 88-89 for 80 Mbps over a whole file is not explained by this (`nvenc-encoding.md`, "Achieved bitrate and overshoot").

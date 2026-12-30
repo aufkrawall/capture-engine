@@ -5,7 +5,7 @@
 - Fortnite session `20261230_015641` was healthy, but 128 s of black were followed by 4.5 minutes at 195 of 200 Mbps (average 125).
   NVENC balances the average over the whole session; same with all three codecs. Details: `nvenc-bitrate-reserve.md`.
 - `EncoderBitrateReserve` and FFmpeg patch 0013: a new start of the rate control at a due keyframe. A first version that lowered the
-  average starved the first frames of the next scene and was dropped. **Game run owed**, AMF and Quick Sync not looked at.
+  average starved the first frames of the next scene and was dropped. Game run on 0.1.7887 good; AMF and Quick Sync not looked at.
 
 ### 2026-12-28 - Sensor library refused when marked as downloaded
 
