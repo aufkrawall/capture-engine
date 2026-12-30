@@ -1,5 +1,16 @@
 # llm-wiki Log
 
+### 2026-12-30 - Dead Space (2023) crashes 7 s after launch: cause open, no fix made
+
+- Tester session `20261230_185427` (0.1.7170, DX12, Streamline 1.x, Steam overlay and RTSS loaded): access violation in the game's job thread
+  at `Dead Space.exe+0x13EBC2C`, about 1.4 s after the first Present. No CE frame in the unwound chain. The module loads on that thread at
+  18:54:43.87 are later than the fault (`ageMs=2157` at 45.601), so they are its aftermath.
+- Decoded from the dump: `field = layout + 0x20 + id * 32` with `id=0xFAE30526`. The layout is `JointModifySet`, whose ids are 0-15. The lookup is right,
+  its input is garbage. The caller (`+0x1051BC4C`) lies in the executable's 320 MB RWX `.00cfg` section, which is the copy protection's code.
+- Not shown to be CE: the difference to a valid id matches no add/sub/xor of original and patched bytes of the 38 logged inline-hook entries.
+  Not ruled out: CE's 15 import-table patches in the executable, combinations of values, RTSS, Steam, or the game alone.
+- Next: the same launch with CE closed, with `dll_injection=never`, and with CE but without RTSS. Do not write a fix before that.
+
 ### 2026-12-30 - Settings for the local cache
 
 - `[Output] local_cache` / `local_cache_dir` with Web UI rows. The switch covers a slow destination only; a lost one is always bridged. A spool
