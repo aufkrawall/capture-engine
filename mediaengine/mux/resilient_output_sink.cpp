@@ -204,19 +204,29 @@ int ResilientOutputSink::WritePacket(const uint8_t* buf, int bufSize) {
         return error_;
 
     const uint64_t end = position_ + size;
-    if (spooling_) {
-        const uint64_t limit = SpoolLimitLocked();
-        if (offline_ && SpoolBacklogLocked() + size > limit + options_.finalizeReserveBytes) {
+    bool lostWithFullDisk = offline_;
+    while (spooling_) {
+        if (offline_ && SpoolBacklogLocked() + size > SpoolLimitLocked() + options_.finalizeReserveBytes) {
             spoolExhausted_ = true;
             return AVERROR(ENOSPC);
         }
-        if (!spool_.Append(position_, buf, static_cast<size_t>(size), std::max(logicalSize_, end))) {
-            DLL_Log("[OutputSpool] ERROR: cannot write the local spool '%s' (error=%lu)", PathForLog(spoolPath_).c_str(),
-                    GetLastError());
-            return AVERROR(EIO);
+        if (spool_.Append(position_, buf, static_cast<size_t>(size), std::max(logicalSize_, end)))
+            break;
+        DLL_Log("[OutputSpool] ERROR: cannot write the local spool '%s' (error=%lu)%s", PathForLog(spoolPath_).c_str(),
+                GetLastError(), offline_ ? "" : "; the muxer waits until the destination has caught up");
+        // Another program may have filled the disk. A destination that is only slow still takes everything, in time.
+        spoolForSlowTarget_ = false;
+        while (spooling_ && !offline_ && error_ == 0) {
+            if (!WaitForTargetLocked(lock))
+                return AVERROR_EXIT;
         }
+        if (error_ != 0 || (spooling_ && lostWithFullDisk))
+            return error_ != 0 ? error_ : AVERROR(EIO);
+        lostWithFullDisk = offline_;
+    }
+    if (spooling_) {
         spoolPayloadBytes_ += size;
-        if (offline_ && !spoolExhausted_ && SpoolBacklogLocked() >= limit) {
+        if (offline_ && !spoolExhausted_ && SpoolBacklogLocked() >= SpoolLimitLocked()) {
             spoolExhausted_ = true;
             DLL_Log("[OutputSpool] WARN: '%s' is unreachable and its local spool reached its limit (%.0f MB); requesting "
                     "an orderly stop so the trailer still fits",

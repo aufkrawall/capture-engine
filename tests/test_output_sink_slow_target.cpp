@@ -72,9 +72,9 @@ class SlowTargetTest : public ::testing::Test {
 protected:
     void SetUp() override {
         static std::atomic<unsigned> sequence{0};
-        directory_ = std::filesystem::temp_directory_path() /
-                     (L"ce_slow_target_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
-                      std::to_wstring(sequence.fetch_add(1)));
+        directory_ =
+            std::filesystem::temp_directory_path() / (L"ce_slow_target_" + std::to_wstring(GetCurrentProcessId()) +
+                                                      L"_" + std::to_wstring(sequence.fetch_add(1)));
         std::filesystem::create_directories(directory_);
         staging_ = directory_ / L"capture_stage.mp4";
         std::ofstream(staging_, std::ios::binary).close();
@@ -286,6 +286,40 @@ TEST_F(SlowTargetTest, AFullLocalDiskMakesTheMuxerWaitInsteadOfEndingTheRecordin
     EXPECT_TRUE(ReadAll(staging_) == expected_);
 }
 
+// Something else fills the local disk during the stall. The destination is only slow, so the recording goes on.
+TEST_F(SlowTargetTest, ALocalDiskThatFailsMeanwhileDoesNotEndTheRecording) {
+    std::atomic<bool> waited = false;
+    options_.onRefreshDeadline = [&] { waited = true; };
+    Open();
+    for (int i = 0; i < 10; ++i)
+        Append(3000);
+    ASSERT_TRUE(gate_.WaitUntilHeld());
+    ASSERT_TRUE(sink_.IsSpooling());
+    // Everything behind the present end of the spool refuses to be written.
+    HANDLE spool = CreateFileW(ce::mux::SpoolPathForStaging(staging_, options_.spoolDirectory).c_str(), GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(spool, INVALID_HANDLE_VALUE);
+    const DWORD end = GetFileSize(spool, nullptr);
+    ASSERT_TRUE(LockFile(spool, end, 0, 0x7FFFFFFFu, 0));
+    std::thread muxer([this] {
+        for (int i = 0; i < 10; ++i)
+            Append(3000);
+    });
+    for (const auto start = std::chrono::steady_clock::now(); !waited;) {
+        ASSERT_LT(std::chrono::steady_clock::now() - start, kHangLimit);
+        std::this_thread::yield();
+    }
+    gate_.Open();
+    muxer.join();
+    UnlockFile(spool, end, 0, 0x7FFFFFFFu, 0);
+    CloseHandle(spool);
+    EXPECT_EQ(sink_.Close(&io_), 0);
+    EXPECT_FALSE(sink_.HasPendingSpool());
+    EXPECT_FALSE(SpoolExists());
+    EXPECT_TRUE(ReadAll(staging_) == expected_);
+}
+
 TEST_F(SlowTargetTest, NoSpoolOnTheDestinationsOwnDisk) {
     options_.spoolOnTargetVolume = false;
     options_.memoryBacklogBytes = 10000;
@@ -305,8 +339,8 @@ TEST_F(SlowTargetTest, NoSpoolOnTheDestinationsOwnDisk) {
 // A pipe nobody reads blocks a write in the kernel, as a dead share does.
 TEST_F(SlowTargetTest, AWriteThatNeverReturnsIsGivenUp) {
     const std::wstring name = L"\\\\.\\pipe\\ce_slow_target_" + std::to_wstring(GetCurrentProcessId());
-    HANDLE pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0,
-                                   nullptr);
+    HANDLE pipe =
+        CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, nullptr);
     ASSERT_NE(pipe, INVALID_HANDLE_VALUE);
     std::atomic<uint64_t> now = 1000;
     options_.nowMs = [&] { return now.load(); };
@@ -331,8 +365,8 @@ TEST_F(SlowTargetTest, AWriteThatNeverReturnsIsGivenUp) {
 
 TEST_F(SlowTargetTest, CancellingEndsAWriteThatNeverReturns) {
     const std::wstring name = L"\\\\.\\pipe\\ce_slow_cancel_" + std::to_wstring(GetCurrentProcessId());
-    HANDLE pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0,
-                                   nullptr);
+    HANDLE pipe =
+        CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, nullptr);
     ASSERT_NE(pipe, INVALID_HANDLE_VALUE);
     gate_.Open();
     ASSERT_EQ(sink_.Open(name, &io_, options_), 0);

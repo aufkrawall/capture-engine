@@ -338,8 +338,9 @@ TEST_P(NvencByteShareTest, HalfTheFreshFramesTakeHalfTheBytesAndTheFormerRateRet
         ASSERT_TRUE(encoder.Start()) << out->log;
         const auto picture = [&](int slot) {
             const bool braked = slot / (kPartSeconds * kFps) == 1;
-            return pictures.textures[static_cast<size_t>(
-                Pictures::kBusy + (braked ? slot / 2 * 2 : slot) % (Pictures::kCount - Pictures::kBusy))].get();
+            const int shown = braked ? slot / 2 * 2 : slot;
+            const int index = Pictures::kBusy + shown % (Pictures::kCount - Pictures::kBusy);
+            return pictures.textures[static_cast<size_t>(index)].get();
         };
         ASSERT_TRUE(encoder.PrepareFrameD3D11(picture(0), kWidth, kHeight, false)) << out->log;
         for (int slot = 0; slot < 3 * kPartSeconds * kFps; ++slot) {

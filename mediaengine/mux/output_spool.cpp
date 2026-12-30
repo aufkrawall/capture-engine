@@ -27,7 +27,7 @@ constexpr wchar_t kProductFolder[] = L"CaptureEngine";
 #endif
 constexpr wchar_t kSpoolExtension[] = L".spool";
 
-constexpr uint32_t kSpoolFileMagic = 0x4C505343u;  // "CPSL"
+constexpr uint32_t kSpoolFileMagic = 0x4C505343u;    // "CPSL"
 constexpr uint32_t kSpoolRecordMagic = 0x524C5053u;  // "SPLR"
 constexpr size_t kReplayCopyChunkBytes = 256 * 1024;
 
@@ -115,8 +115,9 @@ SpoolReplayResult ReplaySpool(const std::filesystem::path& stagingPath, const st
             h = INVALID_HANDLE_VALUE;
         }
     };
-    HandleGuard spool{CreateFileW(spoolPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    HandleGuard spool{CreateFileW(spoolPath.c_str(), GENERIC_READ,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr)};
     if (spool.h == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
@@ -254,9 +255,8 @@ SpoolContent InspectSpool(const std::filesystem::path& stagingPath, const std::f
     const std::filesystem::path spoolPath = SpoolPathForStaging(stagingPath, spoolDirectory);
     if (spoolPath.empty())  // Windows did not name the folder the spools are in
         return stagingPath.empty() ? SpoolContent::kNothing : SpoolContent::kUnreadable;
-    HANDLE spool = CreateFileW(spoolPath.c_str(), GENERIC_READ,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE spool = CreateFileW(spoolPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (spool == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
         return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? SpoolContent::kNothing
@@ -318,8 +318,7 @@ bool LiveSpool::Create(const std::filesystem::path& path, uint64_t baseFileSize)
 
 bool LiveSpool::Append(uint64_t targetOffset, const void* data, size_t size, uint64_t logicalFileSize) {
     const SpoolRecordHeader record{kSpoolRecordMagic, static_cast<uint32_t>(size), targetOffset};
-    if (!WriteAllAt(append_, end_, &record, sizeof(record)) ||
-        !WriteAllAt(append_, end_ + sizeof(record), data, size))
+    if (!WriteAllAt(append_, end_, &record, sizeof(record)) || !WriteAllAt(append_, end_ + sizeof(record), data, size))
         return false;
     end_ += sizeof(record) + size;
     logicalFileSize_ = std::max(logicalFileSize_, logicalFileSize);
@@ -377,8 +376,8 @@ bool LiveSpool::Finalize(uint64_t logicalFileSize) {
 }
 
 bool LiveSpool::WriteHeader() {
-    const SpoolFileHeaderV2 header{
-        {kSpoolFileMagic, 2, baseFileSize_, logicalFileSize_, finalized_ ? 1u : 0u, 0u}, firstRecord_};
+    const SpoolFileHeaderV2 header{{kSpoolFileMagic, 2, baseFileSize_, logicalFileSize_, finalized_ ? 1u : 0u, 0u},
+                                   firstRecord_};
     return WriteAllAt(append_, 0, &header, sizeof(header));
 }
 

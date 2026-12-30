@@ -26,9 +26,9 @@ std::filesystem::path SpoolPathForStaging(const std::filesystem::path& stagingPa
 
 // What a spool can do for a staging file that no longer exists.
 enum class SpoolContent {
-    kNothing,     // there is none, or its writer ended before the first record
-    kWholeFile,   // it holds the file from its first byte
-    kTail,        // it holds what follows a beginning that was only in the staging file
+    kNothing,    // there is none, or its writer ended before the first record
+    kWholeFile,  // it holds the file from its first byte
+    kTail,       // it holds what follows a beginning that was only in the staging file
     // It cannot be read now, or nobody can say whether there is one. That says nothing about what it holds.
     kUnreadable,
 };
@@ -68,8 +68,8 @@ struct SpoolBatch {
     uint64_t records = 0;
 };
 
-// A spool its writer still fills. Its owner serializes the calls; only Read may run beside the others, because it uses a
-// handle of its own and nothing but its arguments.
+// A spool its writer still fills. Its owner serializes the calls; only Read may run beside the others, because it uses
+// a handle of its own and nothing but its arguments.
 class LiveSpool {
 public:
     LiveSpool() = default;
