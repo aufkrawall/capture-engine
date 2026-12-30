@@ -262,8 +262,21 @@
             }
         });
 
+        // The open recording's picture for the whole screen, once it is there. It is asked for after the file's own facts,
+        // so the player's first request never waits for it.
+        let preview = '';
+        let giveUpPreview = null;
+        let stageVideo = null;
+
+        function dropPreview() {
+            if (giveUpPreview) giveUpPreview();
+            giveUpPreview = null;
+            preview = '';
+        }
+
         function close() {
             openItem = null;
+            dropPreview();
             resetStage();
             if (dialog.root.open) dialog.root.close();
         }
@@ -276,6 +289,7 @@
             // state of the one they are looking at - its player, its probe answer, its switcher - must survive it.
             if (dialog.root.open) return;
             openItem = null;
+            dropPreview();
             ce.thumbnails.hold(false);
             resetStage();
         });
@@ -283,6 +297,7 @@
         function resetStage() {
             if (player && typeof player.destroy === 'function') player.destroy();
             player = null;
+            stageVideo = null;
             dom.clear(dialog.stage);
         }
 
@@ -372,7 +387,8 @@
                 }
             });
             player = controller;
-            const poster = ce.thumbnails.address(item);
+            stageVideo = video;
+            const poster = preview || ce.thumbnails.address(item);
             if (poster !== '') video.setAttribute('poster', poster);
             // What this browser decided is on the stage, so the page can be read the way a person reads it and a test
             // can ask rather than assume: "native", "mse" or "none".
@@ -427,6 +443,7 @@
 
         function open(item) {
             openItem = item;
+            dropPreview();
             ce.thumbnails.hold(true);
             resetStage();
             dom.clear(dialog.facts);
@@ -494,6 +511,13 @@
                 // it is remembered for every later player this file gets, which is what the track switcher re-opens.
                 openDurationMs = number(data, 'durationMs');
                 if (player) player.setFacts(openDurationMs, data.video === true);
+                if (data.video === true) {
+                    dropPreview();
+                    giveUpPreview = ce.thumbnails.sharpen(item, function (address) {
+                        preview = address;
+                        if (stageVideo) stageVideo.setAttribute('poster', address);
+                    });
+                }
                 const tracks = list(data, 'audioTracks');
                 const streams = [];
                 if (data.video === true) streams.push('video');
@@ -609,6 +633,7 @@
                 offReplay();
                 offRecording();
                 offConnection();
+                dropPreview();
                 ce.thumbnails.hold(false);
                 resetStage();
                 dom.clear(page);

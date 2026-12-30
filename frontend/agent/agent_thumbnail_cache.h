@@ -31,11 +31,11 @@
 
 namespace ce::frontend::agent {
 
-// The cap this cache enforces, and the largest single image it will store: a 640-pixel PNG of a busy frame is a few
-// hundred kilobytes, so this is a bound the encoder cannot reach rather than one it meets. The route that serves these
+// The cap this cache enforces, and the largest single image it will store: a detailed 3840-pixel JPEG takes
+// a few megabytes, so this is a bound the encoder hardly reaches rather than one it meets. The route that serves these
 // files holds the same bound, and webui_thumbnail_api.h asserts the two agree.
 constexpr uint64_t kThumbnailCacheBytes = 256ull * 1024ull * 1024ull;
-constexpr uint64_t kMaxThumbnailImageBytes = 2ull * 1024ull * 1024ull;
+constexpr uint64_t kMaxThumbnailImageBytes = 8ull * 1024ull * 1024ull;
 // The entries one deletion pass examines. A cache of 256 MiB holds several thousand pictures of this size, so this
 // covers it; a folder that grew past it is swept down to half the cap instead, and the pass that follows continues the work.
 constexpr size_t kMaxThumbnailSweepEntries = 32768;

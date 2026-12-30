@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// The pictures of the Library's tiles and Home's recent captures: which are shown, and when each one is asked for.
+// The pictures of the Library's tiles and Home's recent captures: which are shown, and when each one is asked for. And
+// the larger one an opened recording shows until it is played, which only a recording that is opened gets.
 //
 // Building one means opening the recording and decoding a frame of it, which takes a moment on a slow disk or a network
 // drive, and the desktop-user agent that does it answers one request at a time. So this module asks for one picture at
@@ -19,10 +20,12 @@
     const dom = ce.dom;
 
     const ROUTE = 'api/v1/library/thumbnail?path=';
-    // The tile's picture box: one of the four widths the agent clamps to, and the box a 16:9 frame fits. A tile is 220
-    // to 440 pixels wide, so this is what stays sharp on a display scaled to 150 or 200 %.
-    const WIDTH = 640;
-    const HEIGHT = 360;
+    // The tile's picture box: one of the widths the agent clamps to, and the box a 16:9 frame fits. A tile is 220 to
+    // 440 pixels wide, so this is what stays sharp on a display scaled to 200 %.
+    const WIDTH = 960;
+    // The widths the agent has for an opened recording: the first that covers the screen, because a press makes the
+    // player fill it. The agent never enlarges, so a smaller recording costs its own size only.
+    const PREVIEW_WIDTHS = [1920, 2560, 3840];
 
     let mode = 'all';
     let held = false;
@@ -33,11 +36,18 @@
     let round = 0;
     let observer = null;
 
-    function url(item) {
+    function previewWidth() {
+        const pixels = Math.max(window.screen.width, window.screen.height) * (window.devicePixelRatio || 1);
+        return PREVIEW_WIDTHS.find(function (width) { return width >= Math.floor(pixels); }) ||
+            PREVIEW_WIDTHS[PREVIEW_WIDTHS.length - 1];
+    }
+
+    function url(item, width) {
         // The file's own write time when the listing has it, so the agent's freshness check agrees with the file.
         const written = [item.modifiedMs, item.capturedMs].filter(Number.isFinite)[0];
         const version = written === undefined ? '0' : written + '&v=' + written;
-        return ROUTE + encodeURIComponent(item.path) + '&width=' + WIDTH + '&height=' + HEIGHT + '&mtime=' + version;
+        return ROUTE + encodeURIComponent(item.path) + '&width=' + width + '&height=' + width * 9 / 16 +
+            '&mtime=' + version;
     }
 
     function wanted(item) {
@@ -54,7 +64,7 @@
 
     // The agent remembers a file without a picture for ten minutes; a tile refused before Refresh asks it to look again.
     function request(entry) {
-        return url(entry.item) + (refused.has(entry.host) ? '&retry=1' : '');
+        return url(entry.item, WIDTH) + (refused.has(entry.host) ? '&retry=1' : '');
     }
 
     // The tiles of a page that is gone are dropped here, so a page has nothing to clean up.
@@ -107,7 +117,23 @@
     ce.thumbnails = {
         // The address of one item's picture, or '' while the page shows none for it.
         address: function (item) {
-            return wanted(item) ? url(item) : '';
+            return wanted(item) ? url(item, WIDTH) : '';
+        },
+        // Builds the item's picture for the whole screen and hands `ready` its address once the browser has it. Answers
+        // what gives it up. Without one nothing is called: the tile's picture is on screen and stays.
+        sharpen: function (item, ready) {
+            if (!wanted(item)) return function () {};
+            const address = url(item, previewWidth());
+            const picture = dom.el('img', { attrs: { alt: '' } });
+            let live = true;
+            picture.addEventListener('load', function () {
+                if (live) ready(address);
+            });
+            picture.src = address;
+            return function () {
+                live = false;
+                picture.removeAttribute('src');
+            };
         },
         setMode: function (value) {
             mode = value;

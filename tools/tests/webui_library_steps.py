@@ -94,6 +94,8 @@ class LibraryPageSteps:
                 const node = real(tag, options, children);
                 if (tag === 'img') Object.defineProperty(node, 'src', { set: url => window.__thumbs.asked.push({
                     path: new URL(url, location.href).searchParams.get('path'),
+                    width: ['width', 'height'].map(
+                        name => new URL(url, location.href).searchParams.get(name)).join('x'),
                     retry: new URL(url, location.href).searchParams.get('retry'), node }) });
                 return node;
             };
@@ -121,6 +123,21 @@ class LibraryPageSteps:
             self.page.evaluate("ce.thumbnails.hold(true); window.__thumbs.attach('local')")
             self.page.evaluate(settled)
             self.assertEqual(self.page.evaluate(asked), "[]", "an open file has the agent to itself")
+            # An opened recording is asked for in the size of the screen, whatever the tiles wait for.
+            widths = self.page.evaluate("""(() => {
+                const screen = Object.getOwnPropertyDescriptor(window, 'screen');
+                const asked = [];
+                [[1920, 1080], [1080, 1920], [2560, 1440], [3440, 1440], [3840, 2160], [7680, 4320]].forEach(size => {
+                    Object.defineProperty(window, 'screen', { configurable: true,
+                        value: { width: size[0], height: size[1] } });
+                    ce.thumbnails.sharpen({ path: 'film', modifiedMs: 5 }, () => {})();
+                });
+                Object.defineProperty(window, 'screen', screen);
+                ce.thumbnails.sharpen({ path: 'share', network: true }, () => {});
+                window.__thumbs.asked.splice(0).forEach(a => asked.push(a.width));
+                return JSON.stringify(asked);
+            })()""")
+            self.assertEqual(widths, '["1920x1080","1920x1080","2560x1440","3840x2160","3840x2160","3840x2160"]')
             self.page.evaluate("ce.thumbnails.hold(false)")
             self.page.wait_for(f"{asked} === '[\"one\"]'", "the first tile's picture, and only that one")
             self.page.evaluate(answer.format("'load'"))

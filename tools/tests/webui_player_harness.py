@@ -455,6 +455,11 @@ const items = [
     { kind: 'recordings', name: 'capture_stage_20261214T100100000Z_p1_s1.mkv', path: 'C:\\Videos\\stage.mkv',
       folder: 'Videos', size: 0, capturedMs: 1797242460000, inProgress: true }
 ];
+const film = { kind: 'recordings', name: 'film.mp4', path: 'C:\\Videos\\film.mp4', folder: 'Videos', size: 5,
+    capturedMs: 1797242470000 };
+const other = { kind: 'recordings', name: 'other.mp4', path: 'C:\\Videos\\other.mp4', folder: 'Videos', size: 5,
+    capturedMs: 1797242480000 };
+const sharpened = [];
 const toasts = [];
 const dialogRoot = makeNode('dialog');
 const stage = makeNode('div');
@@ -487,7 +492,19 @@ const sandbox = {
         },
         icons: { create: function () { return makeNode('svg'); } },
         thumbnails: {
-            attach: function () {}, retry: function () {}, hold: function () {}, address: function () { return ''; }
+            attach: function () {}, retry: function () {}, hold: function () {}, address: function (item) { return 'tile:' + item.name; },
+            sharpen: function (item, ready) {
+                const entry = { name: item.name, ready: ready, dropped: false };
+                sharpened.push(entry);
+                return function () { entry.dropped = true; };
+            }
+        },
+        player: {
+            create: function () {
+                return { decision: { mode: 'native' }, setFacts: function () {}, giveUp: function () {},
+                         destroy: function () {} };
+            },
+            fragmentsSupported: function () { return 'none'; }
         },
         recordMenu: {
             build: function () {
@@ -521,6 +538,9 @@ const sandbox = {
             send: function (_m, url) {
                 if (url.split('?')[0] === 'api/v1/library') {
                     return Promise.resolve({ ok: true, data: { available: true, items: items } });
+                }
+                if (url.split('?')[0] === 'api/v1/library/info') {
+                    return Promise.resolve({ ok: true, data: { video: true, durationMs: 1000, audioTracks: [] } });
                 }
                 return Promise.resolve({ ok: true, data: {} });
             }
@@ -564,6 +584,29 @@ async function run() {
     await new Promise(function (r) { setImmediate(r); });
     equal(dialogRoot.open, false, 'pending open is consumed once');
     lib2.destroy();
+
+    // An opened recording shows the tile's picture at once and the sharp one when it is there.
+    const poster = function () { return findByClass(stage, 'library__video')[0].getAttribute('poster'); };
+    const settle = function () { return new Promise(function (r) { setImmediate(r); }); };
+    equal(sharpened.length, 0, 'a screenshot is its own picture');
+    items.push(film, other);
+    sandbox.ce.library.openPath(film.path);
+    const lib3 = sandbox.ce.library.mount(makeNode('div'));
+    await settle();
+    equal(dialogRoot.dataset.name, 'film.mp4', 'the recording is open');
+    equal(poster(), 'tile:film.mp4', 'the picture that is there already');
+    equal(sharpened.map(function (one) { return one.name; }), ['film.mp4'], 'one sharp picture is asked for');
+    sharpened[0].ready('sharp:film.mp4');
+    equal(poster(), 'sharp:film.mp4', 'the sharp picture takes its place');
+    dialogRoot.close();
+    equal(sharpened[0].dropped, true, 'a closed recording gives its picture up');
+    lib3.destroy();
+    sandbox.ce.library.openPath(other.path);
+    const lib4 = sandbox.ce.library.mount(makeNode('div'));
+    await settle();
+    equal(poster(), 'tile:other.mp4', 'the next recording never shows the picture of the last one');
+    lib4.destroy();
+    equal(sharpened[1].dropped, true, 'a page that is left asks for nothing any more');
 
     console.log('all checks passed');
 }

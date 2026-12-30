@@ -171,14 +171,19 @@ picture. `path` is the recording as the listing carried it; the route does not r
 as it admits every other path, and a path outside the folders the settings name is its refusal, answered as `404
 not_found` with the agent's own sentence (a file that is gone, a link, a folder and a file neither Windows nor this build
 can picture all read the same way, because every one of them is about the file rather than about the request). `width` is
-the column's width (default 320, accepted up to 4096): the agent clamps it to the four widths a tile is drawn at - 96,
-160, 320, 640 - so one recording costs at most four files however many pixels a page asks for, and the answer's own size
+the column's width (default 320, accepted up to 4096): the agent clamps it to the widths it stores - 96, 160, 320, 960,
+1920, 2560, 3840 - so a recording costs a bounded number of files however many pixels a page asks for, and the answer's own size
 travels back in `X-CE-Width`/`X-CE-Height` rather than being assumed. `height` is the box's height (0 = a square box of
 the width), and the picture keeps its own aspect inside it, so a 16:9 frame in a square box answers 320x180. `mtime` is
 the last write time the listing knows (`modifiedMs`; the capture time only for a record without one - before
 2026-12-09 it was always the capture time, so every thumbnail logged a disagreement): a hint the agent compares with
 the file and never an input, so a page cannot make
 an answer stale by sending an old one - the cache key is the file's own identity, size and time.
+
+A tile asks for 960x540. An opened recording shows that picture at once and then, after the probe has answered, asks for one the
+width of the screen (`ce.thumbnails.sharpen`), which becomes the poster. Both come from the shell, so they show the same moment:
+measured 2026-12-30 on a 4K recording, it answered 1920 and 3840 px in 0.13-0.2 s and never enlarged a 720p one. Only opened recordings
+get the large picture, because the cache is capped.
 
 The answer is the picture's bytes with `Content-Type: image/png` or `image/jpeg` (the agent's own type, `png` for a shell
 thumbnail that is transparent and `jpeg` for everything else), a cache rule and the security
@@ -198,7 +203,7 @@ The reply's string 0 is the path the
 agent wrote, and the route proves it before it opens anything: the file is opened, asked for its own final path through
 the handle, and accepted only when that path is inside *this* process's cache folder (canonicalized through
 `AgentRoots::Add`, so the comparison is the admission's own rule and a link planted in the folder cannot name another
-file), only when it is not a folder, and only when its size on disk is the byte count the reply claims and is at most 2
+file), only when it is not a folder, and only when its size on disk is the byte count the reply claims and is at most 8
 MiB (`kMaxPictureBytes`, the agent's own storage bound, asserted against it where the contract is written). A reply that
 fails any of those is `502 agent_failed` with a sentence about the answer - the file is not sent, and no byte of it is
 read. The tray and the agent run as the same person, so both compute one folder; a tray running as another account

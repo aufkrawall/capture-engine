@@ -404,19 +404,19 @@ TEST_F(AgentThumbnailTest, StoresTheShellsPictureAtTheBoxsSizeAndAsJpegUnlessItI
     scripted.shell_height = 720;
     scripted.shell_fill = 0xFF;
     AgentThumbnail body(OptionsOf(roots_, cache_, scripted));
-    const AgentFrame opaque = body.Thumbnail(Request(out_ / "clip.mp4", 640, 360));
+    const AgentFrame opaque = body.Thumbnail(Request(out_ / "clip.mp4", 960, 540));
     ExpectOk(opaque);
-    EXPECT_EQ(opaque.fields[0], 640);
-    EXPECT_EQ(opaque.fields[1], 360);
+    EXPECT_EQ(opaque.fields[0], 960);
+    EXPECT_EQ(opaque.fields[1], 540);
     EXPECT_EQ(opaque.strings[1], "jpeg");
     // A provider that writes no alpha at all is opaque too; only a picture with holes in it needs PNG.
     scripted.shell_fill = 0;
     ASSERT_TRUE(WriteBytes(out_ / "no-alpha.mp4", "a third recording"));
-    EXPECT_EQ(body.Thumbnail(Request(out_ / "no-alpha.mp4", 640, 360)).strings.back(), "jpeg");
+    EXPECT_EQ(body.Thumbnail(Request(out_ / "no-alpha.mp4", 960, 540)).strings.back(), "jpeg");
     scripted.shell_fill = 0x40;
-    const AgentFrame translucent = body.Thumbnail(Request(out_ / "second.mp4", 640, 360));
+    const AgentFrame translucent = body.Thumbnail(Request(out_ / "second.mp4", 960, 540));
     ExpectOk(translucent);
-    EXPECT_EQ(translucent.fields[0], 640);
+    EXPECT_EQ(translucent.fields[0], 960);
     EXPECT_EQ(translucent.strings[1], "png");
 }
 
@@ -471,8 +471,14 @@ TEST_F(AgentThumbnailTest, ClampsTheBoxToTheAllowedWidths) {
     AgentThumbnail options(OptionsOf(roots_, cache_, scripted));
     // 1000 is answered at the widest tile that does not exceed it, and a height of 1000 is capped at twice that width.
     ExpectOk(options.Thumbnail(Request(out_ / "clip.mp4", 1000, 1000)));
-    EXPECT_EQ(scripted.last_box_width, 640u);
+    EXPECT_EQ(scripted.last_box_width, 960u);
     EXPECT_EQ(scripted.last_box_height, 1000u);
+    // What the page asks for an opened recording, on a 1080p, a 1440p and a 4K screen.
+    for (const uint32_t width : {1920u, 2560u, 3840u}) {
+        ExpectOk(options.Thumbnail(Request(out_ / "clip.mp4", width, width * 9 / 16)));
+        EXPECT_EQ(scripted.last_box_width, width);
+        EXPECT_EQ(scripted.last_box_height, width * 9 / 16);
+    }
     scripted.last_box_width = 0;
     scripted.last_box_height = 0;
     // Below the smallest tile the smallest width is used, so a page cannot ask for a picture the cache has no entry for
@@ -760,21 +766,52 @@ TEST_F(AgentThumbnailTest, TheProductsOwnStepsStoreASmallJpegOfALargeScreenshot)
     std::string why;
     ASSERT_TRUE(EncodeImage(image, /*png=*/true, (out_ / "shot.png").wstring(), written, why)) << why;
     ThumbnailImage probe;
-    if (!ce::frontend::agent::ShellThumbnail((out_ / "shot.png").wstring(), 640, 360, probe, why))
+    if (!ce::frontend::agent::ShellThumbnail((out_ / "shot.png").wstring(), 960, 540, probe, why))
         GTEST_SKIP() << "this session has no thumbnail provider for PNG: " << why;
     AgentThumbnailOptions options = ce::frontend::agent::AgentThumbnailDefaults(roots_);
     options.cache_root = cache_.wstring();
     AgentThumbnail body(std::move(options));
-    const AgentFrame reply = body.Thumbnail(Request(out_ / "shot.png", 640, 360));
+    const AgentFrame reply = body.Thumbnail(Request(out_ / "shot.png", 960, 540));
     ExpectOk(reply);
-    EXPECT_EQ(reply.fields[0], 640);
-    EXPECT_EQ(reply.fields[1], 360);
+    EXPECT_EQ(reply.fields[0], 960);
+    EXPECT_EQ(reply.fields[1], 540);
     EXPECT_EQ(reply.strings[1], "jpeg");
     EXPECT_LT(reply.fields[2], 200 * 1024) << "the shell answered " << probe.width << "x" << probe.height;
     RecordProperty("shell_width", static_cast<int>(probe.width));
     RecordProperty("bytes", static_cast<int>(reply.fields[2]));
     std::printf("[ thumbnail] shell %ux%u, stored %lld bytes\n", probe.width, probe.height,
                 static_cast<long long>(reply.fields[2]));
+}
+
+// A 4K picture of more detail than a game frame has still fits the bound; over it, the page would keep the tile's.
+TEST_F(AgentThumbnailTest, APreviewForTheWholeScreenKeepsItsPixelsAndFitsTheBound) {
+    ThumbnailImage image;
+    image.width = 3840;
+    image.height = 2160;
+    image.pixels.resize(static_cast<size_t>(image.width) * image.height * 4);
+    uint32_t noise = 1;
+    for (size_t index = 0; index < image.pixels.size(); index += 4) {
+        noise = noise * 1664525u + 1013904223u;
+        const size_t pixel = index / 4;
+        image.pixels[index] = static_cast<uint8_t>((pixel % image.width) / 16 + (noise >> 28));
+        image.pixels[index + 1] = static_cast<uint8_t>((pixel / image.width) / 10 + (noise >> 28));
+        image.pixels[index + 2] = static_cast<uint8_t>(100 + (noise >> 28));
+        image.pixels[index + 3] = 0xFF;
+    }
+    Scripted scripted;
+    AgentThumbnailOptions options = OptionsOf(roots_, cache_, scripted);
+    options.shell = [&image](const std::wstring&, uint32_t, uint32_t, ThumbnailImage& out, std::string&) {
+        out = image;
+        return true;
+    };
+    options.encode = EncodeImage;
+    AgentThumbnail body(std::move(options));
+    const AgentFrame reply = body.Thumbnail(Request(out_ / "clip.mp4", 3840, 2160));
+    ExpectOk(reply);
+    EXPECT_EQ(reply.fields[0], 3840);
+    EXPECT_EQ(reply.fields[1], 2160);
+    EXPECT_EQ(reply.strings[1], "jpeg");
+    std::printf("[ thumbnail] 3840x2160 preview, stored %lld bytes\n", static_cast<long long>(reply.fields[2]));
 }
 
 TEST_F(AgentThumbnailTest, ShellThumbnailRefusesAFileThatIsNotThere) {

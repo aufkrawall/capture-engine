@@ -33,9 +33,9 @@
 //      agent admits it exactly as it admits every other path, and a path outside the folders the settings name is its
 //      refusal. This route never opens the recording - it opens the picture the agent wrote.
 //
-//      `width` is the tile's width. The agent clamps it to the four widths a tile is drawn at (96, 160, 320, 640, the
-//      nearest of them that does not exceed the request) and answers the picture's own size in the headers, so a page
-//      that asks for 300 gets a 160-wide picture and reads its real width instead of assuming one. `height` is the
+//      `width` is the tile's width, or the screen's for an opened recording. The agent clamps it to the widths it
+//      stores (96, 160, 320, 960, 1920, 2560, 3840, the nearest of them that does not exceed the request) and
+//      answers the picture's own size in the headers, so a page that asks for 300 gets a 160-wide picture and reads its real width instead of assuming one. `height` is the
 //      box's height: absent or 0 means a square box the width's own size, and the picture keeps its own aspect inside
 //      it, so a 16:9 frame answers 320x180. `mtime` is the last write time the listing knows; it is a hint the agent
 //      compares with the file (a disagreement is one log line, and the answer is always built for the file as it is),
@@ -68,7 +68,7 @@ namespace ce::frontend::webui::thumbnail_api {
 
 inline constexpr std::string_view kPath = "/api/v1/library/thumbnail";
 
-// The box a request may name. A width is clamped by the agent to the four tile widths, and the answer's own size is
+// The box a request may name. A width is clamped by the agent to the widths it stores, and the answer's own size is
 // what the page lays out, so a page asking for 300 reads 160 back rather than assuming what it got. The ceiling below
 // is the other half of the rule: a number outside it is refused here, because a box that large is a request this build
 // does not honour and the agent's own picture bound would clamp it invisibly.
@@ -105,6 +105,6 @@ inline constexpr int kMaxQuestions = 10;
 // The ceiling on one picture this route will read and send: the agent's own storage bound, so a file it would not have
 // written is one this route would not serve.
 inline constexpr uint64_t kMaxPictureBytes = agent::kMaxThumbnailImageBytes;
-static_assert(kMaxPictureBytes == 2ull * 1024ull * 1024ull, "the route's picture bound is the agent's own");
+static_assert(kMaxPictureBytes == 8ull * 1024ull * 1024ull, "the route's picture bound is the agent's own");
 
 }  // namespace ce::frontend::webui::thumbnail_api

@@ -651,7 +651,7 @@ Wire: the row was already in the table and its shape did not change - request {3
 path. Reply {3,3} is field 0 = the picture's own width, field 1 = its height and field 2 = its size on disk, with
 string 0 = **the picture's path inside the agent's cache** - never the recording's - and string 1 = its type, `png` or
 `jpeg`, which is the `Content-Type` the tray serves it with. The tray reads the file at that path instead of receiving
-bytes across the pipe: a picture is up to 2 MiB and a frame's strings are bounded by `kMaxPathBytes`, so the only shape
+bytes across the pipe: a picture is up to 8 MiB and a frame's strings are bounded by `kMaxPathBytes`, so the only shape
 that carries a picture is one that names it. What makes that safe is on the tray's side, not the agent's
 (`webui_thumbnail_routes.cpp`): the path must resolve, through the handle it was opened from, to a file inside the
 tray's own cache folder, and its size must be the count the reply claims.
@@ -667,12 +667,12 @@ PNG and JPEG encoder this build links, since FFmpeg is configured with `--disabl
 straight into the cache file, so a picture is never copied twice on its way in. Whatever a producer
 answered is first scaled down to the box (`FitImageIntoBox`, WIC Fant), because the shell hands back the size it has
 stored: measured 2026-12-23, 191 of 201 entries for a 320x180 box were 768x432 or 1280x720 PNGs, about 650 KB each, and
-a PNG over `kMaxThumbnailImageBytes` (2 MiB) was refused on every request. PNG only for a shell picture with
+a PNG over `kMaxThumbnailImageBytes` (then 2 MiB, 8 MiB since the previews for the whole screen) was refused on every request. PNG only for a shell picture with
 transparency (`ResolveTransparency`; alpha 0 everywhere means the provider wrote none), JPEG for everything else; `build_project.py` links `swscale` into
 the app for the conversion and `windowscodecs` was already there.
 
-Bounds, because a page can ask this op once per tile: the width is clamped to the four widths a tile is drawn at
-(`kThumbnailWidths`: 96, 160, 320, 640 - the largest one that does not exceed the request, and the smallest for a
+Bounds, because a page can ask this op once per tile: the width is clamped to the stored widths
+(`kThumbnailWidths`: 96, 160, 320, 960 for tiles, 1920, 2560, 3840 for an opened recording - the largest one that does not exceed the request, and the smallest for a
 request below the set), a height of 0 or less means a square box the width's own size, a height above twice the width
 is clamped to it, a picture is at most `kMaxThumbnailEdge` (4096) pixels on an edge, a source frame at most
 `kMaxSourceEdge` (16384), and the file must be under the same `kMaxProbeBytes` the media probe refuses on, so a path
@@ -724,7 +724,7 @@ the file's own time, and a disagreement is one gated `op thumbnail: the page's w
 
 Tests: `tests/test_webui_agent_thumbnail.cpp` drives the body over injected producers and a cache folder the test owns -
 the shell's picture and a second request answered from the cache, the keyframe fallback with its `jpeg` type, both
-producers silent (a refusal), the box clamp (1000 -> 640x1000, 50 -> 96x96, 0 -> square), a re-recorded file rebuilt,
+producers silent (a refusal), the box clamp (1000 -> 960x1000, 50 -> 96x96, 0 -> square), a re-recorded file rebuilt,
 the next session finding the previous one's entry, a cache folder that cannot be created (an `Internal` with a sentence), a
 deleted entry rebuilt, an entry overwritten with text rebuilt, a cap of one picture evicting the older one while the
 answer's own file survives, the shared path admission, the shape check, the log contract (no path in any line, one

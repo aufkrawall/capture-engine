@@ -13,9 +13,9 @@
 // the desktop user, refused when it is a link or outside the roots, and a folder is refused as a folder. This body adds
 // no path rule of its own.
 //
-// The box: the page asks with a width and a height, and the width is clamped to the four sizes the tiles use - 96, 160,
-// 320 and 640 pixels, the nearest of them that does not exceed the request. A width under 96 is answered at 96 rather
-// than refused, because a page asking for a smaller tile is asking for a smaller rendering of the same picture, and the
+// The box: the page asks with a width and a height, and the width is clamped to the sizes the page uses - 96, 160,
+// 320 and 960 for tiles, 1920, 2560 and 3840 for a recording that was opened - the nearest of them that does not
+// exceed the request. A width under 96 is answered at 96 rather than refused, because a page asking for a smaller tile is asking for a smaller rendering of the same picture, and the
 // set is what keeps one file per tile from becoming one file per pixel. A height of 0 or less means a square box the
 // width's own size, and a height above twice the width is clamped to it: the widest thing that fits is a poster, and
 // the bound is what keeps a page from asking for a 96x4096 picture per file. The picture itself then fits inside the
@@ -76,9 +76,9 @@
 
 namespace ce::frontend::agent {
 
-// The widths a tile is rendered at, ascending. The page asks for one and this is the set the cache is keyed by, so the
-// number of pictures per recording is the number of tiles it is shown in.
-constexpr uint32_t kThumbnailWidths[] = {96, 160, 320, 640};
+// The widths a picture is stored at, ascending: tiles up to 960, and from 1920 on what an opened recording shows on the
+// whole screen. The page asks for one and this is the set the cache is keyed by, so it bounds the files per recording.
+constexpr uint32_t kThumbnailWidths[] = {96, 160, 320, 960, 1920, 2560, 3840};
 constexpr size_t kThumbnailWidthCount = sizeof(kThumbnailWidths) / sizeof(kThumbnailWidths[0]);
 // What a request that asks for no width gets: the tile a Library grid draws.
 constexpr uint32_t kDefaultThumbnailWidth = 320;
