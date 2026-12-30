@@ -31,7 +31,7 @@
   "total": 32,
   "clang_tidy_version": "23.1.8",
   "scope": {
-    "entries": 1959,
+    "entries": 1961,
     "translation_units": [
       "captureengine/app/gpu_load_sampler.cpp",
       "captureengine/app/host_metrics.cpp",
@@ -880,6 +880,7 @@
       "mediaengine/engine/mediaengine_transport.cpp",
       "mediaengine/engine/pipeline_device_lock.cpp",
       "mediaengine/engine/screen_grab_adapter.cpp",
+      "mediaengine/mux/output_spool.cpp",
       "mediaengine/mux/post_mux_probe.cpp",
       "mediaengine/mux/recording_recovery.cpp",
       "mediaengine/mux/replay_buffer.cpp",
@@ -1642,6 +1643,7 @@
       "tests/test_nvenc_picture_order.cpp",
       "tests/test_nvenc_qp_delta_map.cpp",
       "tests/test_output_completion_notification.cpp",
+      "tests/test_output_sink_slow_target.cpp",
       "tests/test_output_volume.cpp",
       "tests/test_output_watch.cpp",
       "tests/test_overlay_adapter_backend_identity.cpp",
