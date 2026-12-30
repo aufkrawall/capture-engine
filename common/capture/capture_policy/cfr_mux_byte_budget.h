@@ -16,11 +16,14 @@
 //
 // This controller answers two questions every window: what the writer can take on
 // average while the queue absorbs its pauses, and what the recording would produce
-// unbraked. Their ratio is the byte share. The same share of the normally fresh
-// slots keeps fresh pixels, and the encoder's bitrate follows it: a rate control
-// that is not told spends the whole bitrate on the fewer frames left (session
-// 20261230_040042: 5% fresh slots, still 90% of the bytes). A fresh frame thus
-// keeps the bits it normally gets. Never touched: CFR PTS and the audio timeline.
+// unbraked. Their ratio is the byte share, and the encoder's bitrate follows it
+// while every fresh frame stays: a little less detail for a while is far less
+// visible than missing movement (the user's decision, 2026-12-30). Frames are given
+// up, in the same share, only where the bitrate cannot follow or did not help and
+// the queue is nearly full. Dropping frames alone saves next to nothing: a rate
+// control that is not told spends the whole bitrate on the ones left (session
+// 20261230_040042: 5% fresh slots, still 90% of the bytes). Never touched: CFR PTS
+// and the audio timeline.
 //
 // ResilientOutputSink keeps a slow destination's backlog on the local disk, so this
 // only acts when that disk is full or is the slow destination itself.
@@ -49,6 +52,10 @@ constexpr double kCfrMuxByteBudgetMaxHorizonSec = 30.0;
 // A writer without a backlog shows bursts far above what it needs. More than this
 // over the demand says nothing about the next stall and would only delay the brake.
 constexpr double kCfrMuxByteBudgetCapacityHeadroom = 1.5;
+// An encoder that cannot get as low as it is told fills the queue on. From here on
+// frames go too, until half of it is free again: a full queue would freeze the video.
+constexpr uint32_t kCfrMuxByteBudgetDropFramesFillPermille = 750;
+constexpr uint32_t kCfrMuxByteBudgetKeepFramesFillPermille = 500;
 constexpr double kCfrMuxByteBudgetMinShare = kWgcOverloadRepeatPacerDegradedFreshFraction;
 
 // Cumulative counters; any counter moving backwards (a new recording) rebases.
@@ -61,6 +68,7 @@ struct CfrMuxFlowSample {
     uint64_t queueLimitBytes = 0;
     uint64_t freshOutputs = 0;
     uint64_t totalOutputs = 0;
+    bool bitrateFollows = false;  // the encoder takes the byte share as its bitrate
 };
 
 struct CfrMuxByteBudgetWindow {
@@ -80,6 +88,8 @@ struct CfrMuxByteBudgetState {
     double byteShare = 1.0;         // of what the recording would produce unbraked
     double freshFractionCap = 1.0;  // of all slots
     double minimumFreshFractionCap = 1.0;
+    double minimumByteShare = 1.0;
+    bool dropsFrames = false;
     // Averages; negative until the first window. The last two are what the recording
     // does unbraked.
     double capacityBytesPerSec = -1.0;
@@ -94,10 +104,12 @@ struct CfrMuxByteBudgetState {
         const uint64_t keptEpisodes = episodes;
         const uint64_t keptActiveWindows = activeWindows;
         const double keptMinimum = minimumFreshFractionCap;
+        const double keptMinimumShare = minimumByteShare;
         *this = {};
         episodes = keptEpisodes;
         activeWindows = keptActiveWindows;
         minimumFreshFractionCap = keptMinimum;
+        minimumByteShare = keptMinimumShare;
     }
 };
 
@@ -227,15 +239,20 @@ inline CfrMuxByteBudgetDecision UpdateCfrMuxByteBudget(CfrMuxByteBudgetState& st
         }
         state.active = true;
         state.byteShare = 1.0;
+        state.dropsFrames = false;
         state.exitConfirmWindows = 0;
         ++state.episodes;
         decision.entered = true;
     }
     ++state.activeWindows;
     state.byteShare = ComputeCfrMuxByteShare(state.byteShare, state.demandBytesPerSec, targetBytesPerSec);
+    state.minimumByteShare = std::min(state.minimumByteShare, state.byteShare);
+    state.dropsFrames = !sample.bitrateFollows ||
+                        window.fillPermille >= (state.dropsFrames ? kCfrMuxByteBudgetKeepFramesFillPermille
+                                                                  : kCfrMuxByteBudgetDropFramesFillPermille);
     // A game slower than the recording leaves slots without a fresh frame anyway, so
     // the share counts from what is normally fresh.
-    state.freshFractionCap = state.byteShare >= 1.0
+    state.freshFractionCap = state.byteShare >= 1.0 || !state.dropsFrames
                                  ? 1.0
                                  : std::clamp(state.byteShare * (state.normalFreshShare > 0.0 ? state.normalFreshShare : 1.0),
                                               kWgcOverloadRepeatPacerDegradedFreshFraction, 1.0);

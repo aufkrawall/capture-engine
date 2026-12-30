@@ -193,6 +193,8 @@ struct MediaSessionState {
     std::atomic<uint32_t> recordingTimelineDebtMs{0};
     std::atomic<uint32_t> recordingPeakTimelineDebtMs{0};
     std::atomic<uint32_t> recordingCapacityAttributedDebtMs{0};
+    // The mux byte budget lowered the bitrate at least once in this recording.
+    std::atomic<bool> recordingBitrateLowered{false};
     std::atomic<uint64_t> injectDeferredFrames{0};
     std::atomic<uint32_t> injectBufferedTrimmedFrames{0};
     std::atomic<uint32_t> injectCadenceDroppedFrames{0};

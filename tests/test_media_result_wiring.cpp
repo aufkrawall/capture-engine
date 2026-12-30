@@ -72,9 +72,10 @@ TEST(MediaResultManifestTest, FinalizationFieldsFollowTheStartRecordInOneManifes
     result.finalizationCount = 1;
     result.paths.push_back("D:\\Captures\\capture_1.mkv");
     FinalizeRecordingManifest((directory / logName).string(), kRecordingId, false, true, "degraded", "audio", "audio",
-                              2, 5, 9, 7, result);
+                              2, 5, 9, 7, result, true);
 
     const std::string manifest = ReadFile(ManifestPath(directory));
+    EXPECT_TRUE(HasLine(manifest, "encoder_settings_changed=1")) << manifest;
     EXPECT_TRUE(HasLine(manifest, "status=media_process_started")) << manifest;
     EXPECT_TRUE(HasLine(manifest, "status=media_finalized")) << manifest;
     EXPECT_TRUE(HasLine(manifest, "finalization_result=saved")) << manifest;
@@ -100,6 +101,7 @@ TEST(MediaResultManifestTest, EveryPathOfASegmentedOutputIsListed) {
                               0, 0, 0, 0, result);
 
     const std::string manifest = ReadFile(ManifestPath(directory));
+    EXPECT_TRUE(HasLine(manifest, "encoder_settings_changed=0")) << manifest;
     EXPECT_TRUE(HasLine(manifest, "output_files=3")) << manifest;
     EXPECT_TRUE(HasLine(manifest, "output_path=D:\\...\\part1.mkv")) << manifest;
     EXPECT_TRUE(HasLine(manifest, "output_path_2=D:\\...\\part2.mkv")) << manifest;

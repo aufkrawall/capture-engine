@@ -44,7 +44,8 @@ inline void FinalizeRecordingManifest(const std::string& mediaLogPath, const std
                                       const char* healthStatus, const char* healthCause, const char* degradedScope,
                                       uint32_t healthFlags, uint32_t currentDebtMs, uint32_t peakDebtMs,
                                       uint32_t capacityAttributedDebtMs,
-                                      const ce::media_result::Result& finalization) {
+                                      const ce::media_result::Result& finalization,
+                                      bool bitrateLowered = false) {
     if (recordingId.empty() || mediaLogPath.empty()) {
         return;
     }
@@ -70,7 +71,8 @@ inline void FinalizeRecordingManifest(const std::string& mediaLogPath, const std
     manifest << "final_timeline_debt_ms=" << currentDebtMs << "\n";
     manifest << "peak_timeline_debt_ms=" << peakDebtMs << "\n";
     manifest << "capacity_attributed_debt_ms=" << capacityAttributedDebtMs << "\n";
-    manifest << "encoder_settings_changed=0\n";
+    // 1: a writer that was too slow made CE lower the bitrate for a while (cfr_mux_byte_budget.h).
+    manifest << "encoder_settings_changed=" << (bitrateLowered ? 1 : 0) << "\n";
     manifest << "output_saved=" << (outputSaved ? 1 : 0) << "\n";
     // The same outcome the spawner receives through the exit code and the result slot, so a manifest
     // and a controller-side FINALIZED report can be compared. Paths are collapsed like every log line.

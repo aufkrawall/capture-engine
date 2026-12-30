@@ -18,9 +18,11 @@ struct alignas(8) MuxFlowSnapshotV1 {
     uint64_t writerBusyUs = 0;
     uint64_t queuedBytes = 0;
     uint64_t queueLimitBytes = 0;
+    uint32_t bitrateFollows = 0;  // MediaEngine_SetOutputByteShare changes the encoder's bitrate
+    uint32_t reserved = 0;
 };
 
-static_assert(sizeof(MuxFlowSnapshotV1) == 48);
+static_assert(sizeof(MuxFlowSnapshotV1) == 56);
 static_assert(alignof(MuxFlowSnapshotV1) == 8);
 static_assert(offsetof(MuxFlowSnapshotV1, enqueuedBytes) == 8);
 static_assert(offsetof(MuxFlowSnapshotV1, queueLimitBytes) == 40);

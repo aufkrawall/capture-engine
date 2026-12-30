@@ -302,7 +302,7 @@ Av1SubmitRates Av1ShowExistingSession::RatesForSubmit(bool key) {
         appliedByteShare_ = byteShare_;
         byteShareUsed_ = true;
         if (log) {
-            DLL_Log("[VideoEncoder] bitrate x%.2f from this keyframe on (writer too slow, as many slots repeat a frame)%s",
+            DLL_Log("[VideoEncoder] bitrate x%.2f from this keyframe on (the writer is too slow for more)%s",
                     appliedByteShare_, ce::log_meter::SuppressedNote(log.suppressed).c_str());
         }
     }

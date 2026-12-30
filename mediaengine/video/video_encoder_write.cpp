@@ -426,6 +426,7 @@ ce::media::MuxFlowSnapshotV1 VideoEncoder::GetMuxFlowSnapshot() const {
     snapshot.writerBusyUs = muxWriterActivity.CompletedBusyUs();
     snapshot.queuedBytes = currentQueueBytes.load(std::memory_order_relaxed);
     snapshot.queueLimitBytes = ActiveQueueLimitBytes();
+    snapshot.bitrateFollows = av1Repeats.FollowsByteShare() ? 1 : 0;
     return snapshot;
 }
 

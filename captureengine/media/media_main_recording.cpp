@@ -287,6 +287,7 @@ void ResetRecordingHealthPublication() {
     MediaState().recordingTimelineDebtMs.store(0, std::memory_order_relaxed);
     MediaState().recordingPeakTimelineDebtMs.store(0, std::memory_order_relaxed);
     MediaState().recordingCapacityAttributedDebtMs.store(0, std::memory_order_relaxed);
+    MediaState().recordingBitrateLowered.store(false, std::memory_order_relaxed);
     MediaState().recordingHealthFlags.store(0, std::memory_order_release);
     if (MediaState().pSharedMem) {
         MediaState().pSharedMem->runtimeState.recordingTimelineDebtMs.store(0, std::memory_order_relaxed);
@@ -390,6 +391,7 @@ void CompleteRecordingFinalization(bool canceled, bool outputSaved) {
     const uint32_t peakDebtMs = MediaState().recordingPeakTimelineDebtMs.load(std::memory_order_relaxed);
     const uint32_t capacityAttributedDebtMs =
         MediaState().recordingCapacityAttributedDebtMs.load(std::memory_order_relaxed);
+    const bool bitrateLowered = MediaState().recordingBitrateLowered.load(std::memory_order_relaxed);
     const char* healthStatus = ce::capture_policy::GetRecordingHealthStatus(healthFlags);
     const char* healthCause = ce::capture_policy::GetRecordingHealthCause(healthFlags);
     const char* degradedScope = ce::capture_policy::GetRecordingDegradedScope(healthFlags);
@@ -408,13 +410,14 @@ void CompleteRecordingFinalization(bool canceled, bool outputSaved) {
     const ce::media_result::Result finalization = PublishFinalizationResult(finalizationInputs);
     LogInfo(
         "[RECORDING FINALIZATION] mode=%s status=%s health=%s cause=%s degraded=%s flags=0x%X currentDebtMs=%u "
-        "peakDebtMs=%u capacityDebtMs=%u outputSaved=%d finalizationComplete=1 settingsChanged=0",
+        "peakDebtMs=%u capacityDebtMs=%u outputSaved=%d finalizationComplete=1 settingsChanged=%d",
         liveStream ? "stream" : "recording",
         canceled ? "canceled" : (outputSaved ? "media_finalized" : "failed"), healthStatus, healthCause,
-        degradedScope, healthFlags, currentDebtMs, peakDebtMs, capacityAttributedDebtMs, outputSaved ? 1 : 0);
+        degradedScope, healthFlags, currentDebtMs, peakDebtMs, capacityAttributedDebtMs, outputSaved ? 1 : 0,
+        bitrateLowered ? 1 : 0);
     FinalizeRecordingManifest(MediaState().recordingManifestLogPath, MediaState().recordingId, canceled, outputSaved,
                               healthStatus, healthCause, degradedScope, healthFlags, currentDebtMs, peakDebtMs,
-                              capacityAttributedDebtMs, finalization);
+                              capacityAttributedDebtMs, finalization, bitrateLowered);
 
     // The completion notification is an event for whoever shows the overlay, also after this session detached: it
     // goes to the live layout, and only while no newer recording is active there.

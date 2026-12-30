@@ -222,12 +222,13 @@ void MediaEncoderSession::LoopHealth() {
                 LogWarn(
                     "[RECORDING CAPACITY] status=%s cause=%s flags=0x%X debtMs=%u peakDebtMs=%u capacityDebtMs=%u "
                     "target=%ufps sustain=%.1ffps encode=%.2fms budget=%.2fms overload=0x%X "
-                    "sourceHealth=0x%X settingsChanged=0 policy=observe_and_preserve_cfr_audio",
+                    "sourceHealth=0x%X settingsChanged=%d policy=observe_and_preserve_cfr_audio",
                     ce::capture_policy::GetRecordingHealthStatus(recordingHealthState.flags),
                     ce::capture_policy::GetRecordingHealthCause(recordingHealthState.flags),
                     recordingHealthState.flags, recordingHealthState.currentDebtMs, recordingHealthState.peakDebtMs,
                     recordingHealthState.capacityAttributedDebtMs, outputFps, sustainableOutputFps,
-                    smoothedEncodeMs, frameIntervalMs, overloadFlags, wgcCaptureHealthFlags);
+                    smoothedEncodeMs, frameIntervalMs, overloadFlags, wgcCaptureHealthFlags,
+                    MediaState().recordingBitrateLowered.load(std::memory_order_relaxed) ? 1 : 0);
             }
 
             // Flush the in-progress hold run into the histogram before logging,

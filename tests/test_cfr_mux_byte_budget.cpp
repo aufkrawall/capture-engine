@@ -225,67 +225,103 @@ TEST(CfrMuxByteBudgetTest, AMenuDoesNotCountAsAWriterTooSlowAndNewRecordingRebas
     EXPECT_FALSE(policy::UpdateCfrMuxByteBudget(state, sample, false).active);
 }
 
-// Session 20261230_040042 r0002: AV1 4K120 VBR 125/200 Mbps with B-frames into an SMB
-// share whose writes hung for up to 14 s and then went through in bursts, 12 MB/s on
-// average over five minutes. The rate control spends its bitrate however few slots are
-// fresh, so the bytes follow the bitrate the encoder was told, a keyframe later.
-TEST(CfrMuxByteBudgetTest, AWriterThatHangsAndBurstsCostsOnlyTheShareItCannotTake) {
+// A recording whose encoder follows the byte share with its next keyframe, two seconds
+// apart, and whose rate control spends its bitrate however few slots are fresh.
+struct FollowingEncoder {
+    double demandBytesPerSec = 14.6 * kMiB;
+    double normalFreshShare = 1.0;
+    double leastBytes = 0.0;  // of the demand, with every normal frame: it gets no smaller
+
+    policy::CfrMuxByteBudgetState state;
+    policy::CfrMuxFlowSample counters{0, 0, 0, 0, 0, kQueueLimitBytes, 0, 0, true};
+    policy::CfrMuxByteBudgetDecision decision;
+    double bitrateFactor = 1.0;
+    double queued = 0.0;
+    int window = 0;
+
+    double KeptFrames() const {
+        return std::min(decision.freshFractionCap, normalFreshShare) / normalFreshShare;
+    }
+    double Fill() const {
+        return queued / static_cast<double>(kQueueLimitBytes);
+    }
+    void Advance(double writerBytesPerSec) {
+        const double seconds = policy::kCfrMuxByteBudgetWindowUs / 1e6;
+        if (window++ % 8 == 0)
+            bitrateFactor = decision.byteShare;
+        const double kept = KeptFrames();
+        const double produced = demandBytesPerSec * std::max(bitrateFactor, leastBytes * kept) * seconds;
+        const double drained = std::min(queued + produced, writerBytesPerSec * seconds);
+        queued += produced - drained;
+        counters.nowUs += policy::kCfrMuxByteBudgetWindowUs;
+        counters.enqueuedBytes += static_cast<uint64_t>(produced);
+        counters.writtenBytes += static_cast<uint64_t>(drained);
+        counters.writerBusyUs +=
+            writerBytesPerSec > 0.0 ? static_cast<uint64_t>(1e6 * drained / writerBytesPerSec) : 0;
+        counters.queuedBytes = static_cast<uint64_t>(queued);
+        counters.freshOutputs += static_cast<uint64_t>(std::llround(30.0 * kept * normalFreshShare));
+        counters.totalOutputs += 30;
+        decision = policy::UpdateCfrMuxByteBudget(state, counters, true);
+    }
+};
+
+// Session 20261230_040042 r0002: AV1 4K120 VBR 125/200 Mbps into an SMB share whose writes
+// hung for up to 14 s and then went through in bursts, 12 MB/s on average over five minutes.
+TEST(CfrMuxByteBudgetTest, AWriterThatHangsAndBurstsCostsBitrateAndNotOneFrame) {
     for (const double normalFreshShare : {1.0, 0.5}) {
         SCOPED_TRACE(normalFreshShare);
-        constexpr double kDemand = 14.6 * kMiB;
-        policy::CfrMuxByteBudgetState state;
-        policy::CfrMuxFlowSample counters{0, 0, 0, 0, 0, kQueueLimitBytes, 0, 0};
-        policy::UpdateCfrMuxByteBudget(state, counters, true);
-        double queued = 0.0;
-        double byteShare = 1.0;
-        double bitrateFactor = 1.0;
-        double freshCap = 1.0;
-        double freshSlots = 0.0;
-        double slots = 0.0;
-        double lowestBitsPerFreshFrame = 1.0;
-        double highestBitsPerFreshFrame = 1.0;
-        int lastChange = 0;
+        FollowingEncoder recording;
+        recording.normalFreshShare = normalFreshShare;
+        policy::UpdateCfrMuxByteBudget(recording.state, recording.counters, true);
+        double lowest = 1.0;
+        double sum = 0.0;
+        double peakFill = 0.0;
+        constexpr int kSlowWindows = 4 * 300;
         for (int window = 0; window < 4 * 600; ++window) {
-            const double seconds = policy::kCfrMuxByteBudgetWindowUs / 1e6;
-            const int second = window / 4;
             // From second 60 on: 9 s of nothing, then 3 s at 48 MB/s.
+            const int second = window / 4;
             const bool slow = second >= 60 && second < 360;
-            const double writer = !slow ? 100.0 * kMiB : (second % 12 < 9 ? 0.0 : 48.0 * kMiB);
-            if (window % 8 == 0) {
-                bitrateFactor = byteShare;  // a keyframe every 2 s
-                lastChange = window;
-            }
-            const double fresh = std::min(freshCap, normalFreshShare);
-            const double produced = kDemand * bitrateFactor * seconds;
-            const double drained = std::min(queued + produced, writer * seconds);
-            queued += produced - drained;
-            ASSERT_LT(queued, static_cast<double>(kQueueLimitBytes)) << "the encoder would be blocked, second " << second;
-            if (window - lastChange > 6 && slow && second > 120) {
-                const double bits = bitrateFactor / (fresh / normalFreshShare);
-                lowestBitsPerFreshFrame = std::min(lowestBitsPerFreshFrame, bits);
-                highestBitsPerFreshFrame = std::max(highestBitsPerFreshFrame, bits);
-            }
-            if (slow && second > 120) {
-                freshSlots += fresh / normalFreshShare;
-                slots += 1.0;
-            }
-            counters.nowUs += policy::kCfrMuxByteBudgetWindowUs;
-            counters.enqueuedBytes += static_cast<uint64_t>(produced);
-            counters.writtenBytes += static_cast<uint64_t>(drained);
-            counters.writerBusyUs += writer > 0.0 ? static_cast<uint64_t>(1e6 * drained / writer) : 0;
-            counters.queuedBytes = static_cast<uint64_t>(queued);
-            counters.freshOutputs += static_cast<uint64_t>(std::llround(30.0 * fresh));
-            counters.totalOutputs += 30;
-            const auto decision = policy::UpdateCfrMuxByteBudget(state, counters, true);
-            byteShare = decision.byteShare;
-            freshCap = decision.freshFractionCap;
+            recording.Advance(!slow ? 100.0 * kMiB : (second % 12 < 9 ? 0.0 : 48.0 * kMiB));
+            ASSERT_DOUBLE_EQ(recording.KeptFrames(), 1.0) << "second " << second;
+            peakFill = std::max(peakFill, recording.Fill());
+            lowest = std::min(lowest, recording.bitrateFactor);
+            sum += slow ? recording.bitrateFactor : 0.0;
         }
-        std::printf("[mux budget] normal fresh %.2f: %.0f%% of the fresh frames kept, bits per fresh frame x%.2f..x%.2f\n",
-                    normalFreshShare, 100.0 * freshSlots / slots, lowestBitsPerFreshFrame, highestBitsPerFreshFrame);
-        EXPECT_GT(freshSlots / slots, 0.65) << "the share takes 82% of the bytes";
-        EXPECT_FALSE(state.active) << "the share has been fast for four minutes";
-        EXPECT_DOUBLE_EQ(byteShare, 1.0);
+        std::printf("[mux budget] normal fresh %.2f: every frame kept, bitrate x%.2f on average, x%.2f at least, queue "
+                    "up to %.0f%%\n",
+                    normalFreshShare, sum / kSlowWindows, lowest, 100.0 * peakFill);
+        EXPECT_GT(sum / kSlowWindows, 0.75) << "the share takes 82% of the bytes";
+        EXPECT_GT(lowest, 0.5);
+        EXPECT_LT(lowest, 0.9) << "the brake never acted";
+        EXPECT_LT(peakFill, 0.75);
+        EXPECT_FALSE(recording.state.active) << "the share has been fast for four minutes";
+        EXPECT_DOUBLE_EQ(recording.decision.byteShare, 1.0);
+        EXPECT_LT(recording.state.minimumByteShare, 0.9);
+        EXPECT_DOUBLE_EQ(recording.state.minimumFreshFractionCap, 1.0);
     }
+}
+
+// The picture is so demanding that the encoder cannot get as low as the writer needs.
+TEST(CfrMuxByteBudgetTest, FramesGoOnlyWhenTheLowerBitrateDoesNotHelp) {
+    FollowingEncoder recording;
+    recording.leastBytes = 0.6;
+    policy::UpdateCfrMuxByteBudget(recording.state, recording.counters, true);
+    double fillAtFirstLoss = 0.0;
+    double peakFill = 0.0;
+    for (int window = 0; window < 4 * 600; ++window) {
+        const double before = recording.Fill();
+        recording.Advance(5.0 * kMiB);  // a third of the demand
+        peakFill = std::max(peakFill, recording.Fill());
+        if (fillAtFirstLoss == 0.0 && recording.KeptFrames() < 1.0)
+            fillAtFirstLoss = std::max(before, recording.Fill());
+    }
+    EXPECT_GE(fillAtFirstLoss, 0.74) << "frames went before the bitrate had its chance";
+    EXPECT_LT(peakFill, 0.95) << "a full queue freezes the video";
+
+    for (int window = 0; window < 4 * 120; ++window)
+        recording.Advance(100.0 * kMiB);
+    EXPECT_FALSE(recording.state.active);
+    EXPECT_DOUBLE_EQ(recording.KeptFrames(), 1.0);
 }
 
 TEST(CfrMuxByteBudgetTest, PacerSpendsTheByteCapEvenWhereServiceTimeCannotSeeTheLimit) {

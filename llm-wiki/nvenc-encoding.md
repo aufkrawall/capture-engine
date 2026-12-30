@@ -80,7 +80,7 @@ Recording health observes sustained encoder/mux pressure together with exact CFR
 timeline debt and latches the historical cause/degraded result. Thus a later GPU
 clock recovery clears the current overload/recovery state but cannot relabel an
 already damaged recording as healthy. Runtime warnings, the final manifest, and
-the analyzer expose that result with `encoder_settings_changed=0`. Direct GPU
+the analyzer expose that result; `encoder_settings_changed=1` only after a too slow writer. Direct GPU
 clock telemetry is intentionally not required: there is no stable cross-vendor
 contract, while measured end-to-end encoder capacity and timeline debt describe
 the capture-relevant failure regardless of whether clocks, thermals, contention,

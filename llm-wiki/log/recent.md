@@ -4,8 +4,8 @@
 
 - `20261230_040042` r0002: 30% repeats, 20.5 s behind, encoder idle. The spool only started when a write failed. Now the destination has its
   own thread, 64 MB of memory and then the local spool, which is emptied while recording: `recording-output-paths.md`, "Slow and lost destinations".
-- The byte budget dropped 95% of the fresh frames and saved 10% of the bytes, because VBR spent them on the rest. Bitrate now follows, and
-  capacity is an average: `cfr-capture-sync.md`, "Mux writer byte budget". Both pending on hardware.
+- The byte budget dropped 95% of the fresh frames and saved 10% of the bytes, because VBR spent them on the rest. It now lowers
+  the bitrate and keeps every frame (user decision), and capacity is an average: `cfr-capture-sync.md`, "Mux writer byte budget". Pending on hardware.
 
 ### 2026-12-30 - NVENC VBR no longer saves up quiet parts without limit
 

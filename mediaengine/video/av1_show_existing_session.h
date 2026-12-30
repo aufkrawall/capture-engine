@@ -109,10 +109,13 @@ public:
     double CurrentRateFactor() const {
         return rates_.Current().factor;
     }
-    // The part of its bytes the recording may produce while the writer cannot keep up; as many slots repeat a frame
-    // meanwhile. The bitrates follow with the next keyframe, so that the frames left get what they normally get.
+    // The part of its bytes the recording may produce while the writer cannot keep up. The bitrates follow with the
+    // next keyframe.
     void SetByteShare(double share) {
         byteShare_ = share;
+    }
+    bool FollowsByteShare() const {
+        return byteShareWorks_.load(std::memory_order_relaxed);
     }
     void LogWindow(uint64_t nowMs, bool force);
     void LogSummary();
@@ -143,7 +146,7 @@ private:
     int64_t restartFailuresSeen_ = 0;
     bool cacheHoldsLastSubmit_ = false;
     // Capture thread, SetByteShare.
-    bool byteShareWorks_ = false;
+    std::atomic<bool> byteShareWorks_{false};
     double byteShare_ = 1.0;
     double appliedByteShare_ = 1.0;
     bool byteShareUsed_ = false;  // from then on every frame names its rates

@@ -736,11 +736,12 @@ void MediaEncoderSession::Shutdown() {
         logCfrMuxByteBudgetSummary();
         LogInfo(
             "[RECORDING HEALTH] status=%s cause=%s flags=0x%X currentDebtMs=%u peakDebtMs=%u "
-            "capacityDebtMs=%u cfr=%d settingsChanged=0 ptsGrid=immutable audioTimeline=unchanged",
+            "capacityDebtMs=%u cfr=%d settingsChanged=%d ptsGrid=immutable audioTimeline=unchanged",
             ce::capture_policy::GetRecordingHealthStatus(recordingHealthState.flags),
             ce::capture_policy::GetRecordingHealthCause(recordingHealthState.flags), recordingHealthState.flags,
             recordingHealthState.currentDebtMs, recordingHealthState.peakDebtMs,
-            recordingHealthState.capacityAttributedDebtMs, config.video.useVFR ? 0 : 1);
+            recordingHealthState.capacityAttributedDebtMs, config.video.useVFR ? 0 : 1,
+            MediaState().recordingBitrateLowered.load(std::memory_order_relaxed) ? 1 : 0);
     }
 
     SetCapturePipelinePhase(CapturePipelinePhase::kIdle);
