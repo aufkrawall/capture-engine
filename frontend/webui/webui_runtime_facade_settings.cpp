@@ -155,6 +155,17 @@ SettingsDocument DescribeSettingsCapi(ce_runtime_t* runtime) {
     return document;
 }
 
+std::string ReadSensorTimesCapi(ce_runtime_t* runtime) {
+    // One call with room to spare instead of asking for the size first: the numbers change between two calls, and with
+    // them the length.
+    std::string json(16 * 1024, '\0');
+    size_t needed = 0;
+    if (!runtime || ce_sensors_read_times(runtime, json.data(), json.size(), &needed) != CE_OK || needed == 0)
+        return {};
+    json.resize(needed - 1);
+    return json;
+}
+
 SettingsDocument SnapshotSettingsCapi(ce_runtime_t* runtime) {
     SettingsDocument document;
     if (!runtime)

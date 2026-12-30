@@ -73,6 +73,7 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_asset_bundle.cpp`, `webui_assets_rcdata.cpp` | bundle format and the RCDATA reader |
 | `frontend/webui/webui_prefs.cpp`, `webui_prefs_file.cpp` | the four view preferences (theme, sidebar, last page, `settingsDetail` basic/advanced) and their atomic file write |
 | `frontend/webui/webui_setup_{api.h,routes.*}`, `assets/js/platform_setup.js` | `GET`/`POST /api/v1/setup`: the tray menu's setup items on Settings -> Hotkeys and startup, see `elevation-and-startup.md` ("The Web UI's setup rows") |
+| `assets/js/sensor_times.js` | the Sensor read times card, `GET /api/v1/diagnostics/sensor_times`, see `overlay-host-telemetry.md` ("Read times") |
 | `frontend/webui/webui_health.cpp` | the Home page's "Setup health" rows from the helpers and `ce_setup_get_status` |
 | `tests/test_webui_fixture_server.cpp`, `tools/tests/test_webui_e2e.py` | the browser fixture (`unit_tests.exe --webui-fixture-server`) and the CDP browser test |
 | `frontend/webui/webui_controller.cpp` | the frontend's entry point: start on demand, open the page, offer a runtime event to it, stop |
@@ -778,8 +779,7 @@ playback (`test_8h`), so a failing step fails the gate; inside a nested sandbox 
 `Emulation.setFocusEmulationEnabled` before navigating: a headless target otherwise reports an unfocused document and
 Blink dispatches **no** focus events, so neither `blur()` nor moving the focus to another field lets a number row tidy
 itself (`test_8p` read the field after leaving it and saw the typed text; the product was fine, the harness was not).
-Bind any step that depends on focus - a field tidying itself, a hotkey capture ending, a dialog's focus trap - to that
-call rather than to a dispatched `FocusEvent`.
+Bind any step that depends on focus to that call rather than to a dispatched `FocusEvent`.
 
 Since 2026-12-09 also built: the audio routing matrix, the Games page's Recently detected and Running now tabs, and the
 Backup and logs tab's settings-file viewer, log viewer and redacted diagnostic summary (section above). With them every
@@ -789,7 +789,6 @@ Steam URI and exe launch, hotkey capture while a game has focus, and a physical 
 Not built on purpose: gzip in the bundle (loopback, ~680 KB), HTTP keep-alive, a build step that regenerates the bundle
 (`test_webui_assets.py` fails the gate on a stale one instead), and the `FILE_SIZE_*` ratchet for assets (the same test
 enforces the 800-line ceiling on every asset).
-
 
 ## Slice 1A against the plan (audit 2026-12-04)
 

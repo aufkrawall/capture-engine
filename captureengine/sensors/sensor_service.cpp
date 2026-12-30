@@ -13,6 +13,7 @@
 #include "captureengine/app/host_metrics.h"  // Reuse existing logic for native sensors
 #include "captureengine/display_timing/display_timing_service.h"
 #include "common/graphics/fg_cost_probe_mask.h"
+#include "common/ipc/sensor_read_times.h"
 
 namespace {
 // Resolved once: the probe mask is a process-lifetime diagnostic switch, and a
@@ -179,6 +180,11 @@ int SensorProcessMain(const AppConfig& config) {
     std::unique_ptr<ce::hardware_sensors::HardwareSensorSources> hardwareSensorPlugin;
     bool hardwareSensorPluginActive = false;
     ce::hardware_sensors::idle_policy::IdleLifecycle sensorLifecycle;
+    // How long the reads take, for the web UI's Sensor read times card, which may also ask for them without a game.
+    ce::sensor_times::Recorder readTimes;
+    ce::sensor_times::Publisher readTimesPublisher(controllerPid != 0 ? controllerPid : GetCurrentProcessId());
+    if (!readTimesPublisher.Ready())
+        LogWarn("[Sensors] Cannot publish the sensor read times (error=%lu)", GetLastError());
     bool loggedWaitFailure = false;
 
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
@@ -277,17 +283,22 @@ int SensorProcessMain(const AppConfig& config) {
         }
 
         const bool anyTargetActive = !activeTargets.empty();
-        const bool anyHardwareSensorTargetActive = std::any_of(
-            activeTargets.begin(), activeTargets.end(), [](const ActiveSessionTarget& target) {
+        const bool readTimesWanted = readTimesPublisher.Wanted(GetTickCount64());
+        const bool anyHardwareSensorTargetActive =
+            readTimesWanted ||
+            std::any_of(activeTargets.begin(), activeTargets.end(), [](const ActiveSessionTarget& target) {
                 return ce::hardware_sensors::idle_policy::TargetNeedsHardwareSensors(
                     target.sourcePid != 0 && !target.useScreenGrabTarget, target.useScreenGrabTarget);
             });
         switch (sensorLifecycle.Step(anyHardwareSensorTargetActive, GetTickCount64())) {
             case ce::hardware_sensors::idle_policy::LifecycleAction::Start:
-                hardwareSensorPlugin =
-                    std::make_unique<ce::hardware_sensors::HardwareSensorSources>(effectiveHardwareSensors);
+                readTimes.Clear();
+                hardwareSensorPlugin = std::make_unique<ce::hardware_sensors::HardwareSensorSources>(
+                    effectiveHardwareSensors, ce::hardware_sensors::HardwareSensorSources::ProviderFactory{},
+                    &readTimes);
                 hardwareSensorPluginActive = hardwareSensorPlugin->Start();
-                LogInfo("[Sensors] Active injected target detected; hardware sensor sources started (active=%d)",
+                LogInfo("[Sensors] %s; hardware sensor sources started (active=%d)",
+                        readTimesWanted ? "Read times wanted" : "Active injected target detected",
                         hardwareSensorPluginActive ? 1 : 0);
                 break;
             case ce::hardware_sensors::idle_policy::LifecycleAction::Stop:
@@ -430,7 +441,7 @@ int SensorProcessMain(const AppConfig& config) {
                 s.shm, sourcePid, effectiveLuid,
                 useScreenGrabTarget ? scan_host::metrics_policy::AdapterResolutionSource::CaptureDeviceLuid
                                     : scan_host::metrics_policy::AdapterResolutionSource::HookLuid,
-                hardwareSensors, config.overlay.showGPU);
+                hardwareSensors, config.overlay.showGPU, &readTimes);
 
             s.updatesSinceSummary++;
             const uint64_t summaryNowMs = GetTickCount64();
@@ -464,12 +475,16 @@ int SensorProcessMain(const AppConfig& config) {
                     metrics.cpuMaxCoreClockMhz.load(std::memory_order_relaxed),
                     metrics.validityMask.load(std::memory_order_relaxed), luidSourcePid, luidSourceParentPid,
                     luidPublisherEligible ? 1 : 0);
+                LogInfo("[Sensors] Read times (typical/highest us): %s", ce::sensor_times::Describe(readTimes).c_str());
                 s.updatesSinceSummary = 0;
                 s.lastSummaryTickMs = summaryNowMs;
                 s.loggedInitialSummary = true;
             }
 
         }
+
+        if (anyTargetActive || readTimesWanted)
+            readTimesPublisher.Publish(readTimes, effectiveHardwareSensors.pollIntervalMs, GetTickCount64());
 
         if (!displayTimingTargets.empty()) {
             if (displayTimingService && displayTimingService->NeedsRestart()) {
@@ -505,7 +520,8 @@ int SensorProcessMain(const AppConfig& config) {
             hardwareSensorPluginActive && effectiveHardwareSensors.pollIntervalMs < 500
                 ? effectiveHardwareSensors.pollIntervalMs
                 : 500;
-        const DWORD loopWaitMs = sensorLifecycle.WaitMs(anyTargetActive, GetTickCount64(), activeTargetWaitMs);
+        const DWORD loopWaitMs =
+            sensorLifecycle.WaitMs(anyTargetActive || readTimesWanted, GetTickCount64(), activeTargetWaitMs);
         if (waitCount == 0) {
             Sleep(loopWaitMs);
             continue;

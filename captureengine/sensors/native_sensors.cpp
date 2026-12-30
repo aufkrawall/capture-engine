@@ -4,6 +4,7 @@
 #include "nvapi_sensors.h"
 
 #include "common/config/config.h"
+#include "common/ipc/sensor_read_times.h"
 #include "common/logging/logging.h"
 
 #include <windows.h>
@@ -12,8 +13,10 @@
 #include <pdhmsg.h>
 
 #include <algorithm>
+#include <bit>
 #include <cwchar>
 #include <cwctype>
+#include <string_view>
 #include <utility>
 
 namespace ce::hardware_sensors {
@@ -88,7 +91,8 @@ class CpuClockProvider final : public NativeSensorProvider {
 public:
     explicit CpuClockProvider(std::function<CpuClockSample()> read) : read_(std::move(read)) {}
     const char* Name() const override { return "pdh"; }
-    MetricMask Metrics() const override { return MetricBit(kCpuCoreClock) | MetricBit(kCpuMaxCoreClock); }
+    MetricMask Metrics() const override { return kCpuClockMetrics; }
+    MetricMask ReadTogether(size_t) const override { return kCpuClockMetrics; }
     void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
         if (!(wanted & Metrics()))
             return;
@@ -482,6 +486,14 @@ std::vector<std::unique_ptr<NativeSensorProvider>> OpenSystemProviders(MetricMas
     return providers;
 }
 
+ce::sensor_times::Source TimedSource(std::string_view provider) {
+    return provider == "nvml"    ? ce::sensor_times::Source::Nvml
+           : provider == "nvapi" ? ce::sensor_times::Source::Nvapi
+                                 : ce::sensor_times::Source::Windows;
+}
+
+static_assert(ce::sensor_times::kMetricReads == policy::kMetricCount, "the reads begin with the metrics");
+
 }  // namespace
 
 struct HardwareSensorSources::Impl {
@@ -494,12 +506,38 @@ struct HardwareSensorSources::Impl {
     HardwareSensorSnapshot nativeSnapshot;
     bool sampled = false;
     uint64_t nextSampleMs = 0;
+    ce::sensor_times::Recorder* times = nullptr;
+    // What the bridge's CPU and GPU reads serve, and the last of its samples whose times were taken.
+    MetricMask bridgedCpu = 0;
+    MetricMask bridgedGpu = 0;
+    uint32_t timedBridgeSequence = 0;
+
+    void RecordBridgeTimes(const HardwareSensorSnapshot& snapshot);
 };
 
-HardwareSensorSources::HardwareSensorSources(const HardwareSensorsConfig& config, ProviderFactory factory)
+HardwareSensorSources::HardwareSensorSources(const HardwareSensorsConfig& config, ProviderFactory factory,
+                                             ce::sensor_times::Recorder* times)
     : impl_(std::make_unique<Impl>()) {
     impl_->config = config;
     impl_->factory = std::move(factory);
+    impl_->times = times;
+}
+
+void HardwareSensorSources::Impl::RecordBridgeTimes(const HardwareSensorSnapshot& snapshot) {
+    using ce::sensor_times::Read;
+    using ce::sensor_times::Source;
+    if (!times || snapshot.sequence == 0 || snapshot.sequence == timedBridgeSequence)
+        return;
+    timedBridgeSequence = snapshot.sequence;
+    const BridgeReadTimes& read = snapshot.readTimes;
+    const bool ownHotspot = read.hotspotUs != BridgeReadTimes::kNotRead;
+    const MetricMask hotspot = MetricBit(policy::kGpuHotspotMetric);
+    if (read.cpuUs != BridgeReadTimes::kNotRead)
+        times->Add(Read::LibraryCpu, Source::Library, bridgedCpu, read.cpuUs);
+    if (read.gpuUs != BridgeReadTimes::kNotRead)
+        times->Add(Read::LibraryGpu, Source::Library, ownHotspot ? bridgedGpu & ~hotspot : bridgedGpu, read.gpuUs);
+    if (ownHotspot)
+        times->Add(Read::LibraryHotspot, Source::Library, hotspot, read.hotspotUs);
 }
 
 HardwareSensorSources::~HardwareSensorSources() = default;
@@ -519,6 +557,10 @@ bool HardwareSensorSources::Start() {
     for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
         if (plan_.sources[metric] == MetricSource::Native)
             impl_->assigned[static_cast<size_t>(plan_.provider[metric])] |= MetricBit(metric);
+        if (plan_.sources[metric] == MetricSource::Bridge) {
+            const bool cpu = policy::kMetrics[metric].scope == policy::MetricScope::Cpu;
+            (cpu ? impl_->bridgedCpu : impl_->bridgedGpu) |= MetricBit(metric);
+        }
         if (plan_.sources[metric] != MetricSource::Bridge || metric >= policy::kSelectorCount ||
             SelectorOf(bridgeSelectors, metric) != "auto") {
             continue;
@@ -545,8 +587,10 @@ void HardwareSensorSources::Poll() {
 }
 
 void HardwareSensorSources::PollAt(uint64_t nowMs) {
-    if (impl_->bridge)
+    if (impl_->bridge) {
         impl_->bridge->Poll();
+        impl_->RecordBridgeTimes(impl_->bridge->GetSnapshot());
+    }
     if (impl_->sampled && nowMs < impl_->nextSampleMs)
         return;
     // On a fixed grid, so that a caller waking up a little late does not stretch the interval.
@@ -564,7 +608,17 @@ void HardwareSensorSources::PollAt(uint64_t nowMs) {
         if (impl_->assigned[index] == 0)
             continue;
         HardwareSensorSnapshot sampled;
-        impl_->providers[index]->Sample(impl_->assigned[index], sampled);
+        // One read at a time, so that each has a time of its own.
+        for (MetricMask left = impl_->assigned[index]; left != 0;) {
+            const size_t metric = static_cast<size_t>(std::countr_zero(left));
+            const MetricMask together = (impl_->providers[index]->ReadTogether(metric) | MetricBit(metric)) & left;
+            left &= ~together;
+            const ce::sensor_times::Stopwatch watch;
+            impl_->providers[index]->Sample(together, sampled);
+            if (impl_->times)
+                impl_->times->Add(static_cast<ce::sensor_times::Read>(metric),
+                                  TimedSource(impl_->providers[index]->Name()), together, watch.ElapsedUs());
+        }
         for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
             if (!(impl_->assigned[index] & MetricBit(metric)))
                 continue;

@@ -32,6 +32,11 @@
 //      replaced by "%USERPROFILE%", "<user>" and "<computer>" wherever they appear (webui_diagnostics_summary.cpp).
 //      The text is built here, not in the page, so the redaction has one owner and a test.
 //
+//  GET /api/v1/diagnostics/sensor_times
+//      How long each sensor takes to answer: the document of ce_sensors_read_times (include/cengine/cengine.h) as it is.
+//      Asking also keeps the sensors helper reading for a few seconds without a game, so a page asks only while a person
+//      watches. HEAD does not. -> 503 unavailable when the runtime does not answer.
+//
 //  POST /api/v1/diagnostics/page_problem   {"detail":"..."}
 //      Why a load of the page failed or had to be repeated (js/load_guard.js), for one line of the runtime log: the server
 //      sees a page that never connects, but not why. At most kMaxProblemBytes of it are kept, and kMaxProblems lines a
@@ -52,6 +57,7 @@ constexpr std::string_view kLogFilesPath = "/api/v1/diagnostics/logs/files";
 constexpr std::string_view kLogTailPath = "/api/v1/diagnostics/logs/tail";
 constexpr std::string_view kSummaryPath = "/api/v1/diagnostics/summary";
 
+constexpr std::string_view kSensorTimesPath = "/api/v1/diagnostics/sensor_times";
 constexpr std::string_view kPageProblemPath = "/api/v1/diagnostics/page_problem";
 
 constexpr size_t kMaxProblemBytes = 400;

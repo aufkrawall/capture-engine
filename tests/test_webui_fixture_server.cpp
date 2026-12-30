@@ -156,6 +156,12 @@ public:
         return CommandResult{CommandOutcome::Accepted, ++request_, "", 0, ""};
     }
     ce::frontend::webui::DeviceInventory EnumerateDevices() override { return audio.Devices(); }
+    std::string ReadSensorTimes() override {
+        return R"({"available":true,"poll_interval_ms":1000,"age_ms":10,"reads":[)"
+               R"({"name":"gpu_fan","source":"nvapi","values":["gpu_fan"],"last_us":300,"typical_us":310,"highest_us":900,"samples":5},)"
+               R"({"name":"library_cpu","source":"library","values":["cpu_temperature","cpu_package_power"],"last_us":12000,)"
+               R"("typical_us":12400,"highest_us":31000,"samples":5}]})";
+    }
     ce::frontend::webui::AudioLevels ReadAudioLevels() override { return audio.Levels(); }
     ce::frontend::webui::ListenOutcome ListenToMicrophone(std::string_view id) override { return audio.Listen(id); }
     ce::test_webui_audio::Machine audio;

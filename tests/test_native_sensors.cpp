@@ -4,6 +4,7 @@
 
 #include "captureengine/sensors/native_sensors.h"
 #include "common/config/config.h"
+#include "common/ipc/sensor_read_times.h"
 
 #include <cstring>
 #include <memory>
@@ -424,6 +425,68 @@ TEST(NativeSensorSourcesTest, NativeValuesAreReadOncePerConfiguredInterval) {
     EXPECT_EQ(samples, 4) << "missed reads are not made up for";
     EXPECT_EQ(sources.GetSnapshot().sequence, 4u);
     EXPECT_EQ(sources.GetSnapshot().receivedTickMs, 20'000u);
+}
+
+class SeveralReadsProvider final : public NativeSensorProvider {
+public:
+    SeveralReadsProvider(const char* name, MetricMask metrics, MetricMask together, std::vector<MetricMask>* reads)
+        : name_(name), metrics_(metrics), together_(together), reads_(reads) {}
+    const char* Name() const override { return name_; }
+    MetricMask Metrics() const override { return metrics_; }
+    MetricMask ReadTogether(size_t metric) const override {
+        return (together_ & MetricBit(metric)) ? together_ : MetricBit(metric);
+    }
+    void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+        reads_->push_back(wanted);
+        for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
+            if (wanted & MetricBit(metric))
+                snapshot.*kSnapshotFields[metric] = {static_cast<float>(metric + 1), true, name_};
+        }
+    }
+
+private:
+    const char* name_;
+    MetricMask metrics_;
+    MetricMask together_;
+    std::vector<MetricMask>* reads_;
+};
+
+TEST(NativeSensorSourcesTest, EveryReadHasItsOwnTimeAndWhatIsReadTogetherOnlyOne) {
+    namespace times = ce::sensor_times;
+    std::vector<MetricMask> gpu;
+    std::vector<MetricMask> cpu;
+    times::Recorder recorder;
+    HardwareSensorSources sources(
+        Config("native"),
+        [&](MetricMask) {
+            std::vector<std::unique_ptr<NativeSensorProvider>> providers;
+            providers.push_back(std::make_unique<SeveralReadsProvider>(
+                "nvml", MetricBit(kGpuTemperature) | MetricBit(kGpuPackagePower), 0, &gpu));
+            providers.push_back(
+                std::make_unique<SeveralReadsProvider>("pdh", kCpuClockMetrics, kCpuClockMetrics, &cpu));
+            return providers;
+        },
+        &recorder);
+    ASSERT_TRUE(sources.Start());
+    sources.PollAt(1000);
+    EXPECT_EQ(gpu, (std::vector<MetricMask>{MetricBit(kGpuTemperature), MetricBit(kGpuPackagePower)}));
+    EXPECT_EQ(cpu, (std::vector<MetricMask>{kCpuClockMetrics})) << "two values of one read must not cost two";
+    const auto snapshot = sources.GetSnapshot();
+    EXPECT_TRUE(snapshot.gpuTemperature.valid);
+    EXPECT_TRUE(snapshot.gpuPackagePower.valid);
+    EXPECT_TRUE(snapshot.cpuMaxCoreClock.valid);
+
+    const auto reads = recorder.Current();
+    const auto& temperature = reads[static_cast<size_t>(times::Read::GpuTemperature)];
+    EXPECT_EQ(temperature.samples, 1u);
+    EXPECT_EQ(temperature.source, static_cast<uint32_t>(times::Source::Nvml));
+    EXPECT_EQ(temperature.metrics, MetricBit(kGpuTemperature));
+    const auto& clocks = reads[static_cast<size_t>(times::Read::CpuCoreClock)];
+    EXPECT_EQ(clocks.samples, 1u);
+    EXPECT_EQ(clocks.source, static_cast<uint32_t>(times::Source::Windows));
+    EXPECT_EQ(clocks.metrics, kCpuClockMetrics);
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::CpuMaxCoreClock)].samples, 0u);
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::GpuFan)].samples, 0u) << "nobody read it";
 }
 
 TEST(NativeSensorSourcesTest, NothingIsOpenedWhenSensorsAreOffOrLeftToTheLibrary) {

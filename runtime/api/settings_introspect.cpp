@@ -16,27 +16,6 @@
 #include <utility>
 #include <vector>
 
-namespace ce::capi {
-namespace {
-
-// The one buffer contract of every writer here: a NULL json only queries *needed (and answers CE_OK), a buffer
-// that is too small answers CE_E_BUFFER_TOO_SMALL with *needed set, and a buffer that fits receives the document
-// with its terminator. *needed counts the terminator.
-ce_status_t WriteJsonDocument(const std::string& document, char* json, size_t capacity, size_t* needed) {
-    const size_t required = document.size() + 1;
-    if (needed)
-        *needed = required;
-    if (!json)
-        return CE_OK;
-    if (capacity < required)
-        return CE_E_BUFFER_TOO_SMALL;
-    std::memcpy(json, document.c_str(), required);
-    return CE_OK;
-}
-
-}  // namespace
-}  // namespace ce::capi
-
 extern "C" ce_status_t ce_settings_describe(char* json, size_t capacity, size_t* needed) {
     return ce::capi::RunGuarded("ce_settings_describe", [&]() -> ce_status_t {
         std::string document;

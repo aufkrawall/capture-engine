@@ -36,6 +36,7 @@ constexpr std::string_view kReadyPrefix = "CE_LHM_READY";
 constexpr std::string_view kSamplePrefix = "CE_LHM_SAMPLE";
 constexpr std::string_view kErrorPrefix = "CE_LHM_ERROR";
 constexpr std::string_view kNoticePrefix = "CE_LHM_NOTICE";
+constexpr std::string_view kReadTimesPrefix = "CE_LHM_TIMES";
 constexpr size_t kMaximumBufferedOutput = 64 * 1024;
 
 bool IsAsciiAlphaNumeric(unsigned char ch) {
@@ -202,6 +203,18 @@ bool ParseBridgeMessage(std::string_view line, BridgeMessage& message) {
         message.detail.assign(fields[1]);
         return true;
     }
+    if (fields.size() == 4 && fields[0] == kReadTimesPrefix) {
+        uint32_t* const targets[] = {&message.snapshot.readTimes.cpuUs, &message.snapshot.readTimes.gpuUs,
+                                     &message.snapshot.readTimes.hotspotUs};
+        for (size_t index = 0; index < std::size(targets); ++index) {
+            if (fields[index + 1] != "-" && !ce::TryParseUInt32(fields[index + 1], *targets[index])) {
+                message = {};
+                return false;
+            }
+        }
+        message.kind = BridgeMessageKind::ReadTimes;
+        return true;
+    }
     if (fields.size() != kSampleFieldCount || fields[0] != kSamplePrefix)
         return false;
 
@@ -220,6 +233,13 @@ bool ParseBridgeMessage(std::string_view line, BridgeMessage& message) {
     message.kind = BridgeMessageKind::Sample;
     message.snapshot = std::move(snapshot);
     return true;
+}
+
+std::string BuildReadTimesLine(const BridgeReadTimes& times) {
+    std::string line(kReadTimesPrefix);
+    for (const uint32_t us : {times.cpuUs, times.gpuUs, times.hotspotUs})
+        line += us == BridgeReadTimes::kNotRead ? "\t-" : "\t" + std::to_string(us);
+    return line;
 }
 
 bool IsSnapshotFresh(const HardwareSensorSnapshot& snapshot, uint64_t nowTickMs, uint32_t pollIntervalMs) {
@@ -267,6 +287,7 @@ struct LibreHardwareMonitorPlugin::Impl {
             Shutdown();
         snapshot.Clear();
         outputBuffer.clear();
+        readTimes = {};
         rejectedMessages = 0;
         readyLogged = false;
         exitLogged = false;
@@ -523,6 +544,8 @@ struct LibreHardwareMonitorPlugin::Impl {
                 const char* description = DescribeHotspotToken(message.detail);
                 LogInfo("[Sensors:LHM] GPU hotspot: %s%s%s", message.detail.c_str(), description ? " - " : "",
                         description ? description : "");
+            } else if (message.kind == BridgeMessageKind::ReadTimes) {
+                readTimes = message.snapshot.readTimes;
             } else if (message.kind == BridgeMessageKind::Sample) {
                 if (!readyLogged) {
                     ++rejectedMessages;
@@ -532,6 +555,7 @@ struct LibreHardwareMonitorPlugin::Impl {
                     continue;
                 }
                 message.snapshot.receivedTickMs = GetTickCount64();
+                message.snapshot.readTimes = std::exchange(readTimes, {});
                 LogSelectedSensors(message.snapshot);
                 snapshot.Store(std::move(message.snapshot));
                 if (samplesObserved < kElevationHintSampleCount)
@@ -565,6 +589,7 @@ struct LibreHardwareMonitorPlugin::Impl {
     HANDLE shutdownEvent = nullptr;
     HANDLE job = nullptr;
     SensorSnapshotCache snapshot;
+    BridgeReadTimes readTimes;  // of the sample that is still to come
     SensorSnapshotDiagnostics snapshotDiagnostics;
     std::string outputBuffer;
     uint32_t rejectedMessages = 0;

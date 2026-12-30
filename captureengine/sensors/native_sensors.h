@@ -20,6 +20,10 @@
 
 struct HardwareSensorsConfig;
 
+namespace ce::sensor_times {
+class Recorder;
+}
+
 namespace ce::hardware_sensors {
 
 // Bit per metric index of policy::kMetrics (cpu_max_core_clock included).
@@ -34,6 +38,8 @@ public:
     virtual MetricMask Metrics() const = 0;
     // Reads the `wanted` ones of its metrics, and nothing else, into `snapshot`; a failed read leaves a value invalid.
     virtual void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) = 0;
+    // The metrics one read yields together with `metric`: asked for one by one they would cost it several times.
+    virtual MetricMask ReadTogether(size_t metric) const { return MetricBit(metric); }
     // The bridge sensor of a metric this provider does not read but whose place it knows, else empty. Naming it spares
     // the bridge the search through all of the GPU's sensors.
     virtual std::string BridgeSensor(size_t metric) const {
@@ -105,7 +111,9 @@ std::string DescribeSourcePlan(const SourcePlan& plan, const std::vector<std::st
 class HardwareSensorSources {
 public:
     using ProviderFactory = std::function<std::vector<std::unique_ptr<NativeSensorProvider>>(MetricMask wanted)>;
-    explicit HardwareSensorSources(const HardwareSensorsConfig& config, ProviderFactory factory = {});
+    // `times`, when given, learns how long every read takes and must outlive this object.
+    explicit HardwareSensorSources(const HardwareSensorsConfig& config, ProviderFactory factory = {},
+                                   ce::sensor_times::Recorder* times = nullptr);
     ~HardwareSensorSources();
     HardwareSensorSources(const HardwareSensorSources&) = delete;
     HardwareSensorSources& operator=(const HardwareSensorSources&) = delete;

@@ -308,8 +308,11 @@ TEST(ElevationProtocolTest, ServiceSamplesPreserveSequenceSelectorsAndAcquisitio
     snapshot.cpuTemperature = {42.0f, true, "/amdcpu/0/temperature/0"};
     snapshot.cpuCoreClock = {4800.0f, true, "/ce/cpu/clock/cores_average_8"};
     snapshot.cpuMaxCoreClock = {5200.0f, true, "/ce/cpu/clock/maximum"};
+    snapshot.readTimes.cpuUs = 9000;
     const SensorSample sample = MakeSensorSample(snapshot);
     EXPECT_EQ(sample.sampledTickMs, 1234);
+    // A client that knows no read times reads up to the first terminator, which is the sample alone.
+    EXPECT_STREQ(sample.line.data() + std::strlen(sample.line.data()) + 1, "CE_LHM_TIMES\t9000\t-\t-");
     ce::hardware_sensors::BridgeMessage message;
     ASSERT_TRUE(ce::hardware_sensors::ParseBridgeMessage(sample.line.data(), message));
     EXPECT_EQ(message.snapshot.sequence, 7);

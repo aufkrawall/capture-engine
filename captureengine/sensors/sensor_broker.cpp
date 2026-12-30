@@ -105,6 +105,14 @@ void SensorBrokerBackend::PollSample() {
         return;
     }
     message.snapshot.receivedTickMs = sample.sampledTickMs;
+    const char* const limit = sample.line.data() + sample.line.size();
+    const char* const times = end + 1;
+    const char* const timesEnd =
+        times < limit ? static_cast<const char*>(std::memchr(times, 0, static_cast<size_t>(limit - times))) : nullptr;
+    BridgeMessage timing;
+    if (timesEnd && ParseBridgeMessage(std::string_view(times, static_cast<size_t>(timesEnd - times)), timing) &&
+        timing.kind == BridgeMessageKind::ReadTimes)
+        message.snapshot.readTimes = timing.snapshot.readTimes;
     snapshot_.Store(std::move(message.snapshot));
 }
 

@@ -139,6 +139,25 @@ TEST(HardwareSensorBridgeTest, RejectsUnreadableZeroRailsButKeepsAStoppedFan) {
     EXPECT_TRUE(message.snapshot.gpuFan.valid);
 }
 
+TEST(HardwareSensorBridgeTest, ReadTimesTravelInALineOfTheirOwn) {
+    ce::hardware_sensors::BridgeReadTimes times;
+    times.cpuUs = 12400;
+    times.hotspotUs = 0;
+    const std::string line = ce::hardware_sensors::BuildReadTimesLine(times);
+    EXPECT_EQ(line, "CE_LHM_TIMES\t12400\t-\t0");
+    ce::hardware_sensors::BridgeMessage message;
+    ASSERT_TRUE(ce::hardware_sensors::ParseBridgeMessage(line, message));
+    EXPECT_EQ(message.kind, ce::hardware_sensors::BridgeMessageKind::ReadTimes);
+    EXPECT_EQ(message.snapshot.readTimes.cpuUs, 12400u);
+    EXPECT_EQ(message.snapshot.readTimes.gpuUs, ce::hardware_sensors::BridgeReadTimes::kNotRead);
+    EXPECT_EQ(message.snapshot.readTimes.hotspotUs, 0u);
+    for (const char* invalid : {"CE_LHM_TIMES\t1\t2", "CE_LHM_TIMES\t1\t2\t3\t4", "CE_LHM_TIMES\t-1\t2\t3",
+                                "CE_LHM_TIMES\t1\tx\t3", "CE_LHM_TIMES\t1\t2\t99999999999"}) {
+        EXPECT_FALSE(ce::hardware_sensors::ParseBridgeMessage(invalid, message)) << invalid;
+        EXPECT_EQ(message.kind, ce::hardware_sensors::BridgeMessageKind::Invalid);
+    }
+}
+
 // A shorter line is the previous five-metric wire format. It must be rejected
 // outright rather than parsed into shifted fields.
 TEST(HardwareSensorBridgeTest, RejectsTheSupersededNarrowerSampleFormat) {

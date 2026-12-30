@@ -382,6 +382,9 @@ public:
     virtual AudioLevels ReadAudioLevels() { return {}; }
     virtual ListenOutcome ListenToMicrophone(std::string_view) { return ListenOutcome::Failed; }
 
+    // How long each sensor takes to answer, as ce_sensors_read_times writes it; empty when the runtime does not answer.
+    virtual std::string ReadSensorTimes() { return {}; }
+
     // One frame from a capture device (ce_camera_preview_frame, the Recording page's Face camera tab). `device` is the
     // id from ce_enumerate_cameras the route resolved the row's text to: "" is the camera the settings name, which is
     // what the route sends for the row's absent, empty or "default" value, and anything else is the id of the row the

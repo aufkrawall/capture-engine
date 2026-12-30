@@ -23,7 +23,8 @@ static_assert(kWidgetCount == 13, "the editor implements thirteen widgets");
 // from the current settings draft, and the Audio page's games, track overview and further devices
 // (assets/js/audio_cards.js) and its connected devices with their levels (assets/js/audio_levels.js), whose sources
 // are families and profiles rather than keys a layout can name. "platform_setup" is the tray menu's setup items
-// (assets/js/platform_setup.js), which live in Windows and not in the settings file. The second
+// (assets/js/platform_setup.js), which live in Windows and not in the settings file, and "sensor_times" how long the
+// sensors take to answer (assets/js/sensor_times.js). The second
 // group is a presentation of the rows the card names, so those cards do carry rows and the page lays them out its own
 // way (assets/js/enhancements_views.js): a grid of presets and an ordered load list. The Unreal Engine 5 ladder needs
 // no source of its own: it is the "ladder" widget, one row rendered as an ordered list of the levels the schema
@@ -32,7 +33,7 @@ constexpr const char* kShellPageSources[] = {"prefs",           "file",         
                                              "overlay_preview", "camera_preview", "replay_estimator",
                                              "settings_text",   "session_logs",   "redacted_summary",
                                              "audio_apps",      "audio_tracks",   "audio_devices",
-                                             "audio_levels",    "platform_setup"};
+                                             "audio_levels",    "platform_setup", "sensor_times"};
 constexpr const char* kRowPageSources[] = {"dlss_matrix", "third_party_list"};
 constexpr size_t kShellPageSourceCount = sizeof(kShellPageSources) / sizeof(kShellPageSources[0]);
 constexpr size_t kRowPageSourceCount = sizeof(kRowPageSources) / sizeof(kRowPageSources[0]);

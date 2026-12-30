@@ -364,6 +364,7 @@ public:
     }
     std::vector<CameraEntry> EnumerateCameras() override { return detail::EnumerateCamerasCapi(); }
     DeviceInventory EnumerateDevices() override { return detail::EnumerateDevicesCapi(); }
+    std::string ReadSensorTimes() override { return detail::ReadSensorTimesCapi(runtime_); }
     AudioLevels ReadAudioLevels() override { return audio_levels_.Read(); }
     ListenOutcome ListenToMicrophone(std::string_view id) override {
         const ListenOutcome outcome = audio_levels_.Listen(id);

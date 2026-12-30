@@ -31,7 +31,7 @@ extern "C" {
 #endif
 
 #define CE_API_VERSION_MAJOR 2u
-#define CE_API_VERSION_MINOR 5u
+#define CE_API_VERSION_MINOR 6u
 #define CE_API_VERSION ((CE_API_VERSION_MAJOR << 16) | CE_API_VERSION_MINOR)
 
 typedef int32_t ce_status_t;
@@ -448,6 +448,19 @@ typedef struct ce_setup_status {
 CE_API ce_status_t ce_setup_request(ce_runtime_t* rt, int32_t action, ce_request_t* out);
 /* Any thread. Reads the OS state of each item; no request is in flight for it. */
 CE_API ce_status_t ce_setup_get_status(ce_runtime_t* rt, ce_setup_status_t* out);
+
+/* ---- Sensor read times (API 2.6) ------------------------------------------------------ */
+/* How long the sensors helper takes to read each value the settings ask for, over its last 60 reads, as JSON:
+ * {"available":true,"poll_interval_ms":1000,"age_ms":300,
+ *  "reads":[{"name":"gpu_fan","source":"windows|nvml|nvapi|library","values":["gpu_fan"],
+ *            "last_us":310,"typical_us":300,"highest_us":900,"samples":60}]}
+ * "typical_us" is the median, "values" the [HardwareSensors] values one read serves ("library_cpu" and "library_gpu"
+ * are everything LibreHardwareMonitor reads of the CPU or GPUs at once), empty for the usage values. "age_ms" is
+ * absent before the first reading. {"available":false} while no sensors helper runs.
+ * A call also asks the helper to read for the next five seconds although no game is running, so a client that calls
+ * about once a second watches live times; usage values are only read for a game. Buffer contract:
+ * ce_settings_describe. Any thread. */
+CE_API ce_status_t ce_sensors_read_times(ce_runtime_t* rt, char* json, size_t capacity, size_t* needed);
 
 /* ---- Monitors ----------------------------------------------------------------------- */
 typedef struct ce_monitor_info {

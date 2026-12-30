@@ -42,6 +42,18 @@ Primary sources:
   not read either (`UpdateSystemMetrics(readGpuLoad)`), so benchmark reports lack it then. Native values are read once per `poll_interval_ms`
   on a fixed grid (`HardwareSensorSources::PollAt`); before, every 500 ms.
 
+## Read times (2026-12-31)
+
+- `common/ipc/sensor_read_times.h`: the sensors helper times every read (`Recorder`, median and highest of the last 60) and
+  publishes them in a mapping of its own, `SensorTimes_<controller pid>`; the hook's shared memory is unchanged. The runtime
+  reads it (`ce_sensors_read_times`, API 2.6), the page shows it (`GET /api/v1/diagnostics/sensor_times`, `js/sensor_times.js`).
+- A look sets `wantedUntilMs` (5 s ahead); the helper then opens and reads the sensors without a game. Usage values need a game.
+- Native metrics are read one `Sample` call each; `ReadTogether` names those that share a read (the two CPU clocks). The
+  library's times are per hardware part and travel as `CE_LHM_TIMES\t<cpu>\t<gpu>\t<hotspot>` before a sample. The elevation
+  service puts that line behind the terminator of its sample line, so service and client of different age still work.
+- Log: `[Sensors] Read times (typical/highest us): ...` beside the 30 s summary.
+- A sensor that never answers is asked only every 30th time; the skipped turns count as ~0 ms.
+
 ## Host telemetry and adapter identity
 
 - GPU and VRAM polling is out of process and does not depend on whether the game uses DirectDraw, DX6/DX7, or a modern API. The old-API failure was adapter identification: the host previously ignored its target PID and required a nonzero hook-published LUID before initializing or filtering GPU counters.

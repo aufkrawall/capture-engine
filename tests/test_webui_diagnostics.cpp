@@ -148,6 +148,21 @@ struct Fixture {
 
 }  // namespace
 
+TEST(WebUiDiagnostics, TheSensorTimesAreTheRuntimesOwnDocument) {
+    Fixture fixture;
+    EXPECT_EQ(fixture.Get(api::kSensorTimesPath).status, 503) << "no answer from the runtime";
+    fixture.runtime.sensor_times = R"({"available":true,"reads":[]})";
+    const HttpResponse response = fixture.Get(api::kSensorTimesPath);
+    EXPECT_EQ(response.status, 200);
+    EXPECT_EQ(response.body, fixture.runtime.sensor_times);
+    const int reads = fixture.runtime.sensor_times_reads;
+    HttpRequest head;
+    head.method = "HEAD";
+    HttpResponse out;
+    EXPECT_TRUE(fixture.routes.Handle(head, api::kSensorTimesPath, RouteContext{}, out));
+    EXPECT_EQ(fixture.runtime.sensor_times_reads, reads) << "asking keeps the sensors reading; HEAD must not";
+}
+
 TEST(WebUiDiagnostics, AFailedLoadOfThePageLeavesOneBoundedLogLine) {
     Fixture fixture;
     EXPECT_EQ(fixture.Report(R"json({"detail":"missing: store.js (reloads: 1)"})json").status, 200);

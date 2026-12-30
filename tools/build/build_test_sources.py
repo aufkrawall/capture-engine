@@ -31,7 +31,7 @@ TESTS_ONLY_RUNTIME_SOURCES = (
     "setup_actions.cpp",
     "session_claim.cpp", "diagnostics_session.cpp",
     "engine_setup.cpp",
-    "engine_telemetry.cpp", "session_readings.cpp", "stuck_gpu_scheduling.cpp", "output_volume.cpp",
+    "engine_telemetry.cpp", "session_readings.cpp", "stuck_gpu_scheduling.cpp", "sensor_read_times.cpp", "output_volume.cpp",
     "engine_capture.cpp", "engine_recording.cpp",
 )
 
@@ -56,6 +56,7 @@ RUNTIME_FOUNDATION_TEST_SOURCES = (
     "runtime/api/runtime_preview.cpp",
     "runtime/api/device_lists.cpp",
     "runtime/api/settings_introspect.cpp",
+    "runtime/api/runtime_sensors.cpp",
     "runtime/api/runtime_commands.cpp",
     "runtime/api/runtime_events.cpp",
     "runtime/api/runtime_log.cpp",

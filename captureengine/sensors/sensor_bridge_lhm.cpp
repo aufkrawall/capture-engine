@@ -7,6 +7,7 @@
 
 #include "clr_interop.h"
 #include "cpu_clock_policy.h"
+#include "common/ipc/sensor_read_times.h"
 #include "gpu_hotspot.h"
 
 namespace ce::hardware_sensors {
@@ -100,6 +101,8 @@ struct LibreHardwareMonitorSession::Impl {
     bool NeedsSensorType(int32_t sensorType) const;
     void AddHotspot(const std::vector<GpuLoadCandidate>& gpus, size_t activeGpu, bool automatic,
                     std::vector<SensorCandidate>& candidates);
+    BridgeReadTimes readTimes;
+    std::optional<float> ReadHotspot(const std::string& hardwareIdentifier);
 };
 
 namespace {
@@ -353,7 +356,7 @@ void LibreHardwareMonitorSession::Impl::AddHotspot(const std::vector<GpuLoadCand
     }
     if (gpu == kNoSelection)
         return;
-    const std::optional<float> value = hotspotReader->Read(gpus[gpu].identifier);
+    const std::optional<float> value = ReadHotspot(gpus[gpu].identifier);
     if (!value)
         return;
     SensorCandidate candidate;
@@ -501,8 +504,16 @@ bool LibreHardwareMonitorSession::Sample(MetricReading* readings, std::string& f
         return false;
     }
     impl_->DrainHardwareEvents();
-    for (const HardwareRoot& root : impl_->roots)
+    impl_->readTimes = {};
+    const auto addTime = [](uint32_t& total, const ce::sensor_times::Stopwatch& watch) {
+        total = (total == BridgeReadTimes::kNotRead ? 0 : total) + watch.ElapsedUs();
+    };
+    for (const HardwareRoot& root : impl_->roots) {
+        const ce::sensor_times::Stopwatch watch;
         impl_->UpdateTree(root.object, 0);
+        if (root.isCpu || root.isGpu)
+            addTime(root.isCpu ? impl_->readTimes.cpuUs : impl_->readTimes.gpuUs, watch);
+    }
 
     // Exact selectors may name a sensor on any GPU; automatic selectors follow
     // the active one, which keeps a multi-GPU system from reporting an idle
@@ -512,14 +523,17 @@ bool LibreHardwareMonitorSession::Sample(MetricReading* readings, std::string& f
     std::vector<GpuLoadCandidate> gpuCandidates;
     std::vector<std::vector<TypedSensor>> perGpuSensors;
     for (const HardwareRoot& root : impl_->roots) {
+        const ce::sensor_times::Stopwatch watch;
         if (root.isCpu) {
             impl_->CollectSensors(root.object, 0, cpuSensors);
+            addTime(impl_->readTimes.cpuUs, watch);
             continue;
         }
         if (!root.isGpu)
             continue;
         std::vector<TypedSensor> sensors;
         impl_->CollectSensors(root.object, 0, sensors);
+        addTime(impl_->readTimes.gpuUs, watch);
         GpuLoadCandidate candidate;
         candidate.identifier = root.identifier;
         for (const TypedSensor& sensor : sensors) {
@@ -555,7 +569,7 @@ bool LibreHardwareMonitorSession::Sample(MetricReading* readings, std::string& f
         const std::string& selector = impl_->selectors.values[metric];
         if (metric == policy::kGpuHotspotMetric && impl_->hotspotOnlyHardware) {
             SensorCandidate hotspot;
-            if (const std::optional<float> value = impl_->hotspotReader->Read(*impl_->hotspotOnlyHardware)) {
+            if (const std::optional<float> value = impl_->ReadHotspot(*impl_->hotspotOnlyHardware)) {
                 hotspot.value = *value;
                 hotspot.hasValue = true;
                 hotspot.identifier = GpuHotspotReader::SensorIdentifier(*impl_->hotspotOnlyHardware);
@@ -600,6 +614,17 @@ bool LibreHardwareMonitorSession::Sample(MetricReading* readings, std::string& f
     }
     failureToken.clear();
     return true;
+}
+
+std::optional<float> LibreHardwareMonitorSession::Impl::ReadHotspot(const std::string& hardwareIdentifier) {
+    const ce::sensor_times::Stopwatch watch;
+    const std::optional<float> value = hotspotReader->Read(hardwareIdentifier);
+    readTimes.hotspotUs = watch.ElapsedUs();
+    return value;
+}
+
+const BridgeReadTimes& LibreHardwareMonitorSession::ReadTimes() const {
+    return impl_->readTimes;
 }
 
 std::optional<std::string> LibreHardwareMonitorSession::TakeNotice() {

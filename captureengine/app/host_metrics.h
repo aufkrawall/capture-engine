@@ -14,6 +14,9 @@
 namespace ce::hardware_sensors {
 struct HardwareSensorSnapshot;
 }
+namespace ce::sensor_times {
+class Recorder;
+}
 
 #ifdef _MSC_VER
 #pragma comment(lib, "pdh.lib")
@@ -98,10 +101,12 @@ GpuLoadDiagnosticsSnapshot GetLastGpuLoadDiagnostics();
 // Main update function called by CaptureEngine loop
 // targetPid: The process ID we are capturing (to filter GPU usage if possible)
 // knownLuid: A directly observed capture/hook adapter, or zero for process-engine inference.
+// times: when given, learns how long each of the reads took.
 // readGpuLoad: false leaves the GPU load unread and invalid, for a hidden GPU display.
 void UpdateSystemMetrics(
     SharedMemoryLayout* shm, uint32_t targetPid, int64_t knownLuid,
     metrics_policy::AdapterResolutionSource knownSource,
-    const ce::hardware_sensors::HardwareSensorSnapshot& hardwareSensors, bool readGpuLoad);
+    const ce::hardware_sensors::HardwareSensorSnapshot& hardwareSensors, bool readGpuLoad,
+    ce::sensor_times::Recorder* times = nullptr);
 
 }  // namespace scan_host

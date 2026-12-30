@@ -78,4 +78,16 @@ bool Utf8ToWideStrict(std::string_view text, std::wstring& out) {
     return true;
 }
 
+ce_status_t WriteJsonDocument(const std::string& document, char* json, size_t capacity, size_t* needed) {
+    const size_t required = document.size() + 1;
+    if (needed)
+        *needed = required;
+    if (!json)
+        return CE_OK;
+    if (capacity < required)
+        return CE_E_BUFFER_TOO_SMALL;
+    std::memcpy(json, document.c_str(), required);
+    return CE_OK;
+}
+
 }  // namespace ce::capi

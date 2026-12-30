@@ -25,6 +25,7 @@ constexpr std::string_view kLogsRoute = kLogsPath.substr(1);
 constexpr std::string_view kLogFilesRoute = kLogFilesPath.substr(1);
 constexpr std::string_view kLogTailRoute = kLogTailPath.substr(1);
 constexpr std::string_view kSummaryRoute = kSummaryPath.substr(1);
+constexpr std::string_view kSensorTimesRoute = kSensorTimesPath.substr(1);
 constexpr std::string_view kPageProblemRoute = kPageProblemPath.substr(1);
 
 // The file types a log viewer shows as text; a dump or a capture is not one.
@@ -145,7 +146,7 @@ bool WebUiDiagnosticsRoutes::Handle(const HttpRequest& request, std::string_view
         return true;
     }
     const bool known = path == kConfigRoute || path == kLogsRoute || path == kLogFilesRoute || path == kLogTailRoute ||
-                       path == kSummaryRoute;
+                       path == kSummaryRoute || path == kSensorTimesRoute;
     if (!known)
         return false;
     if (request.method != "GET" && request.method != "HEAD") {
@@ -160,9 +161,22 @@ bool WebUiDiagnosticsRoutes::Handle(const HttpRequest& request, std::string_view
         HandleFiles(request, out);
     else if (path == kLogTailRoute)
         HandleTail(request, out);
+    else if (path == kSensorTimesRoute)
+        HandleSensorTimes(request, out);
     else
         HandleSummary(context, out);
     return true;
+}
+
+void WebUiDiagnosticsRoutes::HandleSensorTimes(const HttpRequest& request, HttpResponse& out) {
+    std::string document = request.method == "GET" ? runtime_.ReadSensorTimes() : std::string();
+    if (request.method == "GET" && document.empty()) {
+        WebUiRouter::WriteError(out, 503, kUnavailableCode, "Capture Engine did not answer. Try again in a moment.");
+        return;
+    }
+    out.status = 200;
+    out.SetHeader("Content-Type", "application/json; charset=utf-8");
+    out.body = std::move(document);
 }
 
 void WebUiDiagnosticsRoutes::HandlePageProblem(const HttpRequest& request, HttpResponse& out) {

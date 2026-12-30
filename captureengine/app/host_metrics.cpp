@@ -7,6 +7,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "common/ipc/sensor_read_times.h"
 #include "common/logging/logging.h"
 #include "gpu_engine_breakdown.h"
 #include "host_metrics_policy.h"
@@ -344,9 +345,18 @@ void ObserveGpuEngineBreakdown(HostMetricsState& state, const std::vector<GpuEng
 
 void UpdateSystemMetrics(SharedMemoryLayout* shm, uint32_t targetPid, int64_t knownLuid,
                          metrics_policy::AdapterResolutionSource knownSource,
-                         const ce::hardware_sensors::HardwareSensorSnapshot& hardwareSensors, bool readGpuLoad) {
+                         const ce::hardware_sensors::HardwareSensorSnapshot& hardwareSensors, bool readGpuLoad,
+                         ce::sensor_times::Recorder* times) {
     if (!shm)
         return;
+    using ce::sensor_times::Read;
+    const auto timed = [times](Read read, auto&& work) {
+        const ce::sensor_times::Stopwatch watch;
+        auto result = work();
+        if (times)
+            times->Add(read, ce::sensor_times::Source::Windows, 0, watch.ElapsedUs());
+        return result;
+    };
 
     std::lock_guard<std::mutex> lock(g_MetricsMutex);
     g_HostMetrics.Initialize(targetPid != 0 || knownLuid != 0);
@@ -356,7 +366,8 @@ void UpdateSystemMetrics(SharedMemoryLayout* shm, uint32_t targetPid, int64_t kn
     float ramUsage = shm->systemMetrics.ramUsage.load(std::memory_order_relaxed);
     uint32_t maxCoreLoad = shm->systemMetrics.maxCoreLoad.load(std::memory_order_relaxed);
 
-    if (g_HostMetrics.pdhInitialized && PdhCollectQueryData(g_HostMetrics.cpuQuery) == ERROR_SUCCESS) {
+    if (g_HostMetrics.pdhInitialized &&
+        timed(Read::CpuUsage, [] { return PdhCollectQueryData(g_HostMetrics.cpuQuery); }) == ERROR_SUCCESS) {
         PDH_FMT_COUNTERVALUE value = {};
         if (PdhGetFormattedCounterValue(g_HostMetrics.cpuCounter, PDH_FMT_DOUBLE, nullptr, &value) == ERROR_SUCCESS &&
             IsPdhValueValid(value.CStatus)) {
@@ -366,14 +377,15 @@ void UpdateSystemMetrics(SharedMemoryLayout* shm, uint32_t targetPid, int64_t kn
 
     MEMORYSTATUSEX memInfo = {};
     memInfo.dwLength = sizeof(MEMORYSTATUSEX);
-    if (GlobalMemoryStatusEx(&memInfo)) {
+    if (timed(Read::MemoryUsage, [&] { return GlobalMemoryStatusEx(&memInfo); })) {
         ramUsage = static_cast<float>(static_cast<double>(memInfo.ullTotalPhys - memInfo.ullAvailPhys) /
                                       (1024.0 * 1024.0 * 1024.0));
     }
 
     std::vector<GpuEngineValue> gpuValues;
     std::vector<metrics_policy::GpuEngineSample> processSamples;
-    const bool gpuCounterRead = ReadGpuEngineValues(g_HostMetrics, gpuValues, processSamples);
+    const bool gpuCounterRead =
+        timed(Read::GpuEngines, [&] { return ReadGpuEngineValues(g_HostMetrics, gpuValues, processSamples); });
 
     if (g_HostMetrics.processResolvedPid != targetPid) {
         g_HostMetrics.processResolvedPid = targetPid;
@@ -420,7 +432,8 @@ void UpdateSystemMetrics(SharedMemoryLayout* shm, uint32_t targetPid, int64_t kn
         // adapter-wide node running time (D3DKMTQueryStatistics) over PDH
         // \GPU Engine(*), avoiding both HAGS/DX9 per-process 0%<->100% jumps
         // and FIFO-VSync queue-wait inflation.
-        const GpuLoadReading nativeReading = g_HostMetrics.gpuLoadSampler.SampleAdapter(adapter.adapterLuid);
+        const GpuLoadReading nativeReading = timed(
+            Read::GpuUsage, [&] { return g_HostMetrics.gpuLoadSampler.SampleAdapter(adapter.adapterLuid); });
         metrics_policy::GpuLoadStabilizerOutput stabilized;
         if (nativeReading.valid) {
             activeGpuLoadSource = nativeReading.source;
@@ -507,8 +520,11 @@ void UpdateSystemMetrics(SharedMemoryLayout* shm, uint32_t targetPid, int64_t kn
     if (NtQuerySystemInformation && numProcs > 0) {
         std::vector<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION> currCpuInfo(numProcs);
         ULONG len = 0;
-        if (NtQuerySystemInformation(SystemProcessorPerformanceInformation, currCpuInfo.data(),
-                                     sizeof(SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION) * numProcs, &len) >= 0) {
+        const NTSTATUS status = timed(Read::CoreUsage, [&] {
+            return NtQuerySystemInformation(SystemProcessorPerformanceInformation, currCpuInfo.data(),
+                                            sizeof(SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION) * numProcs, &len);
+        });
+        if (status >= 0) {
             float currentMaxCoreLoad = 0.0f;
             if (!prevCpuInfo.empty() && prevCpuInfo[0].IdleTime.QuadPart != 0) {
                 for (int i = 0; i < numProcs; ++i) {
@@ -534,7 +550,8 @@ void UpdateSystemMetrics(SharedMemoryLayout* shm, uint32_t targetPid, int64_t kn
         vramTotal = g_HostMetrics.QueryVRAMTotalFromDXGI(static_cast<int32_t>(low), static_cast<int32_t>(high));
 
     uint64_t vramUsed = 0;
-    const bool vramCounterRead = ReadVramUsage(g_HostMetrics, adapter.adapterLuid, vramUsed);
+    const bool vramCounterRead =
+        timed(Read::VramUsage, [&] { return ReadVramUsage(g_HostMetrics, adapter.adapterLuid, vramUsed); });
     // The instance backing this counter disappears for a poll or two whenever a
     // process goes briefly idle. VRAM in use does not drop to nothing with it,
     // so the last reading is held across a bounded run of absences instead of

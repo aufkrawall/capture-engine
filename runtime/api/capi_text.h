@@ -10,6 +10,11 @@
 
 namespace ce::capi {
 
+// The one buffer contract of every JSON writer here: a NULL json only queries *needed (and answers CE_OK), a buffer
+// that is too small answers CE_E_BUFFER_TOO_SMALL with *needed set, and a buffer that fits receives the document
+// with its terminator. *needed counts the terminator.
+ce_status_t WriteJsonDocument(const std::string& document, char* json, size_t capacity, size_t* needed);
+
 // Limits of client text, in UTF-8 bytes. A command string is input the engine acts on, so an over-long one is
 // refused; log text is only shortened, because a truncated line still tells what happened.
 inline constexpr size_t kMaxReasonBytes = 1024;

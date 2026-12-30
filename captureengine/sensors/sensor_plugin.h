@@ -19,6 +19,14 @@ struct SensorValue {
     std::string identifier;
 };
 
+// How long the bridge took for one sample, in microseconds, by what it reads at once.
+struct BridgeReadTimes {
+    static constexpr uint32_t kNotRead = UINT32_MAX;
+    uint32_t cpuUs = kNotRead;
+    uint32_t gpuUs = kNotRead;
+    uint32_t hotspotUs = kNotRead;  // the hotspot through PawnIO, not part of gpuUs
+};
+
 struct HardwareSensorSnapshot {
     SensorValue cpuTemperature;
     SensorValue gpuTemperature;
@@ -34,6 +42,7 @@ struct HardwareSensorSnapshot {
     SensorValue cpuMaxCoreClock;
     uint32_t sequence = 0;
     uint64_t receivedTickMs = 0;
+    BridgeReadTimes readTimes;  // only from the bridge
 };
 
 // The snapshot member and the configured selector behind each entry of policy::kMetrics, in that order. Everything that
@@ -67,6 +76,8 @@ enum class BridgeMessageKind : uint8_t {
     Error,
     // A state worth one log line; samples continue.
     Notice,
+    // The read times of the sample that follows, in snapshot.readTimes.
+    ReadTimes,
 };
 
 struct BridgeMessage {
@@ -78,6 +89,8 @@ struct BridgeMessage {
 // Parses the deliberately small, tab-delimited protocol emitted by the
 // first-party native bridge. Every field is bounded before it reaches IPC.
 bool ParseBridgeMessage(std::string_view line, BridgeMessage& message);
+// The protocol line of `times`; the elevation service appends it to its sample as well.
+std::string BuildReadTimesLine(const BridgeReadTimes& times);
 bool IsSnapshotFresh(const HardwareSensorSnapshot& snapshot, uint64_t nowTickMs, uint32_t pollIntervalMs);
 
 class LibreHardwareMonitorPlugin {

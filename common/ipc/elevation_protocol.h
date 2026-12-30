@@ -89,6 +89,8 @@ struct SensorRequest {
 
 struct SensorSample {
     uint64_t sampledTickMs = 0;
+    // The bridge's sample line and, behind its terminator, the line of its read times. A client that does not know the
+    // second one stops at the first terminator; from a service that does not send it, it is empty.
     std::array<char, 2048> line{};
 };
 

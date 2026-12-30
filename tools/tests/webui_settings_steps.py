@@ -222,6 +222,23 @@ class SettingsPageSteps:
         wait_until(lambda: self.send("audio headset off") == "OK audio closed", STEP_TIMEOUT_S, "the closed microphone")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Audio page")
 
+    def test_8j2_the_sensor_read_times_are_shown_on_request(self) -> None:
+        self.page.evaluate("location.hash = '#overlay/sensors'")
+        button = f"{BUTTON_JS}('Show read times')"
+        self.page.wait_for(f"Boolean({button})", "the sensor times card")
+        self.assertTrue(self.page.evaluate("document.querySelector('.sensor-times').hidden"),
+                        "nothing is read before it is asked for")
+        self.click("Show read times")
+        self.page.wait_for("document.querySelectorAll('.sensor-times tbody tr').length === 2", "the times")
+        rows = self.page.evaluate("[...document.querySelectorAll('.sensor-times tbody tr')]"
+                                  ".map(r => [...r.children].map(c => c.textContent).join('|'))")
+        self.assertEqual(rows, ["CPU temperature, CPU package power|LibreHardwareMonitor|12.4 ms|31.0 ms",
+                                "GPU fan|NVIDIA driver (NVAPI)|0.31 ms|0.90 ms"], "the slowest first")
+        self.page.evaluate("document.querySelector('.sensor-times').scrollIntoView({block: 'end'})")
+        self.page.screenshot("8j2_sensor_times")
+        self.click("Stop")
+        self.page.wait_for(f"Boolean({button})", "the readings stopped")
+
     def test_8k_the_backup_tab_shows_a_redacted_summary(self) -> None:
         self.page.evaluate("location.hash = '#settings'")
         self.page.wait_for("Boolean(document.querySelector('.tabs__tab'))", "the Settings tabs")

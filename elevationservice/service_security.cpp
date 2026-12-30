@@ -99,6 +99,9 @@ SensorSample MakeSensorSample(const ce::hardware_sensors::HardwareSensorSnapshot
     if (line.size() >= sample.line.size())
         return {};
     std::memcpy(sample.line.data(), line.data(), line.size());
+    const std::string times = ce::hardware_sensors::BuildReadTimesLine(snapshot.readTimes);
+    if (line.size() + 1 + times.size() < sample.line.size())
+        std::memcpy(sample.line.data() + line.size() + 1, times.data(), times.size());
     return sample;
 }
 }  // namespace ce::elevation

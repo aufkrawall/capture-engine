@@ -191,4 +191,7 @@ bool ParseSettingsImportJson(const SettingsReader& settings, std::string_view in
 // settings leave unset stays empty. False when there is no store.
 bool SettingsResolvedPaths(const SettingsReader& settings, std::vector<std::string>& out);
 
+// How long the sensors helper of this process takes for each read, as ce_sensors_read_times documents it.
+std::string SensorReadTimesJson();
+
 }  // namespace ce::engine

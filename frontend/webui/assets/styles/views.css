@@ -279,6 +279,7 @@
 
 .benchmarks__table,
 .benchmarks__sensors,
+.sensor-times,
 .benchmarks__kpi {
     width: 100%;
     border-collapse: collapse;
@@ -289,6 +290,8 @@
 .benchmarks__table td,
 .benchmarks__sensors th,
 .benchmarks__sensors td,
+.sensor-times th,
+.sensor-times td,
 .benchmarks__kpi th,
 .benchmarks__kpi td {
     padding: var(--space-2) var(--space-3);
@@ -299,6 +302,7 @@
 
 .benchmarks__table thead th,
 .benchmarks__sensors thead th,
+.sensor-times thead th,
 .benchmarks__kpi thead th {
     color: var(--text-muted);
     font-size: var(--text-meta);
@@ -308,9 +312,22 @@
 .benchmarks__table tbody tr:last-child td,
 .benchmarks__sensors tbody tr:last-child td,
 .benchmarks__sensors tbody tr:last-child th,
+.sensor-times tbody tr:last-child td,
+.sensor-times tbody tr:last-child th,
 .benchmarks__kpi tbody tr:last-child td,
 .benchmarks__kpi tbody tr:last-child th {
     border-bottom: 0;
+}
+
+.sensor-times tbody th {
+    font-weight: var(--weight-regular, 400);
+}
+
+.sensor-times td:nth-child(n + 3),
+.sensor-times th:nth-child(n + 3) {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
 }
 
 .benchmarks__row input {

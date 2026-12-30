@@ -46,6 +46,7 @@ private:
     void HandleFiles(const HttpRequest& request, HttpResponse& out);
     void HandleTail(const HttpRequest& request, HttpResponse& out);
     void HandleSummary(const RouteContext& context, HttpResponse& out);
+    void HandleSensorTimes(const HttpRequest& request, HttpResponse& out);
     void HandlePageProblem(const HttpRequest& request, HttpResponse& out);
 
     RuntimeFacade& runtime_;

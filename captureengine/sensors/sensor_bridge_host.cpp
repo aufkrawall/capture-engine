@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "sensor_bridge_lhm.h"
+#include "sensor_plugin.h"
 #include "sensor_selection_policy.h"
 
 namespace ce::hardware_sensors {
@@ -202,6 +203,7 @@ int RunBridge(const BridgeArguments& arguments) {
         // Sequence zero marks "no sample yet" in the protocol, so a wrap skips it.
         if (++sequence == 0)
             sequence = 1;
+        WriteProtocolLine(BuildReadTimesLine(session.ReadTimes()));
         WriteProtocolLine(BuildSampleLine(sequence, readings));
         if (WaitForSingleObject(shutdownEvent, arguments.pollIntervalMs) == WAIT_OBJECT_0)
             break;

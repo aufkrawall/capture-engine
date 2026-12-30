@@ -273,6 +273,10 @@ public:
         return devices;
     }
     AudioLevels ReadAudioLevels() override { return audio_levels; }
+    std::string ReadSensorTimes() override {
+        ++sensor_times_reads;
+        return sensor_times;
+    }
     ListenOutcome ListenToMicrophone(std::string_view id) override {
         listened_to.emplace_back(id);
         return listen_outcome;
@@ -312,6 +316,8 @@ public:
     }
 
     AudioLevels audio_levels;
+    std::string sensor_times;
+    int sensor_times_reads = 0;
     ListenOutcome listen_outcome = ListenOutcome::Listening;
     std::vector<std::string> listened_to;
     StatusSnapshot status;

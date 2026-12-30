@@ -2408,6 +2408,12 @@
                   }
                 }
               ]
+            },
+            {
+              "id": "sensor-times",
+              "title": "Sensor read times",
+              "source": "sensor_times",
+              "rows": []
             }
           ]
         }

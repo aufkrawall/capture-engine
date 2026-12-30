@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 
+#include "sensor_plugin.h"
 #include "sensor_selection_policy.h"
 
 namespace ce::hardware_sensors {
@@ -43,6 +44,9 @@ public:
     // Refreshes the hardware tree and resolves every metric. `readings` must
     // hold policy::kMetricCount entries.
     bool Sample(MetricReading* readings, std::string& failureToken);
+
+    // How long the last Sample took, by hardware.
+    const BridgeReadTimes& ReadTimes() const;
 
     // Protocol token for a change in how the GPU hotspot is read (gpu_hotspot.h), once per change.
     std::optional<std::string> TakeNotice();

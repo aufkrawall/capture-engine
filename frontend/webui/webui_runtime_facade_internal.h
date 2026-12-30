@@ -28,6 +28,7 @@ PreviewImage RenderOverlayPreviewCapi(ce_runtime_t* runtime, uint32_t sample, ui
                                       const std::vector<SettingEdit>& draft);
 std::vector<CameraEntry> EnumerateCamerasCapi();
 DeviceInventory EnumerateDevicesCapi();
+std::string ReadSensorTimesCapi(ce_runtime_t* runtime);
 PreviewImage RenderCameraPreviewCapi(ce_runtime_t* runtime, std::string_view device, uint32_t width, uint32_t height);
 
 }  // namespace ce::frontend::webui::detail

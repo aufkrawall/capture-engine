@@ -46,6 +46,7 @@ and `src` here is relative.
 - `js/library_viewer.js` - a screenshot over the whole window, with the other ones a key away.
 - `js/benchmarks_panels.js` - the Benchmarks page's tables and its chart; `js/benchmarks.js` decides what they show.
 - `images/icon.svg` - the browser tab's icon.
+- `js/sensor_times.js` - the Overlay page's Sensor read times card. `ce.sensorTimes.lines` words its rows (no DOM).
 - `js/quick_launch.js` - the Games page's last card: starts a program once, without a profile.
 - `js/store.js` - the editor's state: the layout document, the schema, the snapshot, the draft of each scope, the
   deferred live preview, the diagnostics of a refusal and the apply. `ce.store`.
