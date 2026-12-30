@@ -437,6 +437,7 @@
         connection: function () {
             return connection;
         },
+        session: session,
         status: status,
         prefs: prefs,
         putPrefs: putPrefs,

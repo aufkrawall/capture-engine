@@ -126,6 +126,19 @@
         host.appendChild(els.chip);
     }
 
+    // The version under the brand; in the narrow sidebar, which has no room for words, it is the icon's tooltip.
+    function showVersion() {
+        ce.api.session().then(function (result) {
+            const version = result.ok && result.data ? result.data.appVersion : '';
+            const line = document.getElementById('app-version');
+            const brand = document.getElementById('sidebar-brand');
+            if (!line || !brand || typeof version !== 'string' || version === '') return;
+            line.textContent = 'Version ' + version;
+            line.hidden = false;
+            brand.setAttribute('title', 'Capture Engine ' + version);
+        });
+    }
+
     // Top bar actions --------------------------------------------------------------------------------------------
 
     function renderRecord() {
@@ -229,6 +242,7 @@
         connection = ce.api.connection();
         render();
         load();
+        showVersion();
     }
 
     ce.chrome = {

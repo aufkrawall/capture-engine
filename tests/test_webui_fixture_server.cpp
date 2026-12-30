@@ -654,6 +654,7 @@ int ServeWebUiFixture() {
     MemoryPreferencesStore preferences;
     std::unique_ptr<ce::frontend::webui::WebUiTransport> transport = ce::frontend::webui::MakeWinSockTransport();
     ce::frontend::webui::WebUiServerConfig server_config;
+    server_config.app_version = "1.2.3";
     server_config.segment_cache_root = ce::test_webui_library_browser::SegmentCacheRoot().wstring();
     WebUiServer server(*transport, runtime, preferences, assets, SystemRandomBytes,
                        [](int32_t, const std::string& line) { std::fputs((line + "\n").c_str(), stderr); },

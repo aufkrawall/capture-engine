@@ -232,6 +232,17 @@ class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, She
         right_gap = g["content"]["left"] + g["contentClient"] - g["page"]["right"]
         self.assertAlmostEqual(left_gap, right_gap, delta=2, msg="the page is centred in its column")
 
+    def test_1b_the_sidebar_names_the_version(self) -> None:
+        self.page.wait_for("document.getElementById('app-version')?.hidden === false", "the version")
+        text = self.page.evaluate("document.getElementById('app-version').textContent")
+        self.assertRegex(text, r"^Version \S+$")
+        self.assertEqual(self.page.evaluate("document.getElementById('sidebar-brand').title"),
+                         "Capture Engine " + text.removeprefix("Version "))
+        self.assertTrue(self.page.evaluate(
+            "(() => { const v = document.getElementById('app-version').getBoundingClientRect();"
+            " const b = document.getElementById('sidebar-brand').getBoundingClientRect();"
+            " return v.height > 0 && v.bottom <= b.bottom + 1 && v.right <= b.right; })()"), "inside the brand's box")
+
     def test_5_a_toast_reaches_the_page(self) -> None:
         self.send("toast Replay saved: clip.mp4")
         self.page.wait_for("document.querySelector('.toast')?.textContent === 'Replay saved: clip.mp4'", "the toast")

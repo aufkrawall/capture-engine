@@ -302,6 +302,8 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
   got (`409` for a revision that moved, the `422` diagnostics, `503` for a runtime without a settings store). Closing the
   dialog writes nothing by design, so a `[UI] first_run_done` that is absent from `config.ini` is the same symptom by
   hand; `first_run_done` is also one of the layout's `hidden` keys, so no row can set it either.
+- **Which version is running.** Under the brand in the sidebar (`appVersion` of `api/v1/session`, `js/shell_chrome.js`); in the narrow
+  sidebar it is the icon's tooltip.
 - **A second double click starts a second runtime.** The wake is a posted message; `[WebUI] the running instance
   did not answer the wake` means the message was filtered (UIPI on an elevated tray) or the window class was not
   found.
