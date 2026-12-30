@@ -422,6 +422,7 @@ public:
     bool FinishInjectSourceReads(uint32_t timeoutMs);
     int mixLogCounter = 0;
     ce::media::MuxFlowSnapshotV1 GetMuxFlowSnapshot() const;
+    void SetOutputByteShare(double share);
     bool CanRepeatLastFrame();
     void ResetRepeatFrameCache();
     void SetSourcePrefers10BitHint(bool prefer10Bit);

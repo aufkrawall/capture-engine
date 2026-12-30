@@ -146,6 +146,10 @@ void Av1ShowExistingSession::Start(AVCodecContext* context, uint32_t pipelineDep
     reconfigureFailuresSeen_ = ReadNvencInt(context, "bitrate_reconfig_failures", 0);
     ratesChanged_ = false;
     acceptedRates_ = {context->bit_rate, context->rc_max_rate};
+    configuredRates_ = acceptedRates_;
+    byteShare_ = 1.0;
+    appliedByteShare_ = 1.0;
+    byteShareUsed_ = false;
     rejectedRates_ = {};
     rejections_.store(0, std::memory_order_release);
     rejectionsHandled_ = 0;
@@ -174,11 +178,14 @@ void Av1ShowExistingSession::Start(AVCodecContext* context, uint32_t pipelineDep
 void Av1ShowExistingSession::StartReserve(AVCodecContext* context) {
     reserve_ = EncoderBitrateReserve{};
     restartFailuresSeen_ = ReadNvencInt(context, "rate_control_reset_failures", -1);
-    if (!reserveWanted_ || restartFailuresSeen_ < 0)
-        return;  // not VBR, or not an NVENC encoder with tools/patches/ffmpeg/0013
     // Where NVENC itself holds frames back, a keyframe is not the next one it encodes.
     const bool nvencHoldsFrames =
         encoderLookahead_ || (context->max_b_frames > 0 && ReadNvencInt(context, "picture_order_active", 0) == 0);
+    // Changing the bitrate of an H.264 or HEVC session costs a keyframe, so it waits for one that is due.
+    byteShareWorks_ = !live_ && restartFailuresSeen_ >= 0 && !nvencHoldsFrames && context->bit_rate > 0 &&
+                      context->gop_size >= 2 && context->gop_size <= INT_MAX / 4;
+    if (!reserveWanted_ || restartFailuresSeen_ < 0)
+        return;  // not VBR, or not an NVENC encoder with tools/patches/ffmpeg/0013
     if (!nvencHoldsFrames)
         reserve_.Reset(fps_, context->bit_rate, context->rc_max_rate, context->gop_size);
     if (reserve_.Active()) {
@@ -285,8 +292,28 @@ Av1SubmitRates Av1ShowExistingSession::PrepareSubmit(AVFrame* frame) {
     cacheHoldsLastSubmit_ = false;
     rates_.ObserveSlot(true);
     LogWindow(GetTickCount64(), false);
-    // Every frame carries them, so a change survives a frame that is dropped.
-    return rates_.Active() ? Av1SubmitRates{rates_.Current().bitRate, rates_.Current().maxRate} : Av1SubmitRates{};
+    return RatesForSubmit(key);
+}
+
+// Every frame carries them, so a change survives a frame that is dropped.
+Av1SubmitRates Av1ShowExistingSession::RatesForSubmit(bool key) {
+    if (key && byteShareWorks_ && appliedByteShare_ != byteShare_) {
+        const auto log = byteShareLog_.Observe(byteShare_ < appliedByteShare_ ? 1 : 2, GetTickCount64());
+        appliedByteShare_ = byteShare_;
+        byteShareUsed_ = true;
+        if (log) {
+            DLL_Log("[VideoEncoder] bitrate x%.2f from this keyframe on (writer too slow, as many slots repeat a frame)%s",
+                    appliedByteShare_, ce::log_meter::SuppressedNote(log.suppressed).c_str());
+        }
+    }
+    if (!rates_.Active() && !byteShareUsed_)
+        return {};
+    const Av1SubmitRates base =
+        rates_.Active() ? Av1SubmitRates{rates_.Current().bitRate, rates_.Current().maxRate} : configuredRates_;
+    const auto scaled = [this](int64_t rate) {
+        return static_cast<int64_t>(static_cast<double>(rate) * appliedByteShare_);
+    };
+    return {scaled(base.bitRate), scaled(base.maxRate)};
 }
 
 void Av1ShowExistingSession::OnSubmitDropped(int64_t pts) {

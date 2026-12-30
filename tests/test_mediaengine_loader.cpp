@@ -67,6 +67,7 @@ void ExpectPointersCleared() {
     EXPECT_EQ(ce::mediaengine_api::MediaEngine_CreateSharedCaptureTextures, nullptr);
     EXPECT_EQ(ce::mediaengine_api::MediaEngine_GetLastFrameEncodeTimeUs, nullptr);
     EXPECT_EQ(ce::mediaengine_api::MediaEngine_GetLastFrameFenceWaitUs, nullptr);
+    EXPECT_EQ(ce::mediaengine_api::MediaEngine_SetOutputByteShare, nullptr);
     EXPECT_EQ(ce::mediaengine_api::MediaEngine_GetMuxFlowSnapshotV1, nullptr);
     EXPECT_EQ(ce::mediaengine_api::MediaEngine_QueryInjectFrameCopyCompletion, nullptr);
     EXPECT_EQ(ce::mediaengine_api::MediaEngine_SetInjectTransportGeneration, nullptr);
@@ -113,8 +114,8 @@ TEST(MediaEngineLoaderTest, AllRequiredExportsResolveAndUnloadClearsEveryPointer
 TEST(MediaEngineLoaderTest, EachMissingResultExportRejectsModuleAndClearsLegacyAndNewPointers) {
     for (const char* missing : {"MediaEngine_SubmitFrameWithResultV1", "MediaEngine_SubmitFrameD3D11WithResultV1",
                                 "MediaEngine_RepeatLastFrameWithResultV1", "MediaEngine_CanRepeatLastFrame",
-                                "MediaEngine_GetMuxFlowSnapshotV1", "MediaEngine_TakeInjectSourceReadToken",
-                                "MediaEngine_IsInjectSourceReadComplete", "MediaEngine_FinishInjectSourceReads",
+                                "MediaEngine_SetOutputByteShare", "MediaEngine_GetMuxFlowSnapshotV1",
+                                "MediaEngine_TakeInjectSourceReadToken", "MediaEngine_IsInjectSourceReadComplete", "MediaEngine_FinishInjectSourceReads",
                                 "MediaEngine_GetLastOutputPath"}) {
         SCOPED_TRACE(missing);
         UseMatchingModuleIdentity();

@@ -494,6 +494,15 @@ MEDIAENGINE_API int64_t MediaEngine_GetLastFrameFenceWaitUs(MediaEngineHandle en
     return lease ? lease->lastVideoFenceWaitUs.load(std::memory_order_relaxed) : 0;
 }
 
+MEDIAENGINE_API void MediaEngine_SetOutputByteShare(MediaEngineHandle engine, double share) {
+    MediaEngineLease lease(engine);
+    if (!lease)
+        return;
+    std::lock_guard<std::recursive_mutex> apiLock(lease->apiMutex);
+    if (lease->engine)
+        lease->engine->SetOutputByteShare(share);
+}
+
 MEDIAENGINE_API bool MediaEngine_GetMuxFlowSnapshotV1(MediaEngineHandle engine,
                                                       ce::media::MuxFlowSnapshotV1* snapshot) {
     if (!snapshot || snapshot->size != sizeof(ce::media::MuxFlowSnapshotV1)) {

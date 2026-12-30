@@ -80,6 +80,7 @@ static void ReleaseMediaEngineModule() {
     ce::mediaengine_api::MediaEngine_CreateSharedCaptureTextures = nullptr;
     ce::mediaengine_api::MediaEngine_GetLastFrameEncodeTimeUs = nullptr;
     ce::mediaengine_api::MediaEngine_GetLastFrameFenceWaitUs = nullptr;
+    ce::mediaengine_api::MediaEngine_SetOutputByteShare = nullptr;
     ce::mediaengine_api::MediaEngine_GetMuxFlowSnapshotV1 = nullptr;
     ce::mediaengine_api::MediaEngine_QueryInjectFrameCopyCompletion = nullptr;
     ce::mediaengine_api::MediaEngine_SetInjectTransportGeneration = nullptr;
@@ -158,6 +159,8 @@ static bool ResolveMediaEngineExports(HMODULE module, Resolver resolve) {
     success &=
         GetFunc(module, "MediaEngine_GetLastFrameFenceWaitUs",
                 &ce::mediaengine_api::MediaEngine_GetLastFrameFenceWaitUs, resolve);
+    success &= GetFunc(module, "MediaEngine_SetOutputByteShare",
+                       &ce::mediaengine_api::MediaEngine_SetOutputByteShare, resolve);
     success &= GetFunc(module, "MediaEngine_GetMuxFlowSnapshotV1",
                        &ce::mediaengine_api::MediaEngine_GetMuxFlowSnapshotV1, resolve);
     success &= GetFunc(module, "MediaEngine_QueryInjectFrameCopyCompletion",

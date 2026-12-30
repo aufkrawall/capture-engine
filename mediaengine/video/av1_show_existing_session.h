@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "av1_show_existing.h"
+#include "common/logging/log_meter.h"
 #include "encoder_bitrate_reserve.h"
 #include "encoder_rate_compensation.h"
 
@@ -108,12 +109,18 @@ public:
     double CurrentRateFactor() const {
         return rates_.Current().factor;
     }
+    // The part of its bytes the recording may produce while the writer cannot keep up; as many slots repeat a frame
+    // meanwhile. The bitrates follow with the next keyframe, so that the frames left get what they normally get.
+    void SetByteShare(double share) {
+        byteShare_ = share;
+    }
     void LogWindow(uint64_t nowMs, bool force);
     void LogSummary();
 
 private:
     void CheckRejectedRates();
     void StartReserve(AVCodecContext* context);
+    Av1SubmitRates RatesForSubmit(bool key);
     void EmitUnits(const Av1PacketPlan& plan, const PacketSink& sink);
     void Publish();
 
@@ -135,6 +142,13 @@ private:
     EncoderBitrateReserve reserve_;  // encoder's thread between Start() and Stop()
     int64_t restartFailuresSeen_ = 0;
     bool cacheHoldsLastSubmit_ = false;
+    // Capture thread, SetByteShare.
+    bool byteShareWorks_ = false;
+    double byteShare_ = 1.0;
+    double appliedByteShare_ = 1.0;
+    bool byteShareUsed_ = false;  // from then on every frame names its rates
+    ce::log_meter::ChangeGate byteShareLog_;
+    Av1SubmitRates configuredRates_;
     // Encoder's thread: what the context held before the last change, and the
     // rates NVENC refused, which frames handed over earlier may still carry.
     bool ratesChanged_ = false;

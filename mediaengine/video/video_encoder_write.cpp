@@ -414,6 +414,10 @@ void VideoEncoder::ResetMuxQueuePressure() {
     slowMuxWrites = {};
 }
 
+void VideoEncoder::SetOutputByteShare(double share) {
+    av1Repeats.SetByteShare(share);
+}
+
 ce::media::MuxFlowSnapshotV1 VideoEncoder::GetMuxFlowSnapshot() const {
     ce::media::MuxFlowSnapshotV1 snapshot;
     snapshot.valid = 1;

@@ -43,6 +43,7 @@ typedef bool (*MediaEngine_CreateSharedCaptureTextures_t)(MediaEngineHandle engi
                                                           uint32_t format, struct SharedMemoryLayout* sharedMem);
 typedef int64_t (*MediaEngine_GetLastFrameEncodeTimeUs_t)(MediaEngineHandle engine);
 typedef int64_t (*MediaEngine_GetLastFrameFenceWaitUs_t)(MediaEngineHandle engine);
+typedef void (*MediaEngine_SetOutputByteShare_t)(MediaEngineHandle engine, double share);
 typedef bool (*MediaEngine_GetMuxFlowSnapshotV1_t)(MediaEngineHandle engine, ce::media::MuxFlowSnapshotV1*);
 typedef int32_t (*MediaEngine_QueryInjectFrameCopyCompletion_t)(MediaEngineHandle engine, uint64_t fenceHandle,
                                                                  uint64_t fenceValue, uint32_t sourcePid,
@@ -114,6 +115,7 @@ inline MediaEngine_ReleaseSharedD3D11Device_t MediaEngine_ReleaseSharedD3D11Devi
 inline MediaEngine_CreateSharedCaptureTextures_t MediaEngine_CreateSharedCaptureTextures = nullptr;
 inline MediaEngine_GetLastFrameEncodeTimeUs_t MediaEngine_GetLastFrameEncodeTimeUs = nullptr;
 inline MediaEngine_GetLastFrameFenceWaitUs_t MediaEngine_GetLastFrameFenceWaitUs = nullptr;
+inline MediaEngine_SetOutputByteShare_t MediaEngine_SetOutputByteShare = nullptr;
 inline MediaEngine_GetMuxFlowSnapshotV1_t MediaEngine_GetMuxFlowSnapshotV1 = nullptr;
 inline MediaEngine_QueryInjectFrameCopyCompletion_t MediaEngine_QueryInjectFrameCopyCompletion = nullptr;
 inline MediaEngine_SetInjectTransportGeneration_t MediaEngine_SetInjectTransportGeneration = nullptr;

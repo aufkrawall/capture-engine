@@ -41,6 +41,10 @@ void MediaEncoderSession::updateCfrMuxByteBudget() {
     sample.totalOutputs = outputs.total;
 
     const auto decision = ce::capture_policy::UpdateCfrMuxByteBudget(cfrMuxByteBudget, sample, liveCfr);
+    if (decision.byteShare != cfrMuxAppliedByteShare && ce::mediaengine_api::MediaEngine_SetOutputByteShare) {
+        cfrMuxAppliedByteShare = decision.byteShare;
+        ce::mediaengine_api::MediaEngine_SetOutputByteShare(MediaState().engine, decision.byteShare);
+    }
     if (!decision.sampled && !decision.exited) {
         return;
     }
@@ -51,13 +55,14 @@ void MediaEncoderSession::updateCfrMuxByteBudget() {
         cfrMuxByteBudgetLastProgressLogMs = nowMs;
         LogWarn(
             "[CFR MUX BUDGET] entered: episode=%llu fill=%u.%u%% writer=%.2fMB/s capacity=%.2fMB/s "
-            "enqueue=%.2fMB/s busy=%u.%u%% freshShare=%.3f -> freshCap=%.3f shortfall=%u "
-            "(output target slower than the encoder; repeats replace fresh slots evenly instead of the "
-            "encoder blocking on a full mux queue. CFR PTS, audio timeline and encoder settings unchanged)",
+            "enqueue=%.2fMB/s busy=%u.%u%% freshShare=%.3f -> byteShare=%.3f freshCap=%.3f shortfall=%u "
+            "(output target slower than the encoder; repeats replace fresh slots evenly and the bitrate follows, "
+            "so a fresh frame keeps its bits, instead of the encoder blocking on a full mux queue. CFR PTS and audio "
+            "timeline unchanged)",
             static_cast<unsigned long long>(cfrMuxByteBudget.episodes), window.fillPermille / 10u,
             window.fillPermille % 10u, window.writerBytesPerSec / kMiB, window.capacityBytesPerSec / kMiB,
             window.enqueueBytesPerSec / kMiB, window.busyPermille / 10u, window.busyPermille % 10u,
-            window.observedFreshShare, decision.freshFractionCap, outputShortfallTicks);
+            window.observedFreshShare, decision.byteShare, decision.freshFractionCap, outputShortfallTicks);
     } else if (decision.exited) {
         LogInfo(
             "[CFR MUX BUDGET] exited: reason=%s duration=%llums minFreshCap=%.3f fill=%u.%u%% "
@@ -73,10 +78,13 @@ void MediaEncoderSession::updateCfrMuxByteBudget() {
         cfrMuxByteBudgetLastProgressLogMs = nowMs;
         LogInfo(
             "[CFR MUX BUDGET] pacing: reason=%s fill=%u.%u%% writer=%.2fMB/s capacity=%.2fMB/s enqueue=%.2fMB/s "
-            "busy=%u.%u%% freshShare=%.3f freshCap=%.3f minFreshCap=%.3f shortfall=%u",
+            "busy=%u.%u%% avgCapacity=%.2fMB/s avgDemand=%.2fMB/s byteShare=%.3f freshShare=%.3f freshCap=%.3f "
+            "minFreshCap=%.3f shortfall=%u",
             decision.reason, window.fillPermille / 10u, window.fillPermille % 10u, window.writerBytesPerSec / kMiB,
             window.capacityBytesPerSec / kMiB, window.enqueueBytesPerSec / kMiB, window.busyPermille / 10u,
-            window.busyPermille % 10u, window.observedFreshShare, decision.freshFractionCap,
+            window.busyPermille % 10u, cfrMuxByteBudget.capacityBytesPerSec / kMiB,
+            cfrMuxByteBudget.demandBytesPerSec / kMiB, decision.byteShare, window.observedFreshShare,
+            decision.freshFractionCap,
             cfrMuxByteBudget.minimumFreshFractionCap, outputShortfallTicks);
     }
 }
@@ -84,7 +92,7 @@ void MediaEncoderSession::updateCfrMuxByteBudget() {
 void MediaEncoderSession::logCfrMuxByteBudgetSummary() {
     LogInfo(
         "[CFR MUX BUDGET SUMMARY] episodes=%llu activeWindows=%llu (~%llums) minFreshCap=%.3f activeAtStop=%d "
-        "PtsGrid=immutable AudioTimeline=unchanged EncoderSettings=unchanged",
+        "PtsGrid=immutable AudioTimeline=unchanged",
         static_cast<unsigned long long>(cfrMuxByteBudget.episodes),
         static_cast<unsigned long long>(cfrMuxByteBudget.activeWindows),
         static_cast<unsigned long long>(cfrMuxByteBudget.activeWindows *

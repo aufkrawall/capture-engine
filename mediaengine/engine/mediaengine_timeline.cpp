@@ -54,6 +54,11 @@ void MediaEngine::CommitVideoElapsedUs(ce::media::timing::SourceClock source, ce
 }
 
 
+void MediaEngine::SetOutputByteShare(double share) {
+    if (videoEnc)
+        videoEnc->SetOutputByteShare(share);
+}
+
 ce::media::MuxFlowSnapshotV1 MediaEngine::GetMuxFlowSnapshot() const {
     return videoEnc ? videoEnc->GetMuxFlowSnapshot() : ce::media::MuxFlowSnapshotV1{};
 }

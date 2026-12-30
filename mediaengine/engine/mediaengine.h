@@ -181,6 +181,10 @@ MEDIAENGINE_API int64_t MediaEngine_GetLastFrameEncodeTimeUs(MediaEngineHandle e
 // Get the fence wait duration of the last frame (in microseconds)
 MEDIAENGINE_API int64_t MediaEngine_GetLastFrameFenceWaitUs(MediaEngineHandle engine);
 
+// The part of its normal bytes a recording file may produce from the next keyframe on, 1 for all of them. The caller
+// lets as many output slots repeat a frame. Call it on the thread that submits frames. NVENC only; others ignore it.
+MEDIAENGINE_API void MediaEngine_SetOutputByteShare(MediaEngineHandle engine, double share);
+
 // Cumulative mux-writer counters of the current recording (snapshot->valid = 0 without
 // one). Returns false only for invalid storage: snapshot->size must equal sizeof.
 MEDIAENGINE_API bool MediaEngine_GetMuxFlowSnapshotV1(MediaEngineHandle engine,

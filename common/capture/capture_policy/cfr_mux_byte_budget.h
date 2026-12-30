@@ -12,12 +12,18 @@
 // WriteFrame blocks the encoder thread. Every CFR slot that falls due while it is
 // blocked becomes timeline debt, and the time-based overload pacer cannot shed it,
 // because a cheap cached repeat then waits for the previous fresh frame's bytes to
-// drain and measures as slow as a fresh frame. Bytes are the scarce resource, and a
-// cached repeat costs almost none of them. This controller measures the writer's
-// realized capacity against the enqueue rate and returns the share of output slots
-// that may carry fresh pixels so the queue drains instead of blocking. It changes
-// only which pixels fill already-scheduled slots: never CFR PTS, the audio
-// timeline, or an encoder setting.
+// drain and measures as slow as a fresh one. Bytes are the scarce resource.
+//
+// This controller answers two questions every window: what the writer can take on
+// average while the queue absorbs its pauses, and what the recording would produce
+// unbraked. Their ratio is the byte share. The same share of the normally fresh
+// slots keeps fresh pixels, and the encoder's bitrate follows it: a rate control
+// that is not told spends the whole bitrate on the fewer frames left (session
+// 20261230_040042: 5% fresh slots, still 90% of the bytes). A fresh frame thus
+// keeps the bits it normally gets. Never touched: CFR PTS and the audio timeline.
+//
+// ResilientOutputSink keeps a slow destination's backlog on the local disk, so this
+// only acts when that disk is full or is the slow destination itself.
 
 namespace ce::capture_policy {
 
@@ -31,10 +37,19 @@ constexpr uint32_t kCfrMuxByteBudgetEngageFillPermille = 250;
 constexpr uint32_t kCfrMuxByteBudgetExitFillPermille = 125;
 // Share of the writer's capacity withheld at a full queue, so a backlog drains.
 constexpr double kCfrMuxByteBudgetFullQueueDrainShare = 0.5;
-// The fresh share may at most double per window: unconstrained demand is not
-// observable while capped, so headroom is probed instead of assumed.
+// The byte share may at most double per window: a writer that just came back has
+// shown its speed for a moment only.
 constexpr double kCfrMuxByteBudgetMaxGrowthPerWindow = 2.0;
 constexpr uint32_t kCfrMuxByteBudgetExitConfirmWindows = 4;
+// Averages run over the time the queue could still take everything without one byte
+// leaving it: long while there is room, short when it matters. The lower bound is
+// what the encoder needs to follow, which is one keyframe interval.
+constexpr double kCfrMuxByteBudgetMinHorizonSec = 2.0;
+constexpr double kCfrMuxByteBudgetMaxHorizonSec = 30.0;
+// A writer without a backlog shows bursts far above what it needs. More than this
+// over the demand says nothing about the next stall and would only delay the brake.
+constexpr double kCfrMuxByteBudgetCapacityHeadroom = 1.5;
+constexpr double kCfrMuxByteBudgetMinShare = kWgcOverloadRepeatPacerDegradedFreshFraction;
 
 // Cumulative counters; any counter moving backwards (a new recording) rebases.
 struct CfrMuxFlowSample {
@@ -62,8 +77,14 @@ struct CfrMuxByteBudgetState {
     bool hasBaseline = false;
     CfrMuxFlowSample baseline{};
     bool active = false;
-    double freshFractionCap = 1.0;
+    double byteShare = 1.0;         // of what the recording would produce unbraked
+    double freshFractionCap = 1.0;  // of all slots
     double minimumFreshFractionCap = 1.0;
+    // Averages; negative until the first window. The last two are what the recording
+    // does unbraked.
+    double capacityBytesPerSec = -1.0;
+    double demandBytesPerSec = -1.0;
+    double normalFreshShare = -1.0;
     uint32_t exitConfirmWindows = 0;
     uint64_t episodes = 0;
     uint64_t activeWindows = 0;
@@ -86,6 +107,7 @@ struct CfrMuxByteBudgetDecision {
     bool exited = false;
     bool active = false;
     double freshFractionCap = 1.0;
+    double byteShare = 1.0;
     const char* reason = "idle";
 };
 
@@ -100,19 +122,24 @@ inline bool ShouldSampleCfrMuxFlow(const CfrMuxByteBudgetState& state, uint64_t 
            nowUs - state.baseline.nowUs >= kCfrMuxByteBudgetWindowUs;
 }
 
-// The fresh-slot share whose enqueue rate fits the target rate, assuming fresh
-// frames carry the bytes (repeats and audio are small). A window without any
-// fresh frame proves nothing about what one costs, so the cap is kept.
-inline double ComputeCfrMuxFreshFractionCap(double currentCap, double observedFreshShare,
-                                             double enqueueBytesPerSec, double targetBytesPerSec) {
-    const double floor = kWgcOverloadRepeatPacerDegradedFreshFraction;
-    if (!std::isfinite(observedFreshShare) || !std::isfinite(enqueueBytesPerSec) ||
-        !std::isfinite(targetBytesPerSec) || observedFreshShare <= 0.0 || enqueueBytesPerSec <= 0.0) {
-        return std::clamp(currentCap, floor, 1.0);
-    }
-    const double proposed = observedFreshShare * std::max(targetBytesPerSec, 0.0) / enqueueBytesPerSec;
-    const double ceiling = std::min(1.0, std::max(currentCap, floor) * kCfrMuxByteBudgetMaxGrowthPerWindow);
-    return std::clamp(proposed, floor, ceiling);
+inline double CfrMuxAverageWeight(const CfrMuxFlowSample& sample, double enqueueBytesPerSec, double seconds) {
+    const double room = static_cast<double>(sample.queueLimitBytes) -
+                        static_cast<double>(std::min(sample.queuedBytes, sample.queueLimitBytes));
+    const double horizon = enqueueBytesPerSec > 0.0 ? room / enqueueBytesPerSec : kCfrMuxByteBudgetMaxHorizonSec;
+    return 1.0 - std::exp(-seconds / std::clamp(horizon, kCfrMuxByteBudgetMinHorizonSec,
+                                                kCfrMuxByteBudgetMaxHorizonSec));
+}
+
+inline void AverageCfrMuxValue(double& average, double value, double weight) {
+    average = average < 0.0 ? value : average + (value - average) * weight;
+}
+
+// The share of the unbraked bytes that fits the target rate.
+inline double ComputeCfrMuxByteShare(double currentShare, double demandBytesPerSec, double targetBytesPerSec) {
+    const double ceiling =
+        std::min(1.0, std::max(currentShare, kCfrMuxByteBudgetMinShare) * kCfrMuxByteBudgetMaxGrowthPerWindow);
+    const double fitting = demandBytesPerSec > 0.0 ? std::max(targetBytesPerSec, 0.0) / demandBytesPerSec : 1.0;
+    return std::clamp(fitting, kCfrMuxByteBudgetMinShare, ceiling);
 }
 
 inline CfrMuxByteBudgetDecision UpdateCfrMuxByteBudget(CfrMuxByteBudgetState& state,
@@ -121,6 +148,7 @@ inline CfrMuxByteBudgetDecision UpdateCfrMuxByteBudget(CfrMuxByteBudgetState& st
     const auto finish = [&](const char* reason) {
         decision.active = state.active;
         decision.freshFractionCap = state.active ? state.freshFractionCap : 1.0;
+        decision.byteShare = state.active ? state.byteShare : 1.0;
         decision.reason = reason;
         return decision;
     };
@@ -174,32 +202,48 @@ inline CfrMuxByteBudgetDecision UpdateCfrMuxByteBudget(CfrMuxByteBudgetState& st
     state.baseline = sample;
     decision.sampled = true;
 
+    const double weight = CfrMuxAverageWeight(sample, window.enqueueBytesPerSec, seconds);
+    AverageCfrMuxValue(state.demandBytesPerSec, window.enqueueBytesPerSec / state.byteShare, weight);
+    if (!state.active && totalOutputs > 0)
+        AverageCfrMuxValue(state.normalFreshShare, window.observedFreshShare, weight);
+    // With a backlog the bursts between two stalls are what the writer really takes.
+    const double mostThatCounts =
+        kCfrMuxByteBudgetCapacityHeadroom * std::max(window.enqueueBytesPerSec, state.demandBytesPerSec);
+    AverageCfrMuxValue(state.capacityBytesPerSec,
+                       backlogHeld ? window.capacityBytesPerSec : std::min(window.capacityBytesPerSec, mostThatCounts),
+                       weight);
+
     const double excessFill =
         std::clamp((static_cast<double>(window.fillPermille) - kCfrMuxByteBudgetExitFillPermille) /
                        (1000.0 - kCfrMuxByteBudgetExitFillPermille),
                    0.0, 1.0);
     const double targetBytesPerSec =
-        window.capacityBytesPerSec * (1.0 - kCfrMuxByteBudgetFullQueueDrainShare * excessFill);
+        state.capacityBytesPerSec * (1.0 - kCfrMuxByteBudgetFullQueueDrainShare * excessFill);
 
     if (!state.active) {
-        const bool deficit = window.enqueueBytesPerSec > window.capacityBytesPerSec;
+        const bool deficit = state.demandBytesPerSec > targetBytesPerSec;
         if (window.fillPermille < kCfrMuxByteBudgetEngageFillPermille || !deficit) {
             return finish("writer_keeping_up");
         }
         state.active = true;
-        state.freshFractionCap = 1.0;
+        state.byteShare = 1.0;
         state.exitConfirmWindows = 0;
         ++state.episodes;
         decision.entered = true;
     }
     ++state.activeWindows;
-    const double cap = ComputeCfrMuxFreshFractionCap(state.freshFractionCap, window.observedFreshShare,
-                                                     window.enqueueBytesPerSec, targetBytesPerSec);
-    state.freshFractionCap = cap;
-    state.minimumFreshFractionCap = std::min(state.minimumFreshFractionCap, cap);
-    if (cap >= 1.0 && window.fillPermille <= kCfrMuxByteBudgetExitFillPermille) {
+    state.byteShare = ComputeCfrMuxByteShare(state.byteShare, state.demandBytesPerSec, targetBytesPerSec);
+    // A game slower than the recording leaves slots without a fresh frame anyway, so
+    // the share counts from what is normally fresh.
+    state.freshFractionCap = state.byteShare >= 1.0
+                                 ? 1.0
+                                 : std::clamp(state.byteShare * (state.normalFreshShare > 0.0 ? state.normalFreshShare : 1.0),
+                                              kWgcOverloadRepeatPacerDegradedFreshFraction, 1.0);
+    state.minimumFreshFractionCap = std::min(state.minimumFreshFractionCap, state.freshFractionCap);
+    if (state.byteShare >= 1.0 && window.fillPermille <= kCfrMuxByteBudgetExitFillPermille) {
         if (++state.exitConfirmWindows >= kCfrMuxByteBudgetExitConfirmWindows) {
             state.active = false;
+            state.byteShare = 1.0;
             state.freshFractionCap = 1.0;
             state.exitConfirmWindows = 0;
             decision.exited = true;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 
@@ -47,7 +48,7 @@ struct MuxPlant {
         counters.nowUs += windowUs;
         counters.enqueuedBytes += static_cast<uint64_t>(enqueued);
         counters.writtenBytes += static_cast<uint64_t>(drained);
-        counters.writerBusyUs += drained > 0.0 ? windowUs : 0;
+        counters.writerBusyUs += static_cast<uint64_t>(1e6 * drained / writerBytesPerSec);
         counters.queuedBytes = static_cast<uint64_t>(queuedBytes);
         counters.queueLimitBytes = kQueueLimitBytes;
         counters.freshOutputs += static_cast<uint64_t>(std::llround(emittedSlots * freshShare));
@@ -125,6 +126,7 @@ TEST(CfrMuxByteBudgetTest, EngagementCapMatchesTheWriterShareOfTheEnqueueRate) {
     const auto decision = policy::UpdateCfrMuxByteBudget(state, sample, true);
     ASSERT_TRUE(decision.entered);
     // fill 25% -> excess (250-125)/875 -> target 9 MB/s * (1 - 0.5 * 0.1429).
+    EXPECT_NEAR(decision.byteShare, 9.0 * (1.0 - 0.5 * 125.0 / 875.0) / 23.5, 1e-3);
     EXPECT_NEAR(decision.freshFractionCap, 9.0 * (1.0 - 0.5 * 125.0 / 875.0) / 23.5, 1e-3);
     EXPECT_STREQ(decision.reason, "pacing");
 }
@@ -162,36 +164,46 @@ TEST(CfrMuxByteBudgetTest, RecoveredWriterRampsBackAndExitsOnlyOnceTheQueueDrain
     EXPECT_LT(exitWindow, 4 * 30);
 }
 
-TEST(CfrMuxByteBudgetTest, StalledWriteWaitsForACompletionThenCutsFreshToTheLivenessFloor) {
-    policy::CfrMuxByteBudgetState state;
-    policy::CfrMuxFlowSample sample{};
-    sample.queueLimitBytes = kQueueLimitBytes;
-    sample.queuedBytes = kQueueLimitBytes / 2;
-    policy::UpdateCfrMuxByteBudget(state, sample, true);
-    state.active = true;  // already pacing when the share stops completing writes
-    state.freshFractionCap = 0.4;
+TEST(CfrMuxByteBudgetTest, AStalledWriteCountsForAsLongAsTheQueueHasRoom) {
+    const auto shareAfterOneStalledSecond = [](uint64_t queuedBytes) {
+        policy::CfrMuxByteBudgetState state;
+        policy::CfrMuxFlowSample sample{};
+        sample.queueLimitBytes = kQueueLimitBytes;
+        sample.queuedBytes = queuedBytes;
+        policy::UpdateCfrMuxByteBudget(state, sample, true);
+        state.active = true;  // already pacing when the share stops completing writes
+        state.byteShare = 0.8;
+        state.demandBytesPerSec = 16.0 * kMiB;
+        state.capacityBytesPerSec = 14.0 * kMiB;
+        state.normalFreshShare = 1.0;
 
-    sample.nowUs += policy::kCfrMuxByteBudgetWindowUs;
-    sample.enqueuedBytes += 2 * 1024 * 1024;
-    sample.freshOutputs += 12;
-    sample.totalOutputs += 30;
-    auto decision = policy::UpdateCfrMuxByteBudget(state, sample, true);
-    EXPECT_FALSE(decision.sampled);
-    EXPECT_STREQ(decision.reason, "collecting");
-    EXPECT_DOUBLE_EQ(decision.freshFractionCap, 0.4);
+        sample.nowUs += policy::kCfrMuxByteBudgetWindowUs;
+        sample.enqueuedBytes += 3 * 1024 * 1024;
+        sample.freshOutputs += 24;
+        sample.totalOutputs += 30;
+        const auto early = policy::UpdateCfrMuxByteBudget(state, sample, true);
+        EXPECT_FALSE(early.sampled);
+        EXPECT_STREQ(early.reason, "collecting");
+        EXPECT_DOUBLE_EQ(early.byteShare, 0.8);
 
-    sample.nowUs += policy::kCfrMuxByteBudgetMaxWindowUs;
-    decision = policy::UpdateCfrMuxByteBudget(state, sample, true);
-    ASSERT_TRUE(decision.sampled);
-    EXPECT_DOUBLE_EQ(state.last.capacityBytesPerSec, 0.0);
-    EXPECT_DOUBLE_EQ(decision.freshFractionCap, policy::kWgcOverloadRepeatPacerDegradedFreshFraction);
+        sample.nowUs += policy::kCfrMuxByteBudgetMaxWindowUs;
+        sample.enqueuedBytes += 13 * 1024 * 1024;
+        const auto decision = policy::UpdateCfrMuxByteBudget(state, sample, true);
+        EXPECT_TRUE(decision.sampled);
+        EXPECT_DOUBLE_EQ(state.last.capacityBytesPerSec, 0.0);
+        return decision.byteShare;
+    };
+    // With room for half a minute one second without a write says little; with room for
+    // two it says nearly everything.
+    EXPECT_GT(shareAfterOneStalledSecond(kQueueLimitBytes * 3 / 10), 0.70);
+    EXPECT_LT(shareAfterOneStalledSecond(kQueueLimitBytes * 19 / 20), 0.35);
 }
 
-TEST(CfrMuxByteBudgetTest, WindowWithoutFreshFramesKeepsTheCapAndNewRecordingRebases) {
-    EXPECT_DOUBLE_EQ(policy::ComputeCfrMuxFreshFractionCap(0.37, 0.0, 9.0 * kMiB, 8.0 * kMiB), 0.37);
-    EXPECT_DOUBLE_EQ(policy::ComputeCfrMuxFreshFractionCap(0.37, 0.4, 0.0, 8.0 * kMiB), 0.37);
-    EXPECT_DOUBLE_EQ(policy::ComputeCfrMuxFreshFractionCap(0.37, 0.4, 1.0, 8.0 * kMiB),
+TEST(CfrMuxByteBudgetTest, AMenuDoesNotCountAsAWriterTooSlowAndNewRecordingRebases) {
+    EXPECT_DOUBLE_EQ(policy::ComputeCfrMuxByteShare(1.0, 0.0, 0.0), 1.0);
+    EXPECT_DOUBLE_EQ(policy::ComputeCfrMuxByteShare(0.37, 10.0 * kMiB, 100.0 * kMiB),
                      0.37 * policy::kCfrMuxByteBudgetMaxGrowthPerWindow);
+    EXPECT_DOUBLE_EQ(policy::ComputeCfrMuxByteShare(0.37, 10.0 * kMiB, 0.0), policy::kCfrMuxByteBudgetMinShare);
 
     policy::CfrMuxByteBudgetState state;
     policy::CfrMuxFlowSample sample{};
@@ -200,6 +212,7 @@ TEST(CfrMuxByteBudgetTest, WindowWithoutFreshFramesKeepsTheCapAndNewRecordingReb
     sample.enqueuedBytes = sample.writtenBytes = 900 * 1024 * 1024;
     policy::UpdateCfrMuxByteBudget(state, sample, true);
     state.active = true;
+    state.byteShare = 0.3;
     state.freshFractionCap = 0.3;
     sample.nowUs += policy::kCfrMuxByteBudgetWindowUs;
     sample.enqueuedBytes = sample.writtenBytes = 0;  // the next recording reset the counters
@@ -208,7 +221,71 @@ TEST(CfrMuxByteBudgetTest, WindowWithoutFreshFramesKeepsTheCapAndNewRecordingReb
     EXPECT_FALSE(decision.active);
     EXPECT_STREQ(decision.reason, "baseline");
     EXPECT_DOUBLE_EQ(decision.freshFractionCap, 1.0);
+    EXPECT_DOUBLE_EQ(decision.byteShare, 1.0);
     EXPECT_FALSE(policy::UpdateCfrMuxByteBudget(state, sample, false).active);
+}
+
+// Session 20261230_040042 r0002: AV1 4K120 VBR 125/200 Mbps with B-frames into an SMB
+// share whose writes hung for up to 14 s and then went through in bursts, 12 MB/s on
+// average over five minutes. The rate control spends its bitrate however few slots are
+// fresh, so the bytes follow the bitrate the encoder was told, a keyframe later.
+TEST(CfrMuxByteBudgetTest, AWriterThatHangsAndBurstsCostsOnlyTheShareItCannotTake) {
+    for (const double normalFreshShare : {1.0, 0.5}) {
+        SCOPED_TRACE(normalFreshShare);
+        constexpr double kDemand = 14.6 * kMiB;
+        policy::CfrMuxByteBudgetState state;
+        policy::CfrMuxFlowSample counters{0, 0, 0, 0, 0, kQueueLimitBytes, 0, 0};
+        policy::UpdateCfrMuxByteBudget(state, counters, true);
+        double queued = 0.0;
+        double byteShare = 1.0;
+        double bitrateFactor = 1.0;
+        double freshCap = 1.0;
+        double freshSlots = 0.0;
+        double slots = 0.0;
+        double lowestBitsPerFreshFrame = 1.0;
+        double highestBitsPerFreshFrame = 1.0;
+        int lastChange = 0;
+        for (int window = 0; window < 4 * 600; ++window) {
+            const double seconds = policy::kCfrMuxByteBudgetWindowUs / 1e6;
+            const int second = window / 4;
+            // From second 60 on: 9 s of nothing, then 3 s at 48 MB/s.
+            const bool slow = second >= 60 && second < 360;
+            const double writer = !slow ? 100.0 * kMiB : (second % 12 < 9 ? 0.0 : 48.0 * kMiB);
+            if (window % 8 == 0) {
+                bitrateFactor = byteShare;  // a keyframe every 2 s
+                lastChange = window;
+            }
+            const double fresh = std::min(freshCap, normalFreshShare);
+            const double produced = kDemand * bitrateFactor * seconds;
+            const double drained = std::min(queued + produced, writer * seconds);
+            queued += produced - drained;
+            ASSERT_LT(queued, static_cast<double>(kQueueLimitBytes)) << "the encoder would be blocked, second " << second;
+            if (window - lastChange > 6 && slow && second > 120) {
+                const double bits = bitrateFactor / (fresh / normalFreshShare);
+                lowestBitsPerFreshFrame = std::min(lowestBitsPerFreshFrame, bits);
+                highestBitsPerFreshFrame = std::max(highestBitsPerFreshFrame, bits);
+            }
+            if (slow && second > 120) {
+                freshSlots += fresh / normalFreshShare;
+                slots += 1.0;
+            }
+            counters.nowUs += policy::kCfrMuxByteBudgetWindowUs;
+            counters.enqueuedBytes += static_cast<uint64_t>(produced);
+            counters.writtenBytes += static_cast<uint64_t>(drained);
+            counters.writerBusyUs += writer > 0.0 ? static_cast<uint64_t>(1e6 * drained / writer) : 0;
+            counters.queuedBytes = static_cast<uint64_t>(queued);
+            counters.freshOutputs += static_cast<uint64_t>(std::llround(30.0 * fresh));
+            counters.totalOutputs += 30;
+            const auto decision = policy::UpdateCfrMuxByteBudget(state, counters, true);
+            byteShare = decision.byteShare;
+            freshCap = decision.freshFractionCap;
+        }
+        std::printf("[mux budget] normal fresh %.2f: %.0f%% of the fresh frames kept, bits per fresh frame x%.2f..x%.2f\n",
+                    normalFreshShare, 100.0 * freshSlots / slots, lowestBitsPerFreshFrame, highestBitsPerFreshFrame);
+        EXPECT_GT(freshSlots / slots, 0.65) << "the share takes 82% of the bytes";
+        EXPECT_FALSE(state.active) << "the share has been fast for four minutes";
+        EXPECT_DOUBLE_EQ(byteShare, 1.0);
+    }
 }
 
 TEST(CfrMuxByteBudgetTest, PacerSpendsTheByteCapEvenWhereServiceTimeCannotSeeTheLimit) {

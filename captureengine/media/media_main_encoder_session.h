@@ -60,6 +60,7 @@ private:
     bool wgcOverloadPacerEntryLogged = false;  // every entry in the log gets its exit
     ce::capture_policy::CfrMuxByteBudgetState cfrMuxByteBudget{};
     uint64_t cfrMuxByteBudgetActiveSinceMs = 0;
+    double cfrMuxAppliedByteShare = 1.0;
     uint64_t cfrMuxByteBudgetLastProgressLogMs = 0;
     double frameIntervalMs;
     uint64_t encoderWakeLateAccumUs;

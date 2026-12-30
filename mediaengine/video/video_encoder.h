@@ -147,6 +147,7 @@ public:
     int64_t GetLastFrameEncodeTimeUs() const;  // Get duration of last frame encoding (excluding wait)
     int64_t GetLastFrameFenceWaitUs() const;   // Get duration of last fence wait (GPU wait)
     ce::media::MuxFlowSnapshotV1 GetMuxFlowSnapshot() const;  // Lock-free mux writer counters
+    void SetOutputByteShare(double share);                    // Av1ShowExistingSession::SetByteShare
     bool CanRepeatLastFrame() const;
     // Drop all cached visual content used by RepeatLastFrame. Capture-source
     // transitions must call this before accepting frames from the new source,
@@ -782,8 +783,7 @@ private:
     std::atomic<bool> writerFinalizeSlowWarningLogged = false;
     std::atomic<size_t> currentQueueBytes = 0;
 
-    // Max queue size before dropping frames (512MB)
-    // Prevents OOM if disk is permanently too slow
+    // A full queue holds the encoder back; packets are never dropped.
     const size_t MAX_QUEUE_BYTES = 512 * 1024 * 1024;
 
     void AsyncWriteLoop();

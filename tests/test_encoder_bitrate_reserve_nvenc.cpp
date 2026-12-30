@@ -308,4 +308,81 @@ INSTANTIATE_TEST_SUITE_P(
                     Case{"HevcBFrames", "hevc_nvenc", "b_frames=3\n", "lookahead=auto\nmultipass=qres\n"}),
     [](const auto& info) { return std::string(info.param.name); });
 
+// The writer cannot keep up: half the slots repeat a frame, and the bitrate has to follow. Left alone, the rate control
+// gives the other half twice the bits and the file stays as large (session 20261230_040042).
+class NvencByteShareTest : public testing::TestWithParam<Case> {};
+
+TEST_P(NvencByteShareTest, HalfTheFreshFramesTakeHalfTheBytesAndTheFormerRateReturns) {
+    if (!avcodec_find_encoder_by_name(GetParam().encoder))
+        GTEST_SKIP() << GetParam().encoder << " not built";
+    constexpr int kPartSeconds = 8;
+    constexpr double kShare = 0.5;
+    Pictures pictures;
+    ASSERT_TRUE(pictures.Create());
+    const auto record = [&](bool follow, Recording* out) {
+        MediaEngineLogRouteScope scope{MediaEngineLogRoute{&Recording::Append, out}};
+        ce::test_support::ScopedTestDirectory directory("nvenc_byte_share");
+        const std::filesystem::path ini = directory.path() / "share.ini";
+        WriteTextFile(ini.string(), std::string("[Video]\nfps=120\nbitrate=4Mbps\nmax_bitrate=8Mbps\nencoder=") +
+                                        GetParam().encoder + "\n" + GetParam().video + "[NVENC]\n" + GetParam().nvenc +
+                                        "[Output]\ncontainer=mkv\n");
+        AppConfig config;
+        LoadConfig(ini.string(), config);
+        config.video.outputDir = directory.path().string();
+        MediaEngineInstance instance;
+        VideoEncoder encoder(instance);
+        ASSERT_TRUE(encoder.Init(config.video, 0, 0, kFps, [&](AVPacket* packet) {
+            out->Observe(packet);
+            encoder.WriteFrame(packet);
+        }));
+        ASSERT_TRUE(encoder.Start()) << out->log;
+        const auto picture = [&](int slot) {
+            const bool braked = slot / (kPartSeconds * kFps) == 1;
+            return pictures.textures[static_cast<size_t>(
+                Pictures::kBusy + (braked ? slot / 2 * 2 : slot) % (Pictures::kCount - Pictures::kBusy))].get();
+        };
+        ASSERT_TRUE(encoder.PrepareFrameD3D11(picture(0), kWidth, kHeight, false)) << out->log;
+        for (int slot = 0; slot < 3 * kPartSeconds * kFps; ++slot) {
+            if (follow && slot % (kPartSeconds * kFps) == 0)
+                encoder.SetOutputByteShare(slot / (kPartSeconds * kFps) == 1 ? kShare : 1.0);
+            ASSERT_TRUE(encoder.EncodeFrameD3D11(picture(slot), int64_t{slot} * 1'000'000 / kFps, kWidth, kHeight, false,
+                                                 0, 0, true))
+                << "slot " << slot;
+        }
+        encoder.Stop();
+        ASSERT_TRUE(encoder.WasLastOutputPublished()) << out->log;
+        out->decoded = CountDecodedPictures(encoder.PublishedOutputPath(), &out->packets);
+    };
+    Recording left;
+    Recording followed;
+    ASSERT_NO_FATAL_FAILURE(record(false, &left));
+    ASSERT_NO_FATAL_FAILURE(record(true, &followed));
+    // Without the seconds the change needs: a keyframe interval, and what the rate control takes to settle.
+    const auto rateOf = [](const Recording& run, int part) {
+        double sum = 0.0;
+        for (int second = part * kPartSeconds + 4; second < (part + 1) * kPartSeconds; ++second)
+            sum += run.bits[static_cast<size_t>(second)] / (kPartSeconds - 4);
+        return sum;
+    };
+    for (const Recording* run : {&left, &followed}) {
+        std::printf("[NVENC byte share] %s %s: %.2f, %.2f, %.2f Mbps, keys %d, decoded %d of %d\n", GetParam().name,
+                    run == &left ? "left alone" : "following", rateOf(*run, 0) / 1e6, rateOf(*run, 1) / 1e6,
+                    rateOf(*run, 2) / 1e6, run->keys, run->decoded, run->packets);
+    }
+    EXPECT_GT(rateOf(left, 1), 0.8 * rateOf(left, 0)) << "the fewer frames take the whole bitrate";
+    EXPECT_NEAR(rateOf(followed, 1) / rateOf(followed, 0), kShare, 0.15);
+    EXPECT_GT(rateOf(followed, 2), 0.8 * rateOf(followed, 0));
+    EXPECT_EQ(followed.keys, left.keys) << "the change has to use a keyframe that is due";
+    EXPECT_EQ(followed.packets, 3 * kPartSeconds * kFps);
+    if (followed.decoded >= 0)
+        EXPECT_EQ(followed.decoded, followed.packets);
+}
+
+INSTANTIATE_TEST_SUITE_P(Codecs, NvencByteShareTest,
+                         testing::Values(Case{"Av1BFrames", "av1_nvenc", "b_frames=4\n",
+                                              "preset=p3\nmultipass=qres\nlookahead=auto\nb_ref_mode=middle\n"},
+                                         Case{"Hevc", "hevc_nvenc", "", ""},
+                                         Case{"H264BFrames", "h264_nvenc", "b_frames=2\n", ""}),
+                         [](const auto& info) { return std::string(info.param.name); });
+
 }  // namespace
