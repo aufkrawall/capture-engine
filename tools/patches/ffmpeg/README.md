@@ -257,6 +257,17 @@ Vulkan-Headers 1.4.370 no longer define the name of
 `VK_KHR_portability_subset`, so `hwcontext_vulkan.c` did not compile. Drop the
 patch with the update to the next 9.1.x release.
 
+### 0013-nvenc-rate-control-reset.patch
+
+Adds the runtime option `reset_rate_control` to `h264_nvenc`, `hevc_nvenc` and `av1_nvenc`: set to 1 while
+encoding, the next key frame starts NVENC's rate control anew (`resetEncoder`, `forceIDR`). With
+`picture_order_active` the wrapper waits for the key frame of its own order, so no group is split; without it
+the next submitted frame becomes the key frame, so callers ask where one is due. The read-only
+`rate_control_resets` and `rate_control_reset_failures` report the outcome.
+
+**Problem:** NVENC's VBR keeps every bit a quiet part did not use for the whole session and spends it later at
+the maximum bitrate, for minutes. There is no setting for it (`llm-wiki/nvenc-bitrate-reserve.md`).
+
 ## Applying Patches
 
 Patches are automatically applied by `build.py` during the FFmpeg build step.

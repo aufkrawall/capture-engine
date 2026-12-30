@@ -38,6 +38,7 @@ class FfmpegCustomPatchTest(unittest.TestCase):
             PATCH_DIR / "0010-nvenc-qp-delta-map.patch",
             PATCH_DIR / "0011-nvenc-wrapper-picture-order.patch",
             PATCH_DIR / "0012-vulkan-headers-1.4.370.patch",
+            PATCH_DIR / "0013-nvenc-rate-control-reset.patch",
         ]
         targets = [
             Path("libavcodec/amfenc.c"),
@@ -154,6 +155,17 @@ class FfmpegCustomPatchTest(unittest.TestCase):
         self.assertIn("ctx->bitrate_reconfigs++;", added)
         self.assertIn("AV_OPT_FLAG_READONLY", added)
         self.assertNotIn("params.resetEncoder = 0;", added)
+
+    def test_nvenc_rate_control_reset_is_on_request_and_belongs_to_a_key_frame(self) -> None:
+        patch_text = (PATCH_DIR / "0013-nvenc-rate-control-reset.patch").read_text(encoding="utf-8")
+        added = added_patch_lines(patch_text)
+        self.assertEqual(added.count("OFFSET(reset_rate_control), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE }"), 3)
+        self.assertEqual(added.count("OFFSET(rate_control_reset_failures), AV_OPT_TYPE_INT"), 3)
+        # In a group the wrapper orders only its key frame may start anew.
+        self.assertIn("if (ctx->reset_rate_control && pic_params->pictureType == NV_ENC_PIC_TYPE_IDR)", added)
+        self.assertIn("if (ctx->reset_rate_control && !ctx->own_order)", added)
+        # One request, one reset, also when NVENC refuses it.
+        self.assertIn("ctx->reset_rate_control = 0;", added)
 
     def test_amf_av1_patch_writes_mastering_metadata_in_av1_units(self) -> None:
         patch_text = (PATCH_DIR / "0006-amfenc-av1-hdr-mastering-units.patch").read_text(encoding="utf-8")
