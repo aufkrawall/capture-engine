@@ -277,3 +277,27 @@ TEST(FaultNeighborhoodPolicyTest, AddressSpaceEndCannotWrapRangesOrCodeReference
     EXPECT_EQ(CodeRelativeTarget(0, 5, -6), 0u);
     EXPECT_EQ(CodeRelativeTarget(100, 5, -6), 99u);
 }
+
+TEST(FaultNeighborhoodPolicyTest, StackCandidatePointersPreserveProximityOrderAndDeduplicate) {
+    // Immediate caller sits near RSP at a higher address than dozens of outer
+    // stack frames. Previously std::sort put every lower-address outer frame
+    // ahead of it and evicted the immediate caller once kMaxCodeWindows filled.
+    std::vector<uint64_t> slots;
+    slots.push_back(0x0000000000000000ull);  // ignored (< 0x10000)
+    slots.push_back(0x000000000000FFFFull);  // ignored (< 0x10000)
+    slots.push_back(0x000000015051BC4Cull);  // immediate caller at [rsp+0x10]
+    slots.push_back(0x000000014082B30Full);  // next frame
+    slots.push_back(0x000000015051BC4Cull);  // duplicate of immediate caller
+    for (size_t i = 0; i < policy::kMaxCodeWindows + 8; ++i) {
+        slots.push_back(0x0000000140300000ull + i * 0x1000ull);
+    }
+
+    std::vector<uint64_t> candidates;
+    policy::ExtractStackCandidatePointers(reinterpret_cast<const uint8_t*>(slots.data()),
+                                          slots.size() * sizeof(uint64_t), candidates);
+
+    ASSERT_EQ(candidates.size(), 2u + policy::kMaxCodeWindows + 8);
+    EXPECT_EQ(candidates[0], 0x000000015051BC4Cull);
+    EXPECT_EQ(candidates[1], 0x000000014082B30Full);
+    EXPECT_EQ(candidates[2], 0x0000000140300000ull);
+}

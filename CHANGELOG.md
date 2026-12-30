@@ -12,6 +12,10 @@ Changes since [v0.1.7170](https://github.com/aufkrawall/capture-engine/releases/
 - **Version number in the browser settings:** it is shown under the name at the top left. In the narrow sidebar, point at the icon to see it.
 - **No stutter when a drive is too slow and the local disk cannot help:** Capture Engine used to repeat frames then, although that saved almost no data. It now keeps every frame and lowers the bitrate for a while, only as far as the drive really needs, so there is a little less detail instead of missing movement. Frames are repeated only if even that is not enough. This needs an NVIDIA encoder; with others, frames are still repeated.
 
+### Fixed
+
+- **Missing caller code in crash dumps:** when the external crash-dump helper collected code windows from the faulting thread's stack, it sorted candidate addresses ascending before applying the 32-window limit, which could drop the immediate caller near the top of the stack in favour of lower-address outer frames. Candidate pointers are now deduplicated in stack-proximity order from `RSP` upward so the nearest call sites are always captured first.
+
 ## v0.1.7170
 
 Changes since [v0.1.7169](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7169).

@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <unordered_set>
 #include <vector>
 
 namespace ce::fault_neighborhood {
@@ -372,6 +373,28 @@ inline bool HarvestWritableDataSections(const uint8_t* headers, size_t size, std
         out.push_back({virtualAddress, span});
     }
     return true;
+}
+
+// Extracts non-null pointer-sized values (>= 0x10000) from a thread stack
+// snapshot in ascending offset order from RSP, keeping only the first
+// occurrence of each address. Preserving stack-proximity order rather than
+// sorting ascending by address ensures the immediate caller near RSP is
+// admitted before the kMaxCodeWindows cap can be filled by lower-address outer
+// frames deeper on the stack.
+inline void ExtractStackCandidatePointers(const uint8_t* stackBytes, size_t size, std::vector<uint64_t>& out) {
+    out.clear();
+    if (!stackBytes || size < sizeof(uint64_t)) {
+        return;
+    }
+    std::unordered_set<uint64_t> seen;
+    seen.reserve(size / sizeof(uint64_t));
+    for (size_t offset = 0; offset + sizeof(uint64_t) <= size; offset += sizeof(uint64_t)) {
+        uint64_t value = 0;
+        std::memcpy(&value, stackBytes + offset, sizeof(value));
+        if (value >= 0x10000 && seen.insert(value).second) {
+            out.push_back(value);
+        }
+    }
 }
 
 }  // namespace ce::fault_neighborhood

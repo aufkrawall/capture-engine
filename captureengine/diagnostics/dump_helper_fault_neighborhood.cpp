@@ -2,7 +2,6 @@
 
 #include <tlhelp32.h>
 
-#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -204,16 +203,7 @@ void FaultNeighborhoodCollector::Collect() {
         std::vector<uint8_t> stackBytes(static_cast<size_t>(stack.size));
         if (ReadTarget(stack.start, stackBytes.data(), stackBytes.size())) {
             std::vector<uint64_t> candidates;
-            for (size_t offset = 0; offset + sizeof(uint64_t) <= stackBytes.size();
-                 offset += sizeof(uint64_t)) {
-                uint64_t value = 0;
-                std::memcpy(&value, stackBytes.data() + offset, sizeof(value));
-                if (value >= 0x10000) {
-                    candidates.push_back(value);
-                }
-            }
-            std::sort(candidates.begin(), candidates.end());
-            candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+            policy::ExtractStackCandidatePointers(stackBytes.data(), stackBytes.size(), candidates);
             for (uint64_t value : candidates) {
                 const policy::Region region = QueryRegion(process_, value);
                 if (region.valid && region.executable) {
