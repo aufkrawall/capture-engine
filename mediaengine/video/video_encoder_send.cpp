@@ -97,6 +97,7 @@ bool VideoEncoder::SendFrameNow(AVFrame* frame, const ce::media::Av1SubmitRates&
                                 int* packetCount, bool logPacketDebug) {
     int drained = DrainEncoderPackets(pkt, label, logPacketDebug);
     av1Repeats.BeforeSend(codecCtx, rates);
+    av1Repeats.BoundSavings(codecCtx, frame);
     const auto timedSend = [&]() {
         const ce::media::gpu_stage::Path* path = std::exchange(probePath, nullptr);
         if (path) {

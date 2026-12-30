@@ -271,6 +271,12 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
         repeatInputs.maxBFrames = optionPlan.maxBFrames;
         repeatInputs.lookaheadActive =
             IsConfiguredNvencLookaheadActive(savedConfig.lookahead) && ownRateWork.lookahead == 0;
+        // NVENC runs constant quality as rc=vbr too; there the quality decides and nothing is saved up.
+        const auto generated = [&](const char* key, const char* value) {
+            return std::any_of(optionPlan.generatedOptions.begin(), optionPlan.generatedOptions.end(),
+                               [&](const auto& option) { return option.key == key && (!value || option.value == value); });
+        };
+        repeatInputs.variableBitrate = generated("rc", "vbr") && !generated("cq", nullptr);
         for (const auto& option : optionPlan.customOptions)
             repeatInputs.customOptionKeys.push_back(option.key);
         av1Repeats.Configure(repeatInputs, codec, &opts);

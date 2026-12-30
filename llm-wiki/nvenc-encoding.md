@@ -229,7 +229,7 @@ second was 5% and 8% above the maximum. 2026-12-20, maximum 150: 124.5 over 34 m
 rolling second was 14% and 19% above the maximum, both at the hard cut of returning to the game, the highest ten seconds
 0.7% and 0.6%. So judge a rate control by `peak10s` (ten whole seconds; absent below 10 s), not by `peak1s`.
 
-Open: a user reports 88-89 for 80 Mbps. Encoder, clip length, frame rates and the line above decide which one it is.
+What quiet parts save up is bounded since 2026-12-30: `nvenc-bitrate-reserve.md`. Open: a user reports 88-89 for 80 Mbps. Encoder, clip length, frame rates and the line above decide which one it is.
 
 ## Split encoding beside CE's own work (2026-12-24, never run on a GPU with several engines)
 

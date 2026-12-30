@@ -10,6 +10,10 @@
 // after both stopped.
 // Design, measurements and rules: llm-wiki/nvenc-encoding.md "AV1
 // show-existing repeats".
+//
+// It is also the one place that touches the rate control of an open NVENC
+// session, so the bitrate reserve of VBR files (encoder_bitrate_reserve.h)
+// works through it, with every NVENC codec, with or without such repeats.
 
 #include <atomic>
 #include <cstdint>
@@ -19,6 +23,7 @@
 #include <vector>
 
 #include "av1_show_existing.h"
+#include "encoder_bitrate_reserve.h"
 #include "encoder_rate_compensation.h"
 
 struct AVCodec;
@@ -37,6 +42,7 @@ struct Av1ShowExistingInputs {
     int keyframeIntervalSeconds = 0;
     int maxBFrames = 0;
     bool lookaheadActive = false;
+    bool variableBitrate = false;  // rate_control=vbr: a file bounds what it saves up
     std::vector<std::string> customOptionKeys;
 };
 
@@ -73,6 +79,9 @@ public:
     // On the encoder's thread, around the send of a prepared frame.
     void BeforeSend(AVCodecContext* context, const Av1SubmitRates& rates);
     void AfterSend(AVCodecContext* context);
+    // Between the two: asks for a new start of the rate control when `frame` is
+    // a keyframe and the savings would outgrow the reserve.
+    void BoundSavings(AVCodecContext* context, const AVFrame* frame);
     void OnSubmitDropped(int64_t pts);
     // The repeat cache now holds exactly the frame sent to the encoder last.
     void NoteRepeatCacheHoldsLastSubmit() {
@@ -104,6 +113,7 @@ public:
 
 private:
     void CheckRejectedRates();
+    void StartReserve(AVCodecContext* context);
     void EmitUnits(const Av1PacketPlan& plan, const PacketSink& sink);
     void Publish();
 
@@ -120,6 +130,10 @@ private:
     bool started_ = false;
     Av1ShowExistingRepeats ledger_;
     SubmittedRateCompensation rates_;
+    bool reserveWanted_ = false;
+    bool encoderLookahead_ = false;
+    EncoderBitrateReserve reserve_;  // encoder's thread between Start() and Stop()
+    int64_t restartFailuresSeen_ = 0;
     bool cacheHoldsLastSubmit_ = false;
     // Encoder's thread: what the context held before the last change, and the
     // rates NVENC refused, which frames handed over earlier may still carry.

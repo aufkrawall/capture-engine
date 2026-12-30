@@ -1,0 +1,280 @@
+#include <gtest/gtest.h>
+
+#include <d3d10.h>
+#include <d3d11.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <mutex>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "common/platform/raii_helpers.h"
+#include "mediaengine/engine/mediaengine_instance.h"
+#include "scoped_test_directory.h"
+#include "test_config_shared.h"
+#include "video_encoder_test_access.h"
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/intreadwrite.h>
+}
+
+// The bitrate reserve in real recordings on the local GPU (skips without the
+// encoder): a still part, then a picture that takes whatever it gets. A custom
+// `rc` option keeps the reserve out, which gives the same recording without it.
+
+namespace {
+
+constexpr int kFps = 120;
+constexpr int kStillSeconds = 14;
+constexpr int kBusySeconds = 24;
+constexpr UINT kWidth = 640;
+constexpr UINT kHeight = 360;
+constexpr int kSceneStart = 24;
+constexpr double kAverage = 4e6;
+constexpr double kMaximum = 8e6;
+
+struct Pictures {
+    ce::ComGuard<ID3D11Device> device;
+    ce::ComGuard<ID3D11DeviceContext> context;
+    std::vector<ce::ComGuard<ID3D11Texture2D>> textures;
+
+    // Black, eight of an easy menu, the rest a picture that takes whatever it gets.
+    static constexpr int kMenu = 1;
+    static constexpr int kBusy = 9;
+    static constexpr int kCount = 33;
+    ID3D11Texture2D* At(int slot, bool menu) const {
+        int index = 0;
+        if (slot >= kStillSeconds * kFps)
+            index = kBusy + slot % (kCount - kBusy);
+        else if (menu)
+            index = kMenu + slot / 12 % (kBusy - kMenu);
+        return textures[static_cast<size_t>(index)].get();
+    }
+
+    bool Create() {
+        if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                     nullptr, 0, D3D11_SDK_VERSION, device.addressof(), nullptr, context.addressof())))
+            return false;
+        ce::ComGuard<ID3D10Multithread> multithread;
+        if (SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(multithread.addressof()))))
+            multithread->SetMultithreadProtected(TRUE);
+        // NOLINTNEXTLINE(bugprone-random-generator-seed) - a fixed seed keeps the test deterministic
+        std::mt19937 random(7);
+        std::vector<uint32_t> pixels(static_cast<size_t>(kWidth) * kHeight);
+        std::vector<uint32_t> grain(pixels.size());
+        for (int index = 0; index < kCount; ++index) {
+            for (uint32_t& value : grain)
+                value = random() & 31u;
+            for (UINT y = 0; y < kHeight; ++y) {
+                for (UINT x = 0; x < kWidth; ++x) {
+                    const bool moves = index >= kBusy || (index >= kMenu && x < kWidth / 2 && y < kHeight / 2);
+                    const uint32_t shade = index == 0 ? 0u : ((x / 8) * 5 + (y / 8) * 3) & 0x7f;
+                    const uint32_t noise = moves ? grain[static_cast<size_t>(y / 2) * kWidth + x / 2] : 16u;
+                    pixels[static_cast<size_t>(y) * kWidth + x] = 0xff000000u + (shade + noise) * 0x010101u;
+                }
+            }
+            D3D11_TEXTURE2D_DESC desc = {};
+            desc.Width = kWidth;
+            desc.Height = kHeight;
+            desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+            desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+            const D3D11_SUBRESOURCE_DATA data = {pixels.data(), kWidth * 4, 0};
+            ce::ComGuard<ID3D11Texture2D> texture;
+            if (FAILED(device->CreateTexture2D(&desc, &data, texture.addressof())))
+                return false;
+            textures.push_back(std::move(texture));
+        }
+        return true;
+    }
+};
+
+struct Recording {
+    std::vector<double> bits = std::vector<double>(kStillSeconds + kBusySeconds, 0.0);  // by second
+    double stillQp = 0.0;
+    double stillWorstQp = 0.0;  // after the first two seconds
+    int stillPackets = 0;
+    double sceneStartQp = 0.0;  // of the busy part's first kSceneStart frames
+    int keys = 0;
+    int decoded = -1;  // pictures an independent decoder got out of the file, -1 without one
+    std::string log;
+    std::mutex mutex;
+
+    void Observe(const AVPacket* packet) {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto second = static_cast<size_t>(std::max<int64_t>(0, packet->pts) / kFps);
+        if (second < bits.size())
+            bits[second] += packet->size * 8.0;
+        keys += (packet->flags & AV_PKT_FLAG_KEY) != 0 ? 1 : 0;
+        size_t size = 0;
+        const uint8_t* stats = av_packet_get_side_data(packet, AV_PKT_DATA_QUALITY_STATS, &size);
+        if (!stats || size < 4)
+            return;
+        const double qp = static_cast<double>(AV_RL32(stats)) / FF_QP2LAMBDA;
+        const int64_t busyFrame = packet->pts - int64_t{kStillSeconds} * kFps;
+        if (busyFrame < 0) {
+            stillQp += qp;
+            ++stillPackets;
+            if (second >= 2)
+                stillWorstQp = std::max(stillWorstQp, qp);
+        } else if (busyFrame < kSceneStart) {
+            sceneStartQp += qp / kSceneStart;
+        }
+    }
+    static void Append(void* context, const char* line) {
+        auto* self = static_cast<Recording*>(context);
+        std::lock_guard<std::mutex> lock(self->mutex);
+        self->log += std::string(line) + "\n";
+    }
+    // Seconds of the busy part near the maximum, and what that part took above the average.
+    int SecondsNearMaximum() const {
+        return static_cast<int>(std::count_if(bits.begin() + kStillSeconds, bits.end(),
+                                              [](double rate) { return rate > 0.85 * kMaximum; }));
+    }
+    double BusyAverage() const {
+        double sum = 0.0;
+        for (size_t second = kStillSeconds; second < bits.size(); ++second)
+            sum += bits[second];
+        return sum / kBusySeconds;
+    }
+    double StillQp() const {
+        return stillPackets > 0 ? stillQp / stillPackets : 0.0;
+    }
+};
+
+struct Case {
+    const char* name;
+    const char* encoder;
+    const char* video;
+    const char* nvenc;
+    bool menu = false;  // the quiet part is an easy menu, not black
+};
+
+// Every picture has to come out, without the decoder finding fault with one.
+int CountDecodedPictures(const std::string& path) {
+    AVFormatContext* format = nullptr;
+    if (avformat_open_input(&format, path.c_str(), nullptr, nullptr) < 0)
+        return 0;
+    avformat_find_stream_info(format, nullptr);
+    const int index = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    const AVCodec* decoder = index >= 0 ? avcodec_find_decoder(format->streams[index]->codecpar->codec_id) : nullptr;
+    AVCodecContext* context = decoder ? avcodec_alloc_context3(decoder) : nullptr;
+    int pictures = -1;
+    if (context && avcodec_parameters_to_context(context, format->streams[index]->codecpar) >= 0) {
+        context->err_recognition = AV_EF_CAREFUL | AV_EF_EXPLODE;
+        context->thread_count = 0;
+        if (avcodec_open2(context, decoder, nullptr) >= 0) {
+            pictures = 0;
+            AVPacket* packet = av_packet_alloc();
+            AVFrame* frame = av_frame_alloc();
+            const auto receive = [&] {
+                while (avcodec_receive_frame(context, frame) == 0)
+                    pictures += frame->decode_error_flags == 0 ? 1 : 0;
+            };
+            while (av_read_frame(format, packet) == 0) {
+                if (packet->stream_index == index) {
+                    avcodec_send_packet(context, packet);
+                    receive();
+                }
+                av_packet_unref(packet);
+            }
+            avcodec_send_packet(context, nullptr);
+            receive();
+            av_frame_free(&frame);
+            av_packet_free(&packet);
+        }
+    }
+    avcodec_free_context(&context);
+    avformat_close_input(&format);
+    return pictures;
+}
+
+void Record(const Case& test, bool withReserve, Pictures& pictures, Recording* out) {
+    MediaEngineLogRouteScope scope{MediaEngineLogRoute{&Recording::Append, out}};
+    ce::test_support::ScopedTestDirectory directory("nvenc_reserve");
+    const std::filesystem::path ini = directory.path() / "reserve.ini";
+    WriteTextFile(ini.string(), std::string("[Video]\nfps=120\nbitrate=4Mbps\nmax_bitrate=8Mbps\nencoder=") +
+                                    test.encoder + "\n" + test.video + (withReserve ? "" : "custom_options=rc=vbr\n") +
+                                    "[NVENC]\n" + test.nvenc + "[Output]\ncontainer=mkv\n");
+    AppConfig config;
+    LoadConfig(ini.string(), config);
+    config.video.outputDir = directory.path().string();
+    MediaEngineInstance instance;
+    VideoEncoder encoder(instance);
+    ASSERT_TRUE(encoder.Init(config.video, 0, 0, kFps, [&](AVPacket* packet) {
+        out->Observe(packet);
+        encoder.WriteFrame(packet);
+    }));
+    ASSERT_TRUE(encoder.Start()) << out->log;
+    ASSERT_TRUE(encoder.PrepareFrameD3D11(pictures.At(0, test.menu), kWidth, kHeight, false)) << out->log;
+    constexpr int kSlots = (kStillSeconds + kBusySeconds) * kFps;
+    for (int slot = 0; slot < kSlots; ++slot) {
+        ASSERT_TRUE(encoder.EncodeFrameD3D11(pictures.At(slot, test.menu), int64_t{slot} * 1'000'000 / kFps, kWidth,
+                                             kHeight, false, 0, 0, true))
+            << "slot " << slot;
+    }
+    encoder.Stop();
+    ASSERT_TRUE(encoder.WasLastOutputPublished()) << out->log;
+    if (withReserve)
+        out->decoded = CountDecodedPictures(encoder.PublishedOutputPath());
+}
+
+class NvencBitrateReserveTest : public testing::TestWithParam<Case> {};
+
+TEST_P(NvencBitrateReserveTest, AStillPartPaysForSecondsAtTheMaximum) {
+    const AVCodec* codec = avcodec_find_encoder_by_name(GetParam().encoder);
+    if (!codec)
+        GTEST_SKIP() << GetParam().encoder << " not built";
+    Pictures pictures;
+    ASSERT_TRUE(pictures.Create());
+    Recording before;
+    Recording after;
+    ASSERT_NO_FATAL_FAILURE(Record(GetParam(), false, pictures, &before));
+    ASSERT_NO_FATAL_FAILURE(Record(GetParam(), true, pictures, &after));
+    for (const Recording* run : {&before, &after}) {
+        std::printf("[NVENC reserve] %s %s: near max %d s, busy average %.2f Mbps, quiet QP %.1f (highest %.0f), "
+                    "scene start QP %.1f, keys %d, decoded %d, kbps:",
+                    GetParam().name, run == &before ? "without" : "with", run->SecondsNearMaximum(),
+                    run->BusyAverage() / 1e6, run->StillQp(), run->stillWorstQp, run->sceneStartQp, run->keys, run->decoded);
+        for (double rate : run->bits)
+            std::printf(" %.0f", rate / 1000);
+        std::printf("\n");
+    }
+    EXPECT_EQ(before.log.find("[BitrateReserve]"), std::string::npos) << before.log;
+    EXPECT_NE(after.log.find("[BitrateReserve] enabled"), std::string::npos) << after.log;
+    EXPECT_EQ(after.log.find("NVENC refused"), std::string::npos) << after.log;
+    EXPECT_NE(after.log.find("[BitrateReserve] summary: restarts="), std::string::npos);
+    EXPECT_EQ(after.log.find("[BitrateReserve] summary: restarts=0"), std::string::npos) << "nothing was bounded";
+    EXPECT_GE(before.SecondsNearMaximum(), GetParam().menu ? 6 : 11) << "without the reserve the savings should last";
+    EXPECT_GE(after.SecondsNearMaximum(), 1) << "a hard scene has to get its burst";
+    EXPECT_LE(after.SecondsNearMaximum(), 8);
+    EXPECT_LT(after.BusyAverage(), 0.95 * before.BusyAverage());
+    EXPECT_EQ(after.keys, before.keys) << "the new start has to use a keyframe that is due";
+    // AV1 counts to 255, the others to 51.
+    const double scale = std::string(GetParam().encoder) == "av1_nvenc" ? 5.0 : 1.0;
+    EXPECT_LE(after.sceneStartQp, before.sceneStartQp + 3.0 * scale) << "the first frames of the scene were starved";
+    EXPECT_LE(after.StillQp(), before.StillQp() + 1.0 * scale) << "the quiet part got worse";
+    EXPECT_LE(after.stillWorstQp, 22.0 * scale) << "a new start is visible in the quiet part";
+    if (after.decoded >= 0)
+        EXPECT_EQ(after.decoded, (kStillSeconds + kBusySeconds) * kFps);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Codecs, NvencBitrateReserveTest,
+    testing::Values(Case{"Av1", "av1_nvenc", "", ""}, Case{"Hevc", "hevc_nvenc", "", ""},
+                    Case{"H264", "h264_nvenc", "", ""},
+                    Case{"HevcMenu", "hevc_nvenc", "", "", true},
+                    Case{"H264Menu", "h264_nvenc", "", "", true},
+                    Case{"Av1OwnEverything", "av1_nvenc", "bit_depth=10\nb_frames=4\n",
+                         "preset=p3\nspatial_aq=true\ntemporal_aq=true\nmultipass=qres\nlookahead=auto\n"
+                         "b_ref_mode=middle\n"},
+                    Case{"H264BFrames", "h264_nvenc", "b_frames=2\n", ""},
+                    Case{"HevcBFrames", "hevc_nvenc", "b_frames=3\n", "lookahead=auto\nmultipass=qres\n"}),
+    [](const auto& info) { return std::string(info.param.name); });
+
+}  // namespace

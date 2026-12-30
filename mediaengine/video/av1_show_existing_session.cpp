@@ -100,6 +100,11 @@ void Av1ShowExistingSession::Configure(const Av1ShowExistingInputs& inputs, cons
     Stop();
     fps_ = inputs.fps;
     live_ = inputs.liveOutput;
+    // A live stream has its own cap; an `rc` of the user's own is not ours to steer.
+    reserveWanted_ = inputs.variableBitrate && !inputs.liveOutput &&
+                     std::find(inputs.customOptionKeys.begin(), inputs.customOptionKeys.end(), "rc") ==
+                         inputs.customOptionKeys.end();
+    encoderLookahead_ = inputs.lookaheadActive;
     ineligibleReason_ = Av1ShowExistingIneligibleReason(inputs, codec);
     eligible_ = ineligibleReason_ == nullptr;
     if (!eligible_)
@@ -137,6 +142,7 @@ void Av1ShowExistingSession::Start(AVCodecContext* context, uint32_t pipelineDep
     if (config.enabled && context->extradata && context->extradata_size > 0)
         ledger_.ObserveExtradata(context->extradata, static_cast<size_t>(context->extradata_size));
     rates_.Reset(ledger_.Enabled() ? fps_ : 0, context->bit_rate, context->rc_max_rate, live_);
+    StartReserve(context);
     reconfigureFailuresSeen_ = ReadNvencInt(context, "bitrate_reconfig_failures", 0);
     ratesChanged_ = false;
     acceptedRates_ = {context->bit_rate, context->rc_max_rate};
@@ -163,6 +169,42 @@ void Av1ShowExistingSession::Start(AVCodecContext* context, uint32_t pipelineDep
         DLL_Log("[AV1 ShowExisting] disabled: reason=%s; repeats re-encode the cached frame", ledger_.DisabledReason());
     }
     Publish();
+}
+
+void Av1ShowExistingSession::StartReserve(AVCodecContext* context) {
+    reserve_ = EncoderBitrateReserve{};
+    restartFailuresSeen_ = ReadNvencInt(context, "rate_control_reset_failures", -1);
+    if (!reserveWanted_ || restartFailuresSeen_ < 0)
+        return;  // not VBR, or not an NVENC encoder with tools/patches/ffmpeg/0013
+    // Where NVENC itself holds frames back, a keyframe is not the next one it encodes.
+    const bool nvencHoldsFrames =
+        encoderLookahead_ || (context->max_b_frames > 0 && ReadNvencInt(context, "picture_order_active", 0) == 0);
+    if (!nvencHoldsFrames)
+        reserve_.Reset(fps_, context->bit_rate, context->rc_max_rate, context->gop_size);
+    if (reserve_.Active()) {
+        DLL_Log("[BitrateReserve] enabled: quiet parts save up at most %.0f Mbit, %.0f s at the maximum "
+                "(average %.1f, maximum %.1f Mbps)",
+                reserve_.CapacityBits() / 1e6, EncoderBitrateReserve::kReserveSeconds,
+                static_cast<double>(context->bit_rate) / 1e6, static_cast<double>(context->rc_max_rate) / 1e6);
+    } else {
+        DLL_Log("[BitrateReserve] off: %s", nvencHoldsFrames
+                                                ? "NVENC does the lookahead or orders the B-frames"
+                                                : "needs a maximum above the average and regular keyframes");
+    }
+}
+
+void Av1ShowExistingSession::BoundSavings(AVCodecContext* context, const AVFrame* frame) {
+    if (!started_ || !reserve_.Active() || !frame)
+        return;
+    const int64_t failures = ReadNvencInt(context, "rate_control_reset_failures", restartFailuresSeen_);
+    if (failures > restartFailuresSeen_) {
+        restartFailuresSeen_ = failures;
+        reserve_.Disable();
+        DLL_Log("[BitrateReserve] off: NVENC refused to start its rate control anew");
+        return;
+    }
+    if (reserve_.OnSend(context->bit_rate, frame->pict_type == AV_PICTURE_TYPE_I))
+        av_opt_set_int(context->priv_data, "reset_rate_control", 1, 0);
 }
 
 void Av1ShowExistingSession::Stop() {
@@ -309,6 +351,7 @@ void Av1ShowExistingSession::WritePacket(AVPacket* packet, const PacketSink& sin
         sink(packet);
         return;
     }
+    reserve_.OnPacket(static_cast<uint64_t>(std::max(0, packet->size)));
     std::lock_guard<std::mutex> lock(mutex_);
     const Av1PacketPlan plan = ledger_.OnEncoderPacket(packet->pts, packet->data, static_cast<size_t>(packet->size));
     if (plan.violation) {
@@ -354,6 +397,11 @@ void Av1ShowExistingSession::LogWindow(uint64_t nowMs, bool force) {
 }
 
 void Av1ShowExistingSession::LogSummary() {
+    if (reserve_.CapacityBits() > 0.0) {
+        DLL_Log("[BitrateReserve] summary: restarts=%llu saved=%.0f of %.0f Mbit%s",
+                static_cast<unsigned long long>(reserve_.Restarts()), reserve_.SavedBits() / 1e6,
+                reserve_.CapacityBits() / 1e6, reserve_.Active() ? "" : " (switched off)");
+    }
     if (!ledger_.Enabled() && ledger_.Stats().written == 0)
         return;
     windowStart_ = Av1ShowExistingStats{};
