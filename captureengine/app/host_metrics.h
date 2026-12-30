@@ -98,9 +98,10 @@ GpuLoadDiagnosticsSnapshot GetLastGpuLoadDiagnostics();
 // Main update function called by CaptureEngine loop
 // targetPid: The process ID we are capturing (to filter GPU usage if possible)
 // knownLuid: A directly observed capture/hook adapter, or zero for process-engine inference.
+// readGpuLoad: false leaves the GPU load unread and invalid, for a hidden GPU display.
 void UpdateSystemMetrics(
     SharedMemoryLayout* shm, uint32_t targetPid, int64_t knownLuid,
     metrics_policy::AdapterResolutionSource knownSource,
-    const ce::hardware_sensors::HardwareSensorSnapshot& hardwareSensors);
+    const ce::hardware_sensors::HardwareSensorSnapshot& hardwareSensors, bool readGpuLoad);
 
 }  // namespace scan_host

@@ -2316,7 +2316,7 @@
                   "tier": "basic",
                   "widget": "choice",
                   "label": "VRAM temperature",
-                  "help": "The graphics card's memory, read through LibreHardwareMonitor. Not every card reports it.",
+                  "help": "The graphics card's memory. Not every card reports it.",
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",

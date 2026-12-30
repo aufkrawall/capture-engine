@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-30 - GPU power missing on a GTX 1050 Ti; the library's NVIDIA update is expensive
+
+- Tester log `20261230_111849`: NVML refuses power and the library asks NVML too, while RTSS uses NVAPI's power monitor. That is now CE's fallback; unconfirmed on his card.
+- One wanted GPU value ran all of the library's driver calls every second. Single NVIDIA cards are now read natively, only what is switched on:
+  `overlay-host-telemetry.md`, "NVIDIA values without the library". RTX 50 hotspot without the library's GPU part is untested on hardware.
+
 ### 2026-12-30 - Dead Space (2023) crashes 7 s after launch: cause open, no fix made
 
 - Tester session `20261230_185427` (0.1.7170, DX12, Streamline 1.x, Steam overlay and RTSS loaded): access violation in the game's job thread

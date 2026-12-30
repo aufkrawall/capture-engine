@@ -239,6 +239,11 @@ wrapper rather than on the proxy's object.
 
 ## Hardware sensors
 
+On a PC whose only GPU is an NVIDIA card, the sensor process reads that card from the driver itself: NVML for
+temperature, power and clocks, NVAPI for fan, voltage, hotspot and memory temperature, and for the power in watts where
+NVML refuses it. Only values that are switched on are read, once per `poll_interval_ms`. CPU clocks come from Windows.
+Everything else goes through the LibreHardwareMonitor bridge.
+
 The LibreHardwareMonitor bridge is compiled into `CaptureEngine.exe`: the sensor process launches the same executable
 in a contained bridge role that hosts the .NET Framework runtime already present on Windows and drives the managed
 library directly, so no script, interpreter, or additional binary is involved. No LibreHardwareMonitor code enters the

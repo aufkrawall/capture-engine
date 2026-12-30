@@ -2,8 +2,8 @@
 // Copyright (c) 2026 aufkrawall
 #pragma once
 
-// Native hardware sensors (libcengine 11, part 7): GPU values straight from the NVIDIA driver and CPU clocks from
-// Windows, without LibreHardwareMonitor's .NET bridge. HardwareSensorSources combines them with the bridge:
+// Native hardware sensors (libcengine 11, part 7): GPU values straight from the NVIDIA driver (NVML here, NVAPI in
+// nvapi_sensors.h) and CPU clocks from Windows, without LibreHardwareMonitor's .NET bridge. HardwareSensorSources combines them with the bridge:
 // [HardwareSensors] backend=auto reads natively what a provider on this machine can serve and hands only the rest to
 // LibreHardwareMonitor (which is not started at all when nothing is left); native never starts the bridge; lhm is the
 // previous behavior. Every value keeps the snapshot contract of sensor_plugin.h (invalid, never a fake zero).
@@ -32,8 +32,14 @@ public:
     virtual const char* Name() const = 0;
     // The metrics this provider reads on this machine (decided when it opened).
     virtual MetricMask Metrics() const = 0;
-    // Writes every metric it reads into `snapshot`; a failed read leaves that value invalid.
-    virtual void Sample(HardwareSensorSnapshot& snapshot) = 0;
+    // Reads the `wanted` ones of its metrics, and nothing else, into `snapshot`; a failed read leaves a value invalid.
+    virtual void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) = 0;
+    // The bridge sensor of a metric this provider does not read but whose place it knows, else empty. Naming it spares
+    // the bridge the search through all of the GPU's sensors.
+    virtual std::string BridgeSensor(size_t metric) const {
+        (void)metric;
+        return {};
+    }
 };
 
 // NVIDIA through NVML (nvml.dll from the driver): temperature, board power, core and memory clock. The function table
@@ -52,7 +58,9 @@ struct NvmlApi {
 NvmlApi LoadSystemNvml();
 // Serves only a machine whose one hardware GPU is the one NVIDIA GPU: with several GPUs the bridge keeps choosing the
 // busiest, as it always has. `hardwareAdapters` counts DXGI adapters that are not software (CountHardwareAdapters).
-std::unique_ptr<NativeSensorProvider> OpenNvmlProvider(const NvmlApi& api, unsigned int hardwareAdapters);
+// Only `wanted` metrics are probed and served.
+std::unique_ptr<NativeSensorProvider> OpenNvmlProvider(const NvmlApi& api, unsigned int hardwareAdapters,
+                                                       MetricMask wanted);
 unsigned int CountHardwareAdapters();
 
 // CPU clocks from Windows performance counters: Processor Frequency (nominal MHz) x % Processor Performance per
@@ -82,6 +90,12 @@ struct SourcePlan {
     bool bridgeNeeded = false;
 };
 
+// Pure: the metrics native providers may serve, those set to "auto" while sensors are on and backend is not lhm.
+MetricMask NativelyWantedMetrics(const HardwareSensorsConfig& config);
+
+// Pure: `config` without the metrics of a hidden CPU or GPU display, which nothing would show.
+HardwareSensorsConfig WithoutHiddenSensors(HardwareSensorsConfig config, bool showCpu, bool showGpu);
+
 // Pure: backend (auto|native|lhm), the requested selectors and what the providers serve -> the plan, plus the
 // selectors handed to the bridge (natively served metrics are turned off there).
 SourcePlan PlanSources(const HardwareSensorsConfig& config, const std::vector<MetricMask>& providerMetrics,
@@ -90,7 +104,7 @@ std::string DescribeSourcePlan(const SourcePlan& plan, const std::vector<std::st
 
 class HardwareSensorSources {
 public:
-    using ProviderFactory = std::function<std::vector<std::unique_ptr<NativeSensorProvider>>()>;
+    using ProviderFactory = std::function<std::vector<std::unique_ptr<NativeSensorProvider>>(MetricMask wanted)>;
     explicit HardwareSensorSources(const HardwareSensorsConfig& config, ProviderFactory factory = {});
     ~HardwareSensorSources();
     HardwareSensorSources(const HardwareSensorSources&) = delete;
@@ -98,8 +112,11 @@ public:
 
     // Opens the native providers and, when the plan needs it, the bridge. True when any source runs.
     bool Start();
+    // Takes the bridge's messages, and reads the native values once per configured poll interval however often it is
+    // called.
     void Poll();
-    // Samples the native providers (once per call) over the bridge's latest snapshot.
+    void PollAt(uint64_t nowMs);
+    // The latest native values over the bridge's latest snapshot.
     HardwareSensorSnapshot GetSnapshot() const;
     const SourcePlan& Plan() const { return plan_; }
 

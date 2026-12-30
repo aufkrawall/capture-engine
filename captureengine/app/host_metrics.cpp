@@ -344,7 +344,7 @@ void ObserveGpuEngineBreakdown(HostMetricsState& state, const std::vector<GpuEng
 
 void UpdateSystemMetrics(SharedMemoryLayout* shm, uint32_t targetPid, int64_t knownLuid,
                          metrics_policy::AdapterResolutionSource knownSource,
-                         const ce::hardware_sensors::HardwareSensorSnapshot& hardwareSensors) {
+                         const ce::hardware_sensors::HardwareSensorSnapshot& hardwareSensors, bool readGpuLoad) {
     if (!shm)
         return;
 
@@ -414,7 +414,8 @@ void UpdateSystemMetrics(SharedMemoryLayout* shm, uint32_t targetPid, int64_t kn
     if (adapter.adapterLuid != 0) {
         if (gpuCounterRead)
             ObserveGpuEngineBreakdown(g_HostMetrics, gpuValues, adapter.adapterLuid, targetPid);
-
+    }
+    if (adapter.adapterLuid != 0 && readGpuLoad) {
         // Prefer hardware PMU (NVML matched by PCI bus/device) or direct WDDM
         // adapter-wide node running time (D3DKMTQueryStatistics) over PDH
         // \GPU Engine(*), avoiding both HAGS/DX9 per-process 0%<->100% jumps

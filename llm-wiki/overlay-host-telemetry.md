@@ -7,6 +7,7 @@ Primary sources:
 - `captureengine/app/host_metrics.{h,cpp}`
 - `captureengine/app/host_metrics_policy.h`
 - `captureengine/sensors/sensor_service.cpp`
+- `captureengine/sensors/native_sensors.{h,cpp}`, `nvapi_sensors.{h,cpp}`
 - `captureengine/sensors/sensor_plugin.{h,cpp}`
 - `captureengine/sensors/sensor_snapshot_cache.h`, `sensor_snapshot_diagnostics.h`
 - `captureengine/sensors/sensor_bridge_host.{h,cpp}`
@@ -18,8 +19,28 @@ Primary sources:
 - `tools/licenses/LibreHardwareMonitor_NOTICE.txt`
 - `tests/test_host_metrics_policy.cpp`
 - `tests/test_hardware_sensor_plugin.cpp`
+- `tests/test_native_sensors.cpp`, `tests/test_nvapi_sensors.cpp`
 - `tests/test_sensor_snapshot_cache.cpp`, `tests/test_sensor_snapshot_diagnostics.cpp`
 - `tests/test_clr_interop.cpp`
+
+## NVIDIA values without the library (2026-12-30)
+
+- LibreHardwareMonitor's `NvidiaGpu.Update` always runs its whole set of calls; one wanted GPU value costs all of them. Measured on an RTX 5070,
+  median/max per call: `ClientPowerTopologyGetStatus` (power in percent) 7.5/24 ms, NVML PCIe throughput 31/53 and 27/42 ms; fan
+  0.3 ms, voltage 0.6 ms, NVML power 0.02 ms. An effect on frame times is **not** shown: the PC was loaded, control windows had spikes too.
+- With one hardware GPU, an NVIDIA one, `NvmlProvider` serves temperature, power and clocks, `NvapiProvider` fan, voltage, hotspot (`GetThermalSensors`
+  index 1), memory temperature (index 2 on RTX 50, 7 on RTX 40, else 9, as the library maps it), and power when NVML refuses it.
+  Exact selectors, `backend=lhm` and several GPUs still use the library.
+- NVAPI serves its metrics even on a card that refuses them: the library asks the same functions, so bridging would only bring back its full
+  update. Three failures in a row reduce a metric to every 30th sample. Outcome changes are logged as `[Sensors:NVAPI] <metric>: ... (status=)`.
+- Power fallback: `NvAPI_GPU_PowerMonitorGetInfo` 0xC12EB19E (v1, 0xAA8 bytes, supported flag) and `PowerMonitorGetStatus` 0xF40238EF (v1, 0x59C
+  bytes, total in mW at offset 8, no channel mask needed). Undocumented; RTSS's overlay editor source uses it. Within a few watts
+  of NVML on the 5070, no elevation. Tester GTX 1050 Ti (driver 582.66): NVML refuses power (`metrics=0xc2`), RTSS shows it; the fallback is **unconfirmed there**.
+- The RTX 50 hotspot needs PawnIO, thus the bridge. The provider names the exact sensor (`BridgeSensor`), and `HotspotOnlyHardware` then keeps
+  the library's GPU part off. A selector other than `off` for any second GPU metric turns it on again.
+- A metric that is `off`, or whose CPU/GPU display is off (`WithoutHiddenSensors`, clocks and voltage included), is neither probed nor sampled; the GPU load is
+  not read either (`UpdateSystemMetrics(readGpuLoad)`), so benchmark reports lack it then. Native values are read once per `poll_interval_ms`
+  on a fixed grid (`HardwareSensorSources::PollAt`); before, every 500 ms.
 
 ## Host telemetry and adapter identity
 

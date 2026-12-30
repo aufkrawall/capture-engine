@@ -56,7 +56,7 @@ TEST(NativeSensorPlanTest, AutoReadsNativelyWhatAProviderServesAndBridgesTheRest
     EXPECT_EQ(bridge.gpuVoltage, "auto");
 }
 
-// NVML has neither the hotspot nor a GeForce card's memory temperature, so these two always come from the bridge.
+// Without NVAPI these two come from the bridge: NVML has neither.
 TEST(NativeSensorPlanTest, TheExtraGpuTemperaturesAreOffUntilAskedForAndThenBridged) {
     HardwareSensorsConfig bridge;
     HardwareSensorsConfig config = Config("auto");
@@ -132,7 +132,14 @@ struct FakeNvml {
     static inline unsigned int deviceCount = 1;
     static inline bool powerSupported = true;
     static inline int shutdowns = 0;
-    static int Init() { return initResult; }
+    static inline int inits = 0;
+    static inline int temperatureReads = 0;
+    static inline int powerReads = 0;
+    static inline int clockReads = 0;
+    static int Init() {
+        ++inits;
+        return initResult;
+    }
     static int Shutdown() {
         ++shutdowns;
         return 0;
@@ -150,16 +157,19 @@ struct FakeNvml {
         return 0;
     }
     static int Temperature(void*, int, unsigned int* value) {
+        ++temperatureReads;
         *value = 61;
         return 0;
     }
     static int Power(void*, unsigned int* value) {
+        ++powerReads;
         if (!powerSupported)
             return 3;
         *value = 215500;  // mW
         return 0;
     }
     static int Clock(void*, int type, unsigned int* value) {
+        ++clockReads;
         *value = type == 0 ? 2610 : 10501;
         return 0;
     }
@@ -181,12 +191,12 @@ TEST(NativeSensorNvmlTest, ReadsTemperaturePowerAndClocksOfGpuZero) {
     FakeNvml::initResult = 0;
     FakeNvml::deviceCount = 1;
     FakeNvml::powerSupported = true;
-    std::unique_ptr<NativeSensorProvider> provider = OpenNvmlProvider(FakeNvml::Api(), 1);
+    std::unique_ptr<NativeSensorProvider> provider = OpenNvmlProvider(FakeNvml::Api(), 1, kNvmlMetrics);
     ASSERT_TRUE(provider);
     EXPECT_STREQ(provider->Name(), "nvml");
     EXPECT_EQ(provider->Metrics(), kNvmlMetrics);
     HardwareSensorSnapshot snapshot;
-    provider->Sample(snapshot);
+    provider->Sample(kNvmlMetrics, snapshot);
     EXPECT_TRUE(snapshot.gpuTemperature.valid);
     EXPECT_FLOAT_EQ(snapshot.gpuTemperature.value, 61.0f);
     EXPECT_FLOAT_EQ(snapshot.gpuPackagePower.value, 215.5f);  // watts
@@ -200,22 +210,45 @@ TEST(NativeSensorNvmlTest, AMetricTheDriverRefusesIsLeftToTheBridge) {
     FakeNvml::initResult = 0;
     FakeNvml::deviceCount = 1;
     FakeNvml::powerSupported = false;
-    std::unique_ptr<NativeSensorProvider> provider = OpenNvmlProvider(FakeNvml::Api(), 1);
+    std::unique_ptr<NativeSensorProvider> provider = OpenNvmlProvider(FakeNvml::Api(), 1, kNvmlMetrics);
     ASSERT_TRUE(provider);
     EXPECT_EQ(provider->Metrics() & MetricBit(kGpuPackagePower), 0u);
     FakeNvml::powerSupported = true;
 }
 
+// A value that is switched off costs no driver call, neither at the start nor later.
+TEST(NativeSensorNvmlTest, OnlyWantedMetricsAreEverRead) {
+    FakeNvml::initResult = 0;
+    FakeNvml::deviceCount = 1;
+    FakeNvml::powerSupported = true;
+    FakeNvml::temperatureReads = FakeNvml::powerReads = FakeNvml::clockReads = 0;
+    std::unique_ptr<NativeSensorProvider> provider =
+        OpenNvmlProvider(FakeNvml::Api(), 1, MetricBit(kGpuTemperature) | MetricBit(kGpuFan));
+    ASSERT_TRUE(provider);
+    EXPECT_EQ(provider->Metrics(), MetricBit(kGpuTemperature));
+    HardwareSensorSnapshot snapshot;
+    provider->Sample(~MetricMask{0}, snapshot);
+    EXPECT_TRUE(snapshot.gpuTemperature.valid);
+    EXPECT_FALSE(snapshot.gpuPackagePower.valid);
+    EXPECT_EQ(FakeNvml::temperatureReads, 2) << "one probe, one sample";
+    EXPECT_EQ(FakeNvml::powerReads, 0);
+    EXPECT_EQ(FakeNvml::clockReads, 0);
+    provider.reset();
+    FakeNvml::inits = 0;
+    EXPECT_FALSE(OpenNvmlProvider(FakeNvml::Api(), 1, MetricBit(kGpuFan)));
+    EXPECT_EQ(FakeNvml::inits, 0) << "nothing for NVML to read";
+}
+
 TEST(NativeSensorNvmlTest, NoNvidiaGpuOrNoDriverMeansNoProvider) {
     FakeNvml::shutdowns = 0;
     FakeNvml::initResult = 9;  // NVML_ERROR_DRIVER_NOT_LOADED
-    EXPECT_FALSE(OpenNvmlProvider(FakeNvml::Api(), 1));
+    EXPECT_FALSE(OpenNvmlProvider(FakeNvml::Api(), 1, kNvmlMetrics));
     FakeNvml::initResult = 0;
     FakeNvml::deviceCount = 0;
-    EXPECT_FALSE(OpenNvmlProvider(FakeNvml::Api(), 1));
+    EXPECT_FALSE(OpenNvmlProvider(FakeNvml::Api(), 1, kNvmlMetrics));
     EXPECT_EQ(FakeNvml::shutdowns, 1) << "an initialized NVML is shut down again";
     FakeNvml::deviceCount = 1;
-    EXPECT_FALSE(OpenNvmlProvider(NvmlApi{}, 1)) << "an empty table (no nvml.dll)";
+    EXPECT_FALSE(OpenNvmlProvider(NvmlApi{}, 1, kNvmlMetrics)) << "an empty table (no nvml.dll)";
 }
 
 // With several GPUs LibreHardwareMonitor keeps choosing the busiest one, as before: NVML serves only a machine whose
@@ -225,12 +258,12 @@ TEST(NativeSensorNvmlTest, SeveralGpusLeaveTheChoiceToTheBridge) {
     FakeNvml::powerSupported = true;
     FakeNvml::shutdowns = 0;
     FakeNvml::deviceCount = 1;
-    EXPECT_FALSE(OpenNvmlProvider(FakeNvml::Api(), 2)) << "an NVIDIA GPU beside an integrated one";
+    EXPECT_FALSE(OpenNvmlProvider(FakeNvml::Api(), 2, kNvmlMetrics)) << "an NVIDIA GPU beside an integrated one";
     FakeNvml::deviceCount = 2;
-    EXPECT_FALSE(OpenNvmlProvider(FakeNvml::Api(), 2)) << "two NVIDIA GPUs";
+    EXPECT_FALSE(OpenNvmlProvider(FakeNvml::Api(), 2, kNvmlMetrics)) << "two NVIDIA GPUs";
     EXPECT_EQ(FakeNvml::shutdowns, 2) << "every refused open shuts NVML down again";
     FakeNvml::deviceCount = 1;
-    EXPECT_TRUE(OpenNvmlProvider(FakeNvml::Api(), 1));
+    EXPECT_TRUE(OpenNvmlProvider(FakeNvml::Api(), 1, kNvmlMetrics));
 }
 
 TEST(NativeSensorCpuClockTest, ProcessorInstancesParseOnlyGroupAndNumber) {
@@ -282,10 +315,10 @@ TEST(NativeSensorCpuClockTest, TheFirstRateSampleIsInvalidThenAverageAndMaximumA
     });
     ASSERT_TRUE(provider);
     HardwareSensorSnapshot first;
-    provider->Sample(first);
+    provider->Sample(kCpuClockMetrics, first);
     EXPECT_FALSE(first.cpuCoreClock.valid);
     HardwareSensorSnapshot second;
-    provider->Sample(second);
+    provider->Sample(kCpuClockMetrics, second);
     EXPECT_FLOAT_EQ(second.cpuCoreClock.value, 4100.0f);
     EXPECT_FLOAT_EQ(second.cpuMaxCoreClock.value, 5600.0f);
 }
@@ -294,7 +327,7 @@ class FixedProvider final : public NativeSensorProvider {
 public:
     const char* Name() const override { return "fixed"; }
     MetricMask Metrics() const override { return MetricBit(kGpuTemperature); }
-    void Sample(HardwareSensorSnapshot& snapshot) override {
+    void Sample(MetricMask, HardwareSensorSnapshot& snapshot) override {
         snapshot.gpuTemperature.value = 55.0f;
         snapshot.gpuTemperature.valid = true;
         snapshot.gpuTemperature.identifier = "native:fixed";
@@ -305,19 +338,111 @@ public:
 
 TEST(NativeSensorSourcesTest, OnlyAssignedNativeMetricsReachTheSnapshotAndItIsFresh) {
     HardwareSensorsConfig config = Config("native");
-    HardwareSensorSources sources(config, []() {
+    HardwareSensorSources sources(config, [](MetricMask) {
         std::vector<std::unique_ptr<NativeSensorProvider>> providers;
         providers.push_back(std::make_unique<FixedProvider>());
         return providers;
     });
     EXPECT_TRUE(sources.Start());
     EXPECT_FALSE(sources.Plan().bridgeNeeded);
+    sources.Poll();
     const HardwareSensorSnapshot snapshot = sources.GetSnapshot();
     EXPECT_TRUE(snapshot.gpuTemperature.valid);
     EXPECT_FLOAT_EQ(snapshot.gpuTemperature.value, 55.0f);
     EXPECT_FALSE(snapshot.cpuTemperature.valid);
     EXPECT_GT(snapshot.receivedTickMs, 0u);
     EXPECT_GT(snapshot.sequence, 0u);
+}
+
+// Counts its reads and remembers what it was asked for.
+class CountingProvider final : public NativeSensorProvider {
+public:
+    CountingProvider(MetricMask metrics, int* samples, MetricMask* asked)
+        : metrics_(metrics), samples_(samples), asked_(asked) {}
+    const char* Name() const override { return "counting"; }
+    MetricMask Metrics() const override { return metrics_; }
+    void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+        ++*samples_;
+        *asked_ |= wanted;
+        snapshot.gpuTemperature.value = static_cast<float>(*samples_);
+        snapshot.gpuTemperature.valid = true;
+    }
+
+private:
+    MetricMask metrics_;
+    int* samples_;
+    MetricMask* asked_;
+};
+
+TEST(NativeSensorSourcesTest, AProviderIsAskedOnlyForTheMetricsTakenFromIt) {
+    HardwareSensorsConfig config = Config("native");
+    config.gpuPackagePower = "off";
+    config.gpuCoreClock = "/gpu-nvidia/0/clock/0";
+    int samples = 0;
+    int unusedSamples = 0;
+    MetricMask asked = 0;
+    MetricMask unusedAsked = 0;
+    MetricMask wanted = 0;
+    HardwareSensorSources sources(config, [&](MetricMask mask) {
+        wanted = mask;
+        std::vector<std::unique_ptr<NativeSensorProvider>> providers;
+        providers.push_back(std::make_unique<CountingProvider>(kNvmlMetrics, &samples, &asked));
+        providers.push_back(std::make_unique<CountingProvider>(MetricBit(kGpuPackagePower), &unusedSamples,
+                                                               &unusedAsked));
+        return providers;
+    });
+    ASSERT_TRUE(sources.Start());
+    EXPECT_FALSE(wanted & (MetricBit(kGpuPackagePower) | MetricBit(kGpuCoreClock)));
+    sources.PollAt(1000);
+    EXPECT_EQ(asked, MetricBit(kGpuTemperature) | MetricBit(kGpuMemoryClock));
+    EXPECT_EQ(unusedSamples, 0) << "a provider nothing is taken from is not read at all";
+}
+
+TEST(NativeSensorSourcesTest, NativeValuesAreReadOncePerConfiguredInterval) {
+    HardwareSensorsConfig config = Config("native");
+    config.pollIntervalMs = 1000;
+    int samples = 0;
+    MetricMask asked = 0;
+    HardwareSensorSources sources(config, [&](MetricMask) {
+        std::vector<std::unique_ptr<NativeSensorProvider>> providers;
+        providers.push_back(std::make_unique<CountingProvider>(MetricBit(kGpuTemperature), &samples, &asked));
+        return providers;
+    });
+    ASSERT_TRUE(sources.Start());
+    sources.PollAt(10'000);
+    EXPECT_EQ(samples, 1);
+    sources.PollAt(10'500);
+    EXPECT_EQ(samples, 1);
+    EXPECT_FLOAT_EQ(sources.GetSnapshot().gpuTemperature.value, 1.0f) << "the last value stays between two reads";
+    EXPECT_EQ(sources.GetSnapshot().sequence, 1u);
+    sources.PollAt(11'030);
+    EXPECT_EQ(samples, 2);
+    sources.PollAt(12'010);
+    EXPECT_EQ(samples, 3) << "waking up late must not stretch the interval";
+    sources.PollAt(20'000);
+    sources.PollAt(20'500);
+    EXPECT_EQ(samples, 4) << "missed reads are not made up for";
+    EXPECT_EQ(sources.GetSnapshot().sequence, 4u);
+    EXPECT_EQ(sources.GetSnapshot().receivedTickMs, 20'000u);
+}
+
+TEST(NativeSensorSourcesTest, NothingIsOpenedWhenSensorsAreOffOrLeftToTheLibrary) {
+    for (const bool off : {true, false}) {
+        HardwareSensorsConfig config = Config(off ? "auto" : "lhm");
+        if (off)
+            config.enabled = "off";
+        EXPECT_EQ(NativelyWantedMetrics(config), 0u);
+    }
+}
+
+TEST(NativeSensorPlanTest, AHiddenDisplaySwitchesAllOfItsSensorsOff) {
+    HardwareSensorsConfig config = Config("auto");
+    config.gpuHotspotTemperature = "auto";
+    const MetricMask cpu = MetricBit(kCpuTemperature) | MetricBit(2) | kCpuClockMetrics;
+    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, true, false)), cpu);
+    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, false, true)) & cpu, 0u);
+    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, false, false)), 0u);
+    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, true, true)), NativelyWantedMetrics(config));
 }
 
 }  // namespace

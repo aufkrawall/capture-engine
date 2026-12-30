@@ -143,6 +143,7 @@ CENGINE_ROLE_HOST_SOURCES = (
     "captureengine/sensors/gpu_hotspot.cpp",
     "captureengine/sensors/gpu_hotspot_system.cpp",
     "captureengine/sensors/native_sensors.cpp",
+    "captureengine/sensors/nvapi_sensors.cpp",
     "captureengine/sensors/pawnio_driver.cpp",
     "captureengine/sensors/pawnio_setup.cpp",
     "captureengine/sensors/pawnio_setup_core.cpp",

@@ -172,18 +172,8 @@ int SensorProcessMain(const AppConfig& config) {
     std::map<uint32_t, SensorSession> sessions;
     std::unique_ptr<DisplayTimingService> displayTimingService;
     static bool loggedDiscoveryAttempt = false;
-    HardwareSensorsConfig effectiveHardwareSensors = config.hardwareSensors;
-    if (!config.overlay.showCPU) {
-        effectiveHardwareSensors.cpuTemperature = "off";
-        effectiveHardwareSensors.cpuPackagePower = "off";
-    }
-    if (!config.overlay.showGPU) {
-        effectiveHardwareSensors.gpuTemperature = "off";
-        effectiveHardwareSensors.gpuHotspotTemperature = "off";
-        effectiveHardwareSensors.gpuMemoryTemperature = "off";
-        effectiveHardwareSensors.gpuPackagePower = "off";
-        effectiveHardwareSensors.gpuFan = "off";
-    }
+    const HardwareSensorsConfig effectiveHardwareSensors = ce::hardware_sensors::WithoutHiddenSensors(
+        config.hardwareSensors, config.overlay.showCPU, config.overlay.showGPU);
     // Start native providers and the optional LibreHardwareMonitor bridge lazily only while a target is active,
     // and stop them after the idle retention window so an idle machine pays no sensor polling or bridge memory.
     std::unique_ptr<ce::hardware_sensors::HardwareSensorSources> hardwareSensorPlugin;
@@ -440,7 +430,7 @@ int SensorProcessMain(const AppConfig& config) {
                 s.shm, sourcePid, effectiveLuid,
                 useScreenGrabTarget ? scan_host::metrics_policy::AdapterResolutionSource::CaptureDeviceLuid
                                     : scan_host::metrics_policy::AdapterResolutionSource::HookLuid,
-                hardwareSensors);
+                hardwareSensors, config.overlay.showGPU);
 
             s.updatesSinceSummary++;
             const uint64_t summaryNowMs = GetTickCount64();

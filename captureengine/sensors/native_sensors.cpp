@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 #include "native_sensors.h"
+#include "nvapi_sensors.h"
 
 #include "common/config/config.h"
 #include "common/logging/logging.h"
@@ -30,6 +31,9 @@ constexpr size_t kGpuCoreClock = 6;
 constexpr size_t kGpuMemoryClock = 7;
 constexpr size_t kCpuMaxCoreClock = policy::kCpuMaxCoreClockMetric;
 static_assert(policy::kMetricCount <= 32, "MetricMask holds one bit per metric");
+constexpr MetricMask kNvmlMetrics =
+    MetricBit(kGpuTemperature) | MetricBit(kGpuPackagePower) | MetricBit(kGpuCoreClock) | MetricBit(kGpuMemoryClock);
+constexpr MetricMask kCpuClockMetrics = MetricBit(kCpuCoreClock) | MetricBit(kCpuMaxCoreClock);
 
 SensorValue& ValueOf(HardwareSensorSnapshot& snapshot, size_t metric) {
     return snapshot.*kSnapshotFields[metric];
@@ -57,17 +61,18 @@ public:
     }
     const char* Name() const override { return "nvml"; }
     MetricMask Metrics() const override { return metrics_; }
-    void Sample(HardwareSensorSnapshot& snapshot) override {
+    void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+        wanted &= metrics_;
         unsigned int value = 0;
-        if ((metrics_ & MetricBit(kGpuTemperature)) &&
+        if ((wanted & MetricBit(kGpuTemperature)) &&
             api_.deviceGetTemperature(device_, kNvmlTemperatureGpu, &value) == kNvmlSuccess)
             SetValue(snapshot.gpuTemperature, static_cast<float>(value), identifier_);
-        if ((metrics_ & MetricBit(kGpuPackagePower)) && api_.deviceGetPowerUsage(device_, &value) == kNvmlSuccess)
+        if ((wanted & MetricBit(kGpuPackagePower)) && api_.deviceGetPowerUsage(device_, &value) == kNvmlSuccess)
             SetValue(snapshot.gpuPackagePower, static_cast<float>(value) / 1000.0f, identifier_);  // mW -> W
-        if ((metrics_ & MetricBit(kGpuCoreClock)) &&
+        if ((wanted & MetricBit(kGpuCoreClock)) &&
             api_.deviceGetClockInfo(device_, kNvmlClockGraphics, &value) == kNvmlSuccess)
             SetValue(snapshot.gpuCoreClock, static_cast<float>(value), identifier_);
-        if ((metrics_ & MetricBit(kGpuMemoryClock)) &&
+        if ((wanted & MetricBit(kGpuMemoryClock)) &&
             api_.deviceGetClockInfo(device_, kNvmlClockMemory, &value) == kNvmlSuccess)
             SetValue(snapshot.gpuMemoryClock, static_cast<float>(value), identifier_);
     }
@@ -84,7 +89,9 @@ public:
     explicit CpuClockProvider(std::function<CpuClockSample()> read) : read_(std::move(read)) {}
     const char* Name() const override { return "pdh"; }
     MetricMask Metrics() const override { return MetricBit(kCpuCoreClock) | MetricBit(kCpuMaxCoreClock); }
-    void Sample(HardwareSensorSnapshot& snapshot) override {
+    void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+        if (!(wanted & Metrics()))
+            return;
         const CpuClockSample sample = read_();
         if (!sample.valid)
             return;
@@ -235,13 +242,15 @@ unsigned int CountHardwareAdapters() {
     return count;
 }
 
-std::unique_ptr<NativeSensorProvider> OpenNvmlProvider(const NvmlApi& api, unsigned int hardwareAdapters) {
+std::unique_ptr<NativeSensorProvider> OpenNvmlProvider(const NvmlApi& api, unsigned int hardwareAdapters,
+                                                       MetricMask wanted) {
     const auto release = [&api]() {
         if (api.module)
             FreeLibrary(static_cast<HMODULE>(api.module));
     };
     if (!api.init || !api.shutdown || !api.deviceGetCount || !api.deviceGetHandleByIndex ||
-        !api.deviceGetTemperature || !api.deviceGetPowerUsage || !api.deviceGetClockInfo) {
+        !api.deviceGetTemperature || !api.deviceGetPowerUsage || !api.deviceGetClockInfo ||
+        !(wanted & kNvmlMetrics)) {
         release();
         return nullptr;
     }
@@ -264,24 +273,35 @@ std::unique_ptr<NativeSensorProvider> OpenNvmlProvider(const NvmlApi& api, unsig
     if (api.deviceGetName)
         api.deviceGetName(device, name, sizeof(name));
     name[sizeof(name) - 1] = '\0';
-    // A metric the driver refuses at open is left to the bridge.
+    // A metric the driver refuses at open is left to the next source; the log keeps the driver's reason.
     MetricMask metrics = 0;
-    unsigned int probe = 0;
-    if (api.deviceGetTemperature(device, kNvmlTemperatureGpu, &probe) == kNvmlSuccess)
-        metrics |= MetricBit(kGpuTemperature);
-    if (api.deviceGetPowerUsage(device, &probe) == kNvmlSuccess)
-        metrics |= MetricBit(kGpuPackagePower);
-    if (api.deviceGetClockInfo(device, kNvmlClockGraphics, &probe) == kNvmlSuccess)
-        metrics |= MetricBit(kGpuCoreClock);
-    if (api.deviceGetClockInfo(device, kNvmlClockMemory, &probe) == kNvmlSuccess)
-        metrics |= MetricBit(kGpuMemoryClock);
+    std::string refused;
+    const auto probe = [&](size_t metric, auto&& read) {
+        if (!(wanted & MetricBit(metric)))
+            return;
+        unsigned int value = 0;
+        const int status = read(&value);
+        if (status == kNvmlSuccess)
+            metrics |= MetricBit(metric);
+        else
+            refused += std::string(refused.empty() ? "" : ",") + policy::kMetrics[metric].key + ":" +
+                       std::to_string(status);
+    };
+    probe(kGpuTemperature,
+          [&](unsigned int* value) { return api.deviceGetTemperature(device, kNvmlTemperatureGpu, value); });
+    probe(kGpuPackagePower, [&](unsigned int* value) { return api.deviceGetPowerUsage(device, value); });
+    probe(kGpuCoreClock,
+          [&](unsigned int* value) { return api.deviceGetClockInfo(device, kNvmlClockGraphics, value); });
+    probe(kGpuMemoryClock,
+          [&](unsigned int* value) { return api.deviceGetClockInfo(device, kNvmlClockMemory, value); });
     if (metrics == 0) {
-        LogInfo("[Sensors] NVML not used: device='%s' refuses every metric", name);
+        LogInfo("[Sensors] NVML not used: device='%s' refuses every metric (%s)", name, refused.c_str());
         api.shutdown();
         release();
         return nullptr;
     }
-    LogInfo("[Sensors] NVML opened: device='%s' metrics=0x%x", name, metrics);
+    LogInfo("[Sensors] NVML opened: device='%s' metrics=0x%x refused=%s", name, metrics,
+            refused.empty() ? "none" : refused.c_str());
     return std::make_unique<NvmlProvider>(api, device, name, metrics);
 }
 
@@ -340,6 +360,28 @@ std::unique_ptr<NativeSensorProvider> OpenCpuClockProvider(std::function<CpuCloc
         return nullptr;
     }
     return std::make_unique<CpuClockProvider>([clocks]() { return clocks->Read(); });
+}
+
+MetricMask NativelyWantedMetrics(const HardwareSensorsConfig& config) {
+    if (config.enabled == "off" || config.backend == "lhm")
+        return 0;
+    HardwareSensorsConfig selectors = config;
+    MetricMask wanted = 0;
+    for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
+        // An exact LibreHardwareMonitor identifier names a bridge sensor.
+        if (SelectorOf(selectors, metric) == "auto")
+            wanted |= MetricBit(metric);
+    }
+    return wanted;
+}
+
+HardwareSensorsConfig WithoutHiddenSensors(HardwareSensorsConfig config, bool showCpu, bool showGpu) {
+    for (size_t metric = 0; metric < policy::kSelectorCount; ++metric) {
+        const bool cpu = policy::kMetrics[metric].scope == policy::MetricScope::Cpu;
+        if (!(cpu ? showCpu : showGpu))
+            SelectorOf(config, metric) = "off";
+    }
+    return config;
 }
 
 SourcePlan PlanSources(const HardwareSensorsConfig& config, const std::vector<MetricMask>& providerMetrics,
@@ -416,12 +458,42 @@ std::string DescribeSourcePlan(const SourcePlan& plan, const std::vector<std::st
     return text;
 }
 
+namespace {
+
+// Nothing is loaded or opened for a metric that is switched off.
+std::vector<std::unique_ptr<NativeSensorProvider>> OpenSystemProviders(MetricMask wanted) {
+    std::vector<std::unique_ptr<NativeSensorProvider>> providers;
+    if (wanted & ~kCpuClockMetrics) {
+        const unsigned int adapters = CountHardwareAdapters();
+        MetricMask left = wanted;
+        if (wanted & kNvmlMetrics) {
+            if (auto nvml = OpenNvmlProvider(LoadSystemNvml(), adapters, wanted)) {
+                left &= ~nvml->Metrics();
+                providers.push_back(std::move(nvml));
+            }
+        }
+        if (auto nvapi = OpenNvapiProvider(LoadSystemNvapi(), adapters, left))
+            providers.push_back(std::move(nvapi));
+    }
+    if (wanted & kCpuClockMetrics) {
+        if (auto cpu = OpenCpuClockProvider())
+            providers.push_back(std::move(cpu));
+    }
+    return providers;
+}
+
+}  // namespace
+
 struct HardwareSensorSources::Impl {
     HardwareSensorsConfig config;
     ProviderFactory factory;
     std::vector<std::unique_ptr<NativeSensorProvider>> providers;
+    // Per provider, the metrics the plan takes from it.
+    std::vector<MetricMask> assigned;
     std::unique_ptr<LibreHardwareMonitorPlugin> bridge;
-    mutable uint32_t sequence = 0;
+    HardwareSensorSnapshot nativeSnapshot;
+    bool sampled = false;
+    uint64_t nextSampleMs = 0;
 };
 
 HardwareSensorSources::HardwareSensorSources(const HardwareSensorsConfig& config, ProviderFactory factory)
@@ -433,16 +505,8 @@ HardwareSensorSources::HardwareSensorSources(const HardwareSensorsConfig& config
 HardwareSensorSources::~HardwareSensorSources() = default;
 
 bool HardwareSensorSources::Start() {
-    if (impl_->config.enabled != "off" && impl_->config.backend != "lhm") {
-        if (impl_->factory) {
-            impl_->providers = impl_->factory();
-        } else {
-            if (auto nvml = OpenNvmlProvider(LoadSystemNvml(), CountHardwareAdapters()))
-                impl_->providers.push_back(std::move(nvml));
-            if (auto cpu = OpenCpuClockProvider())
-                impl_->providers.push_back(std::move(cpu));
-        }
-    }
+    if (const MetricMask wanted = NativelyWantedMetrics(impl_->config))
+        impl_->providers = impl_->factory ? impl_->factory(wanted) : OpenSystemProviders(wanted);
     std::vector<MetricMask> masks;
     std::vector<std::string> names;
     for (const auto& provider : impl_->providers) {
@@ -451,6 +515,19 @@ bool HardwareSensorSources::Start() {
     }
     HardwareSensorsConfig bridgeSelectors;
     plan_ = PlanSources(impl_->config, masks, &bridgeSelectors);
+    impl_->assigned.assign(impl_->providers.size(), 0);
+    for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
+        if (plan_.sources[metric] == MetricSource::Native)
+            impl_->assigned[static_cast<size_t>(plan_.provider[metric])] |= MetricBit(metric);
+        if (plan_.sources[metric] != MetricSource::Bridge || metric >= policy::kSelectorCount ||
+            SelectorOf(bridgeSelectors, metric) != "auto") {
+            continue;
+        }
+        for (const auto& provider : impl_->providers) {
+            if (const std::string sensor = provider ? provider->BridgeSensor(metric) : std::string(); !sensor.empty())
+                SelectorOf(bridgeSelectors, metric) = sensor;
+        }
+    }
     LogInfo("[Sensors] sources (backend=%s): %s", impl_->config.backend.c_str(),
             DescribeSourcePlan(plan_, names).c_str());
     bool bridgeActive = false;
@@ -464,30 +541,49 @@ bool HardwareSensorSources::Start() {
 }
 
 void HardwareSensorSources::Poll() {
+    PollAt(GetTickCount64());
+}
+
+void HardwareSensorSources::PollAt(uint64_t nowMs) {
     if (impl_->bridge)
         impl_->bridge->Poll();
+    if (impl_->sampled && nowMs < impl_->nextSampleMs)
+        return;
+    // On a fixed grid, so that a caller waking up a little late does not stretch the interval.
+    const uint64_t interval = impl_->config.pollIntervalMs;
+    impl_->nextSampleMs = impl_->sampled ? impl_->nextSampleMs + interval : nowMs + interval;
+    if (impl_->nextSampleMs <= nowMs)
+        impl_->nextSampleMs = nowMs + interval;
+    impl_->sampled = true;
+
+    HardwareSensorSnapshot& native = impl_->nativeSnapshot;
+    const uint32_t sequence = native.sequence;
+    native = HardwareSensorSnapshot{};
+    bool anyValue = false;
+    for (size_t index = 0; index < impl_->providers.size(); ++index) {
+        if (impl_->assigned[index] == 0)
+            continue;
+        HardwareSensorSnapshot sampled;
+        impl_->providers[index]->Sample(impl_->assigned[index], sampled);
+        for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
+            if (!(impl_->assigned[index] & MetricBit(metric)))
+                continue;
+            ValueOf(native, metric) = ValueOf(sampled, metric);
+            anyValue = anyValue || ValueOf(sampled, metric).valid;
+        }
+    }
+    native.sequence = anyValue ? sequence + 1 : sequence;
+    native.receivedTickMs = anyValue ? nowMs : 0;
 }
 
 HardwareSensorSnapshot HardwareSensorSources::GetSnapshot() const {
-    HardwareSensorSnapshot snapshot = impl_->bridge ? impl_->bridge->GetSnapshot() : HardwareSensorSnapshot{};
-    bool nativeValue = false;
-    for (size_t index = 0; index < impl_->providers.size(); ++index) {
-        NativeSensorProvider* provider = impl_->providers[index].get();
-        if (!provider)
-            continue;
-        HardwareSensorSnapshot sampled;
-        provider->Sample(sampled);
-        for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
-            if (plan_.sources[metric] != MetricSource::Native || plan_.provider[metric] != static_cast<int>(index))
-                continue;
-            ValueOf(snapshot, metric) = ValueOf(sampled, metric);
-            nativeValue = nativeValue || ValueOf(sampled, metric).valid;
-        }
-    }
-    // Native values are read now; without the bridge their snapshot carries its own sequence and time.
-    if (nativeValue && !impl_->bridge) {
-        snapshot.sequence = ++impl_->sequence;
-        snapshot.receivedTickMs = GetTickCount64();
+    // Without the bridge the native snapshot carries its own sequence and time.
+    if (!impl_->bridge)
+        return impl_->nativeSnapshot;
+    HardwareSensorSnapshot snapshot = impl_->bridge->GetSnapshot();
+    for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
+        if (plan_.sources[metric] == MetricSource::Native)
+            ValueOf(snapshot, metric) = ValueOf(impl_->nativeSnapshot, metric);
     }
     return snapshot;
 }

@@ -454,8 +454,8 @@ which no automated test covers.
 - CPU clock provider: PDH `Processor Information` per logical processor; P-core average from
   `GetSystemCpuSetInformation` efficiency classes, maximum over all cores.
 - `[HardwareSensors] backend=auto|native|lhm` (config, template, loader, service restart on change).
-- Not done (each needs hardware or a decision): AMD ADLX and Intel IGCL providers, NVIDIA fan RPM (NVML reports
-  percent) and voltage (NVAPI), CPU temperature and power through PawnIO modules (module licensing is the user's
+- NVAPI provider since 2026-12-30 (`nvapi_sensors.{h,cpp}`): `../overlay-host-telemetry.md`, "NVIDIA values without the library".
+- Not done (each needs hardware or a decision): AMD ADLX and Intel IGCL providers, CPU temperature and power through PawnIO modules (module licensing is the user's
   call), the native-vs-LHM comparison log. Those metrics stay on the bridge under `auto`.
 
 ### Tests
