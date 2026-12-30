@@ -1,6 +1,6 @@
 # Recording Output Paths
 
-Last cross-checked: 2026-12-26 (what recovery may delete); 2026-12-20 (fragment length; 2026-12-19 MP4/MOV file types and the recovery of a torn fragment; before: 2026-12-13, staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
+Last cross-checked: 2026-12-30 (slow and lost destinations; unit tests run, hardware pending); 2026-12-26 (what recovery may delete); 2026-12-20 (fragment length; 2026-12-19 MP4/MOV file types and the recovery of a torn fragment; before: 2026-12-13, staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
 
 ## Summary
 
@@ -155,40 +155,45 @@ Limits:
   `ce::mux::MuxWriterActivityTracker` (`mediaengine/mux/mux_queue_pressure.h`) folds the elapsed time of a currently
   blocked write into each queue-pressure window without double-counting it on completion, preventing false `writer busy
   in writes 0.0%` diagnostics during multi-second kernel write stalls (`MuxQueuePressureTest`).
-- **Local write-ahead spool (`ce::mux::ResilientOutputSink`, `mediaengine/mux/resilient_output_sink.{h,cpp}`):**
-  local video recordings open their `AVIOContext` through `ResilientOutputSink`. While destination storage is healthy,
-  writes and seeks go directly to the staging `HANDLE` with zero extra copies. If a write or seek fails (e.g., an SMB
-  share stalls for 26 s and drops the open handle with `ENOENT` or `CancelSynchronousIo` aborts the hung write), the
-  sink closes the dead target handle, opens `%LOCALAPPDATA%\CaptureEngine\spool\<fnv64>.spool` (unit tests:
-  `CaptureEngine_UT\spool`), records `baseFileSize`, and appends `[targetOffset, payloadBytes, data]` records for the
-  failed write, all queued packets, encoder flush packets, and `av_write_trailer` seek-back patches (MKV Cues,
-  SeekHead, Duration; MP4 `moov`). While spooling, the sink periodically probes whether the target is reachable again
-  to replay the spool and resume direct writing; at `Close()`, it marks the spool finalized and replays it immediately
-  if the target is back, or calls `ReservedCaptureOutput::KeepStagingForRecovery()` so `RecoverInterruptedRecording`
-  replays the finalized `.spool` and publishes `capture_recovered_*` once the share reconnects. If live spooled bytes
-  reach `kDefaultMaxLiveSpoolBytes` (2 GiB), the sink signals `SpoolExhausted()` so the encoder initiates an orderly
-  stop while reserving `kDefaultFinalizeSpoolReserveBytes` (64 MiB) for flush and trailer writes.
-- **Spool ownership after Close (2026-11-04):** a pending finalized spool belongs to recording recovery. Destruction
-  and the next `Open` release the sink's resources without deleting it; only explicit `Discard` cancels that output.
-  Previously both paths called `Discard`, losing the locally buffered tail/trailer after an offline finalization.
-  `ResilientOutputSinkTest` replays and checks the exact bytes after destruction, reuse and a rejected next open,
-  and verifies explicit cancellation still deletes it. The existing `[OutputSpool]` finalize line records the handoff.
-- **Live reconnect handoff (2026-11-04):** replay seeks the still-open destination to the live writer's position
-  before deleting the spool, then transfers that handle to the sink. There is no close/reopen window after replay.
-  A failed resume seek keeps the spool for retry. The old reopen-failure branch called `BeginSpooling` while
-  `spooling_` was still true and its handle invalid, so it created nothing. Reconnect tests inject the scheduling
-  clock (no sleeps), cover failed replay followed by more queued data, two outages, direct continuation and a
-  trailer seek-back patch. The resumed transition log says the replay handle was retained.
-- **Replay cursor and validation (2026-11-07):** reconnect keeps the append handle open and uses a separate read
-  cursor. A complete replay and successful resume seek hand off the destination and then retire the spool.
-  Live and finalized replay require complete records. Crash recovery alone can salvage a truncated final record,
-  and malformed magic or offsets outside the signed file-position range leave the spool available for recovery.
+- **Slow and lost destinations:** next section.
 - **Media-initiated stop notice (`common/capture/media_ended_recording.h`, ABI 75):** when the media helper ends a live
   recording on its own (`OutputFailed`, `VideoOutputFailed`, or `OutputSpoolExhausted`), it
   publishes `ce::media_end::RequestStop` (`CaptureState::mediaEndedRecording`, encoding the recording's live stamp and
   reason) alongside `cmdStopRecording`. `RecordingSession::Reconcile` (`runtime/recording/recording_session.cpp`)
   recognizes the stamp-matched notice and retires the media child into `finalizing_` instead of mistaking its normal
   post-save exit for a helper crash.
+
+## Slow and lost destinations (`ce::mux::ResilientOutputSink`, 2026-12-30)
+
+Sources: `mediaengine/mux/resilient_output_sink.{h,cpp}` (muxer side, destination thread), `output_spool.{h,cpp}` (file format,
+recovery replay), `output_file_io.h`. Tests: `tests/test_output_sink_slow_target.cpp`, `test_resilient_output_sink.cpp`,
+`test_recording_recovery.cpp`, `test_mp4_modes.cpp`.
+
+**Why:** session `20261230_040042` r0002 (4K120 AV1, 125/200 Mbps, SMB share). For nine minutes the share took 12 MB/s on average
+where the recording needs 14, with single writes blocked for up to 14.4 s. The muxer waited in the write, the 512 MB packet queue
+filled, 46,141 of 154,958 frames became repeats and the video fell 20.5 s behind. GPU about 40%, encode under 2 ms: nothing
+to gain in the encoder. The spool existed, but only for writes that *fail*, and none did. Why the share stalled is unknown.
+
+- **A thread of its own writes to the destination** ("CE media output"). The muxer hands over `(offset, bytes)` and returns. Order is
+  kept, so patches at the front (MP4 `moov`, MKV Cues) are ordinary writes.
+- **Up to 64 MB wait in memory** (neighbouring writes joined up to 1 MB), so an ordinary pause never touches the disk. Beyond that
+  everything not confirmed, including the write under way, goes into `%LOCALAPPDATA%\CaptureEngine\spool\<fnv64>.spool`. The
+  destination's thread empties it while the recording goes on; once it has caught up the spool is deleted.
+- **Limit:** free disk space minus 10 GB (`kSpoolKeepsFreeBytes`). Every 256 MB the destination is flushed and the front of the spool
+  given back (sparse file), so it needs the backlog's size and not the recording's. No spool when it would be on the destination's own
+  disk. Without room the muxer waits, the packet queue fills and the byte budget brakes (`cfr-capture-sync.md`).
+- **Lost destination:** a write that fails, or takes over 30 s (`CancelSynchronousIo` from the muxer's side), closes the handle.
+  Every 5 s it is opened again, cut to the spool's base and given the whole spool again: what it took through the old handle may
+  be gone. Only then does a full disk end the recording (`SpoolExhausted`; at least 2 GB, plus 64 MB for the trailer).
+- **Close** finalizes the spool first, so from there on recovery can finish the file whatever happens to the process, then waits as long as
+  the destination makes progress (`onDrainProgress` feeds Stop's stall watch). Otherwise the spool is left to recording recovery
+  (`KeepStagingForRecovery`). Only `Discard` deletes a pending one.
+- **Invariant:** staging file cut to the spool's base + all records from its first one = the whole file so far, at every moment. A base only
+  moves after the destination was flushed. Version 2 of the header names the first record; version 1 (up to 0.1.7887) is still read.
+- Only the last record of an unfinalized spool may be incomplete; bad magic or offsets outside the signed range keep the spool.
+- **Log:** `[OutputSpool] '...' is slower than the recording`, `has caught up` (MB, seconds, highest backlog), `Output target paused`
+  (writes >= 250 ms, summed per minute), `is reachable again`, `did not take the whole recording`.
+- **Pending:** a game recording to a share that really stalls. The stall itself is only tested with injected gates and a blocked pipe.
 
 ## Open Questions / Stale-risk
 
