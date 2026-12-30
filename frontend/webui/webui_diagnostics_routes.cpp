@@ -25,6 +25,7 @@ constexpr std::string_view kLogsRoute = kLogsPath.substr(1);
 constexpr std::string_view kLogFilesRoute = kLogFilesPath.substr(1);
 constexpr std::string_view kLogTailRoute = kLogTailPath.substr(1);
 constexpr std::string_view kSummaryRoute = kSummaryPath.substr(1);
+constexpr std::string_view kPageProblemRoute = kPageProblemPath.substr(1);
 
 // The file types a log viewer shows as text; a dump or a capture is not one.
 constexpr std::string_view kTextSuffixes[] = {".log", ".txt", ".csv", ".json"};
@@ -126,16 +127,23 @@ void WriteReadFailure(HttpResponse& out, const AgentReadResult& result, std::str
 
 }  // namespace
 
-WebUiDiagnosticsRoutes::WebUiDiagnosticsRoutes(RuntimeFacade& runtime)
-    : WebUiDiagnosticsRoutes(runtime, Environment()) {}
+WebUiDiagnosticsRoutes::WebUiDiagnosticsRoutes(RuntimeFacade& runtime, Log log)
+    : WebUiDiagnosticsRoutes(runtime, Environment(), std::move(log)) {}
 
-WebUiDiagnosticsRoutes::WebUiDiagnosticsRoutes(RuntimeFacade& runtime, Environment environment)
-    : runtime_(runtime), environment_(std::move(environment)) {}
+WebUiDiagnosticsRoutes::WebUiDiagnosticsRoutes(RuntimeFacade& runtime, Environment environment, Log log)
+    : runtime_(runtime), environment_(std::move(environment)), log_(std::move(log)) {}
 
 bool WebUiDiagnosticsRoutes::Handle(const HttpRequest& request, std::string_view path, const RouteContext& context,
                                     HttpResponse& out) {
     if (!path.empty() && path.front() == '/')
         path.remove_prefix(1);
+    if (path == kPageProblemRoute) {
+        if (request.method == "POST")
+            HandlePageProblem(request, out);
+        else
+            WebUiRouter::WriteError(out, 405, "method_not_allowed", "This address only accepts POST.");
+        return true;
+    }
     const bool known = path == kConfigRoute || path == kLogsRoute || path == kLogFilesRoute || path == kLogTailRoute ||
                        path == kSummaryRoute;
     if (!known)
@@ -155,6 +163,35 @@ bool WebUiDiagnosticsRoutes::Handle(const HttpRequest& request, std::string_view
     else
         HandleSummary(context, out);
     return true;
+}
+
+void WebUiDiagnosticsRoutes::HandlePageProblem(const HttpRequest& request, HttpResponse& out) {
+    JsonLimits limits;
+    limits.max_bytes = 16 * 1024;
+    limits.max_depth = 2;
+    limits.max_values = 4;
+    JsonValue body;
+    std::string detail;
+    if (!ParseJson(request.body, body, limits).ok() || !body.GetString("detail", detail) || detail.empty()) {
+        WebUiRouter::WriteError(out, 400, "invalid_body", "Send {\"detail\":\"what went wrong\"}.");
+        return;
+    }
+    const bool logged = log_ && problems_.fetch_add(1) < kMaxProblems;
+    if (logged) {
+        // One line of plain ASCII, whatever a browser puts into its error text.
+        detail.resize((std::min)(detail.size(), kMaxProblemBytes));
+        for (char& c : detail) {
+            if (c < 0x20 || c > 0x7E)
+                c = '?';
+        }
+        log_(1, "[WebUI.Page] a load of the page failed: " + detail);
+    }
+    JsonWriter writer(64);
+    writer.BeginObject();
+    writer.Key("logged");
+    writer.Bool(logged);
+    writer.EndObject();
+    WriteJson(out, writer);
 }
 
 void WebUiDiagnosticsRoutes::HandleConfig(HttpResponse& out) {

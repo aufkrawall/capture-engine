@@ -131,10 +131,41 @@ struct Fixture {
     WebUiDiagnosticsRoutes::Environment environment{
         [] { return DiagnosticIdentity{"C:\\Users\\TestUser", "TestUser", "DESKTOP-ABC"}; },
         [] { return std::string("10.0.26300"); }, [] { return true; }};
-    WebUiDiagnosticsRoutes routes{runtime, environment};
+    HttpResponse Report(std::string body, const char* method = "POST") {
+        HttpRequest request;
+        request.method = method;
+        request.path = std::string(api::kPageProblemPath);
+        request.body = std::move(body);
+        HttpResponse out;
+        EXPECT_TRUE(routes.Handle(request, request.path, RouteContext{}, out));
+        return out;
+    }
+
+    std::vector<std::string> log;
+    WebUiDiagnosticsRoutes routes{runtime, environment,
+                                  [this](int32_t, const std::string& line) { log.push_back(line); }};
 };
 
 }  // namespace
+
+TEST(WebUiDiagnostics, AFailedLoadOfThePageLeavesOneBoundedLogLine) {
+    Fixture fixture;
+    EXPECT_EQ(fixture.Report(R"json({"detail":"missing: store.js (reloads: 1)"})json").status, 200);
+    ASSERT_EQ(fixture.log.size(), 1u);
+    EXPECT_NE(fixture.log[0].find("missing: store.js (reloads: 1)"), std::string::npos);
+
+    fixture.Report("{\"detail\":\"two\\nlines " + std::string(2000, 'x') + "\"}");
+    ASSERT_EQ(fixture.log.size(), 2u);
+    EXPECT_NE(fixture.log[1].find("two?lines"), std::string::npos) << "one line whatever the page sends";
+    EXPECT_LT(fixture.log[1].size(), api::kMaxProblemBytes + 100);
+
+    for (uint32_t index = 0; index < api::kMaxProblems * 2; ++index)
+        fixture.Report(R"({"detail":"again"})");
+    EXPECT_EQ(fixture.log.size(), api::kMaxProblems) << "a page in a loop does not fill the log";
+
+    EXPECT_EQ(fixture.Report("{}").status, 400);
+    EXPECT_EQ(fixture.Report("", "GET").status, 405);
+}
 
 TEST(WebUiDiagnostics, TheSettingsFileIsReadThroughTheAgentAsItStands) {
     Fixture fixture;

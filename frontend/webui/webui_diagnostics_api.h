@@ -32,6 +32,11 @@
 //      replaced by "%USERPROFILE%", "<user>" and "<computer>" wherever they appear (webui_diagnostics_summary.cpp).
 //      The text is built here, not in the page, so the redaction has one owner and a test.
 //
+//  POST /api/v1/diagnostics/page_problem   {"detail":"..."}
+//      Why a load of the page failed or had to be repeated (js/load_guard.js), for one line of the runtime log: the server
+//      sees a page that never connects, but not why. At most kMaxProblemBytes of it are kept, and kMaxProblems lines a
+//      session. {"logged":true}
+//
 // The log and config reads go through the agent (webui_agent_reads.h); the summary needs none. Every answer carries
 // Cache-Control: no-store (the server's rule for /api/*).
 
@@ -46,6 +51,11 @@ constexpr std::string_view kLogsPath = "/api/v1/diagnostics/logs";
 constexpr std::string_view kLogFilesPath = "/api/v1/diagnostics/logs/files";
 constexpr std::string_view kLogTailPath = "/api/v1/diagnostics/logs/tail";
 constexpr std::string_view kSummaryPath = "/api/v1/diagnostics/summary";
+
+constexpr std::string_view kPageProblemPath = "/api/v1/diagnostics/page_problem";
+
+constexpr size_t kMaxProblemBytes = 400;
+constexpr uint32_t kMaxProblems = 20;
 
 constexpr std::string_view kSessionParameter = "session";
 constexpr std::string_view kFileParameter = "file";

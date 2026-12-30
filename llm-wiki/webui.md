@@ -258,6 +258,12 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
 
 ## Failure modes worth knowing
 
+- **"The page could not load" (2026-12-31).** The page is ~60 files, one connection each. Windows sometimes refuses one
+  `connect` on loopback (`net::ERR_NO_BUFFER_SPACE`; 1 of 316 headless loads of the fixture server, why is unknown), a browser
+  does not retry a script, and one missing module made `boot.js` throw. Signature in the log: `token consumed` without a
+  following `[WebUI.SSE] client connected` (user session `20261230_155902`, 23:45:59; which file was missing there is not
+  known). `js/load_guard.js` now reloads up to three times, `js/api.js` repeats a GET that got no answer once, and the page
+  that works reports the missing file: `[WebUI.Page] a load of the page failed: missing: <file> (reloads: n)`.
 - **The bundle is stale.** `webui_assets_rcdata.cpp` refuses a bundle it cannot parse, the tray reports "could
   not open the page", and `tools/tests/test_webui_assets.py` fails the gate until
   `python tools/build/pack_webui_assets.py --write` runs. `--check` is the same test without the file write.

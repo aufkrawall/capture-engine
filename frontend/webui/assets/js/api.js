@@ -99,6 +99,15 @@
         return 'Capture Engine did not answer this request. Try again in a moment.';
     }
 
+    // Windows now and then refuses one connection to the server and takes the next (js/load_guard.js), so a read that never
+    // got an answer is asked once more. Anything that changes something is not: the first one may have arrived.
+    function fetchAgain(path, init) {
+        return fetch(path, init).catch(function (error) {
+            if (init.method && init.method !== 'GET') throw error;
+            return fetch(path, init);
+        });
+    }
+
     async function request(method, path, body) {
         const init = {
             method: method,
@@ -118,7 +127,7 @@
 
         let response;
         try {
-            response = await fetch(path, init);
+            response = await fetchAgain(path, init);
         } catch (error) {
             return {
                 ok: false,
@@ -147,7 +156,7 @@
     async function bytes(path) {
         let response;
         try {
-            response = await fetch(path, { credentials: 'same-origin', cache: 'no-store' });
+            response = await fetchAgain(path, { credentials: 'same-origin', cache: 'no-store' });
         } catch (error) {
             return {
                 ok: false,
@@ -178,7 +187,7 @@
     async function text(path) {
         let response;
         try {
-            response = await fetch(path, { credentials: 'same-origin', cache: 'no-store' });
+            response = await fetchAgain(path, { credentials: 'same-origin', cache: 'no-store' });
         } catch (error) {
             return {
                 ok: false,
@@ -252,11 +261,11 @@
     // A failing stream has two causes the browser cannot tell apart: a blip its own retry heals, or a server that
     // is gone. EventSource retries a refused connection forever, so the page would say "Reconnecting" and keep
     // knocking on a port another program may own by now. CaptureEngine never serves a session again on the port
-    // it closed, so a refused request, or an answer that does not know this session, is final.
+    // it closed, so a request refused twice, or an answer that does not know this session, is final.
     function checkSession() {
         if (probing || !started) return;
         probing = true;
-        fetch(SESSION_PATH, { credentials: 'same-origin', cache: 'no-store' }).then(function (response) {
+        fetchAgain(SESSION_PATH, { credentials: 'same-origin', cache: 'no-store' }).then(function (response) {
             probing = false;
             if (SESSION_GONE_STATUSES.indexOf(response.status) >= 0) sessionGone();
         }, function () {

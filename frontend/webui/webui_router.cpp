@@ -62,7 +62,7 @@ WebUiRouter::WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, Pref
     : runtime_(runtime), assets_(assets), preferences_(preferences), settings_(runtime, log, &preferences_),
       overlay_(runtime), camera_(runtime), audio_(runtime), hotkey_(runtime), setup_(runtime), games_(runtime, log, &preferences_),
       media_(runtime, std::move(segment_cache_root), log),
-      benchmarks_(runtime), diagnostics_(runtime), thumbnail_(runtime, std::wstring(), log), library_(runtime, log) {}
+      benchmarks_(runtime), diagnostics_(runtime, log), thumbnail_(runtime, std::wstring(), log), library_(runtime, log) {}
 
 std::string WebUiRouter::BuildStatusJson(int64_t now_ms, std::optional<uint64_t>* settings_revision) const {
     (void)now_ms;

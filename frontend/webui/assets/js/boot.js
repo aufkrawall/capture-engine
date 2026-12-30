@@ -745,14 +745,29 @@
             // The first-run wizard sits over the page that just opened, and only while the settings say the setup has
             // not been done: js/wizard.js decides from [UI] first_run_done in the snapshot.
             if (ce.wizard && typeof ce.wizard.openIfNeeded === 'function') ce.wizard.openIfNeeded();
-        }).catch(function () {
-            banner('The page could not load. Open it again from the tray icon.');
-        });
+            reportProblem('');
+        }).catch(couldNotLoad);
     }
 
-    try {
-        start();
-    } catch (error) {
+    // Why a load failed, for Capture Engine's log; nothing is sent when nothing went wrong.
+    function reportProblem(text) {
+        const missing = ce.loadGuard ? ce.loadGuard.takeReport() : '';
+        const detail = [missing === '' ? '' : 'missing: ' + missing, text].filter(Boolean).join('; ');
+        if (detail !== '' && ce.api) ce.api.send('POST', 'api/v1/diagnostics/page_problem', { detail: detail });
+    }
+
+    function couldNotLoad(error) {
+        if (ce.loadGuard && ce.loadGuard.recover()) return;
         banner('The page could not load. Open it again from the tray icon.');
+        reportProblem(String((error && error.message) || error));
+    }
+
+    // A page with a missing part loads again instead of starting without it (js/load_guard.js).
+    if (!ce.loadGuard || !ce.loadGuard.recover()) {
+        try {
+            start();
+        } catch (error) {
+            couldNotLoad(error);
+        }
     }
 }(window.ce = window.ce || {}));

@@ -77,6 +77,39 @@ class ShellPageSteps:
         }})()""")
         self.assertTrue(chosen, f"the search offers {label!r}")
 
+    def test_1c_a_script_that_never_arrives_does_not_end_the_page(self) -> None:
+        # What Windows does once in some hundred loads: one connection is refused. The page loads itself again.
+        self.page.watched = "Fetch.requestPaused"
+        self.page.call("Fetch.enable", patterns=[{"urlPattern": "*thumbnails*"}])
+        try:
+            self.page.evaluate("window.__ceBeforeReload = true")
+            self.page.call("Page.reload", ignoreCache=True)
+            refused = self.page.wait_event()
+            self.page.call("Fetch.failRequest", requestId=refused["requestId"], errorReason="ConnectionFailed")
+        finally:
+            self.page.call("Fetch.disable")
+            self.page.watched = None
+            self.page.events.clear()
+        self.page.wait_for("window.__ceBeforeReload === undefined && "
+                           "document.getElementById('connection-text')?.textContent === 'Connected'", "the page")
+        self.assertEqual(self.page.evaluate("document.getElementById('banner-host').textContent"), "")
+        self.assertTrue(self.page.evaluate("Boolean(ce.thumbnails)"), "with the script it missed")
+        # The page that works has told the log, and a later failure starts to count anew.
+        self.page.wait_for("sessionStorage.getItem('ce-load-problem') === null", "the report")
+
+    def test_1d_a_script_that_is_gone_for_good_ends_in_the_banner(self) -> None:
+        self.page.call("Network.enable")
+        self.page.call("Network.setBlockedURLs", urls=["*thumbnails*"])
+        try:
+            self.page.call("Page.reload", ignoreCache=True)
+            self.page.wait_for("document.getElementById('banner-host')?.textContent.includes('could not load')",
+                               "the banner after the last try")
+        finally:
+            self.page.call("Network.setBlockedURLs", urls=[])
+            self.page.call("Network.disable")
+        self.page.reload()
+        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Connected'", "the page")
+
     def test_2_home_shows_no_figures_without_a_recording(self) -> None:
         self.page.wait_for("document.querySelector('.hero__title').textContent === 'Ready to record'", "Ready")
         self.assertEqual(self.live(), {}, "figures of a recording that does not exist")

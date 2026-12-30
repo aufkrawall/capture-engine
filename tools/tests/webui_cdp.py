@@ -19,7 +19,7 @@ import socket
 import struct
 import time
 import urllib.parse
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 try:
     from tools.tests.hang_limit import HANG_LIMIT_S
@@ -138,12 +138,24 @@ class Page:
     def __init__(self, ws_url: str) -> None:
         self.ws = WebSocket(ws_url)
         self.next_id = 0
+        self.watched: Optional[str] = None  # the one event kept while waiting for replies
+        self.events: List[Dict[str, Any]] = []
+
+    def wait_event(self) -> Dict[str, Any]:
+        """The next `watched` event, with its parameters."""
+        while not self.events:
+            message = json.loads(self.ws.receive())
+            if message.get("method") == self.watched:
+                self.events.append(message)
+        return self.events.pop(0)["params"]
 
     def call(self, method: str, **params: Any) -> Dict[str, Any]:
         self.next_id += 1
         self.ws.send(json.dumps({"id": self.next_id, "method": method, "params": params}))
         while True:
             reply = json.loads(self.ws.receive())
+            if self.watched and reply.get("method") == self.watched:
+                self.events.append(reply)
             if reply.get("id") == self.next_id:
                 if "error" in reply:
                     raise AssertionError(f"{method}: {reply['error']}")

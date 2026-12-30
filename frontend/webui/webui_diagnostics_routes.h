@@ -2,9 +2,11 @@
 // Copyright (c) 2026 aufkrawall
 #pragma once
 
-// The five /api/v1/diagnostics addresses of webui_diagnostics_api.h: the settings file, the session logs and the
-// redacted summary the Settings page's Backup and logs tab shows.
+// The /api/v1/diagnostics addresses of webui_diagnostics_api.h: the settings file, the session logs and the redacted
+// summary the Settings page's Backup and logs tab shows, and the page's own report of a failed load.
 
+#include <atomic>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -29,10 +31,13 @@ class WebUiDiagnosticsRoutes {
 public:
     using Environment = DiagnosticsEnvironment;
 
-    explicit WebUiDiagnosticsRoutes(RuntimeFacade& runtime);
-    WebUiDiagnosticsRoutes(RuntimeFacade& runtime, Environment environment);
+    // Writes one line to the runtime log (webui_server.h, WebUiLogSink).
+    using Log = std::function<void(int32_t level, const std::string& line)>;
 
-    // True when `path` is one of the five addresses (with or without the leading '/'); the answer is then in `out`.
+    explicit WebUiDiagnosticsRoutes(RuntimeFacade& runtime, Log log = {});
+    WebUiDiagnosticsRoutes(RuntimeFacade& runtime, Environment environment, Log log = {});
+
+    // True when `path` is one of the addresses (with or without the leading '/'); the answer is then in `out`.
     bool Handle(const HttpRequest& request, std::string_view path, const RouteContext& context, HttpResponse& out);
 
 private:
@@ -41,9 +46,12 @@ private:
     void HandleFiles(const HttpRequest& request, HttpResponse& out);
     void HandleTail(const HttpRequest& request, HttpResponse& out);
     void HandleSummary(const RouteContext& context, HttpResponse& out);
+    void HandlePageProblem(const HttpRequest& request, HttpResponse& out);
 
     RuntimeFacade& runtime_;
     Environment environment_;
+    Log log_;
+    std::atomic<uint32_t> problems_{0};  // the routes run on several workers
 };
 
 }  // namespace ce::frontend::webui

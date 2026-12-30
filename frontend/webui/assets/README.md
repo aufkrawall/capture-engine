@@ -27,6 +27,8 @@ and `src` here is relative.
   preview pane (frame, backdrops, status line), the DLSS preset grid, the Unreal Engine 5 ladder and the
   third-party load order. Its colours come from `tokens.css`; the px literals that remain are the pane's width, the
   two column breakpoints, the checker's cell, the 1px borders, the 180px grid floor and the 32px rung height.
+- `js/load_guard.js` - the first script, not deferred: loads the page again (three times at most) when one of its files did
+  not arrive, and keeps the reason for the log. `ce.loadGuard`.
 - `js/dom.js` - the only place nodes are created (`ce.dom.el`/`append`/`clear`/`set`) and every readout
   formatter (`ce.format`), which answers an em dash for anything absent.
 - `js/icons.js` - inline SVG icon set, 16px, 1.5px stroke, `currentColor`, built with `createElementNS`;
