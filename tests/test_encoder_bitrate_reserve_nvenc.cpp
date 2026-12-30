@@ -35,7 +35,7 @@ constexpr int kBusySeconds = 24;
 constexpr UINT kWidth = 640;
 constexpr UINT kHeight = 360;
 constexpr int kSceneStart = 24;
-constexpr double kAverage = 4e6;
+constexpr int kReplaySeconds = 30;  // reaches back into the quiet part
 constexpr double kMaximum = 8e6;
 
 struct Pictures {
@@ -102,6 +102,7 @@ struct Recording {
     double sceneStartQp = 0.0;  // of the busy part's first kSceneStart frames
     int keys = 0;
     int decoded = -1;  // pictures an independent decoder got out of the file, -1 without one
+    int packets = 0;   // in that file
     std::string log;
     std::mutex mutex;
 
@@ -152,11 +153,13 @@ struct Case {
     const char* encoder;
     const char* video;
     const char* nvenc;
-    bool menu = false;  // the quiet part is an easy menu, not black
+    bool menu = false;    // the quiet part is an easy menu, not black
+    bool replay = false;  // a clip of the replay buffer instead of a file
+    bool startsEmpty = false;  // the last new start falls on the scene's first frame
 };
 
 // Every picture has to come out, without the decoder finding fault with one.
-int CountDecodedPictures(const std::string& path) {
+int CountDecodedPictures(const std::string& path, int* packets) {
     AVFormatContext* format = nullptr;
     if (avformat_open_input(&format, path.c_str(), nullptr, nullptr) < 0)
         return 0;
@@ -178,6 +181,7 @@ int CountDecodedPictures(const std::string& path) {
             };
             while (av_read_frame(format, packet) == 0) {
                 if (packet->stream_index == index) {
+                    ++*packets;
                     avcodec_send_packet(context, packet);
                     receive();
                 }
@@ -200,12 +204,14 @@ void Record(const Case& test, bool withReserve, Pictures& pictures, Recording* o
     const std::filesystem::path ini = directory.path() / "reserve.ini";
     WriteTextFile(ini.string(), std::string("[Video]\nfps=120\nbitrate=4Mbps\nmax_bitrate=8Mbps\nencoder=") +
                                     test.encoder + "\n" + test.video + (withReserve ? "" : "custom_options=rc=vbr\n") +
-                                    "[NVENC]\n" + test.nvenc + "[Output]\ncontainer=mkv\n");
+                                    "[NVENC]\n" + test.nvenc + "[ReplayBuffer]\nduration_seconds=" +
+                                    std::to_string(kReplaySeconds) + "\n[Output]\ncontainer=mkv\n");
     AppConfig config;
     LoadConfig(ini.string(), config);
     config.video.outputDir = directory.path().string();
     MediaEngineInstance instance;
     VideoEncoder encoder(instance);
+    encoder.SetReplayBufferMode(test.replay);
     ASSERT_TRUE(encoder.Init(config.video, 0, 0, kFps, [&](AVPacket* packet) {
         out->Observe(packet);
         encoder.WriteFrame(packet);
@@ -218,10 +224,23 @@ void Record(const Case& test, bool withReserve, Pictures& pictures, Recording* o
                                              kHeight, false, 0, 0, true))
             << "slot " << slot;
     }
-    encoder.Stop();
-    ASSERT_TRUE(encoder.WasLastOutputPublished()) << out->log;
+    if (test.replay)
+        ASSERT_TRUE(encoder.SaveReplay()) << out->log;
+    encoder.Stop();  // waits for the clip
+    std::string path = encoder.PublishedOutputPath();
+    if (test.replay) {
+        char clip[1024] = {};
+        int32_t status = -1;
+        uint32_t sequence = 0;
+        encoder.GetReplaySaveResult(&sequence, &status, nullptr, clip, sizeof(clip));
+        ASSERT_EQ(status, 0) << out->log;
+        ASSERT_EQ(sequence, 1u) << out->log;
+        path = clip;
+    } else {
+        ASSERT_TRUE(encoder.WasLastOutputPublished()) << out->log;
+    }
     if (withReserve)
-        out->decoded = CountDecodedPictures(encoder.PublishedOutputPath());
+        out->decoded = CountDecodedPictures(path, &out->packets);
 }
 
 class NvencBitrateReserveTest : public testing::TestWithParam<Case> {};
@@ -251,22 +270,34 @@ TEST_P(NvencBitrateReserveTest, AStillPartPaysForSecondsAtTheMaximum) {
     EXPECT_NE(after.log.find("[BitrateReserve] summary: restarts="), std::string::npos);
     EXPECT_EQ(after.log.find("[BitrateReserve] summary: restarts=0"), std::string::npos) << "nothing was bounded";
     EXPECT_GE(before.SecondsNearMaximum(), GetParam().menu ? 6 : 11) << "without the reserve the savings should last";
-    EXPECT_GE(after.SecondsNearMaximum(), 1) << "a hard scene has to get its burst";
+    EXPECT_GE(after.SecondsNearMaximum(), GetParam().startsEmpty ? 0 : 1) << "a hard scene has to get its burst";
     EXPECT_LE(after.SecondsNearMaximum(), 8);
     EXPECT_LT(after.BusyAverage(), 0.95 * before.BusyAverage());
     EXPECT_EQ(after.keys, before.keys) << "the new start has to use a keyframe that is due";
     // AV1 counts to 255, the others to 51.
     const double scale = std::string(GetParam().encoder) == "av1_nvenc" ? 5.0 : 1.0;
-    EXPECT_LE(after.sceneStartQp, before.sceneStartQp + 3.0 * scale) << "the first frames of the scene were starved";
+    // Without savings it starts like a recording that begins there, still far from the coarsest QP.
+    EXPECT_LE(after.sceneStartQp, before.sceneStartQp + (GetParam().startsEmpty ? 7.0 : 3.0) * scale)
+        << "the first frames of the scene were starved";
     EXPECT_LE(after.StillQp(), before.StillQp() + 1.0 * scale) << "the quiet part got worse";
     EXPECT_LE(after.stillWorstQp, 22.0 * scale) << "a new start is visible in the quiet part";
     if (after.decoded >= 0)
-        EXPECT_EQ(after.decoded, (kStillSeconds + kBusySeconds) * kFps);
+        EXPECT_EQ(after.decoded, after.packets);
+    if (GetParam().replay)
+        EXPECT_GE(after.packets, (kReplaySeconds - 1) * kFps);
+    else
+        EXPECT_EQ(after.packets, (kStillSeconds + kBusySeconds) * kFps);
 }
 
 INSTANTIATE_TEST_SUITE_P(
     Codecs, NvencBitrateReserveTest,
-    testing::Values(Case{"Av1", "av1_nvenc", "", ""}, Case{"Hevc", "hevc_nvenc", "", ""},
+    testing::Values(Case{"Av1", "av1_nvenc", "", ""},
+                    Case{"Av1Replay", "av1_nvenc", "", "", false, true},
+                    Case{"HevcReplay", "hevc_nvenc", "b_frames=3\n", "", false, true},
+                    Case{"Av1StartsEmpty", "av1_nvenc", "keyframe_interval=7\n", "", false, false, true},
+                    Case{"HevcStartsEmpty", "hevc_nvenc", "keyframe_interval=7\n", "", false, false, true},
+                    Case{"H264StartsEmpty", "h264_nvenc", "keyframe_interval=7\n", "", false, false, true},
+                    Case{"Hevc", "hevc_nvenc", "", ""},
                     Case{"H264", "h264_nvenc", "", ""},
                     Case{"HevcMenu", "hevc_nvenc", "", "", true},
                     Case{"H264Menu", "h264_nvenc", "", "", true},

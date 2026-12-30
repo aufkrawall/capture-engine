@@ -4,6 +4,7 @@
 void VideoEncoder::CleanupResources() {
     // The encoder thread uses everything below; Stop() ended it for a recording.
     DropPendingEncoderSubmits("cleanup");
+    av1Repeats.Stop();  // a replay buffer has no flush that ends it
     // Replay buffering owns no recording file: wait for its save worker and free the ring here, the one place
     // every stop path runs through. It runs for every session that ever touched replay state - not only while
     // the mode is still enabled - so a ring or a stale buffered window can never outlive its recording.

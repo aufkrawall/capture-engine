@@ -6,7 +6,7 @@ Changes since [v0.1.7170](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Improved
 
-- **Bitrate during action with VBR (NVENC):** after a menu, a black screen or another quiet part, recordings could stay at the maximum bitrate for minutes, far above the configured average. The encoder saved up everything the quiet part had not used. It now keeps only enough for a few seconds at the maximum, so demanding scenes still get their burst and then return to the average. Recordings with long quiet parts end up smaller, below the configured average. This applies to AV1, HEVC and H.264 recordings and the replay buffer, with or without multipass and lookahead.
+- **Bitrate during action with VBR (NVENC):** after a menu, a black screen or another quiet part, recordings could stay at the maximum bitrate for minutes, far above the configured average. The encoder saved up everything the quiet part had not used. It now keeps only enough for a few seconds at the maximum, so demanding scenes can still go above the average for a moment and then return to it. Recordings with long quiet parts end up smaller, below the configured average. This applies to AV1, HEVC and H.264 recordings and the replay buffer, with or without multipass and lookahead.
 
 ## v0.1.7170
 
