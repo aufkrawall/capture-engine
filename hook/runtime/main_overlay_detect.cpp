@@ -1,4 +1,5 @@
 #include "main_internal.h"
+#include "hook_diag_isolate.h"
 #include "common/logging/log_meter.h"
 #include "common/platform/bounded_diagnostic_history.h"
 #include "common/platform/module_enumeration.h"
@@ -470,17 +471,21 @@ void NotifyHookModuleLoaded(HMODULE module, const char *moduleNameOrPath) {
     }
   }
 
-  TryInstallMiniDumpWriteDumpHookForModule(module, moduleNameOrPath);
-  StreamlineHook::OnModuleLoaded(module, moduleNameOrPath);
-  RemixHook::OnModuleLoaded(module, moduleNameOrPath);
-  // XeSS frame generation and XeLL: detoured at their exports before the loader returns to the caller, whose
-  // first call (OptiScaler resolves them right away) must already reach CE.
-  XeFGHook::OnModuleLoaded(module, moduleNameOrPath);
+  if (!ce::hook_diag_isolate::SkipCrashHandler()) {
+    TryInstallMiniDumpWriteDumpHookForModule(module, moduleNameOrPath);
+  }
+  if (!ce::hook_diag_isolate::SkipStreamlineNgxHooks()) {
+    StreamlineHook::OnModuleLoaded(module, moduleNameOrPath);
+    RemixHook::OnModuleLoaded(module, moduleNameOrPath);
+    // XeSS frame generation and XeLL: detoured at their exports before the loader returns to the caller, whose
+    // first call (OptiScaler resolves them right away) must already reach CE.
+    XeFGHook::OnModuleLoaded(module, moduleNameOrPath);
 
-  // nvngx.dll is loaded by sl.common.dll, which then resolves every NGX entry
-  // point with GetProcAddress. Hook its exports here, inside LoadLibrary,
-  // so the first resolution already lands on our detours.
-  NVNGXHook::Get().OnModuleLoaded(module, moduleNameOrPath);
+    // nvngx.dll is loaded by sl.common.dll, which then resolves every NGX entry
+    // point with GetProcAddress. Hook its exports here, inside LoadLibrary,
+    // so the first resolution already lands on our detours.
+    NVNGXHook::Get().OnModuleLoaded(module, moduleNameOrPath);
+  }
 
   // Inject-side fallback for OpenGL and late/reloaded ICDs. LoadLibrary/LdrLoadDll
   // notifications run after the original loader call returns, so Vulkan's required
@@ -520,7 +525,8 @@ void NotifyHookModuleLoaded(HMODULE module, const char *moduleNameOrPath) {
         PatchDlssDrsConsumerImport(module, baseName, "module load");
       }
     }
-    if (ce::overlay_compat::IsFFXFrameGenerationModulePath(moduleNameOrPath)) {
+    if (!ce::hook_diag_isolate::SkipStreamlineNgxHooks() &&
+        ce::overlay_compat::IsFFXFrameGenerationModulePath(moduleNameOrPath)) {
       HookLogImportant(
           "NotifyHookModuleLoaded: %s detected - initializing FFX hooks immediately for native FSR callback bridge",
           baseName);
@@ -548,7 +554,9 @@ void NotifyHookModuleLoaded(HMODULE module, const char *moduleNameOrPath) {
       // bootstrap/hook-thread passes own process-wide scans.
       IATHook::InitializeD3D11Hooks(false);
       // Preserve FFX dynamic registration at the same early-load boundary.
-      FFXHook::RegisterDynamicHooks();
+      if (!ce::hook_diag_isolate::SkipStreamlineNgxHooks()) {
+        FFXHook::RegisterDynamicHooks();
+      }
     }
     if (_stricmp(baseName, "dxgi.dll") == 0) {
       if (!DXGIShared::IsVulkanActive()) {

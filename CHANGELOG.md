@@ -11,6 +11,7 @@ Changes since [v0.1.7170](https://github.com/aufkrawall/capture-engine/releases/
 - **Sharper pictures in the Library:** a recording you open now shows a preview as sharp as your screen until you press play, also in fullscreen, instead of the enlarged small picture. The small pictures in the Library and on Home have more detail, too. The space all of them take stays limited to 256 MB.
 - **Version number in the browser settings:** it is shown under the name at the top left. In the narrow sidebar, point at the icon to see it.
 - **No stutter when a drive is too slow and the local disk cannot help:** Capture Engine used to repeat frames then, although that saved almost no data. It now keeps every frame and lowers the bitrate for a while, only as far as the drive really needs, so there is a little less detail instead of missing movement. Frames are repeated only if even that is not enough. This needs an NVIDIA encoder; with others, frames are still repeated.
+- **Opt-in hook-surface isolation for crash diagnostics:** placing a `hook_diag_isolate.txt` file in Capture Engine's install or logs folder (or setting `CE_HOOK_ISOLATE`) now allows selectively skipping individual hook groups (such as main-executable IAT writes, fatal/termination hooks, `LdrLoadDll`, Streamline/NGX hooks, OpenGL hooks, crash handler, or dormant attach) per executable when diagnosing anti-tamper or startup incompatibilities. Inactive by default with no runtime overhead.
 
 ### Fixed
 

@@ -1,4 +1,5 @@
 #include "main_internal.h"
+#include "hook_diag_isolate.h"
 #include "hook/metrics/perf_logger.h"
 
 #include <array>
@@ -231,6 +232,10 @@ int __cdecl HookedPurecall() {
 
 void TryInstallFatalTerminationDumpHooks() {
   std::call_once(g_FatalTerminationDumpHookOnce, []() {
+    if (ce::hook_diag_isolate::SkipFatalHooks()) {
+      HookLogImportant("HookDiagIsolate: skipping fatal/pre-termination hooks (no_fatal_hooks)");
+      return;
+    }
     // Resolve the bounds of the executable, of CE's own image and of the modules
     // a termination request is forwarded through here, not on the termination
     // path, where the loader lock may already be held by the teardown in

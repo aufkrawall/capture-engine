@@ -2,6 +2,7 @@
 
 #include "attach_report.h"
 #include "child_inject_policy.h"
+#include "hook_diag_isolate.h"
 #include "hook/ngx/ngx_ota_runtime.h"
 #include "hook/overrides/published_graphics_config.h"
 #include "hook/streamline/streamline_interposer_takeover.h"
@@ -161,6 +162,14 @@ bool IsServiceProcess(const char *name) {
 // graphics scans or preloads. Streamline keeps its original kernel32 imports,
 // so the DllMain IAT pass alone cannot redirect its first native core load.
 void InstallLowLevelLoaderHook(const char *phase) {
+  if (ce::hook_diag_isolate::SkipLdrLoadDllHook()) {
+    static std::atomic<bool> s_loggedSkipLdr{false};
+    if (!s_loggedSkipLdr.exchange(true, std::memory_order_relaxed)) {
+      HookLogImportant("HookDiagIsolate: skipping ntdll!LdrLoadDll inline hook (phase=%s, no_ldr_hook)",
+                       phase ? phase : "unspecified");
+    }
+    return;
+  }
   if (!(NeedsLoaderRedirectionHook() || NeedsLowLevelModuleLoadObservationHook()) ||
       OriginalLdrLoadDll.load(std::memory_order_acquire)) {
     return;

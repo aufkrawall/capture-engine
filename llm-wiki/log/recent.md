@@ -8,8 +8,9 @@
 - Decoded from the dump: `field = layout + 0x20 + id * 32` with `id=0xFAE30526`. The layout is `JointModifySet`, whose ids are 0-15. The lookup is right,
   its input is garbage. The caller (`+0x1051BC4C`) lies in the executable's 320 MB RWX `.00cfg` section, which is the copy protection's code.
 - Not shown to be CE: the difference to a valid id matches no add/sub/xor of original and patched bytes of the 38 logged inline-hook entries.
-  Not ruled out: CE's 15 import-table patches in the executable, combinations of values, RTSS, Steam, or the game alone.
-- Next: the same launch with CE closed, with `dll_injection=never`, and with CE but without RTSS. Do not write a fix before that.
+  Not ruled out: CE's 15 import-table patches in the executable's `.sxdata` (`RVA 0x19F1A000`), `ntdll` fatal/`LdrLoadDll` inline hooks, combinations of values, RTSS, Steam, or the game alone.
+- Diagnostic fixes landed: `FaultNeighborhoodCollector::Collect` now preserves `RSP`-proximity order (`ExtractStackCandidatePointers` in `common/crash/fault_neighborhood_policy.h`) so immediate callers like `[rsp+0x28]` are not evicted by lower-address outer frames; added opt-in zero-overhead `hook_diag_isolate.txt` / `CE_HOOK_ISOLATE` (`hook/runtime/hook_diag_isolate*.h`) with `safe_probe`, `minimal_dx12`, and `dormant` presets for one-build tester bisection.
+- Next: tester run with `Dead Space.exe: safe_probe` (and `dormant` if it still crashes), plus baseline check with CE closed / without RTSS. Do not alter default hooking before that.
 
 ### 2026-12-30 - Settings for the local cache
 

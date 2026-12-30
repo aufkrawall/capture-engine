@@ -1,4 +1,5 @@
 #include "main_internal.h"
+#include "hook_diag_isolate.h"
 #include "hook/runtime/hook_clock.h"
 #include "common/platform/path_utils.h"
 #include "attach_report.h"
@@ -178,7 +179,9 @@ DWORD WINAPI HookThread(LPVOID lpParam) {
       // Retry only. DllMain is where this actually installs; reaching it here
       // means the interposer was loaded on demand rather than imported.
       // If a title calls slInit before this point, the initial route is missed.
-      ce::streamline_ota::InstallSlInitRouteIfConfigured();
+      if (!ce::hook_diag_isolate::SkipStreamlineNgxHooks()) {
+        ce::streamline_ota::InstallSlInitRouteIfConfigured();
+      }
     }
     // NVIDIA's Vulkan WSI can end at an internal DXGI flip swapchain. For the
     // explicit FIFO mode, register a narrow real-factory path that changes only
@@ -207,7 +210,7 @@ DWORD WINAPI HookThread(LPVOID lpParam) {
     // well ahead of inline hook installation and runtime preloading. Arriving early
     // ensures the bridge activates before other mechanisms can compete for the configured folder.
     // The takeover modifies import tables; runtime initialization runs safely behind it.
-    if (!inheritedRenderer)
+    if (!inheritedRenderer && !ce::hook_diag_isolate::SkipStreamlineNgxHooks())
       ce::streamline_bridge::TryActivate();
 
     if (main_g_ProcessCategory != ProcessCategory::Launcher && main_g_ProcessCategory != ProcessCategory::Blacklisted)
@@ -651,9 +654,11 @@ void InstallHookThreadHooks() {
   EarlyLog("HookThread: Initializing IAT-based kernel32 hooks...");
   InstallKernel32LoaderHooks("hook thread");
 
-  FFXHook::RegisterDynamicHooks();
-  RemixHook::RegisterDynamicHooks();
-  RemixHook::Install();
+  if (!ce::hook_diag_isolate::SkipStreamlineNgxHooks()) {
+    FFXHook::RegisterDynamicHooks();
+    RemixHook::RegisterDynamicHooks();
+    RemixHook::Install();
+  }
   IATHook::InitializeGetProcAddressHook();
   // The sweep above skips Streamline modules by design, and the loader
   // notification only sees later loads. A title that ran slInit before CE

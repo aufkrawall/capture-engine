@@ -23,7 +23,9 @@
 #include "common/platform/module_enumeration.h"
 #include "hook/overlay/overlay_compat.h"
 #include "hook/overrides/sampler_override_utils.h"
+#include "common/logging/log_meter.h"
 #include "hook/runtime/hook_common.h"
+#include "hook/runtime/hook_diag_isolate.h"
 #include "hook/streamline/streamline_interposer_takeover.h"
 #include "iat_import_table.h"
 #include "iat_baseline_transaction.h"
@@ -239,6 +241,18 @@ bool PatchIAT(HMODULE targetModule, const char* sourceModule, const char* functi
         targetModule = GetModuleHandle(nullptr);
     if (!sourceModule || !functionName || !hookFunction)
         return false;
+    if (ce::hook_diag_isolate::SkipPrimaryExeIat()) {
+        static const HMODULE kPrimaryModule = GetModuleHandleW(nullptr);
+        if (targetModule == kPrimaryModule) {
+            static ce::log_meter::ChangeGate skipExeIatLog;
+            if (const auto verdict = skipExeIatLog.Observe(reinterpret_cast<uint64_t>(targetModule))) {
+                WrapperLog("HookDiagIsolate: skipping primary executable IAT patch (%s!%s module=%p, no_exe_iat)%s",
+                           sourceModule, functionName, targetModule,
+                           ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+            }
+            return false;
+        }
+    }
 
     ModuleImportView importView;
     if (!GetModuleImportView(targetModule, &importView))

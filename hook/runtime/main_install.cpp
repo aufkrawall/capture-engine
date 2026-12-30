@@ -1,4 +1,5 @@
 #include "main_internal.h"
+#include "hook_diag_isolate.h"
 #include "hook/runtime/hook_clock.h"
 #include "common/logging/log_meter.h"
 
@@ -414,7 +415,12 @@ void CheckAndInstallHooks() {
   }
 
   d3d12UseEvidence = HasD3D12RuntimeUseEvidence();
-  if (!s_vulkanActive && !g_OpenGLHook && !d3d12UseEvidence && GetModuleHandleA("opengl32.dll")) {
+  if (ce::hook_diag_isolate::SkipOpenGLHooks()) {
+    static std::atomic<bool> s_loggedSkipOpengl{false};
+    if (!s_loggedSkipOpengl.exchange(true, std::memory_order_relaxed)) {
+      HookLogImportant("HookDiagIsolate: skipping OpenGL and D3DKMT hooks (no_opengl_hooks)");
+    }
+  } else if (!s_vulkanActive && !g_OpenGLHook && !d3d12UseEvidence && GetModuleHandleA("opengl32.dll")) {
     HookLog("Detected opengl32.dll. Installing OpenGL hooks...");
     g_OpenGLHook = new OpenGLHook();
     LARGE_INTEGER _t1, _t2, _freq;
@@ -443,20 +449,25 @@ void CheckAndInstallHooks() {
   // These hooks intercept ffxCreateContext/ffxDestroyContext to detect FSR FG
   // activation. Now safe with dedicated overlay queue - no race conditions with
   // game queue.
-  FFXHook::Init();
-  StreamlineHook::Init();
-  // XeSS frame generation mapped before CE (late injection); later loads arrive through NotifyHookModuleLoaded.
-  XeFGHook::InstallForLoadedModules();
+  if (ce::hook_diag_isolate::SkipStreamlineNgxHooks()) {
+    static std::atomic<bool> s_loggedSkipSlNgx{false};
+    if (!s_loggedSkipSlNgx.exchange(true, std::memory_order_relaxed)) {
+      HookLogImportant("HookDiagIsolate: skipping FFX/Streamline/XeFG/NVNGX hooks (no_sl_ngx_hooks)");
+    }
+  } else {
+    FFXHook::Init();
+    StreamlineHook::Init();
+    // XeSS frame generation mapped before CE (late injection); later loads arrive through NotifyHookModuleLoaded.
+    XeFGHook::InstallForLoadedModules();
 
-  // Install NVNGX and D3DKMT hooks for all games (injection delay prevents
-  // D3D12 init crashes)
-  {
     // Install NGX hooks if DLL is present
     NVNGXHook::Get().Install();
+  }
 
-    // Install D3DKMT hooks for VRAM override (universal solution)
-    // This hooks kernel-mode driver calls that games use to query VRAM
-    // independently of DXGI (a common VRAM-reporting override technique)
+  // Install D3DKMT hooks for VRAM override (universal solution)
+  // This hooks kernel-mode driver calls that games use to query VRAM
+  // independently of DXGI (a common VRAM-reporting override technique)
+  if (!ce::hook_diag_isolate::SkipOpenGLHooks()) {
     static bool s_D3DKMTHooksInstalled = false;
     if (!s_D3DKMTHooksInstalled) {
       if (D3DKMTHooks::Install()) {

@@ -7,6 +7,7 @@
 #include "child_inject_policy.h"
 #include "hook/ngx/ngx_ota_runtime.h"
 #include "hook/overrides/published_graphics_config.h"
+#include "hook_diag_isolate.h"
 #include "main_startup_launcher.h"
 
 namespace {
@@ -142,16 +143,19 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD ul_reason_for_call,
     // Install crash handler for all non-service processes
     // (Injection delay in captureengine prevents D3D12 init crashes)
     if (!IsServiceProcess(fileName)) {
-      // Publish the external dump helper before the handler can ever fire: a
-      // crash dump written from inside a host process that carries foreign
-      // overlay hooks suspends every thread for as long as dbghelp needs to
-      // walk the module list through them.
-      RegisterCrashDumpEnvironmentHooksForHook();
-      InstallCrashHandler();
-      if (HMODULE hDbgHelp = GetModuleHandleA("dbghelp.dll")) {
-        TryInstallMiniDumpWriteDumpHookForModule(hDbgHelp, "dbghelp.dll");
+      ce::hook_diag_isolate::Initialize(moduleDirW, crashDir.c_str(), fileName);
+      if (!ce::hook_diag_isolate::ForceDormant() && !ce::hook_diag_isolate::SkipCrashHandler()) {
+        // Publish the external dump helper before the handler can ever fire: a
+        // crash dump written from inside a host process that carries foreign
+        // overlay hooks suspends every thread for as long as dbghelp needs to
+        // walk the module list through them.
+        RegisterCrashDumpEnvironmentHooksForHook();
+        InstallCrashHandler();
+        if (HMODULE hDbgHelp = GetModuleHandleA("dbghelp.dll")) {
+          TryInstallMiniDumpWriteDumpHookForModule(hDbgHelp, "dbghelp.dll");
+        }
+        OutputDebugStringA("[CaptureHook] Crash handler installed\n");
       }
-      OutputDebugStringA("[CaptureHook] Crash handler installed\n");
     }
 
     // 1. SAFE UNLOAD: Services and non-interactive helpers
@@ -192,12 +196,28 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD ul_reason_for_call,
       // WhitelistFast)
       EnsureLocalConfigAllocated();
 
-      // Crash handler already installed at DLL load (line 1503)
+      EarlyLog("DllMain: Process '%s' pid=%lu %s is a whitelisted hook target", fileName,
+               static_cast<unsigned long>(GetCurrentProcessId()), sizeof(void*) == 8 ? "x64" : "x86");
+      {
+        const auto& diagState = ce::hook_diag_isolate::State();
+        if (diagState.mask != ce::hook_diag_isolate::kNone || diagState.unknownTokenCount != 0) {
+          EarlyLog("HookDiagIsolate: active for '%s' mask=0x%X (%s) source=%s unknownTokens=%u%s%s", fileName,
+                   diagState.mask, ce::hook_diag_isolate::FormatMask(diagState.mask).c_str(),
+                   diagState.source[0] ? diagState.source : "unknown", diagState.unknownTokenCount,
+                   diagState.firstUnknownToken[0] ? " firstUnknown=" : "",
+                   diagState.firstUnknownToken[0] ? diagState.firstUnknownToken : "");
+        }
+      }
+      if (ce::hook_diag_isolate::ForceDormant()) {
+        main_g_isDormant = true;
+        EarlyLog("HookDiagIsolate: staying dormant in '%s' (no hooks, no VEH, no HookThread)", fileName);
+        return TRUE;
+      }
+
+      // Crash handler already installed at DLL load (unless skipped by HookDiagIsolate)
 
       _putenv("FERMI_UNOPT_LOD_SPREAD=1");
       _putenv("NIAGARA_UNOPT_LOD_SPREAD=1");
-      EarlyLog("DllMain: Process '%s' pid=%lu %s is a whitelisted hook target", fileName,
-               static_cast<unsigned long>(GetCurrentProcessId()), sizeof(void*) == 8 ? "x64" : "x86");
       InitializeInheritedRendererBootstrapSignal();
     } else {
       // Not whitelisted - assume blacklist
@@ -278,7 +298,9 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD ul_reason_for_call,
       // (its file version answers the generation) and the OTA mode resolves from
       // the injector's published shared memory. Both are reads; neither loads
       // anything, so this is as loader-lock-safe as the IAT work above.
-      ce::streamline_ota::InstallSlInitRouteIfConfigured();
+      if (!ce::hook_diag_isolate::SkipStreamlineNgxHooks()) {
+        ce::streamline_ota::InstallSlInitRouteIfConfigured();
+      }
 
       // CRITICAL: IAT patching in DllMain is SAFE because:
       // 1. It only modifies memory in already-loaded modules (no LoadLibrary)
