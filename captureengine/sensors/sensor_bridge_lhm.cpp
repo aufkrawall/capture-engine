@@ -85,6 +85,8 @@ struct LibreHardwareMonitorSession::Impl {
     std::vector<HardwareRoot> roots;
     bool opened = false;
     std::unique_ptr<GpuHotspotReader> hotspotReader;
+    // Set when a hotspot read through PawnIO is all that is wanted of the GPUs; the library then never sees them.
+    std::optional<std::string> hotspotOnlyHardware;
 
     bool ResolveEnum(const wchar_t* enumTypeName, clr::Type& enumType, clr::Value& enumTypeValue);
     bool ResolveEnumMember(const clr::Type& enumType, const clr::Value& enumTypeValue, const std::wstring& member,
@@ -391,6 +393,9 @@ bool LibreHardwareMonitorSession::Start(const std::filesystem::path& pluginDirec
         failureToken = "NoMetricRequested";
         return false;
     }
+    impl_->hotspotOnlyHardware = HotspotOnlyHardware(selectors.values);
+    if (impl_->hotspotOnlyHardware)
+        gpuRequested = false;
 
     if (!impl_->host.Start(failureToken))
         return false;
@@ -483,7 +488,7 @@ bool LibreHardwareMonitorSession::Start(const std::filesystem::path& pluginDirec
     impl_->opened = true;
     impl_->hotspotReader = std::make_unique<GpuHotspotReader>(OpenSystemHotspotBackend(pluginDirectory));
     impl_->DrainHardwareEvents();
-    if (impl_->roots.empty()) {
+    if (impl_->roots.empty() && !impl_->hotspotOnlyHardware) {
         failureToken = "NoHardwareDiscovered";
         return false;
     }
@@ -548,6 +553,20 @@ bool LibreHardwareMonitorSession::Sample(MetricReading* readings, std::string& f
             continue;
         const bool isCpuMetric = kMetrics[metric].scope == MetricScope::Cpu;
         const std::string& selector = impl_->selectors.values[metric];
+        if (metric == policy::kGpuHotspotMetric && impl_->hotspotOnlyHardware) {
+            SensorCandidate hotspot;
+            if (const std::optional<float> value = impl_->hotspotReader->Read(*impl_->hotspotOnlyHardware)) {
+                hotspot.value = *value;
+                hotspot.hasValue = true;
+                hotspot.identifier = GpuHotspotReader::SensorIdentifier(*impl_->hotspotOnlyHardware);
+            }
+            if (policy::IsReportableReading(hotspot, kMetrics[metric])) {
+                readings[metric].available = true;
+                readings[metric].value = hotspot.value;
+                readings[metric].identifier = hotspot.identifier;
+            }
+            continue;
+        }
         const bool automatic = selector == "auto";
         const std::vector<TypedSensor>& scope =
             isCpuMetric ? cpuSensors : (automatic ? activeGpuSensors : allGpuSensors);

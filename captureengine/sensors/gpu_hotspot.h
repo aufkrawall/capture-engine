@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -48,6 +49,11 @@ std::optional<float> DecodeHotspot(const HotspotChannels& raw);
 
 // "/gpu-nvidia/<n>" -> n, LibreHardwareMonitor's index into NVAPI's list of physical GPUs. Nothing for other hardware.
 std::optional<uint32_t> NvidiaAdapterIndex(std::string_view hardwareIdentifier);
+
+// The hardware identifier of the GPU when `selectors` (one per policy::kMetrics entry) ask for nothing of any GPU but
+// one card's hotspot read here. LibreHardwareMonitor's GPU part, whose every update runs all of its driver calls, can
+// then stay off.
+std::optional<std::string> HotspotOnlyHardware(std::span<const std::string> selectors);
 
 // The operations on the driver and on NVAPI. OpenSystemHotspotBackend() binds the real ones, tests bind fakes.
 struct HotspotBackend {

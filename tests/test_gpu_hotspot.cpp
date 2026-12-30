@@ -12,6 +12,7 @@ using ce::hardware_sensors::DecodeHotspot;
 using ce::hardware_sensors::GpuHotspotReader;
 using ce::hardware_sensors::HotspotBackend;
 using ce::hardware_sensors::HotspotChannels;
+using ce::hardware_sensors::HotspotOnlyHardware;
 using ce::hardware_sensors::HotspotState;
 using ce::hardware_sensors::NvidiaAdapterIndex;
 using ce::hardware_sensors::PciAddress;
@@ -42,6 +43,23 @@ struct FakeGpu {
         return backend;
     }
 };
+
+TEST(GpuHotspotOnlyTest, TheLibrarysGpuPartStaysOffWhenOnlyThePawnIoHotspotIsWanted) {
+    std::array<std::string, ce::hardware_sensors::policy::kMetricCount> selectors;
+    selectors.fill("off");
+    selectors[0] = "auto";  // the CPU temperature does not matter
+    selectors[ce::hardware_sensors::policy::kGpuHotspotMetric] = GpuHotspotReader::SensorIdentifier("/gpu-nvidia/0");
+    ASSERT_TRUE(HotspotOnlyHardware(selectors));
+    EXPECT_EQ(*HotspotOnlyHardware(selectors), "/gpu-nvidia/0");
+    selectors[4] = "auto";
+    EXPECT_FALSE(HotspotOnlyHardware(selectors)) << "the library is needed for the fan";
+    selectors[4] = "off";
+    for (const char* other : {"auto", "off", "/gpu-nvidia/0/temperature/2", "/gpu-amd/0/temperature/pawnio-hotspot",
+                              "/temperature/pawnio-hotspot"}) {
+        selectors[ce::hardware_sensors::policy::kGpuHotspotMetric] = other;
+        EXPECT_FALSE(HotspotOnlyHardware(selectors)) << other;
+    }
+}
 
 }  // namespace
 

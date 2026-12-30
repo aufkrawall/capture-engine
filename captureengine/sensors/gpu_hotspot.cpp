@@ -1,5 +1,7 @@
 #include "gpu_hotspot.h"
 
+#include "sensor_selection_policy.h"
+
 #include <algorithm>
 #include <charconv>
 #include <utility>
@@ -11,6 +13,7 @@ constexpr uint64_t kChannelValid = 1ull << 30;
 constexpr uint64_t kChannelValueMask = 0xFFFF;
 constexpr float kChannelUnitsPerDegree = 256.0f;
 constexpr std::string_view kNvidiaPrefix = "/gpu-nvidia/";
+constexpr std::string_view kSensorSuffix = "/temperature/pawnio-hotspot";
 
 struct StateText {
     HotspotState state;
@@ -76,10 +79,28 @@ std::optional<uint32_t> NvidiaAdapterIndex(std::string_view hardwareIdentifier) 
     return index;
 }
 
+std::optional<std::string> HotspotOnlyHardware(std::span<const std::string> selectors) {
+    if (selectors.size() != policy::kMetricCount)
+        return std::nullopt;
+    for (size_t metric = 0; metric < selectors.size(); ++metric) {
+        if (metric != policy::kGpuHotspotMetric && policy::kMetrics[metric].scope == policy::MetricScope::Gpu &&
+            selectors[metric] != "off") {
+            return std::nullopt;
+        }
+    }
+    const std::string_view selector = selectors[policy::kGpuHotspotMetric];
+    if (selector.size() <= kSensorSuffix.size() ||
+        !policy::EqualsIgnoreCase(selector.substr(selector.size() - kSensorSuffix.size()), kSensorSuffix)) {
+        return std::nullopt;
+    }
+    std::string hardware(selector.substr(0, selector.size() - kSensorSuffix.size()));
+    return NvidiaAdapterIndex(hardware) ? std::optional<std::string>(std::move(hardware)) : std::nullopt;
+}
+
 GpuHotspotReader::GpuHotspotReader(HotspotBackend backend) : backend_(std::move(backend)) {}
 
 std::string GpuHotspotReader::SensorIdentifier(const std::string& hardwareIdentifier) {
-    return hardwareIdentifier + "/temperature/pawnio-hotspot";
+    return hardwareIdentifier + std::string(kSensorSuffix);
 }
 
 std::optional<float> GpuHotspotReader::Finish(HotspotState state, std::optional<float> value) {
