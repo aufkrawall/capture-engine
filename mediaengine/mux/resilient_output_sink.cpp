@@ -613,10 +613,9 @@ void ResilientOutputSink::ClearTargetDeadline() {
 }
 
 // Arm and Clear take the same lock, so what is cancelled here is the operation that was judged.
-uint64_t ResilientOutputSink::CancelTargetIo(CancelWhat what) {
-    const uint64_t nowMs = NowMs();
+uint64_t ResilientOutputSink::CancelTargetIo(CancelWhat what, uint64_t nowMs) {
     std::lock_guard<std::mutex> ioLock(targetIoMutex_);
-    const bool expired = targetIoDeadlineMs_ != 0 && nowMs >= targetIoDeadlineMs_;
+    const bool expired = what == CancelWhat::kExpired && nowMs >= targetIoDeadlineMs_;
     if (!targetIoThread_ || targetIoDeadlineMs_ == 0 ||
         !(expired || what == CancelWhat::kAnything || (what == CancelWhat::kFlush && targetIoIsFlush_))) {
         return 0;
@@ -627,7 +626,7 @@ uint64_t ResilientOutputSink::CancelTargetIo(CancelWhat what) {
 }
 
 void ResilientOutputSink::GiveUpExpiredTargetIo() {
-    if (const uint64_t waitedMs = CancelTargetIo(CancelWhat::kExpired)) {
+    if (const uint64_t waitedMs = CancelTargetIo(CancelWhat::kExpired, NowMs())) {
         DLL_Log("[OutputSpool] WARN: '%s' did not answer for %llu ms; the write is given up and the destination is opened "
                 "again",
                 PathForLog(stagingPath_).c_str(), static_cast<unsigned long long>(waitedMs));
