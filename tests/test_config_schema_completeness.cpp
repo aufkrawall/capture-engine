@@ -305,9 +305,8 @@ TEST(ConfigSchemaCompleteness, TheShippedTemplateAgreesWithTheSchema) {
         {"Hotkeys", "toggle_overlay", "the fresh profile binds CTRL+8"},
         {"Hotkeys", "screenshot", "the fresh profile binds CTRL+0"},
         {"Hotkeys", "audio_only", "the fresh profile binds CTRL+Minus"},
-        {"DesktopOverlay", "enabled", "the fresh profile shows the desktop indicator"},
         {"DesktopOverlay", "size", "the fresh indicator dot is 20 px"},
-        {"DesktopOverlay", "mode", "the fresh profile is warning-only"},
+        {"DesktopOverlay", "mode", "an indicator that is switched on only warns"},
         {"FpsLimiter", "capture_sync_multiplier", "the fresh profile paces at twice the capture rate"},
         {"FpsLimiter", "general_fps", "the fresh profile limits to 60 fps"},
     };

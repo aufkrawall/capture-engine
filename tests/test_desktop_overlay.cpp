@@ -117,16 +117,33 @@ TEST(DesktopOverlayTest, ApplyAfterCreationReconfiguresWithoutSecondCreation) {
     PseudoOverlay* created = overlay.OverlayForTesting();
     ASSERT_NE(created, nullptr);
 
-    // Disabling everything keeps the existing overlay alive; Apply only pushes the new config.
-    config.pseudoOverlay.enabled = false;
     config.pseudoOverlay.size = 45;
     EXPECT_TRUE(overlay.Apply(config, "reload"));
-    EXPECT_TRUE(overlay.Active());
     EXPECT_EQ(overlay.OverlayForTesting(), created);
+
+    // One profile that still wants it keeps it alive.
+    config.pseudoOverlay.enabled = false;
+    config.applicationProfiles = {ProcessProfile("game", "game.exe", true)};
+    EXPECT_TRUE(overlay.Apply(config, "reload"));
+    EXPECT_EQ(overlay.OverlayForTesting(), created);
+}
+
+TEST(DesktopOverlayTest, SwitchingItOffEverywhereLeavesNothingRunning) {
+    DesktopOverlay overlay(GetModuleHandleW(nullptr));
+    AppConfig config;
+    config.pseudoOverlay.enabled = true;
+    ASSERT_TRUE(overlay.Apply(config, "test"));
+    ASSERT_TRUE(overlay.Active());
+
+    config.pseudoOverlay.enabled = false;
+    config.applicationProfiles = {ProcessProfile("game", "game.exe", false)};
+    EXPECT_TRUE(overlay.Apply(config, "reload"));
+    EXPECT_FALSE(overlay.Active());
+    EXPECT_EQ(overlay.OverlayForTesting(), nullptr);
 
     config.pseudoOverlay.enabled = true;
     EXPECT_TRUE(overlay.Apply(config, "reload"));
-    EXPECT_EQ(overlay.OverlayForTesting(), created);
+    EXPECT_TRUE(overlay.Active());
 }
 
 TEST(DesktopOverlayTest, StartIntentRecordedBeforeCreationIsAppliedAtCreation) {

@@ -213,6 +213,7 @@ process=OnlineGame.exe
 video_capture=wgc
 dll_injection=never
 Video.fps=60
+DesktopOverlay.enabled=true
 DesktopOverlay.mode=1
 ```
 
@@ -401,8 +402,9 @@ depends on the game, API, runtime, driver, and overlay versions involved.
 ### Desktop recording indicator
 
 Without injection, a small screen-corner window can show the recording state, a NOT RECORDING warning when a profiled
-game is not being captured, and encoder overload warnings. By default (`[DesktopOverlay] mode=2`) it shows only the
-warning; `mode=0` shows only the recording indicator and `mode=1` both.
+game is not being captured, and encoder overload warnings. It is off by default; turn it on under Overlay > Desktop
+indicator or with `[DesktopOverlay] enabled=true`. It then shows only the warning (`mode=2`); `mode=0` shows only the
+recording indicator and `mode=1` both.
 
 ### FPS limiter
 

@@ -18,7 +18,7 @@ std::vector<PseudoOverlayApplicationConfig> ResolveDesktopOverlayProfiles(const 
 bool DesktopOverlayRequired(const AppConfig& config, const std::vector<PseudoOverlayApplicationConfig>& profiles);
 
 // Owns the desktop status overlay (PseudoOverlay, self-threaded) for the controller process.
-// The overlay is created on first need and then only reconfigured; Stop() is the only teardown.
+// The overlay exists only while the global or a profile setting enables it.
 class DesktopOverlay {
 public:
     // `windowModule` is the module whose HINSTANCE registers the overlay window classes.
@@ -27,9 +27,9 @@ public:
     DesktopOverlay(const DesktopOverlay&) = delete;
     DesktopOverlay& operator=(const DesktopOverlay&) = delete;
 
-    // Creates the overlay when the global or any process-backed profile setting enables it, otherwise
-    // only pushes the config into an existing overlay. Returns false only when creation was needed
-    // and the overlay failed to initialize.
+    // Creates or reconfigures the overlay while the global or any process-backed profile setting enables
+    // it, and stops it once none does. Returns false only when creation was needed and the overlay failed
+    // to initialize.
     bool Apply(const AppConfig& config, const char* reason);
 
     // Recording start intent published by the recording owner. Remembered even without an overlay and

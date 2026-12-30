@@ -66,7 +66,7 @@ TEST_F(ConfigTest, LoadDefaultsWhenFileMissing) {
     EXPECT_EQ(config.overlay.layout, OverlayLayout::Hero);
     EXPECT_STREQ(config.overlay.fontName, "");
     EXPECT_EQ(config.overlay.fontWeight, 0);
-    EXPECT_TRUE(config.pseudoOverlay.enabled);
+    EXPECT_FALSE(config.pseudoOverlay.enabled);
     EXPECT_EQ(config.pseudoOverlay.mode, 2);
     EXPECT_TRUE(config.pseudoOverlay.showEncoderOverloadWarn);
     EXPECT_EQ(config.pseudoOverlay.foregroundAcquireGraceMs, 2000);

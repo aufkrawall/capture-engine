@@ -197,7 +197,7 @@ names a drift, not a test.
    `DependenciesNameAnExistingKey` requires `depends_on` to name a declared key with at least one value.
 4. `TheShippedTemplateAgreesWithTheSchema` walks the shipped template, active and commented key lines alike, and
    requires every pair to be known and every active value to equal the schema default - unless the pair is listed in
-   `kFreshProfileChoices` with the reason a user reads on a fresh install (17 entries: the Videos and Documents output
+   `kFreshProfileChoices` with the reason a user reads on a fresh install (16 entries: the Videos and Documents output
    folders, 125 Mbps with 200 Mbps peaks, limited range, 1080p downscale with the best filter, the CTRL+9/CTRL+8/CTRL+0/
    CTRL+Minus binds, the 20 px warning-only desktop indicator, and 60 fps with a doubled capture-sync multiplier). A
    profile example is exempt, because it demonstrates use and never states a default.

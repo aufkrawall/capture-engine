@@ -670,13 +670,14 @@ gpu_memory_temperature=off
 
 [DesktopOverlay]
 ; This small screen-corner window works without injection and is useful with WGC
-; or DXGI capture.
+; or DXGI capture. It is off until enabled=true is set here or, for one game, as
+; DesktopOverlay.enabled=true in its [Profile.*] section.
 ; mode 0 shows a recording indicator.
 ; mode 1 also shows a NOT RECORDING warning.
 ; mode 2 shows only the warning.
 ; mode 3 shows neither, only messages such as a saved clip.
 ; The warning is about every game whose [Profile.*] section captures video.
-enabled=true
+enabled=false
 ; Indicator size is 10-200 pixels. pad is its distance from the screen edges,
 ; from 0 to 100 pixels.
 size=20

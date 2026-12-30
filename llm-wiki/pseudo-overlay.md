@@ -27,6 +27,11 @@ The controller pre-resolves `[DesktopOverlay]` once for each process-backed `[Pr
 - `hOv_` (`CE_PseudoOv` class): indicator circle (amber=start pending, red=recording)
 - `hWarn_` (`CE_PseudoWarn` class): status/notification text (`STARTING RECORDING...`, `STARTING AUDIO...`, `NOT RECORDING`, capacity/recovery/degraded health, recording finalization, or screenshot saved)
 
+Off by default since 2026-12-30: the shipped template says `enabled=false` (before, `true` with `mode=2`, so every added
+game without injection blinked NOT RECORDING). Files written by an older template keep their `true`. While neither the
+global nor a profile setting enables it, `DesktopOverlay::Apply` keeps no overlay object at all - switching it off stops the
+thread, timer and windows (before, a hidden thread went on polling the foreground window).
+
 Both windows have `WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` to prevent focus stealing.
 
 ## Modes

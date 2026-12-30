@@ -46,12 +46,18 @@ DesktopOverlay::~DesktopOverlay() {
 
 bool DesktopOverlay::Apply(const AppConfig& config, const char* reason) {
     const std::vector<PseudoOverlayApplicationConfig> profiles = ResolveDesktopOverlayProfiles(config);
+    if (!DesktopOverlayRequired(config, profiles)) {
+        // Switched off everywhere: no window, thread or timer stays behind.
+        if (overlay_) {
+            LogInfo("[Controller] Pseudo-overlay switched off (%s); stopping it", reason ? reason : "configuration");
+            Stop();
+        }
+        return true;
+    }
     if (overlay_) {
         overlay_->UpdateConfig(config.pseudoOverlay, profiles);
         return true;
     }
-    if (!DesktopOverlayRequired(config, profiles))
-        return true;
 
     LogInfo("[Controller] Initializing pseudo-overlay (%s)...", reason ? reason : "configuration");
     auto overlay = std::make_unique<PseudoOverlay>();
