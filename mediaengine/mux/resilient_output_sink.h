@@ -127,7 +127,9 @@ private:
     void ArmTargetDeadline(uint64_t timeoutMs, bool flush = false);
     void ClearTargetDeadline();
     enum class CancelWhat { kExpired, kFlush, kAnything };
-    void CancelTargetIo(CancelWhat what);
+    // How long an expired operation had taken when it was cancelled, else 0.
+    uint64_t CancelTargetIo(CancelWhat what);
+    void GiveUpExpiredTargetIo();
     void StopTargetThread() noexcept;
     void Reset(AVIOContext** pbInOut, bool discardPendingSpool) noexcept;
     void FreeAvioContext(AVIOContext** pbInOut) noexcept;

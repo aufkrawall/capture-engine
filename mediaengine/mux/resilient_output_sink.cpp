@@ -178,7 +178,7 @@ int ResilientOutputSink::WritePacket(const uint8_t* buf, int bufSize) {
         return AVERROR(EINVAL);
     if (options_.isAbortRequested && options_.isAbortRequested())
         return AVERROR_EXIT;
-    CancelTargetIo(CancelWhat::kExpired);
+    GiveUpExpiredTargetIo();
 
     const auto size = static_cast<uint64_t>(bufSize);
     Lock lock(mutex_);
@@ -278,7 +278,7 @@ bool ResilientOutputSink::WaitForTargetLocked(Lock& lock) {
     lock.unlock();
     if (options_.onRefreshDeadline)
         options_.onRefreshDeadline();
-    CancelTargetIo(CancelWhat::kExpired);
+    GiveUpExpiredTargetIo();
     const bool abort = options_.isAbortRequested && options_.isAbortRequested();
     lock.lock();
     return !abort;
@@ -613,20 +613,24 @@ void ResilientOutputSink::ClearTargetDeadline() {
 }
 
 // Arm and Clear take the same lock, so what is cancelled here is the operation that was judged.
-void ResilientOutputSink::CancelTargetIo(CancelWhat what) {
+uint64_t ResilientOutputSink::CancelTargetIo(CancelWhat what) {
     const uint64_t nowMs = NowMs();
     std::lock_guard<std::mutex> ioLock(targetIoMutex_);
     const bool expired = targetIoDeadlineMs_ != 0 && nowMs >= targetIoDeadlineMs_;
     if (!targetIoThread_ || targetIoDeadlineMs_ == 0 ||
         !(expired || what == CancelWhat::kAnything || (what == CancelWhat::kFlush && targetIoIsFlush_))) {
-        return;
+        return 0;
     }
-    const BOOL cancelled = CancelSynchronousIo(targetIoThread_);
-    if (expired && cancelled) {
+    if (!CancelSynchronousIo(targetIoThread_) || !expired)
+        return 0;
+    return nowMs - targetIoDeadlineMs_ + targetIoTimeoutMs_;
+}
+
+void ResilientOutputSink::GiveUpExpiredTargetIo() {
+    if (const uint64_t waitedMs = CancelTargetIo(CancelWhat::kExpired)) {
         DLL_Log("[OutputSpool] WARN: '%s' did not answer for %llu ms; the write is given up and the destination is opened "
                 "again",
-                PathForLog(stagingPath_).c_str(),
-                static_cast<unsigned long long>(nowMs - targetIoDeadlineMs_ + targetIoTimeoutMs_));
+                PathForLog(stagingPath_).c_str(), static_cast<unsigned long long>(waitedMs));
     }
 }
 
@@ -686,16 +690,16 @@ void ResilientOutputSink::Discard(AVIOContext** pbInOut) noexcept {
 void ResilientOutputSink::StopTargetThread() noexcept {
     if (!targetThread_.joinable())
         return;
-    Lock lock(mutex_);
-    abandon_ = true;
-    changed_.notify_all();
-    while (!threadDone_) {
-        lock.unlock();
-        CancelTargetIo(CancelWhat::kAnything);
-        lock.lock();
-        changed_.wait_for(lock, kWaitSlice, [this] { return threadDone_; });
+    {
+        Lock lock(mutex_);
+        abandon_ = true;
     }
-    lock.unlock();
+    changed_.notify_all();
+    for (bool done = false; !done;) {
+        CancelTargetIo(CancelWhat::kAnything);
+        Lock lock(mutex_);
+        done = changed_.wait_for(lock, kWaitSlice, [this] { return threadDone_; });
+    }
     targetThread_.join();
 }
 
