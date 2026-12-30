@@ -134,6 +134,8 @@ int VideoEncoder::OpenOutputIo(AVDictionary** ioOptions) {
     }
     ce::mux::ResilientOutputSink::Options options;
     options.onRefreshDeadline = [this] { ArmOutputIoDeadline(); };
+    // Stop() waits as long as the destination keeps taking what is left.
+    options.onDrainProgress = [this] { writerProgressCount.fetch_add(1, std::memory_order_release); };
     options.isAbortRequested = [this] { return outputIoAbort.load(std::memory_order_acquire); };
     return outputSink.Open(outputReservation.Path(), &fmtCtx->pb, std::move(options));
 }

@@ -8,6 +8,7 @@
 // hybrid file is then something it already knew from a regular one.
 #include <gtest/gtest.h>
 
+#include "hang_limit.h"
 #include "mediaengine/mux/crash_safe_muxing.h"
 #include "mediaengine/mux/recording_recovery.h"
 #include "mediaengine/mux/resilient_output_sink.h"
@@ -476,6 +477,7 @@ TEST_F(Mp4ModeTest, AHybridFileSurvivesALostDestinationByteForByte) {
             avio_flush(io);
             ASSERT_GE(io->error, 0);
         }
+        EXPECT_TRUE(sink.WaitUntilTargetIdle(ce::test_support::kHangLimitMs));
         EXPECT_TRUE(sink.IsSpooling());
         if (returnsBeforeClose) {
             release();

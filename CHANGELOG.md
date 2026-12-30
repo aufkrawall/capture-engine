@@ -7,6 +7,7 @@ Changes since [v0.1.7170](https://github.com/aufkrawall/capture-engine/releases/
 ### Improved
 
 - **Bitrate during action with VBR (NVENC):** after a menu, a black screen or another quiet part, recordings could stay at the maximum bitrate for minutes, far above the configured average. The encoder saved up everything the quiet part had not used. It now keeps only enough for a few seconds at the maximum, so demanding scenes can still go above the average for a moment and then return to it. Recordings with long quiet parts end up smaller, below the configured average. This applies to AV1, HEVC and H.264 recordings and the replay buffer, with or without multipass and lookahead.
+- **Recordings to a slow network drive stay smooth:** when a network drive or slow disk stopped taking data for minutes, the recording became jerky or froze for a while. Capture Engine now keeps what is waiting on the local system disk and writes it to the drive while the recording goes on, without changing the quality. After stopping, finishing the file can take longer until everything has been copied. At least 10 GB of the local disk stay free, and the temporary file is removed afterwards.
 
 ## v0.1.7170
 

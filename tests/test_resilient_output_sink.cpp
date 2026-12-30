@@ -2,6 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 #include <gtest/gtest.h>
 
+#include "hang_limit.h"
 #include "mediaengine/mux/resilient_output_sink.h"
 
 #include <windows.h>
@@ -66,6 +67,7 @@ protected:
         avio_write(io, bytes, sizeof(kPayload) - 1);
         avio_flush(io);
         ASSERT_EQ(io->error, 0);
+        ASSERT_TRUE(sink.WaitUntilTargetIdle(ce::test_support::kHangLimitMs));
         ASSERT_TRUE(sink.IsSpooling());
         ASSERT_EQ(sink.Close(&io), 0);
         ASSERT_TRUE(sink.HasPendingSpool());
@@ -84,10 +86,11 @@ protected:
         EXPECT_FALSE(SpoolExists(staging_, options_.spoolDirectory));
     }
 
-    static void Write(AVIOContext* io, const std::string& bytes) {
+    static void Write(ce::mux::ResilientOutputSink& sink, AVIOContext* io, const std::string& bytes) {
         avio_write(io, reinterpret_cast<const unsigned char*>(bytes.data()), static_cast<int>(bytes.size()));
         avio_flush(io);
         ASSERT_EQ(io->error, 0);
+        ASSERT_TRUE(sink.WaitUntilTargetIdle(ce::test_support::kHangLimitMs));
     }
 
     std::string TargetBytes() const {
@@ -138,58 +141,58 @@ TEST_F(ResilientOutputSinkTest, ExplicitCancellationDiscardsPendingSpool) {
 }
 
 TEST_F(ResilientOutputSinkTest, LiveReplayRetainsTheDestinationAndSupportsAnotherOutageAndTrailerPatch) {
-    uint64_t now = 1000;
-    options_.nowMs = [&] { return now; };
+    std::atomic<uint64_t> now = 1000;
+    options_.nowMs = [&] { return now.load(); };
     options_.reconnectProbeIntervalMs = 100;
     ce::mux::ResilientOutputSink sink;
     AVIOContext* io = nullptr;
     ASSERT_EQ(sink.Open(staging_, &io, options_), 0);
-    Write(io, "first");
+    Write(sink, io, "first");
     ASSERT_TRUE(sink.IsSpooling());
 
     UnblockTarget();
     now += 100;
-    Write(io, "-second");
+    Write(sink, io, "-second");
     ASSERT_FALSE(sink.IsSpooling());
     EXPECT_EQ(TargetBytes(), "first-second");
     EXPECT_FALSE(SpoolExists(staging_, options_.spoolDirectory));
 
     LockTarget();
-    Write(io, "-third");
+    Write(sink, io, "-third");
     ASSERT_TRUE(sink.IsSpooling());
     UnblockTarget();
     now += 100;
-    Write(io, "-fourth");
+    Write(sink, io, "-fourth");
     ASSERT_FALSE(sink.IsSpooling());
 
     ASSERT_EQ(avio_seek(io, 0, SEEK_SET), 0);
-    Write(io, "FIRST");
+    Write(sink, io, "FIRST");
     const int64_t end = avio_size(io);
     ASSERT_EQ(end, 25);
     ASSERT_EQ(avio_seek(io, end, SEEK_SET), end);
-    Write(io, "-trailer");
+    Write(sink, io, "-trailer");
     ASSERT_EQ(sink.Close(&io), 0);
     EXPECT_EQ(TargetBytes(), "FIRST-second-third-fourth-trailer");
     EXPECT_FALSE(sink.HasPendingSpool());
 }
 
 TEST_F(ResilientOutputSinkTest, FailedLiveReplayKeepsTheSpoolWritableUntilStorageReturns) {
-    uint64_t now = 1000;
-    options_.nowMs = [&] { return now; };
+    std::atomic<uint64_t> now = 1000;
+    options_.nowMs = [&] { return now.load(); };
     options_.reconnectProbeIntervalMs = 100;
     ce::mux::ResilientOutputSink sink;
     AVIOContext* io = nullptr;
     ASSERT_EQ(sink.Open(staging_, &io, options_), 0);
-    Write(io, "first");
+    Write(sink, io, "first");
     now += 100;
-    Write(io, "-still-offline");
+    Write(sink, io, "-still-offline");
     ASSERT_TRUE(sink.IsSpooling());
-    Write(io, "-queued");
+    Write(sink, io, "-queued");
     UnblockTarget();
     now += 100;
-    Write(io, "-resumed");
+    Write(sink, io, "-resumed");
     ASSERT_FALSE(sink.IsSpooling());
-    Write(io, "-direct");
+    Write(sink, io, "-direct");
     ASSERT_EQ(sink.Close(&io), 0);
     EXPECT_EQ(TargetBytes(), "first-still-offline-queued-resumed-direct");
 }

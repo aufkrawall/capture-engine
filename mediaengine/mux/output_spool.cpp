@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+#include "output_spool.h"
+
+#include "common/capture/reserved_capture_output.h"
+#include "output_file_io.h"
+
+#include <shlobj.h>
+#include <winioctl.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <limits>
+#include <system_error>
+
+namespace ce::mux {
+namespace {
+
+using file_io::ReadExactAt;
+using file_io::ReadResult;
+using file_io::WriteAllAt;
+
+#if defined(CE_UNIT_TESTS)
+constexpr wchar_t kProductFolder[] = L"CaptureEngine_UT";
+#else
+constexpr wchar_t kProductFolder[] = L"CaptureEngine";
+#endif
+constexpr wchar_t kSpoolExtension[] = L".spool";
+
+constexpr uint32_t kSpoolFileMagic = 0x4C505343u;  // "CPSL"
+constexpr uint32_t kSpoolRecordMagic = 0x524C5053u;  // "SPLR"
+constexpr size_t kReplayCopyChunkBytes = 256 * 1024;
+
+// Version 1 (up to 0.1.7887) starts its records right behind these 32 bytes; a spool of an earlier version can still
+// be waiting for its recovery. Version 2 adds where they start.
+struct SpoolFileHeader {
+    uint32_t magic = kSpoolFileMagic;
+    uint32_t version = 2;
+    uint64_t baseFileSize = 0;
+    uint64_t logicalFileSize = 0;
+    uint32_t finalized = 0;
+    uint32_t reserved = 0;
+};
+constexpr size_t kSpoolHeaderV1Bytes = 32;
+static_assert(sizeof(SpoolFileHeader) == kSpoolHeaderV1Bytes, "SpoolFileHeader layout must be 32 bytes");
+struct SpoolFileHeaderV2 {
+    SpoolFileHeader common;
+    uint64_t firstRecord = 0;
+};
+static_assert(sizeof(SpoolFileHeaderV2) == 40, "SpoolFileHeaderV2 layout must be 40 bytes");
+// One whole cluster, so that giving back the space behind it never touches the header.
+constexpr uint64_t kFirstRecordOffset = 64 * 1024;
+
+struct SpoolRecordHeader {
+    uint32_t magic = kSpoolRecordMagic;
+    uint32_t payloadBytes = 0;
+    uint64_t targetOffset = 0;
+};
+static_assert(sizeof(SpoolRecordHeader) == 16, "SpoolRecordHeader layout must be 16 bytes");
+
+ReadResult ReadHeader(HANDLE spool, SpoolFileHeaderV2* header, bool* valid) {
+    *valid = false;
+    const ReadResult common = ReadExactAt(spool, 0, &header->common, sizeof(header->common));
+    if (common != ReadResult::kComplete)
+        return common;
+    if (header->common.magic != kSpoolFileMagic)
+        return common;
+    if (header->common.version == 1) {
+        header->firstRecord = kSpoolHeaderV1Bytes;
+        *valid = true;
+        return common;
+    }
+    if (header->common.version != 2)
+        return common;
+    const ReadResult first = ReadExactAt(spool, kSpoolHeaderV1Bytes, &header->firstRecord, sizeof(header->firstRecord));
+    *valid = first == ReadResult::kComplete && header->firstRecord >= sizeof(SpoolFileHeaderV2);
+    return first;
+}
+
+uint64_t PathHash(const std::filesystem::path& path) {
+    std::error_code ec;
+    const std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+    std::wstring folded = (ec ? path : absolute).lexically_normal().wstring();
+    if (!folded.empty())
+        CharLowerBuffW(folded.data(), static_cast<DWORD>(folded.size()));
+    uint64_t hash = 1469598103934665603ull;
+    for (const wchar_t c : folded) {
+        hash ^= static_cast<uint16_t>(c);
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+SpoolReplayResult ReplaySpool(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolPath,
+                              const volatile long* cancel, const std::function<void()>& onProgress) {
+    SpoolReplayResult result;
+    const auto end = [&result](SpoolReplayOutcome outcome, std::string detail = {}) {
+        result.outcome = outcome;
+        result.detail = std::move(detail);
+        return result;
+    };
+    if (stagingPath.empty())
+        return end(SpoolReplayOutcome::kNoSpool);
+    if (spoolPath.empty())
+        return end(SpoolReplayOutcome::kSpoolUnreadable, "Windows did not name the spool folder");
+
+    struct HandleGuard {
+        HANDLE h = INVALID_HANDLE_VALUE;
+        ~HandleGuard() {
+            Reset();
+        }
+        void Reset() {
+            if (h != INVALID_HANDLE_VALUE)
+                CloseHandle(h);
+            h = INVALID_HANDLE_VALUE;
+        }
+    };
+    HandleGuard spool{CreateFileW(spoolPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (spool.h == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+            return end(SpoolReplayOutcome::kNoSpool);
+        return end(SpoolReplayOutcome::kSpoolUnreadable, "spool open error " + std::to_string(error));
+    }
+    const auto unreadable = [&end](const char* what) {
+        const DWORD error = GetLastError();
+        return end(SpoolReplayOutcome::kSpoolUnreadable, std::string(what) + " error " + std::to_string(error));
+    };
+    LARGE_INTEGER spoolFileSizeLi{};
+    if (!GetFileSizeEx(spool.h, &spoolFileSizeLi))
+        return unreadable("spool size query");
+    const uint64_t spoolFileSize = static_cast<uint64_t>(spoolFileSizeLi.QuadPart);
+    if (spoolFileSize < sizeof(SpoolFileHeader))
+        return end(SpoolReplayOutcome::kCorruptSpool, "truncated spool header");
+
+    SpoolFileHeaderV2 headerV2{};
+    bool headerValid = false;
+    if (ReadHeader(spool.h, &headerV2, &headerValid) == ReadResult::kFailed)
+        return unreadable("spool header read");
+    if (!headerValid)
+        return end(SpoolReplayOutcome::kCorruptSpool, "invalid spool header");
+    const SpoolFileHeader& header = headerV2.common;
+    result.finalized = header.finalized != 0;
+    constexpr uint64_t kMaxFileOffset = static_cast<uint64_t>(std::numeric_limits<LONGLONG>::max());
+    if (header.baseFileSize > kMaxFileOffset || header.logicalFileSize > kMaxFileOffset)
+        return end(SpoolReplayOutcome::kCorruptSpool, "header file size out of signed 64-bit range");
+
+    HandleGuard target{CreateFileW(stagingPath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                   header.baseFileSize == 0 ? OPEN_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                                   nullptr)};
+    if (target.h == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION)
+            return end(SpoolReplayOutcome::kTargetBusy, "target busy");
+        return end(SpoolReplayOutcome::kTargetUnreachable, "target open error " + std::to_string(error));
+    }
+    LARGE_INTEGER targetSizeLi{};
+    if (!GetFileSizeEx(target.h, &targetSizeLi) || targetSizeLi.QuadPart < 0)
+        return end(SpoolReplayOutcome::kTargetUnreachable, "target size query failed");
+    const uint64_t currentTargetSize = static_cast<uint64_t>(targetSizeLi.QuadPart);
+    if (currentTargetSize < header.baseFileSize)
+        return end(SpoolReplayOutcome::kCorruptSpool, "target file shorter than spool base offset");
+    if (currentTargetSize > header.baseFileSize && !file_io::SetFileSize(target.h, header.baseFileSize))
+        return end(SpoolReplayOutcome::kTargetUnreachable, "target base truncate failed");
+
+    std::vector<uint8_t> copyBuf(kReplayCopyChunkBytes);
+    uint64_t cursor = headerV2.firstRecord;
+    uint64_t highestEndOffset = header.baseFileSize;
+    while (cursor < spoolFileSize) {
+        // Only the last record of an interrupted recording may be incomplete.
+        SpoolRecordHeader record{};
+        if (spoolFileSize - cursor < sizeof(record)) {
+            if (result.finalized)
+                return end(SpoolReplayOutcome::kCorruptSpool, "truncated record header");
+            break;
+        }
+        const ReadResult recordRead = ReadExactAt(spool.h, cursor, &record, sizeof(record));
+        if (recordRead == ReadResult::kFailed)
+            return unreadable("spool record read");
+        if (recordRead != ReadResult::kComplete || record.magic != kSpoolRecordMagic)
+            return end(SpoolReplayOutcome::kCorruptSpool, "record header read or magic failed");
+        cursor += sizeof(record);
+        if (record.payloadBytes > spoolFileSize - cursor) {
+            if (result.finalized)
+                return end(SpoolReplayOutcome::kCorruptSpool, "truncated record payload");
+            break;
+        }
+        if (record.targetOffset > kMaxFileOffset - record.payloadBytes)
+            return end(SpoolReplayOutcome::kCorruptSpool, "record offset out of signed 64-bit range");
+
+        for (uint32_t done = 0; done < record.payloadBytes;) {
+            if (cancel && *cancel != 0)
+                return end(SpoolReplayOutcome::kCanceled, "canceled");
+            if (onProgress)
+                onProgress();
+            const size_t chunk = std::min<size_t>(record.payloadBytes - done, copyBuf.size());
+            const ReadResult payloadRead = ReadExactAt(spool.h, cursor + done, copyBuf.data(), chunk);
+            if (payloadRead == ReadResult::kFailed)
+                return unreadable("spool payload read");
+            if (payloadRead != ReadResult::kComplete)
+                return end(SpoolReplayOutcome::kCorruptSpool, "spool payload read failed");
+            if (!WriteAllAt(target.h, record.targetOffset + done, copyBuf.data(), chunk))
+                return end(SpoolReplayOutcome::kTargetUnreachable, "target payload write failed");
+            done += static_cast<uint32_t>(chunk);
+        }
+        cursor += record.payloadBytes;
+        highestEndOffset = std::max(highestEndOffset, record.targetOffset + record.payloadBytes);
+        ++result.replayedRecords;
+        result.replayedBytes += record.payloadBytes;
+    }
+
+    result.finalFileSize = std::max(highestEndOffset, header.logicalFileSize);
+    if (result.finalFileSize > highestEndOffset && !file_io::SetFileSize(target.h, result.finalFileSize))
+        return end(SpoolReplayOutcome::kTargetUnreachable, "target final size extend failed");
+    if (onProgress)
+        onProgress();
+    if (!FlushFileBuffers(target.h))
+        return end(SpoolReplayOutcome::kTargetUnreachable, "target flush failed");
+    target.Reset();
+    spool.Reset();
+    DeleteFileW(spoolPath.c_str());
+    return end(SpoolReplayOutcome::kReplayed);
+}
+
+}  // namespace
+
+std::filesystem::path SpoolDirectoryForThisUser() {
+    PWSTR localAppData = nullptr;
+    std::filesystem::path directory;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &localAppData)) &&
+        localAppData) {
+        directory = std::filesystem::path(localAppData) / kProductFolder / L"spool";
+    }
+    if (localAppData)
+        CoTaskMemFree(localAppData);
+    return directory;
+}
+
+std::filesystem::path SpoolPathForStaging(const std::filesystem::path& stagingPath,
+                                          const std::filesystem::path& spoolDirectory) {
+    if (stagingPath.empty())
+        return {};
+    const std::filesystem::path dir = spoolDirectory.empty() ? SpoolDirectoryForThisUser() : spoolDirectory;
+    if (dir.empty())
+        return {};
+    wchar_t name[32];
+    swprintf(name, sizeof(name) / sizeof(name[0]), L"%016llx%ls",
+             static_cast<unsigned long long>(PathHash(stagingPath)), kSpoolExtension);
+    return dir / name;
+}
+
+SpoolContent InspectSpool(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory) {
+    const std::filesystem::path spoolPath = SpoolPathForStaging(stagingPath, spoolDirectory);
+    if (spoolPath.empty())  // Windows did not name the folder the spools are in
+        return stagingPath.empty() ? SpoolContent::kNothing : SpoolContent::kUnreadable;
+    HANDLE spool = CreateFileW(spoolPath.c_str(), GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (spool == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? SpoolContent::kNothing
+                                                                              : SpoolContent::kUnreadable;
+    }
+    SpoolFileHeaderV2 header{};
+    bool valid = false;
+    const ReadResult read = ReadHeader(spool, &header, &valid);
+    CloseHandle(spool);
+    if (read == ReadResult::kEndOfFile)
+        return SpoolContent::kNothing;  // the writer ended before its first record
+    if (!valid)
+        return SpoolContent::kUnreadable;
+    return header.common.baseFileSize == 0 ? SpoolContent::kWholeFile : SpoolContent::kTail;
+}
+
+void RemoveSpoolForStaging(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory) {
+    const std::filesystem::path spoolPath = SpoolPathForStaging(stagingPath, spoolDirectory);
+    if (!spoolPath.empty())
+        DeleteFileW(spoolPath.c_str());
+}
+
+SpoolReplayResult ReplaySpoolForStaging(const std::filesystem::path& stagingPath,
+                                        const std::filesystem::path& spoolDirectory, const volatile long* cancel,
+                                        const std::function<void()>& onProgress) {
+    return ReplaySpool(stagingPath, SpoolPathForStaging(stagingPath, spoolDirectory), cancel, onProgress);
+}
+
+bool LiveSpool::Create(const std::filesystem::path& path, uint64_t baseFileSize) {
+    Close();
+    if (path.empty()) {
+        SetLastError(ERROR_PATH_NOT_FOUND);
+        return false;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    append_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (append_ == INVALID_HANDLE_VALUE)
+        return false;
+    read_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD returned = 0;
+    sparse_ = DeviceIoControl(append_, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &returned, nullptr) != FALSE;
+    baseFileSize_ = baseFileSize;
+    logicalFileSize_ = baseFileSize;
+    firstRecord_ = kFirstRecordOffset;
+    end_ = kFirstRecordOffset;
+    finalized_ = false;
+    if (read_ == INVALID_HANDLE_VALUE || !WriteHeader()) {
+        const DWORD error = GetLastError();
+        Close();
+        DeleteFileW(path.c_str());
+        SetLastError(error);
+        return false;
+    }
+    return true;
+}
+
+bool LiveSpool::Append(uint64_t targetOffset, const void* data, size_t size, uint64_t logicalFileSize) {
+    const SpoolRecordHeader record{kSpoolRecordMagic, static_cast<uint32_t>(size), targetOffset};
+    if (!WriteAllAt(append_, end_, &record, sizeof(record)) ||
+        !WriteAllAt(append_, end_ + sizeof(record), data, size))
+        return false;
+    end_ += sizeof(record) + size;
+    logicalFileSize_ = std::max(logicalFileSize_, logicalFileSize);
+    return true;
+}
+
+bool LiveSpool::Read(uint64_t cursor, uint64_t end, size_t maxBytes, SpoolBatch* batch) const {
+    batch->bytes.clear();
+    batch->records = 0;
+    batch->nextCursor = cursor;
+    while (batch->nextCursor < end) {
+        SpoolRecordHeader record{};
+        if (ReadExactAt(read_, batch->nextCursor, &record, sizeof(record)) != ReadResult::kComplete ||
+            record.magic != kSpoolRecordMagic || record.payloadBytes > end - batch->nextCursor - sizeof(record))
+            return false;
+        const size_t held = batch->bytes.size();
+        if (batch->records == 0)
+            batch->targetOffset = record.targetOffset;
+        else if (record.targetOffset != batch->targetOffset + held || held + record.payloadBytes > maxBytes)
+            return true;
+        batch->bytes.resize(held + record.payloadBytes);
+        if (ReadExactAt(read_, batch->nextCursor + sizeof(record), batch->bytes.data() + held, record.payloadBytes) !=
+            ReadResult::kComplete)
+            return false;
+        batch->nextCursor += sizeof(record) + record.payloadBytes;
+        ++batch->records;
+    }
+    return true;
+}
+
+bool LiveSpool::DiscardFront(uint64_t cursor, uint64_t baseFileSize) {
+    const uint64_t previousFirst = firstRecord_;
+    const uint64_t previousBase = baseFileSize_;
+    firstRecord_ = cursor;
+    baseFileSize_ = baseFileSize;
+    if (!WriteHeader()) {
+        firstRecord_ = previousFirst;
+        baseFileSize_ = previousBase;
+        return false;
+    }
+    if (sparse_) {
+        FILE_ZERO_DATA_INFORMATION range{};
+        range.FileOffset.QuadPart = static_cast<LONGLONG>(kFirstRecordOffset);
+        range.BeyondFinalZero.QuadPart = static_cast<LONGLONG>(cursor);
+        DWORD returned = 0;
+        DeviceIoControl(append_, FSCTL_SET_ZERO_DATA, &range, sizeof(range), nullptr, 0, &returned, nullptr);
+    }
+    return true;
+}
+
+bool LiveSpool::Finalize(uint64_t logicalFileSize) {
+    logicalFileSize_ = std::max(logicalFileSize_, logicalFileSize);
+    finalized_ = true;
+    return WriteHeader() && FlushFileBuffers(append_);
+}
+
+bool LiveSpool::WriteHeader() {
+    const SpoolFileHeaderV2 header{
+        {kSpoolFileMagic, 2, baseFileSize_, logicalFileSize_, finalized_ ? 1u : 0u, 0u}, firstRecord_};
+    return WriteAllAt(append_, 0, &header, sizeof(header));
+}
+
+void LiveSpool::Close() noexcept {
+    for (HANDLE* handle : {&append_, &read_}) {
+        if (*handle != INVALID_HANDLE_VALUE)
+            CloseHandle(*handle);
+        *handle = INVALID_HANDLE_VALUE;
+    }
+}
+
+}  // namespace ce::mux

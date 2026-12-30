@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "hang_limit.h"
 #include "mediaengine/mux/crash_safe_muxing.h"
 #include "mediaengine/mux/matroska_timing.h"
 #include "mediaengine/mux/recording_recovery.h"
@@ -251,6 +252,7 @@ TEST_F(RecordingRecoveryTest, ResilientOutputSinkReplaysSpooledTailAndTrailerWhe
         ASSERT_GE(av_interleaved_write_frame(format, order[i]), 0);
     }
     avio_flush(format->pb);
+    EXPECT_TRUE(sink.WaitUntilTargetIdle(ce::test_support::kHangLimitMs));
     EXPECT_TRUE(sink.IsSpooling());
     EXPECT_GT(sink.SpooledPayloadBytes(), 0u);
     ASSERT_GE(av_write_trailer(format), 0);
@@ -395,6 +397,7 @@ TEST_F(RecordingRecoveryTest, LiveSpoolBudgetExhaustionSignalsStopWhileAllowingT
         ASSERT_GE(av_interleaved_write_frame(format, packet.get()), 0);
     }
     avio_flush(format->pb);
+    EXPECT_TRUE(sink.WaitUntilTargetIdle(ce::test_support::kHangLimitMs));
     EXPECT_TRUE(sink.SpoolExhausted());
 
     sink.EnterFinalizePhase();
