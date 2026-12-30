@@ -31,7 +31,7 @@
   "total": 32,
   "clang_tidy_version": "23.1.8",
   "scope": {
-    "entries": 1956,
+    "entries": 1959,
     "translation_units": [
       "captureengine/app/gpu_load_sampler.cpp",
       "captureengine/app/host_metrics.cpp",
