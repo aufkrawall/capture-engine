@@ -113,6 +113,92 @@ TEST_F(ResilientOutputSinkTest, RecoveryOwnsPendingSpoolAfterSinkDestruction) {
     ExpectRecoveryPayload();
 }
 
+// The user's own folder: recovery is only told the usual one, because the setting may have changed since.
+TEST_F(ResilientOutputSinkTest, RecoveryFindsASpoolInTheChosenFolder) {
+    options_.chosenSpoolFolder = directory_ / L"another drive" / L"cache";
+    const std::filesystem::path chosen = ce::mux::SpoolPathForStaging(staging_, options_.chosenSpoolFolder);
+    {
+        ce::mux::ResilientOutputSink sink;
+        AVIOContext* io = nullptr;
+        ASSERT_EQ(sink.Open(staging_, &io, options_), 0);
+        Write(sink, io, kPayload);
+        ASSERT_EQ(sink.Close(&io), 0);
+        ASSERT_TRUE(sink.HasPendingSpool());
+    }
+    ASSERT_TRUE(std::filesystem::exists(chosen));
+    EXPECT_FALSE(SpoolExists(staging_, options_.spoolDirectory));
+    EXPECT_EQ(ce::mux::InspectSpool(staging_, options_.spoolDirectory), ce::mux::SpoolContent::kWholeFile);
+
+    // The drive with the folder is not connected: the rest of the recording exists, so "there is none" would lose it.
+    const std::filesystem::path away = directory_ / L"unplugged";
+    std::filesystem::rename(directory_ / L"another drive", away);
+    UnblockTarget();
+    EXPECT_EQ(ce::mux::InspectSpool(staging_, options_.spoolDirectory), ce::mux::SpoolContent::kUnreadable);
+    EXPECT_EQ(ce::mux::ReplaySpoolForStaging(staging_, options_.spoolDirectory).outcome,
+              ce::mux::SpoolReplayOutcome::kSpoolUnreadable);
+
+    std::filesystem::rename(away, directory_ / L"another drive");
+    ExpectRecoveryPayload();
+    EXPECT_FALSE(std::filesystem::exists(chosen));
+    EXPECT_TRUE(std::filesystem::is_empty(options_.spoolDirectory)) << "the note about the place goes with the spool";
+}
+
+TEST_F(ResilientOutputSinkTest, CancellationAlsoDiscardsASpoolInTheChosenFolder) {
+    options_.chosenSpoolFolder = directory_ / L"chosen";
+    ce::mux::ResilientOutputSink sink;
+    AVIOContext* io = nullptr;
+    ASSERT_EQ(sink.Open(staging_, &io, options_), 0);
+    Write(sink, io, kPayload);
+    ASSERT_TRUE(SpoolExists(staging_, options_.chosenSpoolFolder));
+    sink.Discard(&io);
+    EXPECT_TRUE(std::filesystem::is_empty(options_.chosenSpoolFolder));
+    EXPECT_TRUE(std::filesystem::is_empty(options_.spoolDirectory));
+}
+
+TEST_F(ResilientOutputSinkTest, AChosenFolderThatCannotBeUsedLeavesTheUsualOne) {
+    const std::filesystem::path file = directory_ / L"a file";
+    std::ofstream(file, std::ios::binary).close();
+    const std::filesystem::path unusable[] = {file, L"relative", L"\\\\server\\share\\cache"};
+    for (const std::filesystem::path& folder : unusable) {
+        SCOPED_TRACE(folder.string());
+        EXPECT_EQ(ce::mux::ChooseSpoolFolder(folder, options_.spoolDirectory), options_.spoolDirectory);
+    }
+    EXPECT_EQ(ce::mux::ChooseSpoolFolder({}, options_.spoolDirectory), options_.spoolDirectory);
+    options_.chosenSpoolFolder = file;
+    {
+        ce::mux::ResilientOutputSink sink;
+        WriteAndClose(sink);
+    }
+    ExpectRecoveryPayload();
+}
+
+// A note that cannot be read says nothing about the spool, and a note never leads to another file.
+TEST_F(ResilientOutputSinkTest, ADamagedNoteIsNoAnswerAndDeletesNothingElse) {
+    std::filesystem::create_directories(options_.spoolDirectory);
+    const std::filesystem::path other = directory_ / L"other.txt";
+    std::ofstream(other, std::ios::binary) << "keep";
+    const std::filesystem::path note =
+        ce::mux::SpoolPathForStaging(staging_, options_.spoolDirectory).replace_extension(L".place");
+    for (const std::wstring& text : {std::wstring(), other.wstring()}) {
+        std::ofstream(note, std::ios::binary)
+            .write(reinterpret_cast<const char*>(text.data()), static_cast<std::streamsize>(text.size() * sizeof(wchar_t)));
+        EXPECT_EQ(ce::mux::InspectSpool(staging_, options_.spoolDirectory), ce::mux::SpoolContent::kUnreadable);
+        ce::mux::RemoveSpoolForStaging(staging_, options_.spoolDirectory);
+        EXPECT_TRUE(std::filesystem::exists(other));
+        EXPECT_FALSE(std::filesystem::exists(note));
+    }
+}
+
+// The switch is about a destination that is slow. Without a spool a lost one would end the recording.
+TEST_F(ResilientOutputSinkTest, ALostDestinationIsBridgedWithTheSlowDriveCacheOff) {
+    options_.spoolForSlowTarget = false;
+    {
+        ce::mux::ResilientOutputSink sink;
+        WriteAndClose(sink);
+    }
+    ExpectRecoveryPayload();
+}
+
 TEST_F(ResilientOutputSinkTest, OpeningNextRecordingPreservesPreviousRecoverySpool) {
     ce::mux::ResilientOutputSink sink;
     WriteAndClose(sink);

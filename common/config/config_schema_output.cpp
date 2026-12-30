@@ -37,6 +37,10 @@ std::vector<SchemaEntry> BuildOutputSchema() {
     // An empty folder means the `captures` directory beside the executable.
     entries.push_back(WithAliases(Path("Output", "output_dir", kOutputDir), "Video.output_dir"));
     entries.push_back(WithAliases(Path("Output", "screenshot_dir", kOutputScreenshotDir), "Screenshot.screenshot_dir"));
+    // What an output drive that is too slow has not taken yet waits on a local drive. The folder does not depend on the
+    // switch: a drive that disconnects is bridged there either way. Empty means the user's local app data.
+    entries.push_back(Bool("Output", "local_cache", kOutputLocalCache));
+    entries.push_back(Path("Output", "local_cache_dir", kOutputLocalCacheDir));
 
     // ---- [Screenshot]: the colour and capture policy of a still ----
     // both publishes an HDR source as the HDR and the tone-mapped SDR variant under one name seed.

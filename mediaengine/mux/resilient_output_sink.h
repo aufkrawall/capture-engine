@@ -38,7 +38,11 @@ inline constexpr uint64_t kTargetIoTimeoutMs = 30000ull;
 inline constexpr uint64_t kTargetFlushTimeoutMs = 300000ull;
 
 struct ResilientOutputSinkOptions {
-    std::filesystem::path spoolDirectory;  // empty -> SpoolDirectoryForThisUser()
+    std::filesystem::path spoolDirectory;  // empty -> SpoolDirectoryForThisUser(); recovery looks here
+    std::filesystem::path chosenSpoolFolder;  // where the user wants the spool; empty or unusable -> spoolDirectory
+    // False: a destination that is only slow gets no spool, the muxer waits. A lost one still does, because the
+    // recording would end otherwise.
+    bool spoolForSlowTarget = true;
     uint64_t memoryBacklogBytes = kDefaultMemoryBacklogBytes;
     uint64_t maxLiveSpoolBytes = 0;  // 0 -> what the disk can spare
     uint64_t finalizeReserveBytes = kDefaultFinalizeSpoolReserveBytes;

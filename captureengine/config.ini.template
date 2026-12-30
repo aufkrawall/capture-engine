@@ -96,6 +96,18 @@ container=mkv
 ; frame (about 20 ms) after the video. That is no delay: picture and sound stay in
 ; sync.
 mp4_mode=hybrid
+; When output_dir is on a drive that is too slow for a while, usually a network
+; drive, the recording waits on a local drive and is copied over while it goes
+; on. At least 10 GB of the local drive stay free, and the temporary file is
+; removed afterwards.
+; false: a slow drive gets no such file. The bitrate drops or frames repeat until
+; it has caught up. A drive that disconnects is still bridged this way, because
+; the recording would end otherwise.
+local_cache=true
+; Folder for that file, best on a fast drive other than the one in output_dir.
+; Network drives are not used. Empty uses
+; %LOCALAPPDATA%\CaptureEngine\spool.
+local_cache_dir=
 
 [ReplayBuffer]
 ; The replay buffer keeps encoding the last duration_seconds in the background

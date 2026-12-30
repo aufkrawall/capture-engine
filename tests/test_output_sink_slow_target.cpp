@@ -336,6 +336,38 @@ TEST_F(SlowTargetTest, NoSpoolOnTheDestinationsOwnDisk) {
     EXPECT_TRUE(ReadAll(staging_) == expected_);
 }
 
+TEST_F(SlowTargetTest, NoSpoolWhenTheUserTurnedItOff) {
+    options_.spoolForSlowTarget = false;
+    options_.memoryBacklogBytes = 10000;
+    Open();
+    std::thread muxer([this] {
+        for (int i = 0; i < 20; ++i)
+            Append(3000);
+    });
+    ASSERT_TRUE(gate_.WaitUntilHeld());
+    gate_.Open();
+    muxer.join();
+    EXPECT_EQ(sink_.Close(&io_), 0);
+    EXPECT_FALSE(sink_.UsedSpool());
+    EXPECT_TRUE(ReadAll(staging_) == expected_);
+}
+
+TEST_F(SlowTargetTest, TheBacklogWaitsInTheChosenFolderAndLeavesNothingThere) {
+    options_.chosenSpoolFolder = directory_ / L"chosen";
+    Open();
+    for (int i = 0; i < 10; ++i)
+        Append(5000);
+    EXPECT_TRUE(std::filesystem::exists(ce::mux::SpoolPathForStaging(staging_, options_.chosenSpoolFolder)));
+    EXPECT_FALSE(SpoolExists());
+    gate_.Open();
+    ASSERT_TRUE(sink_.WaitUntilTargetIdle(kHangLimitMs));
+    EXPECT_FALSE(sink_.IsSpooling());
+    EXPECT_TRUE(std::filesystem::is_empty(options_.chosenSpoolFolder));
+    EXPECT_TRUE(std::filesystem::is_empty(options_.spoolDirectory));
+    EXPECT_EQ(sink_.Close(&io_), 0);
+    EXPECT_TRUE(ReadAll(staging_) == expected_);
+}
+
 // A pipe nobody reads blocks a write in the kernel, as a dead share does.
 TEST_F(SlowTargetTest, AWriteThatNeverReturnsIsGivenUp) {
     const std::wstring name = L"\\\\.\\pipe\\ce_slow_target_" + std::to_wstring(GetCurrentProcessId());

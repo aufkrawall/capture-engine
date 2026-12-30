@@ -179,6 +179,13 @@ to gain in the encoder. The spool existed, but only for writes that *fail*, and 
 - **Up to 64 MB wait in memory** (neighbouring writes joined up to 1 MB), so an ordinary pause never touches the disk. Beyond that
   everything not confirmed, including the write under way, goes into `%LOCALAPPDATA%\CaptureEngine\spool\<fnv64>.spool`. The
   destination's thread empties it while the recording goes on; once it has caught up the spool is deleted.
+- **Settings** (`[Output] local_cache`, `local_cache_dir`; Web UI: Recording, "Files and screenshots"): `local_cache=false` gives a
+  destination that is only *slow* no spool, so the muxer waits; a *lost* one still gets one, because the recording would end otherwise.
+  A chosen folder has to be writable and on a drive of this PC (no UNC path, no network drive), else the usual folder is used and
+  logged (`ChooseSpoolFolder`).
+- **A spool in a chosen folder has a note** `spool\<fnv64>.place` in the usual folder with its path, written before the spool. Recovery
+  follows it and needs no setting, which may have changed since. When the folder is not there (drive not connected), the spool counts as
+  unreadable, not as absent, so the recording stays in the journal until the drive is back.
 - **Limit:** free disk space minus 10 GB (`kSpoolKeepsFreeBytes`). Every 256 MB the destination is flushed and the front of the spool
   given back (sparse file), so it needs the backlog's size and not the recording's. No spool when it would be on the destination's own
   disk. Without room the muxer waits, the packet queue fills and the byte budget brakes (`cfr-capture-sync.md`).

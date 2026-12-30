@@ -3,6 +3,7 @@
 #include "output_spool.h"
 
 #include "common/capture/reserved_capture_output.h"
+#include "mediaengine/engine/mediaengine.h"
 #include "output_file_io.h"
 
 #include <shlobj.h>
@@ -26,6 +27,7 @@ constexpr wchar_t kProductFolder[] = L"CaptureEngine_UT";
 constexpr wchar_t kProductFolder[] = L"CaptureEngine";
 #endif
 constexpr wchar_t kSpoolExtension[] = L".spool";
+constexpr wchar_t kPlaceNoteExtension[] = L".place";  // UTF-16 text: the whole path of a spool that is elsewhere
 
 constexpr uint32_t kSpoolFileMagic = 0x4C505343u;    // "CPSL"
 constexpr uint32_t kSpoolRecordMagic = 0x524C5053u;  // "SPLR"
@@ -91,8 +93,73 @@ uint64_t PathHash(const std::filesystem::path& path) {
     return hash;
 }
 
-SpoolReplayResult ReplaySpool(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolPath,
+struct SpoolPlace {
+    std::filesystem::path path;  // empty: nobody can say now where the spool is
+    bool elsewhere = false;      // a note names it
+
+    // Whether `error` of an open says that there is no spool. A drive that is not connected says so too, but the spool
+    // is on it.
+    bool IsAbsent(DWORD error) const {
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+            return false;
+        std::error_code ec;
+        return !elsewhere || std::filesystem::is_directory(path.parent_path(), ec);
+    }
+};
+
+std::filesystem::path PlaceNoteFor(std::filesystem::path spoolPath) {
+    return spoolPath.replace_extension(kPlaceNoteExtension);
+}
+
+SpoolPlace LocateSpool(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory) {
+    const std::filesystem::path usual = SpoolPathForStaging(stagingPath, spoolDirectory);
+    if (usual.empty())
+        return {};
+    HANDLE note = CreateFileW(PlaceNoteFor(usual).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (note == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        return {error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? usual : std::filesystem::path{}};
+    }
+    LARGE_INTEGER size{};
+    std::wstring text;
+    bool read = GetFileSizeEx(note, &size) && size.QuadPart > 0 && size.QuadPart <= 0x10000 && size.QuadPart % 2 == 0;
+    if (read) {
+        text.resize(static_cast<size_t>(size.QuadPart) / sizeof(wchar_t));
+        read = ReadExactAt(note, 0, text.data(), text.size() * sizeof(wchar_t)) == ReadResult::kComplete;
+    }
+    CloseHandle(note);
+    const std::filesystem::path path(text);
+    // Only ever the spool of this staging file, whatever the note says: it may get deleted.
+    if (!read || !path.is_absolute() || path.filename() != usual.filename())
+        return {};
+    return {path, true};
+}
+
+// Why new spools cannot go into `folder`; nullptr when they can.
+const char* SpoolFolderProblem(const std::filesystem::path& folder) {
+    if (!folder.is_absolute() || folder.native().starts_with(L"\\\\"))
+        return "it is not on a drive of this PC";
+    const UINT type = GetDriveTypeW(folder.root_path().c_str());
+    if (type == DRIVE_REMOTE)
+        return "it is on a network drive";
+    if (type == DRIVE_NO_ROOT_DIR)
+        return "its drive is not connected";
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    const std::filesystem::path probe = folder / (L"ce_cache_test_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
+                                                  std::to_wstring(GetCurrentThreadId()) + L".tmp");
+    HANDLE file = CreateFileW(probe.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                              FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return "it cannot be written";
+    CloseHandle(file);
+    return nullptr;
+}
+
+SpoolReplayResult ReplaySpool(const std::filesystem::path& stagingPath, const SpoolPlace& place,
                               const volatile long* cancel, const std::function<void()>& onProgress) {
+    const std::filesystem::path& spoolPath = place.path;
     SpoolReplayResult result;
     const auto end = [&result](SpoolReplayOutcome outcome, std::string detail = {}) {
         result.outcome = outcome;
@@ -102,7 +169,7 @@ SpoolReplayResult ReplaySpool(const std::filesystem::path& stagingPath, const st
     if (stagingPath.empty())
         return end(SpoolReplayOutcome::kNoSpool);
     if (spoolPath.empty())
-        return end(SpoolReplayOutcome::kSpoolUnreadable, "Windows did not name the spool folder");
+        return end(SpoolReplayOutcome::kSpoolUnreadable, "nobody can say where the spool is");
 
     struct HandleGuard {
         HANDLE h = INVALID_HANDLE_VALUE;
@@ -120,9 +187,10 @@ SpoolReplayResult ReplaySpool(const std::filesystem::path& stagingPath, const st
                                   FILE_ATTRIBUTE_NORMAL, nullptr)};
     if (spool.h == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
-        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+        if (place.IsAbsent(error))
             return end(SpoolReplayOutcome::kNoSpool);
-        return end(SpoolReplayOutcome::kSpoolUnreadable, "spool open error " + std::to_string(error));
+        return end(SpoolReplayOutcome::kSpoolUnreadable,
+                   "spool open error " + std::to_string(error) + " at " + file_io::PathForLog(spoolPath));
     }
     const auto unreadable = [&end](const char* what) {
         const DWORD error = GetLastError();
@@ -218,9 +286,6 @@ SpoolReplayResult ReplaySpool(const std::filesystem::path& stagingPath, const st
         onProgress();
     if (!FlushFileBuffers(target.h))
         return end(SpoolReplayOutcome::kTargetUnreachable, "target flush failed");
-    target.Reset();
-    spool.Reset();
-    DeleteFileW(spoolPath.c_str());
     return end(SpoolReplayOutcome::kReplayed);
 }
 
@@ -238,6 +303,50 @@ std::filesystem::path SpoolDirectoryForThisUser() {
     return directory;
 }
 
+std::filesystem::path ChooseSpoolFolder(const std::filesystem::path& chosen,
+                                        const std::filesystem::path& spoolDirectory) {
+    if (chosen.empty())
+        return spoolDirectory;
+    if (const char* problem = SpoolFolderProblem(chosen)) {
+        const DWORD error = GetLastError();
+        DLL_Log("[OutputSpool] WARN: the chosen cache folder '%s' cannot be used: %s (error=%lu). Using '%s' instead",
+                file_io::PathForLog(chosen).c_str(), problem, error,
+                file_io::PathForLog(spoolDirectory).c_str());
+        return spoolDirectory;
+    }
+    return chosen;
+}
+
+bool NoteSpoolPlace(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolPath,
+                    const std::filesystem::path& spoolDirectory) {
+    const std::filesystem::path usual = SpoolPathForStaging(stagingPath, spoolDirectory);
+    if (usual == spoolPath)
+        return true;
+    if (usual.empty()) {
+        SetLastError(ERROR_PATH_NOT_FOUND);
+        return false;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(usual.parent_path(), ec);
+    // Renamed into place, so a note is never half written.
+    const std::filesystem::path note = PlaceNoteFor(usual);
+    const std::filesystem::path draft = std::filesystem::path(note).concat(L".tmp");
+    HANDLE file = CreateFileW(draft.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    const std::wstring& text = spoolPath.native();
+    const bool written = WriteAllAt(file, 0, text.data(), text.size() * sizeof(wchar_t)) && FlushFileBuffers(file);
+    DWORD error = written ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(file);
+    if (written && MoveFileExW(draft.c_str(), note.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return true;
+    if (written)
+        error = GetLastError();
+    DeleteFileW(draft.c_str());
+    SetLastError(error);
+    return false;
+}
+
 std::filesystem::path SpoolPathForStaging(const std::filesystem::path& stagingPath,
                                           const std::filesystem::path& spoolDirectory) {
     if (stagingPath.empty())
@@ -252,15 +361,14 @@ std::filesystem::path SpoolPathForStaging(const std::filesystem::path& stagingPa
 }
 
 SpoolContent InspectSpool(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory) {
-    const std::filesystem::path spoolPath = SpoolPathForStaging(stagingPath, spoolDirectory);
-    if (spoolPath.empty())  // Windows did not name the folder the spools are in
+    const SpoolPlace place = LocateSpool(stagingPath, spoolDirectory);
+    if (place.path.empty())
         return stagingPath.empty() ? SpoolContent::kNothing : SpoolContent::kUnreadable;
-    HANDLE spool = CreateFileW(spoolPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    HANDLE spool = CreateFileW(place.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (spool == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? SpoolContent::kNothing
-                                                                              : SpoolContent::kUnreadable;
+        return place.IsAbsent(error) ? SpoolContent::kNothing : SpoolContent::kUnreadable;
     }
     SpoolFileHeaderV2 header{};
     bool valid = false;
@@ -274,15 +382,22 @@ SpoolContent InspectSpool(const std::filesystem::path& stagingPath, const std::f
 }
 
 void RemoveSpoolForStaging(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolDirectory) {
-    const std::filesystem::path spoolPath = SpoolPathForStaging(stagingPath, spoolDirectory);
-    if (!spoolPath.empty())
-        DeleteFileW(spoolPath.c_str());
+    const std::filesystem::path usual = SpoolPathForStaging(stagingPath, spoolDirectory);
+    if (usual.empty())
+        return;
+    if (const SpoolPlace place = LocateSpool(stagingPath, spoolDirectory); place.elsewhere)
+        DeleteFileW(place.path.c_str());
+    DeleteFileW(usual.c_str());
+    DeleteFileW(PlaceNoteFor(usual).c_str());
 }
 
 SpoolReplayResult ReplaySpoolForStaging(const std::filesystem::path& stagingPath,
                                         const std::filesystem::path& spoolDirectory, const volatile long* cancel,
                                         const std::function<void()>& onProgress) {
-    return ReplaySpool(stagingPath, SpoolPathForStaging(stagingPath, spoolDirectory), cancel, onProgress);
+    SpoolReplayResult result = ReplaySpool(stagingPath, LocateSpool(stagingPath, spoolDirectory), cancel, onProgress);
+    if (result.outcome == SpoolReplayOutcome::kReplayed)
+        RemoveSpoolForStaging(stagingPath, spoolDirectory);
+    return result;
 }
 
 bool LiveSpool::Create(const std::filesystem::path& path, uint64_t baseFileSize) {

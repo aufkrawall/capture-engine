@@ -41,6 +41,9 @@ struct VideoConfig {
     // [Output] mp4_mode: how mp4/mov recordings are written; mkv ignores it.
     ce::config::Mp4Mode mp4Mode = ce::config::kDefaultMp4Mode;
     std::string outputDir;
+    // [Output] local_cache, local_cache_dir: keeps on a local drive what a slow output drive has not taken yet.
+    bool localCache = true;
+    std::string localCacheDir;  // empty: %LOCALAPPDATA%\CaptureEngine\spool
     std::string activeProfile;  // UTF-8 application profile name, empty for default capture
     std::string rateControl;
     std::string bitrate;  // string to handle "75Mbps"

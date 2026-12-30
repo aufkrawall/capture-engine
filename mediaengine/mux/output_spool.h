@@ -20,6 +20,17 @@ namespace ce::mux {
 // %LOCALAPPDATA%\CaptureEngine\spool (unit tests: CaptureEngine_UT\spool).
 std::filesystem::path SpoolDirectoryForThisUser();
 
+// The folder new spools go into: `chosen` (the user's, may be empty), or `spoolDirectory` when that one cannot be used,
+// which is logged. Makes the chosen folder.
+std::filesystem::path ChooseSpoolFolder(const std::filesystem::path& chosen,
+                                        const std::filesystem::path& spoolDirectory);
+
+// Written before a spool is created outside `spoolDirectory`: the three functions that take a staging file and look for
+// its spool below follow it, so recovery needs no setting, which may have changed since. RemoveSpoolForStaging and a
+// complete replay remove it. True without a note when `spoolPath` is in `spoolDirectory`.
+bool NoteSpoolPlace(const std::filesystem::path& stagingPath, const std::filesystem::path& spoolPath,
+                    const std::filesystem::path& spoolDirectory);
+
 // Deterministic .spool path for a staging file inside `spoolDirectory` (defaults to SpoolDirectoryForThisUser()).
 std::filesystem::path SpoolPathForStaging(const std::filesystem::path& stagingPath,
                                           const std::filesystem::path& spoolDirectory = {});

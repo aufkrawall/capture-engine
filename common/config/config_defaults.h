@@ -77,6 +77,8 @@ inline constexpr const char* kOutputMp4Mode = "hybrid";
 inline constexpr const char* kOutputFragmentedMp4 = "";
 inline constexpr const char* kOutputDir = "";
 inline constexpr const char* kOutputScreenshotDir = "";
+inline constexpr const char* kOutputLocalCache = "true";
+inline constexpr const char* kOutputLocalCacheDir = "";
 inline constexpr const char* kScreenshotColorSpace = "both";
 inline constexpr const char* kScreenshotCaptureMethod = "auto";
 

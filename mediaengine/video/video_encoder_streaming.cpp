@@ -133,6 +133,13 @@ int VideoEncoder::OpenOutputIo(AVDictionary** ioOptions) {
                           ioOptions);
     }
     ce::mux::ResilientOutputSink::Options options;
+    options.spoolForSlowTarget = savedConfig.localCache;
+    if (!savedConfig.localCacheDir.empty()) {
+        // As for the output folders: %VAR% is expanded and a relative path starts at the installation folder.
+        options.chosenSpoolFolder =
+            ce::capture_output::GetPackageDirectory() /
+            ce::capture_output::ExpandConfiguredPathReferences(std::filesystem::path(savedConfig.localCacheDir).wstring());
+    }
     options.onRefreshDeadline = [this] { ArmOutputIoDeadline(); };
     // Stop() waits as long as the destination keeps taking what is left.
     options.onDrainProgress = [this] { writerProgressCount.fetch_add(1, std::memory_order_release); };

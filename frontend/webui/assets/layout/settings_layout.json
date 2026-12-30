@@ -963,6 +963,20 @@
                   }
                 },
                 {
+                  "key": "Output.local_cache",
+                  "tier": "basic",
+                  "widget": "toggle",
+                  "label": "Local cache for slow drives",
+                  "help": "When the recordings folder is on a drive that is too slow for a while, such as a network drive, the recording waits on a local drive and is copied over in the background. Off lowers the bitrate or repeats frames instead. A drive that disconnects is always bridged this way, so the recording does not end."
+                },
+                {
+                  "key": "Output.local_cache_dir",
+                  "tier": "basic",
+                  "widget": "path",
+                  "label": "Local cache folder",
+                  "help": "Choose a fast drive in this PC, not the one the recordings go to. At least 10 GB stay free, and the file is removed once it is copied. Leave blank to use the Windows user's app data folder."
+                },
+                {
                   "key": "Output.screenshot_dir",
                   "tier": "basic",
                   "widget": "path",

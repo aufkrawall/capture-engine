@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-30 - Settings for the local cache
+
+- `[Output] local_cache` / `local_cache_dir` with Web UI rows. The switch covers a slow destination only; a lost one is always bridged. A spool
+  outside the usual folder leaves a note for recovery: `recording-output-paths.md`, "Slow and lost destinations". Pending on hardware.
+
 ### 2026-12-30 - A network share that stalled for nine minutes ruined a recording
 
 - `20261230_040042` r0002: 30% repeats, 20.5 s behind, encoder idle. The spool only started when a write failed. Now the destination has its

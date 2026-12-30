@@ -244,6 +244,8 @@ void LoadVideo(ConfigReader& reader, AppConfig& config) {
     // that a file which still carries it is not reported for an unknown key.
     (void)reader.GetStr("Output", "fragmented_mp4", "");
     config.video.outputDir = reader.GetStrCompat("Output", "output_dir", "Video", "output_dir", "");
+    config.video.localCache = reader.GetBool("Output", "local_cache", true);
+    config.video.localCacheDir = reader.GetStr("Output", "local_cache_dir", "");
     config.video.rateControl = reader.GetStr("Video", "rate_control", "VBR");
     config.video.bitrate = reader.GetStr("Video", "bitrate", "75Mbps");
     config.video.maxBitrate = reader.GetStr("Video", "max_bitrate", "150Mbps");

@@ -85,9 +85,8 @@ int ResilientOutputSink::Open(const std::filesystem::path& stagingPath, AVIOCont
     options_ = std::move(options);
     if (options_.spoolDirectory.empty())
         options_.spoolDirectory = SpoolDirectoryForThisUser();
-    spoolPath_ = SpoolPathForStaging(stagingPath_, options_.spoolDirectory);
-    if (!spoolPath_.empty())
-        DeleteFileW(spoolPath_.c_str());
+    RemoveSpoolForStaging(stagingPath_, options_.spoolDirectory);
+    spoolPath_ = SpoolPathForStaging(stagingPath_, ChooseSpoolFolder(options_.chosenSpoolFolder, options_.spoolDirectory));
 
     auto* buffer = static_cast<unsigned char*>(av_malloc(kAvioBufferSize));
     if (!buffer)
@@ -112,8 +111,11 @@ int ResilientOutputSink::Open(const std::filesystem::path& stagingPath, AVIOCont
                 return AVERROR(EIO);
             }
         }
-        spoolForSlowTarget_ = !spoolPath_.empty() &&
-                              (options_.spoolOnTargetVolume || !SameVolume(targetHandle_, options_.spoolDirectory));
+        const bool sameDisk = !options_.spoolOnTargetVolume && SameVolume(targetHandle_, spoolPath_.parent_path());
+        spoolForSlowTarget_ = options_.spoolForSlowTarget && !spoolPath_.empty() && !sameDisk;
+        if (!options_.spoolForSlowTarget || !options_.chosenSpoolFolder.empty())
+            DLL_Log("[OutputSpool] local cache for a slow drive: %s, folder '%s'%s", spoolForSlowTarget_ ? "on" : "off",
+                    PathForLog(spoolPath_.parent_path()).c_str(), sameDisk ? " (on the recording's own disk)" : "");
         open_ = true;
         threadDone_ = false;
     }
@@ -302,7 +304,7 @@ uint64_t ResilientOutputSink::SpoolLimitLocked() {
     const uint64_t taken = targetBytesWritten_ + spoolPayloadBytes_;
     if (spoolLimitBytes_ == 0 || taken - spoolLimitCheckedAt_ >= kSpoolLimitRefreshBytes) {
         ULARGE_INTEGER available{};
-        const std::filesystem::path folder = ExistingFolder(options_.spoolDirectory);
+        const std::filesystem::path folder = ExistingFolder(spoolPath_.parent_path());
         const bool known = !folder.empty() && GetDiskFreeSpaceExW(folder.c_str(), &available, nullptr, nullptr);
         const uint64_t spare = known && available.QuadPart > kSpoolKeepsFreeBytes
                                    ? available.QuadPart - kSpoolKeepsFreeBytes
@@ -316,9 +318,10 @@ uint64_t ResilientOutputSink::SpoolLimitLocked() {
 // Everything the destination has not confirmed goes into the spool, also a write that is under way: a replay then needs
 // nothing but the spool and the beginning of the file.
 bool ResilientOutputSink::StartSpoolLocked(SpoolReason reason, const char* operation, DWORD error) {
-    if (!spool_.Create(spoolPath_, targetSize_)) {
+    if (!NoteSpoolPlace(stagingPath_, spoolPath_, options_.spoolDirectory) || !spool_.Create(spoolPath_, targetSize_)) {
         DLL_Log("[OutputSpool] ERROR: Cannot create local spool '%s' (%s, targetError=%lu spoolError=%lu)",
                 PathForLog(spoolPath_).c_str(), operation, static_cast<unsigned long>(error), GetLastError());
+        RemoveSpoolForStaging(stagingPath_, options_.spoolDirectory);
         return false;
     }
     uint64_t behindInFlight = spool_.FirstRecord();
@@ -327,7 +330,7 @@ bool ResilientOutputSink::StartSpoolLocked(SpoolReason reason, const char* opera
             DLL_Log("[OutputSpool] ERROR: Cannot fill local spool '%s' (spoolError=%lu)", PathForLog(spoolPath_).c_str(),
                     GetLastError());
             spool_.Close();
-            DeleteFileW(spoolPath_.c_str());
+            RemoveSpoolForStaging(stagingPath_, options_.spoolDirectory);
             return false;
         }
         if (frontInFlight_ && &write == &pending_.front())
@@ -368,7 +371,7 @@ void ResilientOutputSink::RetireSpoolLocked() {
             static_cast<double>(nowMs >= spoolStartedMs_ ? nowMs - spoolStartedMs_ : 0) / 1000.0,
             static_cast<double>(peakBacklogBytes_) / kMiB);
     spool_.Close();
-    DeleteFileW(spoolPath_.c_str());
+    RemoveSpoolForStaging(stagingPath_, options_.spoolDirectory);
     spooling_ = false;
     spoolPayloadBytes_ = 0;
     spoolLimitBytes_ = 0;
@@ -712,7 +715,7 @@ void ResilientOutputSink::Reset(AVIOContext** pbInOut, bool discardPendingSpool)
     // Close handed a pending spool to recording recovery. Only an explicit cancellation may delete it;
     // destroying or reusing the writer releases resources without taking that ownership back.
     if (!spoolPath_.empty() && (!pendingSpool_ || discardPendingSpool))
-        DeleteFileW(spoolPath_.c_str());
+        RemoveSpoolForStaging(stagingPath_, options_.spoolDirectory);
     spoolPath_.clear();
     pending_.clear();
     pendingBytes_ = 0;

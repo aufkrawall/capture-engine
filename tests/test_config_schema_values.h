@@ -460,6 +460,8 @@ inline const std::vector<ValueReader>& Readers() {
         {"NVENC", "temporal_aq", [](const AppConfig& c) { return Text(c.video.temporalAq); }},
         {"NVENC", "tuning", [](const AppConfig& c) { return Raw(c.video.tuning); }},
         {"Output", "container", [](const AppConfig& c) { return Raw(c.video.container); }},
+        {"Output", "local_cache", [](const AppConfig& c) { return Text(c.video.localCache); }},
+        {"Output", "local_cache_dir", [](const AppConfig& c) { return Raw(c.video.localCacheDir); }},
         {"Output", "mp4_mode", [](const AppConfig& c) { return Raw(ce::config::Mp4ModeName(c.video.mp4Mode)); }},
         {"Output", "output_dir", [](const AppConfig& c) { return Raw(c.video.outputDir); }},
         {"Output", "screenshot_dir", [](const AppConfig& c) { return Raw(c.screenshotDir); }},

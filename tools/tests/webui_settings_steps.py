@@ -370,6 +370,12 @@ class SettingsPageSteps:
                                "the recordings folder row")
             self.assertEqual(self.page.evaluate("document.querySelectorAll('.path__clear').length"), 0,
                              "no redundant path Clear/Default button beside Browse")
+            # The folder of the local cache stays while the cache is off: a drive that disconnects still uses it.
+            self.page.evaluate("ce.store.set('Output.local_cache', 'false')")
+            self.assertTrue(self.page.evaluate(
+                "document.querySelector('[data-key=\"Output.local_cache_dir\"] .path__browse').offsetParent !== null"),
+                "the cache folder can be chosen")
+            self.page.evaluate("ce.store.resetAll()")
             # Encoder dropdown omits redundant *_auto aliases by default while preserving one if stored in config.ini.
             enc_vals = self.page.evaluate(
                 "[...document.querySelectorAll('[data-key=\"Video.encoder\"] option')].map(o => o.value)")
