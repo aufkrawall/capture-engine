@@ -225,7 +225,11 @@ HRESULT STDMETHODCALLTYPE CWrapDXGISwapChain::SetFullscreenState(BOOL Fullscreen
     IDXGISwapChain* pReal = GetRealSafe();
     if (!pReal)
         return DXGI_ERROR_INVALID_CALL;
-    HRESULT hr = pReal->SetFullscreenState(Fullscreen, pTarget);
+    // Forward the REAL output, never our wrapper: real DXGI calls vtable slots beyond the
+    // wrapper's implemented interface set (e.g. IDXGIOutput6 slot +0x84) and would execute
+    // non-code data - crash on Alt+Enter when the game or a foreign overlay (Steam) passes
+    // an output it got from our wrapped adapter. Foreign/raw outputs pass DeWrap unchanged.
+    HRESULT hr = pReal->SetFullscreenState(Fullscreen, DeWrap(pTarget));
     if (SUCCEEDED(hr)) {
         // Update cached fullscreen state immediately so ALLOW_TEARING gate in
         // Present/Present1 uses accurate state even before ResizeBuffers is called.

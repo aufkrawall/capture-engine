@@ -113,6 +113,12 @@ void AssignCreatedSwapchain(TSwapChain* pReal, IUnknown* pDevice, bool d3d12Comm
         return;
     }
 
+    // Witness the real chain for the native SetFullscreenState body unwrap: this
+    // function decides every outcome (wrapped, raw preserved identity, FG bypass),
+    // and a raw chain plus a wrapped output must still never reach real DXGI
+    // unsanitized. One process-wide claim; later calls early-out.
+    DXGIShared::InstallFullscreenStateUnwrapHook(static_cast<IDXGISwapChain*>(pReal), callName);
+
     // The object the application receives is by definition not a private interposer chain. A
     // present interposer that merely forwards the app's create unchanged would otherwise have its
     // own create classified as private and cost CE the overlay, so let the app-facing identity
@@ -452,11 +458,11 @@ CWrapDXGIFactory2::CreateSwapChainForHwnd(IUnknown* pDevice, HWND hWnd, const DX
                                           const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFullscreenDesc,
                                           IDXGIOutput* pRestrictToOutput, IDXGISwapChain1** ppSwapChain) {
     if (HookIsShuttingDown()) {
-        return m_pReal->CreateSwapChainForHwnd(DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
+        return m_pReal->CreateSwapChainForHwnd(DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc, DeWrap(pRestrictToOutput),
                                                ppSwapChain);
     }
     if (DXGIShared::ShouldBypassSwapchainCreateForVulkan("DXGI wrapper CreateSwapChainForHwnd")) {
-        return m_pReal->CreateSwapChainForHwnd(DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
+        return m_pReal->CreateSwapChainForHwnd(DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc, DeWrap(pRestrictToOutput),
                                                ppSwapChain);
     }
     WrapperLog("CreateSwapChainForHwnd: CALLED (device=%p, hwnd=%p)", pDevice, hWnd);
@@ -481,7 +487,7 @@ CWrapDXGIFactory2::CreateSwapChainForHwnd(IUnknown* pDevice, HWND hWnd, const DX
     IDXGISwapChain1* pReal = nullptr;
     ce::translated_swapchain::CreateScope translation(hWnd, !d3d12CommandQueueSwapchain);
     HRESULT hr =
-        m_pReal->CreateSwapChainForHwnd(DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc, pRestrictToOutput, &pReal);
+        m_pReal->CreateSwapChainForHwnd(DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc, DeWrap(pRestrictToOutput), &pReal);
     if (SUCCEEDED(hr)) translation.Publish(pReal);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, pReal, "CreateSwapChainForHwnd");
     DXGIShared::NoteSwapChainCreated(hr, pReal);
@@ -498,11 +504,11 @@ HRESULT STDMETHODCALLTYPE CWrapDXGIFactory2::CreateSwapChainForCoreWindow(IUnkno
                                                                           IDXGIOutput* pRestrictToOutput,
                                                                           IDXGISwapChain1** ppSwapChain) {
     if (HookIsShuttingDown()) {
-        return m_pReal->CreateSwapChainForCoreWindow(DeWrap(pDevice), pWindow, pDesc, pRestrictToOutput,
+        return m_pReal->CreateSwapChainForCoreWindow(DeWrap(pDevice), pWindow, pDesc, DeWrap(pRestrictToOutput),
                                                      ppSwapChain);
     }
     if (DXGIShared::ShouldBypassSwapchainCreateForVulkan("DXGI wrapper CreateSwapChainForCoreWindow")) {
-        return m_pReal->CreateSwapChainForCoreWindow(DeWrap(pDevice), pWindow, pDesc, pRestrictToOutput,
+        return m_pReal->CreateSwapChainForCoreWindow(DeWrap(pDevice), pWindow, pDesc, DeWrap(pRestrictToOutput),
                                                      ppSwapChain);
     }
     // DX12: The "device" passed to CreateSwapChain is actually the command queue.
@@ -523,7 +529,7 @@ HRESULT STDMETHODCALLTYPE CWrapDXGIFactory2::CreateSwapChainForCoreWindow(IUnkno
     }
 
     IDXGISwapChain1* pReal = nullptr;
-    HRESULT hr = m_pReal->CreateSwapChainForCoreWindow(DeWrap(pDevice), pWindow, pDesc, pRestrictToOutput, &pReal);
+    HRESULT hr = m_pReal->CreateSwapChainForCoreWindow(DeWrap(pDevice), pWindow, pDesc, DeWrap(pRestrictToOutput), &pReal);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, pReal, "CreateSwapChainForCoreWindow");
     DXGIShared::NoteSwapChainCreated(hr, pReal);
     if (SUCCEEDED(hr) && pReal) {
@@ -562,10 +568,10 @@ HRESULT STDMETHODCALLTYPE CWrapDXGIFactory2::CreateSwapChainForComposition(IUnkn
                                                                            IDXGIOutput* pRestrictToOutput,
                                                                            IDXGISwapChain1** ppSwapChain) {
     if (HookIsShuttingDown()) {
-        return m_pReal->CreateSwapChainForComposition(DeWrap(pDevice), pDesc, pRestrictToOutput, ppSwapChain);
+        return m_pReal->CreateSwapChainForComposition(DeWrap(pDevice), pDesc, DeWrap(pRestrictToOutput), ppSwapChain);
     }
     if (DXGIShared::ShouldBypassSwapchainCreateForVulkan("DXGI wrapper CreateSwapChainForComposition")) {
-        return m_pReal->CreateSwapChainForComposition(DeWrap(pDevice), pDesc, pRestrictToOutput, ppSwapChain);
+        return m_pReal->CreateSwapChainForComposition(DeWrap(pDevice), pDesc, DeWrap(pRestrictToOutput), ppSwapChain);
     }
     // DX12: The "device" passed to CreateSwapChain is actually the command queue.
     const bool d3d12CommandQueueSwapchain =
@@ -585,7 +591,7 @@ HRESULT STDMETHODCALLTYPE CWrapDXGIFactory2::CreateSwapChainForComposition(IUnkn
     }
 
     IDXGISwapChain1* pReal = nullptr;
-    HRESULT hr = m_pReal->CreateSwapChainForComposition(DeWrap(pDevice), pDesc, pRestrictToOutput, &pReal);
+    HRESULT hr = m_pReal->CreateSwapChainForComposition(DeWrap(pDevice), pDesc, DeWrap(pRestrictToOutput), &pReal);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, pReal, "CreateSwapChainForComposition");
     DXGIShared::NoteSwapChainCreated(hr, pReal);
     if (SUCCEEDED(hr) && pReal) {

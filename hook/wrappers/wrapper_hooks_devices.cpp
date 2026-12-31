@@ -258,6 +258,11 @@ HRESULT WINAPI Wrapped_D3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "Wrapped_D3D11CreateDeviceAndSwapChain");
     DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        // Real chain witness for the native SetFullscreenState body unwrap (a raw
+        // chain plus a wrapped output must never reach real DXGI unsanitized).
+        DXGIShared::InstallFullscreenStateUnwrapHook(*ppSwapChain, "D3D11CreateDeviceAndSwapChain");
+    }
 
     if (SUCCEEDED(hr)) {
         if (ppDevice && *ppDevice) {
@@ -387,6 +392,11 @@ HRESULT WINAPI Wrapped_D3D10CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D
                                        ppSwapChain ? &pRealSwapChain : nullptr, ppDevice ? &pRealDevice : nullptr);
 
     DXGIShared::NoteSwapChainCreated(hr, pRealSwapChain);
+    if (SUCCEEDED(hr) && pRealSwapChain) {
+        // D3D10 compatibility mode returns this chain RAW; witness it for the
+        // native SetFullscreenState body unwrap before handing it out.
+        DXGIShared::InstallFullscreenStateUnwrapHook(pRealSwapChain, "D3D10CreateDeviceAndSwapChain");
+    }
     if (SUCCEEDED(hr)) {
         translation.Publish(pRealSwapChain);
         if (pRealDevice) {
@@ -432,6 +442,9 @@ HRESULT WINAPI Wrapped_D3D10CreateDeviceAndSwapChain1(IDXGIAdapter* pAdapter, D3
         ppSwapChain ? &pRealSwapChain : nullptr, ppDevice ? &pRealDevice : nullptr);
     if (SUCCEEDED(hr)) translation.Publish(pRealSwapChain);
     DXGIShared::NoteSwapChainCreated(hr, pRealSwapChain);
+    if (SUCCEEDED(hr) && pRealSwapChain) {
+        DXGIShared::InstallFullscreenStateUnwrapHook(pRealSwapChain, "D3D10CreateDeviceAndSwapChain1");
+    }
 
     if (SUCCEEDED(hr)) {
         if (pRealDevice) {

@@ -392,6 +392,9 @@ HRESULT WINAPI DetourD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter,  D3D_
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable && pFinalDesc == &desc, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateDeviceAndSwapChain");
     DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        DXGIShared::InstallFullscreenStateUnwrapHook(*ppSwapChain, "DX11 CreateDeviceAndSwapChain detour");
+    }
 
     if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
         DX11Hook_RegisterDeviceIdentity(*ppDevice, "D3D11CreateDeviceAndSwapChain", true);
@@ -485,6 +488,9 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChain(IDXGIFactory* pFactory,  IUnknow
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateSwapChain");
     DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        DXGIShared::InstallFullscreenStateUnwrapHook(*ppSwapChain, "DX11 CreateSwapChain detour");
+    }
 
     if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
         DXGI_SWAP_CHAIN_DESC actualDesc = {};
@@ -571,13 +577,13 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwnd(IDXGIFactory2* pFactory, 
     if (HookIsShuttingDown()) {
         return dx11_hook_oCreateSwapChainForHwnd
                    ? dx11_hook_oCreateSwapChainForHwnd(pFactory, DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc,
-                                                       pRestrictToOutput, ppSwapChain)
+                                                       DeWrap(pRestrictToOutput), ppSwapChain)
                    : DXGI_ERROR_INVALID_CALL;
     }
     if (DXGIShared::ShouldBypassSwapchainCreateForVulkan("DX11 CreateSwapChainForHwnd")) {
         return dx11_hook_oCreateSwapChainForHwnd
                    ? dx11_hook_oCreateSwapChainForHwnd(pFactory, DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc,
-                                                       pRestrictToOutput, ppSwapChain)
+                                                       DeWrap(pRestrictToOutput), ppSwapChain)
                    : DXGI_ERROR_INVALID_CALL;
     }
     if (g_IPC && g_IPC->GetSharedMem() && g_IPC->GetSharedMem()->GetDebugLogging()) {
@@ -607,11 +613,14 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwnd(IDXGIFactory2* pFactory, 
 
     HookLog("DX11: BEFORE oCreateSwapChainForHwnd call");
     HRESULT hr = dx11_hook_oCreateSwapChainForHwnd(pFactory, DeWrap(pDevice), hWnd, pDescToUse, pFullscreenDesc,
-                                         pRestrictToOutput, ppSwapChain);
+                                         DeWrap(pRestrictToOutput), ppSwapChain);
     HookLog("DX11: AFTER oCreateSwapChainForHwnd call (hr=0x%08lX)", hr);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateSwapChainForHwnd");
     DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        DXGIShared::InstallFullscreenStateUnwrapHook(*ppSwapChain, "DX11 CreateSwapChainForHwnd detour");
+    }
 
     if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
         DXGI_SWAP_CHAIN_DESC actualDesc = {};

@@ -84,6 +84,16 @@ HRESULT STDMETHODCALLTYPE CWrapDXGIOutput::QueryInterface(REFIID riid, void** pp
         return E_POINTER;
     *ppvObj = nullptr;
 
+    // Private unwrap interface: returns wrapper-side output accessor, not the
+    // real output COM interface directly. Must be answered here, before the
+    // fallthrough to the real output below, so DeWrap can hand the real
+    // IDXGIOutput to real DXGI calls (SetFullscreenState, pRestrictToOutput).
+    if (riid == IID_CWrapDXGIOutput) {
+        AddRef();
+        *ppvObj = static_cast<ICWrapDXGIOutput*>(this);
+        return S_OK;
+    }
+
     // Return ourselves for DXGI Output interfaces
     if (riid == IID_IUnknown || riid == IID_IDXGIObject || riid == IID_IDXGIOutput) {
         AddRef();

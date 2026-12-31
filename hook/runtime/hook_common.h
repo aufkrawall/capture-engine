@@ -110,9 +110,12 @@ inline bool HasRecentLargePresentGap(uint32_t maxAgeMs) {
 extern char g_ProcessName[260];
 // Debug log independent of IPC
 
-// Returns true once DllMain(DLL_PROCESS_DETACH, lpReserved != NULL) has been called.
-// GPU resource cleanup (Unmap, Release, etc.) must be skipped when this returns true
-// because other DLLs (e.g. NVIDIA driver) may already be partially torn down.
+// Returns true once process teardown has begun. Set by three paths in
+// main_dllmain.cpp/main.cpp: DllMain(DLL_PROCESS_DETACH, lpReserved != NULL), the
+// std::atexit handler registered at module init (runs before global destructors),
+// and the foreign-driven dynamic-detach path. GPU resource cleanup (Unmap,
+// Release, etc.) must be skipped when this returns true because other DLLs
+// (e.g. NVIDIA driver) may already be partially torn down.
 bool IsProcessTerminating();
 
 // Constants

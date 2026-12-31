@@ -1,5 +1,140 @@
 # llm-wiki Log
 
+### 2026-12-31 - Review round 4 on the DXGI output unwrap: return-site-safe x86 patch layout + termination-claim corrections
+
+- Finding 1 (High): the round-3 x86 layout displaced 8 bytes at +10 (the 5-byte call PLUS the instruction at +15),
+  and CDB confirms the helper at dxgi+0x559A4 returns to +15 - a thread suspended inside the helper passes
+  `ThreadQuiescence::IsRangeSafe` (IP outside the patch range) and then returns into CE patch bytes. Fix: for
+  `kPushImm32MovEax` only, the inline patch is now JUST the five-byte call replaced by a bare `jmp rel32` to an
+  out-of-line stack-undo stub (`BuildStub`: `83 C4 04` add esp,4 + `jmp rel32` detour, on its own finalized RX/CFG
+  page). `PatchSize`=5 so the displaced range is exactly the call; the trampoline jumps back to +15 (continueAddress
+  = resume+displaceSize), so the helper's return site is never overwritten - a suspended thread returns to intact
+  original code. Stack semantics hand-traced for both paths: every flow reaching +10 has executed [0,10) (original
+  flow, foreign trampolines, bypass trampolines), so on stub entry esp points at the pushed imm32 slot with the
+  caller's return address at +4; `add esp,4` restores the entry state and the detour is entered as if called
+  directly; the trampoline re-runs [0,10) + the relocated call, the helper returns into the trampoline's jump-back,
+  which lands on +15 with the same stack shape (re-pushed imm32 slot) as the original flow. Gate
+  `IsDisplacedRangeStubSafe` refuses any displaced range that is not exactly the five-byte E8 call (indirect calls
+  would put their return site inside a wider patch). Frame-pointer kinds are byte-for-byte unchanged (inline undo +
+  jump, no stub, no gate). Stub page freed on install rollback (patch never written, nothing references it) and
+  retained on removal like the trampoline (foreign saved chains may hold the patched entry bytes).
+- Finding 2 (Documentation): the round-3 wiki claim that `IsProcessTerminating()` is "true only on DllMain
+  DLL_PROCESS_DETACH, lpReserved!=NULL" was wrong - main_dllmain.cpp also sets it in the std::atexit handler (~52)
+  and the dynamic-detach path (~386). Corrected in this log, in the `hook_common.h` declaration comment, and in the
+  detour comment in dxgi_shared_fullscreen_state.cpp; the predicate itself is unchanged (reviewer-confirmed sound).
+  The round-3 commit message carries the same wrong claim and stays as history.
+- Verification: NO build/test run per this loop's user policy; hand-traced byte-level patch layout for both prologue
+  kinds, stack arithmetic on both stub paths, the suspended-thread scenario, and the quiescence range shrink
+  ([10,15) instead of [10,18)). Tests: `tests/test_deep_hook_x86_policy.cpp` updated for the new layout (PatchSize
+  5, entry patch = bare jmp to stub with rel math, BuildStub byte trace, `IsDisplacedRangeStubSafe` gate cases,
+  return-site invariant `resume+displaceSize == +15` with the suspended-thread trace documented); frame-pointer
+  tests unchanged byte-for-byte. existing round-2/3 unwrap tests unaffected (detour function unchanged).
+- Rotation: the 2026-12-28..12-30 entries moved to `llm-wiki/log/archive-2026-W53b.md`; README table refreshed.
+- Commits: `c31620257` (stub layout + installer + policy tests), `bdd9bcdeb` (setter-comment corrections), plus this
+  log entry and the rotation.
+
+### 2026-12-31 - Review round 3 on the DXGI output unwrap: x86 prologue support + dormant-window predicate fix
+
+- Finding 1 (High): the x86 deep hook deterministically refused this machine's dxgi!SetFullscreenState prologue
+  (CDB: slot 10 at dxgi+0x2FD30 opens `68 C0 02 00 00` push 0x2C0 / `B8 imm32` / `E8 rel32` - no frame pointer), so
+  with Steam loaded no native hook installed and raw chains stayed exposed on x86. Fix in
+  `hook/hooking/deep_hook_x86_policy.h`: `PrologUndo` gains a `Kind` enum; `TryAnalyzeProlog` accepts EXACTLY the
+  ten-byte analyzed shape `68 imm32 B8 imm32` and nothing else new - any E8/E9 inside the analyzed range keeps the
+  strict refusal (an in-range control transfer would execute twice: once on the way to the patch, once in the
+  trampoline re-run). Stack restoration: push imm32 does esp-=4, mov eax none (EAX volatile), so `BuildPatch` emits
+  `83 C4 04` (add esp,4) + `jmp rel32`, returning esp to the caller's return address exactly. Relocated execution:
+  the resume-offset walk lands at +10, so the `call rel32` sits in the DISPLACED range where the existing
+  `GetRipRelativeDispOffset` + `Rel32` fixup relocates it (E8/E9 are PC-relative on x86 too) - verified by reading
+  and pinned by a Rel32 round-trip test; the verbatim copy [0,10) holds no PC-relative bytes (strict gate). x64
+  untouched (separate `TryAnalyzeDeepHookProlog`). Deliberate narrow gate, flagged for the reviewer: if the resume
+  offset ever lands past the call (exotic fill-byte patches), the validator refuses and the site policy applies -
+  an in-range call was rejected as a double-execution hazard reading cannot clear.
+- Finding 2 (High): the detour forwarded wrapped targets unchanged under `IsShuttingDown()`, but
+  `RequestHookShutdown()` also runs on ordinary host disconnection (main_host_lifecycle.cpp:199) while the game
+  keeps running - the dormant window reintroduced the crash. Fix: the passthrough now keys on
+  `IsProcessTerminating()` (main.cpp: set by three paths - DllMain DLL_PROCESS_DETACH with lpReserved!=NULL, the
+  std::atexit handler in main_dllmain.cpp, and the dynamic-detach path; the round-3 "true only on DllMain detach"
+  claim was wrong, corrected in round 4). Audit: all
+  round-1/2 output sites DeWrap at every forward including shutdown paths; resize detours forward no outputs.
+  Adjacent pre-existing, out of scope: `DetourD3D11CreateDeviceAndSwapChain` forwards pAdapter unchanged in both
+  paths (adapter-class).
+- Verification: NO build/test run per this loop's user policy; hand-traced prolog bytes, stack arithmetic, rel32
+  round-trip, resume-offset walk, refcounts. Tests: `tests/test_deep_hook_x86_policy.cpp` gained observed-bytes
+  acceptance/refusal cases, the add-esp-4 patch trace with rel math, and the Rel32 round-trip;
+  `tests/test_dxgi_output_unwrap.cpp` gained the host-disconnect regression (RequestHookShutdown..ResumeHookRuntime
+  must still unwrap; the test host stubs IsProcessTerminating()=false) and predicate pins - all hand-traced to fail
+  without the fixes and pass with them. Commits: `6d5ee1f44` (x86 prologue support + policy tests), `cc277a7f6`
+  (detour predicate + unwrap tests), plus this changelog/wiki entry. recent.md sits at 233 lines (~230 threshold) -
+  rotate on the next pass.
+
+### 2026-12-31 - Review round 2 on the DXGI output unwrap: native SetFullscreenState body boundary + Streamline revert
+
+- Finding 1 (High): raw chains still exposed the crash. `AssignCreatedSwapchain` (dxgi_factory_wrap.cpp) returns raw
+  chains on several paths and `Wrapped_D3D10CreateDeviceAndSwapChain` returns raw chains in D3D10 compatibility mode,
+  while EnumOutputs still hands out `CWrapDXGIOutput` wrappers - so a game holding a raw chain plus a wrapped output
+  called SetFullscreenState straight into real DXGI with no CE hop to sanitize pTarget. Fix: a native body detour,
+  `DXGIShared::DetourSetFullscreenStateUnwrapOnly` + `InstallFullscreenStateUnwrapHook` in the new
+  `hook/present/dxgi_shared_fullscreen_state.cpp`, modeled exactly on `InstallResizeReconciliationHooks`: vtable slot 10
+  (Present=8/GetBuffer=9/ResizeBuffers=13 per `vtable_slot_owner.h`), `IsAddressInsideSystemDXGI` ownership guard
+  (refuses foreign-owned slots and CE wrapper vtables), deep hook BELOW the foreign entry via
+  `InstallDeepHookPublishedWithRetry` with `kAssumedForeignEntryPatchSize` (foreign chain order preserved - a later
+  slot-hooking overlay patches the untouched entry and its trampoline still reaches CE), entry-prepend fallback only
+  when no overlay is loaded, one process-wide claim latched on the vtable (all CDXGISwapChain instances share it), x86
+  covered by the same deep-hook machinery (`deep_hook_x86_policy.h` hot-patch prolog analysis; refused prologs fall
+  back to the site policy). The detour forwards the chain pointer untouched and unwraps only pTarget; during
+  loader-lock teardown it forwards unchanged rather than QI a possibly foreign output. Witnessed from 13 real-chain
+  sites (factory wrapper `AssignCreatedSwapchain`, 3 device-and-swapchain export hooks, 3 dx11 detours, dx12 temp
+  bootstrap, 3 dx12 create detours, deep hook, late-attach `RefreshPresentHooksForRealSwapchain`) - all in TUs that are
+  NOT linked into unit_tests.exe, because `NoteSwapChainCreated` is directly called by
+  `test_dxgi_color_space_knowledge.cpp` and pulling the InlineHook-referencing installer into that retained graph
+  would break the test link (present/ files reference InlineHook symbols today only because --gc-sections strips the
+  unreferenced installers).
+- Finding 2 (Medium): the round-1 Streamline bridge `DeWrap(target)` was overstated - target goes BY VALUE to the
+  sl.dlss_g plugin callbacks, so the unwrap cannot change the interposer's subsequent native call, and the post-hook
+  runs too late. Reverted both hooks to the original forwarding (file now byte-identical to origin/main); the native
+  body boundary from finding 1 is what covers that path (the interposer's native SetFullscreenState call passes
+  through the detoured DXGI body).
+- Verification: NO build/test run per this loop's user policy; hand-verified by reading (detour chaining through the
+  published trampoline, refcount traces unchanged from round 1, test-link safety via the TU analysis above).
+  `tests/test_dxgi_output_unwrap.cpp` gained a REAL behavior test of the raw-chain scenario through the actual detour
+  (present/ is linked into unit_tests; the trampoline global is set to a fake original: chain identity preserved,
+  target unwrapped, refcounts net-zero, foreign/null passthrough, fail-closed without predecessor), a policy behavior
+  test, and source-text wiring assertions for the installer and all 13 witness sites; the obsolete Streamline wiring
+  test was removed. Hand-traced to fail without the detour and pass with it.
+- Rotation: the four 2026-12-27 entries moved to `llm-wiki/log/archive-2026-W53a.md` (recent.md past the ~230-line
+  threshold); README table refreshed.
+- Commits: `137b00a04` (Streamline revert), `829608cb4` (native boundary + witnesses + changelog), `3212208c2` (tests),
+  plus this log entry and the rotation.
+
+### 2026-12-31 - DXGI output unwrap contract: a wrapped IDXGIOutput never reaches real DXGI (BioShock/Steam Alt+Enter crash)
+
+- Root cause (reviewer dump analysis, AV 0xC0000005 in capture_hook_x86.dll at 0x4464B9): BioShock 2007 x86 DX10 crashed
+  on Alt+Enter with the Steam overlay loaded. `CWrapDXGISwapChain::SetFullscreenState` forwarded the game's IDXGIOutput -
+  a `CWrapDXGIOutput` from `CWrapDXGIAdapter::EnumOutputs` - unchanged into the real swapchain; real DXGI called vtable
+  slot +0x84 (beyond the wrapper's implemented interface set) and executed the IDXGIOutput6 type-name string as code.
+- Fix: new `IID_CWrapDXGIOutput` marker + `ICWrapDXGIOutput::GetReal()` in `hook/wrappers/wrapper_base.h`, mirroring the
+  `IID_CWrapDXGIAdapter` pattern (marker QI AddRefs, DeWrap Releases - net zero; returned real pointer borrowed).
+  `CWrapDXGIOutput` inherits the accessor and answers the marker in QueryInterface BEFORE the fallthrough to m_pReal;
+  `GetReal()` returns the base `m_pReal`. DeWrap's matrix gained the output row; foreign/raw outputs fail the marker QI
+  (E_NOINTERFACE, no AddRef) and pass through unchanged; null stays null. The FG/Streamline block-GUID list is untouched.
+- Applied at every audited wrapped-output -> real-DXGI hop: swapchain `SetFullscreenState`; all 9 `pRestrictToOutput`
+  forwards in `dxgi_factory_wrap.cpp`; dx11 `DetourCreateSwapChainForHwnd`; dx12 entry/global/deep
+  `CreateSwapChainForHwnd` detours (top-of-function unwrap covers all downstream forwards incl. E_ACCESSDENIED retries);
+  `vulkan_dxgi_fifo_present.cpp` factory body detours. (The Streamline bridge hooks listed here initially were reverted
+  in review round 2 - see the newer entry above: target goes by value to the plugin callbacks, so unwrapping there
+  cannot change the interposer's native call.)
+- Audited and left: `GetFullscreenState`/`GetContainingOutput`/`GetRestrictToOutput` return REAL outputs to the game
+  (real->game direction, safe to pass back); `scanout_stall_report` only QIs/releases its output; CE-internal creates
+  pass null outputs; `CWrapDXGIOutput` methods forwarding `pConcernedDevice`/`pDevice` are the device bug class
+  (pre-existing, separate pass). Residual: a game holding a real chain (FG bypass) plus a wrapped output calling
+  SetFullscreenState directly on the real chain had no CE hop to sanitize (no such detour existed at this point);
+  review round 2 closed it with the native body boundary - see the newer entry above.
+- Verification: NO build/test run per this loop's user policy; correctness by code reading and hand-traced refcounting.
+  `tests/test_dxgi_output_unwrap.cpp` adds DeWrap behavior tests (identity, net-zero refs, idempotence, marker QI
+  balance, foreign refusal) plus source-text wiring assertions per site; hand-traced to fail before the fix and pass
+  with it. The orchestrator runs the one build after review greenlight.
+- Commits: `22e15427d` (marker + contract), `54cfb6ec8` (sites + changelog), `6d0f7b1ea` (tests), plus this entry.
+
 ### 2026-12-31 - Review round 3 on the destruction-callback context: refcount entry-point guards + executable-matching test anchors
 
 - Finding 1: `CWrapDXGISwapChain::Release()` did loader-lock-unsafe work (WrapperLog file I/O, mirrored
@@ -88,116 +223,3 @@
 - "The page could not load": one script had not arrived. Seen in 1 of 316 test loads as `ERR_NO_BUFFER_SPACE`; which file it was for the user is not
   known, the old version logged nothing. The page now asks again and reports it as `[WebUI.Page]` (`webui.md`).
 - The desktop indicator is off by default, and switching it off now also stops its thread (`pseudo-overlay.md`). Existing config files keep their value.
-
-### 2026-12-30 - GPU power missing on a GTX 1050 Ti; the library's NVIDIA update is expensive
-
-- Tester log `20261230_111849`: NVML refuses power and the library asks NVML too, while RTSS uses NVAPI's power monitor. That is now CE's fallback; unconfirmed on his card.
-- One wanted GPU value ran all of the library's driver calls every second. Single NVIDIA cards are now read natively, only what is switched on:
-  `overlay-host-telemetry.md`, "NVIDIA values without the library". RTX 50 hotspot without the library's GPU part is untested on hardware.
-
-### 2026-12-30 - Dead Space (2023) crashes 7 s after launch: cause open, no fix made
-
-- Tester session `20261230_185427` (0.1.7170, DX12, Streamline 1.x, Steam overlay and RTSS loaded): access violation in the game's job thread
-  at `Dead Space.exe+0x13EBC2C`, about 1.4 s after the first Present. No CE frame in the unwound chain. The module loads on that thread at
-  18:54:43.87 are later than the fault (`ageMs=2157` at 45.601), so they are its aftermath.
-- Decoded from the dump: `field = layout + 0x20 + id * 32` with `id=0xFAE30526`. The layout is `JointModifySet`, whose ids are 0-15. The lookup is right,
-  its input is garbage. The caller (`+0x1051BC4C`) lies in the executable's 320 MB RWX `.00cfg` section, which is the copy protection's code.
-- Not shown to be CE: the difference to a valid id matches no add/sub/xor of original and patched bytes of the 38 logged inline-hook entries.
-  Not ruled out: CE's 15 import-table patches in the executable's `.sxdata` (`RVA 0x19F1A000`), `ntdll` fatal/`LdrLoadDll` inline hooks, combinations of values, RTSS, Steam, or the game alone.
-- Diagnostic fixes landed: `FaultNeighborhoodCollector::Collect` now preserves `RSP`-proximity order (`ExtractStackCandidatePointers` in `common/crash/fault_neighborhood_policy.h`) so immediate callers like `[rsp+0x28]` are not evicted by lower-address outer frames; added opt-in zero-overhead `hook_diag_isolate.txt` / `CE_HOOK_ISOLATE` (`hook/runtime/hook_diag_isolate*.h`) with `safe_probe`, `minimal_dx12`, and `dormant` presets for one-build tester bisection.
-- Next: tester run with `Dead Space.exe: safe_probe` (and `dormant` if it still crashes), plus baseline check with CE closed / without RTSS. Do not alter default hooking before that.
-
-### 2026-12-30 - Settings for the local cache
-
-- `[Output] local_cache` / `local_cache_dir` with Web UI rows. The switch covers a slow destination only; a lost one is always bridged. A spool
-  outside the usual folder leaves a note for recovery: `recording-output-paths.md`, "Slow and lost destinations". Pending on hardware.
-
-### 2026-12-30 - A network share that stalled for nine minutes ruined a recording
-
-- `20261230_040042` r0002: 30% repeats, 20.5 s behind, encoder idle. The spool only started when a write failed. Now the destination has its
-  own thread, 64 MB of memory and then the local spool, which is emptied while recording: `recording-output-paths.md`, "Slow and lost destinations".
-- The byte budget dropped 95% of the fresh frames and saved 10% of the bytes, because VBR spent them on the rest. It now lowers
-  the bitrate and keeps every frame (user decision), and capacity is an average: `cfr-capture-sync.md`, "Mux writer byte budget". Pending on hardware.
-
-### 2026-12-30 - NVENC VBR no longer saves up quiet parts without limit
-
-- Fortnite session `20261230_015641` was healthy, but 128 s of black were followed by 4.5 minutes at 195 of 200 Mbps (average 125).
-  NVENC balances the average over the whole session; same with all three codecs. Details: `nvenc-bitrate-reserve.md`.
-- `EncoderBitrateReserve` and FFmpeg patch 0013: a new start of the rate control at a due keyframe. A first version that lowered the
-  average starved the first frames of the next scene and was dropped. Game run on 0.1.7887 good; AMF and Quick Sync not looked at.
-
-### 2026-12-28 - Sensor library refused when marked as downloaded
-
-- Tester (0.1.7169 portable, GTX 1050 Ti, Windows 10): no CPU temperature/power, GPU power/voltage. `sensors.log`: `Bridge reported
-  LibraryLoadFailed`, exit code 2, 0.5 s after launch, elevated. The log had no error code, so the mark is the likely cause, not a
-  proven one; a marked copy reproduces it (`0x80131515`).
-- Fixed: `Assembly.UnsafeLoadFrom`, and the token carries the exception's HRESULT (`overlay-host-telemetry.md`).
-- That card also refuses NVML's power query (`metrics=0xc2`). LibreHardwareMonitor asks the same call, so GPU power probably stays blank.
-
-### 2026-12-27 - Five findings of a review of the commits of 2026-12-27 (branch `fix/december-27-review-findings`)
-
-- All five held against the code. **Written without a build, lint or test run; all of it is still owed, and so is hardware.**
-- Inject prewarm opened the output from the warm-up frame's description. It now gets the frame (`VideoFrameSubmissionDesc`), prepares
-  encoder and shaders, and opens the output only after `ResolveFrameInput` and `WaitForFrameFence`. `AwaitingFrame`: the next warm-up
-  frame is asked. Moving the header write to the first encode was rejected: it costs ~27 ms on a share, in front of tick 1.
-- Screenshot requests: number, status and result are one atomic value (`screenshot_request.h`), ABI 95. A first version with a
-  `Cancelling` status and ownership through the number still let the hook's completion and its worker write past it. A second one
-  let a D3D12 path that had not claimed the request end that of the path that had (`Busy` while its readback ran).
-- `SpeakingSwapchain::PublishIfSpeaking` / `Ended(withdraw)`: end plus withdrawal is one step for a publisher. The Vulkan layer had
-  the same gap as DXGI (`LayerIPC_SwapchainDestroyed`) and uses the same calls.
-- One window, two known sizes: two pictures only if the colours contradict as well, for the captured window and the source alike.
-  Size alone (the first version, captured window only) would split a back buffer that a translation scales.
-- `SdrWhiteLevel`: an answer counts only for the display selection it was asked under.
-
-### 2026-12-27 - Nine findings of a review of everything since 0.1.7169 (branch `fix/release-review-findings`)
-
-- All nine held against the code. **Written without a build or a test run; both are still owed, and so is hardware.**
-- Hook batch: indices into `g_hooks` are held while a batch prepares, so nothing may be erased until its end.
-  `DropRecordOfDepartedImageLocked` runs before it. Regression: `FlowInlineHookReload`.
-- Recording recovery: an existence check whose error reads as "no" is no check. Opening the spool decides.
-- Frame fence: the producer's raw handle value was opened in the encoder's process after a failed duplication. Removed.
-- WGC: frames that arrive while the display is asked for its HDR mode wait in the queue (`WaitingFrames`) instead of
-  being dropped. The review proposed to keep the newest; all are kept, since the question comes every two seconds.
-- Audio stop: a track without a capture of its own is polled while it holds a packet back (`pendingEpochPackets`).
-- Renderer reports: one sequence number per window for all games; `DXGI_PRESENT_TEST` is not counted as a present.
-- HDR reports: a windowless swapchain matches only by a known size. An unknown size (0) was a wildcard, and so was every
-  size below 4096 pixels. Windows of one captured root are still one picture unless their known sizes differ.
-- Thumbnail Refresh: `AgentRefusalCode::NotStarted` tells the route to repeat the flag.
-- Second review of the WGC part: the first version gave a waiting frame up for any failed copy, also for one the budget
-  had refused, judged the frame twice and could not reach the frames of the running callback. See `wgc-capture.md`.
-
-### 2026-12-27 - A reloaded DLL at its old address was never hooked again (overlay gone after HDR on)
-
-- Session `20261227_195808` (0.1.7876, Horizon Zero Dawn Remastered, Streamline replaced by 2.14.16 through the DLL override, 1.x bridge
-  inactive). HDR on in the menu recreated the DLSS-G chain with FG off: one draw, then `no exact queue-ownership proof` until FG resumed 7 s later.
-- `sl.dlss_g.dll` was loaded, unloaded and loaded again at the same base within 10 ms. `InlineHook` kept the first image's record and
-  refused the second (`Identical install request already owned by CE ... live=0`). Without `slHookSwapChainDestroyed`,
-  `IsDlssgCreatingSwapchain` knew no plugin, the registry had no presenter for the chain and `ArmStreamlineNormalRender` refused in silence.
-  The unload order (GTA) had lost its destroy callback the same way.
-- Now the loader notification marks hooked addresses of an unloaded image (`InlineHook::NoteImageUnloaded`, `departed_hook_targets.h`) and
-  the next install there drops the old record, for every hook family. It stays when CE's bytes are still live or the entry carries a foreign
-  jump: an unload can be reported for an image that stays mapped. Deep hooks still need `ForgetUnloadedDeepHook`.
-  The plugin image is remembered apart from its hook, and a refused arming logs `[STREAMLINE NORMAL] not armed`.
-  Regression: `FlowDLSSUnloadOrder.ChainsOfAReloadedPluginKeepTheOverlayWhileFrameGenerationIsOff` (failed at frame 1 before the fix).
-- **Crash while moving HDR sliders: not on CE's stack.** `HorizonZeroDawnRemastered.exe+0x11F481E`, `call [rax+50h]` with rax=0:
-  `ID3D12Resource::GetDesc` on the HUD-less texture in the game's own tag list, already freed. The recorded stack has no CE frame and reaches the
-  thread start; CE holds no reference on 2.x tags. Whether the replaced Streamline files play a part is open.
-- CE wrote no dump: the game's crash reporter calls `ExitProcess(0)`. Exit code 0 now counts when the thread is inside Windows'
-  `UnhandledExceptionFilter`; a catch block that ends in exit(0) still does not.
-- Confirmed on hardware here: `slReflexSetMarker` latency (`source=Reflex/PCL markers`, 37.6 ms). The overlay and dump fixes: **no hardware run yet.**
-
-### 2026-12-27 - Horizon Zero Dawn Remastered: overlay gone after DLSS FG off, latency only estimated
-
-- Session `dlssfgdisappear` (0.1.7874, Streamline 2.2.1, Steam overlay). Both were CE's bugs.
-- **Overlay:** 24 s after DLSS FG off the game dropped its chain, unloaded DLSS-G (`not-deferred reason=no-live-chain`) and created
-  the next chain through `sl.interposer.dll` on a new queue. CE took the interposer on the stack for a Streamline handoff. The
-  presenter registry rightly said `application`, so `ArmStreamlineNormalRender` refused it: one prewarmed draw, then `no exact
-  queue-ownership proof` on every Present. Now `IsGameSwapchainCreatePassedOnByStreamline` (DLSS-G unloaded, its plugin not on the
-  stack, no FidelityFX creator) makes such a create the game's, and the normal return after an explicit DLSS OFF handles it.
-  Regression: `FlowDLSSUnloadOrder.TheGamesChainAfterTheUnloadKeepsTheOverlay`.
-- **Latency:** `slPCLSetMarker` does not exist in 2.2.1 (result 31); the game asked for `slReflexSetMarker`, which CE only logged as
-  unhandled. Regression: `FlowDLSS.Markers*`.
-- Found on the way: `NvAPI_D3D_GetLatency` held 64 valid frames all along, in Unix-epoch microseconds. Its newest marker was 7 to
-  52 ms ahead of the log clock in four sessions, so converting it with the system time would give wrong latencies. The probe line
-  now says `qpcClock=`. Open: games that send markers to NVAPI directly need `NvAPI_D3D_SetLatencyMarker` observed instead.
-- **No hardware run yet.**

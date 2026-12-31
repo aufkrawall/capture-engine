@@ -98,6 +98,8 @@ typedef HRESULT(STDMETHODCALLTYPE* PFN_Present1)(IDXGISwapChain*, UINT, UINT, co
 
 typedef HRESULT(STDMETHODCALLTYPE* PFN_ResizeBuffers)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
 
+typedef HRESULT(STDMETHODCALLTYPE* PFN_SetFullscreenState)(IDXGISwapChain*, BOOL, IDXGIOutput*);
+
 typedef HRESULT(STDMETHODCALLTYPE* PFN_ResizeBuffers1)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT,
                                                        const UINT*, IUnknown* const*);
 
@@ -565,6 +567,12 @@ HRESULT STDMETHODCALLTYPE DetourResizeBuffers1ReconcileOnly(IDXGISwapChain* pSwa
                                                             UINT Height, DXGI_FORMAT NewFormat, UINT SwapChainFlags,
                                                             const UINT* pCreationNodeMask,
                                                             IUnknown* const* ppPresentQueue);
+// Native SetFullscreenState body boundary: unwraps a CE-wrapped pTarget before it
+// reaches real DXGI, for raw chains too (no wrapper hop on that path). The chain
+// pointer is forwarded untouched. Trampoline published before the patch goes live.
+extern PFN_SetFullscreenState dxgi_shared_oSetFullscreenStateUnwrap;
+HRESULT STDMETHODCALLTYPE DetourSetFullscreenStateUnwrapOnly(IDXGISwapChain* pSwapChain, BOOL Fullscreen,
+                                                             IDXGIOutput* pTarget);
 }
 
 namespace DXGIShared {

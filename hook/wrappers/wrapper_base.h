@@ -47,9 +47,16 @@ static const GUID IID_CWrapD3D11Device = {0xe5f67890, 0xabcd, 0xef12, {0x34, 0x5
 // {F6789012-BCDE-F123-4567-890123456789}
 static const GUID IID_CWrapD3D10Device = {0xf6789012, 0xbcde, 0xf123, {0x45, 0x67, 0x89, 0x01, 0x23, 0x45, 0x67, 0x89}};
 
+// {B1C2D3E4-F5A6-7890-ABCD-EF1234567890}
+static const GUID IID_CWrapDXGIOutput = {0xb1c2d3e4, 0xf5a6, 0x7890, {0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x90}};
+
 // Interface for unwrapping
 struct ICWrapDXGIAdapter : public IUnknown {
     virtual IDXGIAdapter* GetReal() = 0;
+};
+
+struct ICWrapDXGIOutput : public IUnknown {
+    virtual IDXGIOutput* GetReal() = 0;
 };
 
 // Generic unwrapping helper
@@ -63,6 +70,8 @@ inline T* DeWrap(T* p) {
     // - IID_CWrapD3D11Device      -> returns real ID3D11Device*
     // - IID_CWrapD3D12CommandQueue-> returns real ID3D12CommandQueue*
     // - IID_CWrapDXGIAdapter      -> returns ICWrapDXGIAdapter wrapper interface;
+    //                                real pointer is retrieved via GetReal()
+    // - IID_CWrapDXGIOutput       -> returns ICWrapDXGIOutput wrapper interface;
     //                                real pointer is retrieved via GetReal()
     // - Other IID_CWrap* markers may intentionally return wrappers.
     //
@@ -88,6 +97,15 @@ inline T* DeWrap(T* p) {
     if (SUCCEEDED(p->QueryInterface(IID_CWrapDXGIAdapter, (void**)&pAdapterWrap)) && pAdapterWrap) {
         void* pRealVoid = static_cast<void*>(pAdapterWrap->GetReal());
         pAdapterWrap->Release();
+        if (pRealVoid) {
+            return static_cast<T*>(pRealVoid);
+        }
+    }
+
+    ICWrapDXGIOutput* pOutputWrap = nullptr;
+    if (SUCCEEDED(p->QueryInterface(IID_CWrapDXGIOutput, (void**)&pOutputWrap)) && pOutputWrap) {
+        void* pRealVoid = static_cast<void*>(pOutputWrap->GetReal());
+        pOutputWrap->Release();
         if (pRealVoid) {
             return static_cast<T*>(pRealVoid);
         }

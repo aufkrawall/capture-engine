@@ -73,6 +73,10 @@ HRESULT RunCreateSwapChainForHwndEntrySemantics(PFN_CreateSwapChainForHwnd origi
                                                 IUnknown* pDevice, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1* pDesc,
                                                 const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFDesc, IDXGIOutput* pOut,
                                                 IDXGISwapChain1** ppSC) {
+// Never forward a CE-wrapped IDXGIOutput into the real factory chain below: real DXGI calls
+// vtable slots beyond the wrapper's implemented interface set and crashes (fullscreen
+// switching with foreign overlays active). Foreign/raw outputs and null pass DeWrap unchanged.
+pOut = DeWrap(pOut);
 if (HookIsShuttingDown()) {
     if (original)
         return original(pThis, pDevice, hWnd, pDesc, pFDesc, pOut, ppSC);
@@ -307,6 +311,9 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
 
 DXGIShared::NoteSwapChainCreated(hr, ppSC ? *ppSC : nullptr);
 if (SUCCEEDED(hr) && ppSC && *ppSC) {
+    // Real chain witness for the native SetFullscreenState body unwrap (raw chain
+    // + wrapped output must never reach real DXGI unsanitized).
+    DXGIShared::InstallFullscreenStateUnwrapHook(*ppSC, "CreateSwapChainForHwnd INLINE");
     if (NotePresentInterposerPrivateSwapchainCreate("CreateSwapChainForHwnd INLINE", callerAddress, *ppSC, pDevice)) {
         return hr;
     }
@@ -452,6 +459,9 @@ HRESULT hr = original(pThis, pDevice, pDescToUse, ppSwapChain);
 ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(descriptorDecision.waitableObjectRequested, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                            "DetourCreateSwapChainGlobal");
 DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
+if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+    DXGIShared::InstallFullscreenStateUnwrapHook(*ppSwapChain, "DetourCreateSwapChainGlobal");
+}
 
 if (FAILED(hr)) {
     static std::atomic<int> s_createFailureLogCount{0};
@@ -572,6 +582,9 @@ return hr;
 
 // Detour for global CreateSwapChainForHwnd hook
 HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwndGlobal(IDXGIFactory2* pThis, IUnknown* pDevice, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1* pDesc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFDesc, IDXGIOutput* pOut, IDXGISwapChain1** ppSC) {
+// Same output-unwrap contract as RunCreateSwapChainForHwndEntrySemantics: a CE-wrapped
+// IDXGIOutput must not reach real DXGI through this entry either.
+pOut = DeWrap(pOut);
 // CRITICAL: Pass through during shutdown
 if (HookIsShuttingDown()) {
     if (dx12_hook_oCreateSwapChainForHwndGlobal)
@@ -648,6 +661,9 @@ HRESULT hr = dx12_hook_oCreateSwapChainForHwndGlobal(pThis, pDevice, hWnd, pDesc
 ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(descriptorDecision.waitableObjectRequested, hr, ppSC ? *ppSC : nullptr,
                                                            "DetourCreateSwapChainForHwndGlobal");
 DXGIShared::NoteSwapChainCreated(hr, ppSC ? *ppSC : nullptr);
+if (SUCCEEDED(hr) && ppSC && *ppSC) {
+    DXGIShared::InstallFullscreenStateUnwrapHook(*ppSC, "DetourCreateSwapChainForHwndGlobal");
+}
 
 if (ce::dx12_overlay_policy::ShouldSkipGlobalCreateSwapchainForHwndSideEffectsAfterInlineForward(
         inlineSideEffectGuard.InlineHandledForwardedCall())) {

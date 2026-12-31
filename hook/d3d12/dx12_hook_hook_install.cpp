@@ -727,6 +727,10 @@ if (SUCCEEDED(hr) && pSwapChain) {
     // the application creates its own. That ordering is what lets the creation
     // path decide, rather than assume, whether it may add the waitable object.
     DXGIShared::InstallResizeReconciliationHooks(pSwapChain, "DX12 temp swapchain bootstrap");
+    // Same ordering argument as the resize claim: establish the native
+    // SetFullscreenState unwrap on the bootstrap chain before the application
+    // creates its own, so raw chains are covered from the start.
+    DXGIShared::InstallFullscreenStateUnwrapHook(pSwapChain, "DX12 temp swapchain bootstrap");
     pSwapChain->Release();
 } else {
     HookLog("DX12: Failed to create temp swapchain (hr=0x%08lX)", hr);

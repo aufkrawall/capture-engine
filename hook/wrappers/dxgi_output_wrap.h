@@ -18,12 +18,12 @@ class CWrapDXGIAdapter;
  * Ensures that GetParent() returns our DXGI Adapter Wrapper
  * instead of the Real DXGI Adapter.
  */
-class CWrapDXGIOutput : public IDXGIOutput6 {
+class CWrapDXGIOutput : public IDXGIOutput6, public ICWrapDXGIOutput {
 public:
     CWrapDXGIOutput(IDXGIOutput* pReal, CWrapDXGIAdapter* pAdapterWrapper);
     virtual ~CWrapDXGIOutput();
 
-    IDXGIOutput* GetReal() const {
+    IDXGIOutput* GetReal() override {
         return m_pReal;
     }
 

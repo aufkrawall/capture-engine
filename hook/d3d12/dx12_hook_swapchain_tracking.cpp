@@ -327,6 +327,10 @@ if (!pSwapChain) {
     return;
 }
 
+// Late-attach witness: a chain that predates the injection still gets the native
+// SetFullscreenState body unwrap the first time CE meets it here.
+DXGIShared::InstallFullscreenStateUnwrapHook(pSwapChain, source);
+
 HookLogImportant("DX12: Refreshing Present hook path via %s swapchain %p", source ? source : "real", pSwapChain);
 {
     const auto& gfx = GetActiveGraphicsConfig();
@@ -431,6 +435,9 @@ ce::swapchain_lifetime_witness::Watch(pSwapChain, hWnd);
 // assertion crashes when our proactive pre-check destroyed SCs that UE5's
 // deferred viewport code still referenced).
 HRESULT STDMETHODCALLTYPE DeepHookCreateSwapChainForHwnd(IDXGIFactory2* pThis, IUnknown* pDevice, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1* pDesc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFDesc, IDXGIOutput* pOut, IDXGISwapChain1** ppSC) {
+// Same output-unwrap contract as the entry detours: a CE-wrapped IDXGIOutput must not
+// reach real DXGI through the deep hook either (it intercepts ALL callers).
+pOut = DeWrap(pOut);
 if (HookIsShuttingDown()) {
     if (dx12_hook_s_deepHookTrampoline)
         return dx12_hook_s_deepHookTrampoline(pThis, pDevice, hWnd, pDesc, pFDesc, pOut, ppSC);
@@ -740,6 +747,9 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
 }
 
 DXGIShared::NoteSwapChainCreated(hr, ppSC ? *ppSC : nullptr);
+if (SUCCEEDED(hr) && ppSC && *ppSC) {
+    DXGIShared::InstallFullscreenStateUnwrapHook(*ppSC, "DeepHookCreateSwapChainForHwnd");
+}
 // Post-track: record the new swapchain for future reactive recovery
 if (SUCCEEDED(hr) && ppSC && *ppSC && hWnd) {
     if (callerFromThirdPartyOverlay) {
