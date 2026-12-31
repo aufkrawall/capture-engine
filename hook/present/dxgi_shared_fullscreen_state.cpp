@@ -50,12 +50,14 @@ HRESULT STDMETHODCALLTYPE DetourSetFullscreenStateUnwrapOnly(IDXGISwapChain* pSw
         return DXGI_ERROR_INVALID_CALL;
     }
     if (IsProcessTerminating()) {
-        // True process teardown (DllMain DLL_PROCESS_DETACH): do not QI a possibly
-        // foreign output under the loader lock; forward exactly what the caller gave
-        // us. Ordinary host disconnection only sets the hook-shutdown flag
-        // (RequestHookShutdown in DeactivateHookRuntimeAndWaitForHost) while the game
-        // keeps running - that window must STILL unwrap, or the dormant runtime
-        // reintroduces the exact crash this detour exists to prevent.
+        // True process teardown (set by DllMain DLL_PROCESS_DETACH with
+        // lpReserved!=NULL, the module's std::atexit handler, or the dynamic-detach
+        // path in main_dllmain.cpp): do not QI a possibly foreign output under the
+        // loader lock; forward exactly what the caller gave us. Ordinary host
+        // disconnection only sets the hook-shutdown flag (RequestHookShutdown in
+        // DeactivateHookRuntimeAndWaitForHost) while the game keeps running - that
+        // window must STILL unwrap, or the dormant runtime reintroduces the exact
+        // crash this detour exists to prevent.
         return original(pSwapChain, Fullscreen, pTarget);
     }
     // Only the output is unwrapped; the chain pointer goes down untouched, so raw
