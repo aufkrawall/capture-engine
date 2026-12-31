@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <string>
 
+#include "hook/present/dxgi_shared_internal.h"
+#include "hook/present/fullscreen_state_unwrap_policy.h"
 #include "hook/wrappers/wrapper_base.h"
 #include "source_fragment_reader.h"
 
@@ -13,10 +15,17 @@
 // Real DXGI then called vtable slot +0x84 (beyond the wrapper's implemented
 // interface set) and executed the IDXGIOutput6 type-name string as code.
 //
-// The fix adds an IID_CWrapDXGIOutput marker + ICWrapDXGIOutput accessor to the
-// DeWrap contract and unwraps every path where an output can flow into real DXGI.
-// These tests pin the contract (pointer identity, reference balance) and the
-// wiring of every forwarding site.
+// Round 1 added the IID_CWrapDXGIOutput marker + ICWrapDXGIOutput accessor to the
+// DeWrap contract and unwrapped every wrapper/factory/detour hop. Review round 2
+// found the remaining hole: a game can hold a RAW chain (D3D10 compatibility
+// mode, preserved identity below a foreign chain, FG bypass) plus a wrapped
+// output and call SetFullscreenState directly on the raw chain - no CE wrapper
+// hop exists there. DetourSetFullscreenStateUnwrapOnly now sits on the native
+// DXGI body below any foreign entry patch (fullscreen_state_unwrap_policy.h) and
+// unwraps only pTarget, preserving raw chain identity and the foreign chain
+// order. The Streamline bridge hooks were reverted in round 2: target goes by
+// value to the plugin callbacks, so unwrapping there cannot change the
+// interposer's native call - the native boundary above is what covers it.
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -288,7 +297,138 @@ TEST(DxgiOutputUnwrapSourceTest, VulkanFifoFactoryDetoursUnwrapRestrictToOutput)
     EXPECT_EQ(3u, CountOccurrences(cpp, "DeWrap(restrictToOutput)"));
 }
 
-TEST(DxgiOutputUnwrapSourceTest, StreamlineBridgeUnwrapsTheFullscreenTarget) {
-    const std::string cpp = ReadProjectSource("hook/streamline/streamline_bridge_present.cpp");
-    EXPECT_EQ(2u, CountOccurrences(cpp, "DeWrap(target)")) << "SetFullscreenState pre and post hooks";
+// ---------------------------------------------------------------------------
+// Review round 2, finding 1: the native body boundary for raw chains.
+// ---------------------------------------------------------------------------
+
+namespace {
+// Records what the native detour forwarded; stands in for the real DXGI body.
+struct RecordedFullscreenCall {
+    IDXGISwapChain* chain = nullptr;
+    BOOL fullscreen = FALSE;
+    IDXGIOutput* target = nullptr;
+    int count = 0;
+};
+RecordedFullscreenCall g_recordedFullscreen;
+
+HRESULT STDMETHODCALLTYPE FakeOriginalSetFullscreenState(IDXGISwapChain* chain, BOOL fullscreen, IDXGIOutput* target) {
+    g_recordedFullscreen.chain = chain;
+    g_recordedFullscreen.fullscreen = fullscreen;
+    g_recordedFullscreen.target = target;
+    ++g_recordedFullscreen.count;
+    return S_OK;
+}
+
+// The detour forwards the chain pointer without dereferencing it, so a sentinel
+// address stands in for the raw chain object and makes identity preservation
+// directly assertable.
+char g_rawChainStorage;
+IDXGISwapChain* RawChainSentinel() {
+    return reinterpret_cast<IDXGISwapChain*>(&g_rawChainStorage);
+}
+}  // namespace
+
+TEST(DxgiOutputUnwrapTest, NativeBodyDetourUnwrapsTargetForRawChain) {
+    // The round-2 finding's scenario: the game holds a RAW chain plus a wrapped
+    // output and calls SetFullscreenState directly on the raw chain. Without the
+    // native body detour this reaches real DXGI unsanitized and crashes; with it
+    // the chain pointer goes down untouched and only the output is unwrapped.
+    FakeForeignOutput real;
+    FakeCeOutputWrapper wrapper(static_cast<IDXGIOutput*>(&real));
+    const LONG wrapperRefsBefore = wrapper.Refs();
+    const LONG realRefsBefore = real.Refs();
+
+    DXGIShared::dxgi_shared_oSetFullscreenStateUnwrap = &FakeOriginalSetFullscreenState;
+    g_recordedFullscreen = RecordedFullscreenCall{};
+    const HRESULT hr = DXGIShared::DetourSetFullscreenStateUnwrapOnly(RawChainSentinel(), TRUE,
+                                                                     static_cast<IDXGIOutput*>(&wrapper));
+    DXGIShared::dxgi_shared_oSetFullscreenStateUnwrap = nullptr;
+
+    EXPECT_HRESULT_SUCCEEDED(hr);
+    EXPECT_EQ(1, g_recordedFullscreen.count);
+    EXPECT_EQ(RawChainSentinel(), g_recordedFullscreen.chain)
+        << "raw chain identity must be preserved - the detour never substitutes the chain pointer";
+    EXPECT_EQ(TRUE, g_recordedFullscreen.fullscreen);
+    EXPECT_EQ(static_cast<IDXGIOutput*>(&real), g_recordedFullscreen.target)
+        << "the wrapped output must be unwrapped at the native body boundary";
+    EXPECT_EQ(wrapperRefsBefore, wrapper.Refs()) << "marker QI AddRef and caller Release must balance to net zero";
+    EXPECT_EQ(realRefsBefore, real.Refs()) << "the returned real pointer is borrowed; the detour must not AddRef it";
+}
+
+TEST(DxgiOutputUnwrapTest, NativeBodyDetourPassesForeignAndNullTargetsThrough) {
+    FakeForeignOutput foreign;
+    const LONG refsBefore = foreign.Refs();
+    DXGIShared::dxgi_shared_oSetFullscreenStateUnwrap = &FakeOriginalSetFullscreenState;
+
+    g_recordedFullscreen = RecordedFullscreenCall{};
+    EXPECT_HRESULT_SUCCEEDED(DXGIShared::DetourSetFullscreenStateUnwrapOnly(RawChainSentinel(), FALSE,
+                                                                            static_cast<IDXGIOutput*>(&foreign)));
+    EXPECT_EQ(static_cast<IDXGIOutput*>(&foreign), g_recordedFullscreen.target);
+    EXPECT_EQ(refsBefore, foreign.Refs());
+
+    g_recordedFullscreen = RecordedFullscreenCall{};
+    EXPECT_HRESULT_SUCCEEDED(DXGIShared::DetourSetFullscreenStateUnwrapOnly(RawChainSentinel(), TRUE, nullptr));
+    EXPECT_EQ(nullptr, g_recordedFullscreen.target);
+
+    DXGIShared::dxgi_shared_oSetFullscreenStateUnwrap = nullptr;
+}
+
+TEST(DxgiOutputUnwrapTest, NativeBodyDetourFailsClosedWithoutPredecessor) {
+    DXGIShared::dxgi_shared_oSetFullscreenStateUnwrap = nullptr;
+    EXPECT_EQ(DXGI_ERROR_INVALID_CALL,
+              DXGIShared::DetourSetFullscreenStateUnwrapOnly(RawChainSentinel(), TRUE, nullptr));
+}
+
+TEST(DxgiOutputUnwrapTest, BodyHookSitePolicyKeepsForeignEntryOrder) {
+    using ce::fullscreen_state_unwrap::ChooseSiteAfterBodyHookRefused;
+    using ce::fullscreen_state_unwrap::Site;
+    // Body hook refused with an overlay loaded: CE takes NO site rather than
+    // fight the overlay for its entry (the Talos resize lesson).
+    EXPECT_EQ(Site::kNone, ChooseSiteAfterBodyHookRefused(true));
+    // No overlay loaded: the entry prepend is the fallback.
+    EXPECT_EQ(Site::kEntry, ChooseSiteAfterBodyHookRefused(false));
+}
+
+TEST(DxgiOutputUnwrapSourceTest, NativeBodyDetourUnwrapsOnlyTheTarget) {
+    const std::string cpp = ReadProjectSource("hook/present/dxgi_shared_fullscreen_state.cpp");
+    // The raw-chain regression: without this detour a raw chain plus a wrapped
+    // output reaches real DXGI unsanitized (no wrapper hop exists on that path).
+    EXPECT_NE(std::string::npos, cpp.find("original(pSwapChain, Fullscreen, DeWrap(pTarget))"))
+        << "the native body detour must unwrap pTarget and forward the chain pointer untouched";
+    EXPECT_EQ(0u, CountOccurrences(cpp, "DeWrap(pSwapChain)"))
+        << "the chain pointer must never be unwrapped or substituted";
+    EXPECT_NE(std::string::npos, cpp.find("IsShuttingDown()"))
+        << "loader-lock teardown must forward without QI-ing a possibly foreign output";
+    EXPECT_NE(std::string::npos, cpp.find("DXGI_ERROR_INVALID_CALL"))
+        << "the detour must fail closed when no predecessor was published";
+}
+
+TEST(DxgiOutputUnwrapSourceTest, NativeBodyInstallerFollowsTheResizeClaimPattern) {
+    const std::string cpp = ReadProjectSource("hook/present/dxgi_shared_fullscreen_state.cpp");
+    EXPECT_NE(std::string::npos, cpp.find("InstallDeepHookPublishedWithRetry"))
+        << "the body hook goes below any foreign entry patch, preserving the foreign chain order";
+    EXPECT_NE(std::string::npos, cpp.find("IsAddressInsideSystemDXGI"))
+        << "a slot owned by another component (or a CE wrapper vtable) must be refused";
+    EXPECT_NE(std::string::npos, cpp.find("kSetFullscreenStateSlot = 10"));
+    EXPECT_NE(std::string::npos, cpp.find("ChooseSiteAfterBodyHookRefused"));
+    EXPECT_NE(std::string::npos, cpp.find("s_fullscreenStateHookedVTable"))
+        << "one process-wide claim; later witnesses early-out on the latched vtable";
+}
+
+TEST(DxgiOutputUnwrapSourceTest, NativeBodyInstallerIsWitnessedAtEveryRealChainSite) {
+    EXPECT_EQ(1u, CountOccurrences(ReadProjectSource("hook/wrappers/dxgi_factory_wrap.cpp"),
+                                   "InstallFullscreenStateUnwrapHook("));
+    EXPECT_EQ(3u, CountOccurrences(ReadProjectSource("hook/wrappers/wrapper_hooks_devices.cpp"),
+                                   "InstallFullscreenStateUnwrapHook("));
+    EXPECT_EQ(3u, CountOccurrences(ReadProjectSource("hook/d3d11/dx11_hook_detours.cpp"),
+                                   "InstallFullscreenStateUnwrapHook("));
+    EXPECT_EQ(1u, CountOccurrences(ReadProjectSource("hook/d3d12/dx12_hook_hook_install.cpp"),
+                                   "InstallFullscreenStateUnwrapHook("));
+    EXPECT_EQ(3u, CountOccurrences(ReadProjectSource("hook/d3d12/dx12_hook_swapchain_create.cpp"),
+                                   "InstallFullscreenStateUnwrapHook("));
+    EXPECT_EQ(2u, CountOccurrences(ReadProjectSource("hook/d3d12/dx12_hook_swapchain_tracking.cpp"),
+                                   "InstallFullscreenStateUnwrapHook("));
+    EXPECT_EQ(1u, CountOccurrences(ReadProjectSource("hook/present/dxgi_shared_detail/types_and_state.h"),
+                                   "InstallFullscreenStateUnwrapHook("))
+        << "the installer declaration";
 }
