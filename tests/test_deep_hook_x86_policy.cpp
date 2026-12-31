@@ -7,8 +7,11 @@
 
 namespace {
 using ce::deep_hook_x86::BuildPatch;
+using ce::deep_hook_x86::BuildStub;
+using ce::deep_hook_x86::IsDisplacedRangeStubSafe;
 using ce::deep_hook_x86::PatchSize;
 using ce::deep_hook_x86::PrologUndo;
+using ce::deep_hook_x86::StubSize;
 using ce::deep_hook_x86::TryAnalyzeProlog;
 
 // Prologues read from SysWOW64\dxgi.dll 10.0.26100.9711 (session 20261017_000225).
@@ -113,8 +116,11 @@ TEST(DeepHookX86PolicyTest, AcceptsTheObservedPushImm32MovEaxShape) {
     ASSERT_TRUE(TryAnalyzeProlog(kSetFullscreenState, 10, &undo));
     EXPECT_EQ(undo.kind, PrologUndo::Kind::kPushImm32MovEax);
     EXPECT_FALSE(undo.framePointerOnly);
-    // add esp,4 (3 bytes) + jmp rel32 (5 bytes).
-    EXPECT_EQ(PatchSize(undo), 8);
+    // Review round 4 layout: the inline patch is ONLY the five-byte jmp to the
+    // out-of-line stub (the undo lives in the stub), so the displaced range is
+    // exactly the call and the helper's return site at +15 is never covered.
+    EXPECT_EQ(PatchSize(undo), 5);
+    EXPECT_EQ(StubSize(undo), 8);  // add esp,4 (3) + jmp rel32 (5), out of line
 }
 
 TEST(DeepHookX86PolicyTest, RefusesTheObservedBytesOutsideTheNarrowShape) {
@@ -136,19 +142,77 @@ TEST(DeepHookX86PolicyTest, RefusesTheObservedBytesOutsideTheNarrowShape) {
     EXPECT_FALSE(TryAnalyzeProlog(kSetColorSpace1, 8, &undo));
 }
 
-TEST(DeepHookX86PolicyTest, PatchUndoesPushImm32WithAddEsp4ThenJumps) {
-    unsigned char patch[16] = {};
+TEST(DeepHookX86PolicyTest, EntryPatchIsBareJumpToStubAndNeverCoversTheReturnSite) {
+    // Review round 4 invariant, byte level: for the observed prologue the resume
+    // offset is +10, the call rel32 occupies [10,15) and the helper's original
+    // return site is +15. The entry patch must be ONLY the five-byte jmp to the
+    // out-of-line stub, so the patch range [10,15) ends exactly AT the return
+    // site and never covers it.
     PrologUndo undo;
     ASSERT_TRUE(TryAnalyzeProlog(kSetFullscreenState, 10, &undo));
-    // Stack arithmetic: `push imm32` did esp -= 4, so `add esp,4` returns esp to the
-    // caller's return address; the detour is then entered as if called directly.
-    ASSERT_TRUE(BuildPatch(undo, 0x2FD30u + 10u, 0x1BB01340u, 8, patch, sizeof(patch)));
-    EXPECT_EQ(patch[0], 0x83);
-    EXPECT_EQ(patch[1], 0xC4);
-    EXPECT_EQ(patch[2], 0x04);
-    EXPECT_EQ(patch[3], 0xE9);
-    // jmp rel32 is relative to the instruction after it: patchAddress + 3 + 5.
-    EXPECT_EQ(ReadRel(patch + 4), 0x1BB01340u - (0x2FD30u + 10u + 8u));
+    EXPECT_EQ(PatchSize(undo), 5);
+    const uint32_t resumeAddress = 0x2FD30u + 10u;   // dxgi+0x2FD30 + resume offset
+    const uint32_t returnSite = resumeAddress + 5u;   // +15: the helper's return site
+    const uint32_t stubAddress = 0x70000000u;         // representative stub page
+    unsigned char patch[16] = {};
+    ASSERT_TRUE(BuildPatch(undo, resumeAddress, stubAddress, 5, patch, sizeof(patch)));
+    EXPECT_EQ(patch[0], 0xE9);
+    EXPECT_EQ(ReadRel(patch + 1), stubAddress - (resumeAddress + 5u));
+    // The displaced range is exactly the call: [resume, resume+5) = [10,15).
+    // resume+displaceSize == returnSite, so the return site is the first byte
+    // AFTER the patch range - never overwritten.
+    EXPECT_EQ(resumeAddress + 5u, returnSite);
+    EXPECT_TRUE(IsDisplacedRangeStubSafe(undo, kSetFullscreenState + 10, 5));
+    // Suspended-thread scenario (hand-traced; no threads in a unit test): a thread
+    // suspended inside the helper has IP in the helper (outside [10,15), so
+    // ThreadQuiescence::IsRangeSafe passes it) and the return address +15 on its
+    // stack. It resumes, the helper rets to +15, and +15 is intact original code -
+    // the round-3 layout overwrote [10,18) including +15 with patch bytes, which is
+    // the corruption this layout removes. The trampoline jumps back to +15 as well
+    // (continueAddress = resume + displaceSize), so the detour path executes the
+    // same intact instruction with the same stack shape (the re-pushed imm32 slot).
+}
+
+TEST(DeepHookX86PolicyTest, StubUndoesPushImm32ThenJumpsToDetour) {
+    // The stub is reached by the entry patch's bare jmp (a jmp pushes nothing), so
+    // on stub entry esp points at the pushed imm32 slot with the caller's return
+    // address at +4. `add esp,4` restores the entry state, then `jmp rel32` enters
+    // the detour as if called directly - the same contract the round-3 inline undo
+    // provided, now out of line.
+    PrologUndo undo;
+    ASSERT_TRUE(TryAnalyzeProlog(kSetFullscreenState, 10, &undo));
+    EXPECT_EQ(StubSize(undo), 8);
+    unsigned char stub[16] = {};
+    const uint32_t stubAddress = 0x70000000u;
+    const uint32_t detourAddress = 0x1BB01340u;
+    ASSERT_TRUE(BuildStub(undo, stubAddress, detourAddress, stub, sizeof(stub)));
+    EXPECT_EQ(stub[0], 0x83);
+    EXPECT_EQ(stub[1], 0xC4);
+    EXPECT_EQ(stub[2], 0x04);
+    EXPECT_EQ(stub[3], 0xE9);
+    // jmp at stub+3 ends at stub+8: rel = detour - (stubAddress + 8).
+    EXPECT_EQ(ReadRel(stub + 4), detourAddress - (stubAddress + 8u));
+    // No stub for frame-pointer kinds (their undo stays inline, byte-for-byte).
+    PrologUndo frameUndo;
+    EXPECT_EQ(StubSize(frameUndo), 0);
+    EXPECT_FALSE(BuildStub(frameUndo, stubAddress, detourAddress, stub, sizeof(stub)));
+}
+
+TEST(DeepHookX86PolicyTest, StubGateRefusesNonCallDisplacedRanges) {
+    PrologUndo undo;
+    ASSERT_TRUE(TryAnalyzeProlog(kSetFullscreenState, 10, &undo));
+    // Exactly the five-byte near call at the resume offset: accepted.
+    EXPECT_TRUE(IsDisplacedRangeStubSafe(undo, kSetFullscreenState + 10, 5));
+    // A wider displaced range would cover the return site: refused.
+    EXPECT_FALSE(IsDisplacedRangeStubSafe(undo, kSetFullscreenState + 10, 8));
+    // Not a near call at the resume offset (e.g. an indirect call, whose return
+    // site would fall inside a wider patch): refused.
+    const unsigned char indirectCall[] = {0xFF, 0xD0, 0x90, 0x90, 0x90};
+    EXPECT_FALSE(IsDisplacedRangeStubSafe(undo, indirectCall, 5));
+    // Frame-pointer kinds are never gated (no stub, inline undo unchanged).
+    PrologUndo frameUndo;
+    EXPECT_TRUE(IsDisplacedRangeStubSafe(frameUndo, indirectCall, 8));
+    EXPECT_TRUE(IsDisplacedRangeStubSafe(frameUndo, nullptr, 0));
 }
 
 TEST(DeepHookX86PolicyTest, Rel32FixupLandsTheDisplacedCallOnItsAbsoluteTarget) {

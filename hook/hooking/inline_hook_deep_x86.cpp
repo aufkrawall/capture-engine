@@ -107,6 +107,19 @@ void* InstallDeepHookImplX86(void* target, void* wrapperFn, TrampolinePublisher 
                          target, resumeOffset, resumeOffset + displaceSize, kDiskBytes);
         return nullptr;
     }
+    // Review round 4 (return-site preservation): for kPushImm32MovEax the inline patch
+    // must cover ONLY the five-byte call at the resume offset, replaced by a bare jmp
+    // to the out-of-line stack-undo stub - so the helper's original return site right
+    // after the call is never overwritten. A thread suspended inside that helper has
+    // its IP outside the patch range (ThreadQuiescence::IsRangeSafe passes it) and
+    // resumes by returning to intact original code. Any other displaced shape keeps
+    // the strict refusal and the caller's fallback.
+    if (!ce::deep_hook_x86::IsDisplacedRangeStubSafe(undo, resumeCode, displaceSize)) {
+        HookLogImportant("DeepHook(x86): Displaced range at %p+%d is not the single five-byte call the out-of-line "
+                         "stub layout requires - refusing, keeping the caller's fallback",
+                         target, resumeOffset);
+        return nullptr;
+    }
 
     uint8_t* trampoline = AllocateWritableTrampolinePage(nullptr);
     if (!trampoline) {
@@ -159,12 +172,42 @@ void* InstallDeepHookImplX86(void* target, void* wrapperFn, TrampolinePublisher 
         return nullptr;
     }
 
+    // Out-of-line stack-undo stub (kPushImm32MovEax only): the entry patch is a bare
+    // jmp to this stub; the stub applies the stack undo and jumps to the detour.
+    // Separate page, finalized RX with the stub start as the CFG entrypoint; retained
+    // on removal like the trampoline (a foreign saved chain may still hold the
+    // patched entry bytes and jump through them). On install rollback the patch was
+    // never written, so nothing can reference the stub and the page is freed.
+    uint8_t* stubPage = nullptr;
+    uint32_t jumpTargetAddress = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(wrapperFn));
+    if (undo.kind == ce::deep_hook_x86::PrologUndo::Kind::kPushImm32MovEax) {
+        stubPage = AllocateWritableTrampolinePage(nullptr);
+        if (!stubPage) {
+            HookLog("DeepHook(x86): Failed to allocate stub memory");
+            VirtualFree(trampoline, 0, MEM_RELEASE);
+            return nullptr;
+        }
+        std::memset(stubPage, 0xCC, TRAMPOLINE_POOL_SIZE);
+        const uint32_t stubAddress = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(stubPage));
+        if (!ce::deep_hook_x86::BuildStub(undo, stubAddress, jumpTargetAddress, stubPage, TRAMPOLINE_POOL_SIZE) ||
+            !FinalizeExecutableTrampoline(stubPage, TRAMPOLINE_POOL_SIZE, stubPage,
+                                          static_cast<size_t>(ce::deep_hook_x86::StubSize(undo)))) {
+            HookLogImportant("DeepHook(x86): Stub build/finalization failed");
+            VirtualFree(stubPage, 0, MEM_RELEASE);
+            VirtualFree(trampoline, 0, MEM_RELEASE);
+            return nullptr;
+        }
+        jumpTargetAddress = stubAddress;
+    }
+
     uint8_t patch[kDiskBytes];
     if (!ce::deep_hook_x86::BuildPatch(undo, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(resumeCode)),
-                                       static_cast<uint32_t>(reinterpret_cast<uintptr_t>(wrapperFn)), displaceSize,
-                                       patch, kDiskBytes)) {
+                                       jumpTargetAddress, displaceSize, patch, kDiskBytes)) {
         HookLog("DeepHook(x86): Patch does not fit the %d displaced bytes", displaceSize);
         VirtualFree(trampoline, 0, MEM_RELEASE);
+        if (stubPage) {
+            VirtualFree(stubPage, 0, MEM_RELEASE);
+        }
         return nullptr;
     }
 
@@ -180,6 +223,9 @@ void* InstallDeepHookImplX86(void* target, void* wrapperFn, TrampolinePublisher 
     } catch (...) {
         HookLogImportant("DeepHook(x86): Could not allocate ownership record for target %p", target);
         VirtualFree(trampoline, 0, MEM_RELEASE);
+        if (stubPage) {
+            VirtualFree(stubPage, 0, MEM_RELEASE);
+        }
         return nullptr;
     }
     if (publisher)
@@ -225,17 +271,21 @@ void* InstallDeepHookImplX86(void* target, void* wrapperFn, TrampolinePublisher 
             HookLogImportant("DeepHook(x86): Retaining rolled-back published trampoline %p", trampoline);
         else
             VirtualFree(trampoline, 0, MEM_RELEASE);
+        // The patch was never written, so nothing can reference the stub page.
+        if (stubPage) {
+            VirtualFree(stubPage, 0, MEM_RELEASE);
+        }
         return nullptr;
     }
     g_deepHooks.back().installed = true;
     const char* const undoName = undo.kind == ce::deep_hook_x86::PrologUndo::Kind::kPushImm32MovEax
-                                     ? "add esp,4"
+                                     ? "add esp,4 (out-of-line stub)"
                                      : (undo.framePointerOnly ? "pop ebp" : "mov esp,ebp; pop ebp");
-    HookLogImportant("DeepHook(x86): Installed at %p+%d (undo=%s displaced=%d trampoline=%p continues=%p, "
+    HookLogImportant("DeepHook(x86): Installed at %p+%d (undo=%s displaced=%d trampoline=%p continues=%p stub=%p, "
                      "foreign span=%d relocations=%u)",
                      target, resumeOffset, undoName, displaceSize, trampoline,
-                     reinterpret_cast<void*>(static_cast<uintptr_t>(continueAddress)), existingJmpSize,
-                     static_cast<unsigned>(relocationsApplied));
+                     reinterpret_cast<void*>(static_cast<uintptr_t>(continueAddress)),
+                     static_cast<void*>(stubPage), existingJmpSize, static_cast<unsigned>(relocationsApplied));
     return trampoline;
 }
 
