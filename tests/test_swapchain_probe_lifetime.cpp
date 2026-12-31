@@ -370,6 +370,18 @@ bool WaitForCondition(const Condition& condition) {
     return true;
 }
 
+// True when the guard statement at guardPos is immediately followed by its own `return;` with
+// only whitespace in between - i.e. the executable guard AND its return, not some later return
+// in the same function and not comment text mentioning the condition.
+bool GuardReturnImmediatelyFollows(const std::string& text, size_t guardPos, const std::string& guardText) {
+    const size_t returnPos = text.find("return;", guardPos + guardText.size());
+    if (returnPos == std::string::npos) {
+        return false;
+    }
+    const std::string between = text.substr(guardPos + guardText.size(), returnPos - guardPos - guardText.size());
+    return between.find_first_not_of(" \t\r\n") == std::string::npos;
+}
+
 }  // namespace
 
 TEST(SwapChainDestructionCallbackContextTest, DispatchAfterWrapperDeletionIsSafeNoOp) {
@@ -528,29 +540,36 @@ TEST(SwapChainProbeLifetimeTest, DestructionCallbackContextReplacesRawWrapperPDa
 
     // Process teardown: the callback entry must no-op on IsProcessTerminating() BEFORE
     // Dispatch locks the context mutex - a thread terminated while holding that mutex would
-    // otherwise hang the dispatch under the loader lock.
+    // otherwise hang the dispatch under the loader lock. Match the executable guard statement
+    // and its own return, not the comments that mention IsProcessTerminating().
+    const std::string kTerminatingGuard = "if (IsProcessTerminating())";
     const size_t callbackEntry = wrapper.find("void WINAPI CWrapDXGISwapChain::DestructionCallback(void* pData)");
     ASSERT_NE(callbackEntry, std::string::npos);
-    const size_t callbackTerminating = wrapper.find("IsProcessTerminating()", callbackEntry);
-    ASSERT_NE(callbackTerminating, std::string::npos);
+    const size_t callbackGuard = wrapper.find(kTerminatingGuard, callbackEntry);
+    ASSERT_NE(callbackGuard, std::string::npos);
+    EXPECT_TRUE(GuardReturnImmediatelyFollows(wrapper, callbackGuard, kTerminatingGuard))
+        << "the callback entry must return immediately on IsProcessTerminating() before Dispatch";
     const size_t callbackDispatch = wrapper.find("context->Dispatch(", callbackEntry);
     ASSERT_NE(callbackDispatch, std::string::npos);
-    EXPECT_LT(callbackTerminating, callbackDispatch)
+    EXPECT_LT(callbackGuard, callbackDispatch)
         << "the teardown guard must run before Dispatch locks the context mutex";
 
     // The destructor must invalidate the context before any early return that still frees the
     // wrapper's memory - the shutdown path skips the unregister too - and must skip the
     // context entirely on IsProcessTerminating() (a terminated mutex holder must not hang
-    // Invalidate() under the loader lock; reclamation is left to Windows).
+    // Invalidate() under the loader lock; reclamation is left to Windows). Same rule: match
+    // the executable if and its own return, and match the shutdown log by its quoted literal.
     const size_t dtor = wrapper.find("CWrapDXGISwapChain::~CWrapDXGISwapChain()");
     ASSERT_NE(dtor, std::string::npos);
-    const size_t dtorTerminating = wrapper.find("IsProcessTerminating()", dtor);
-    ASSERT_NE(dtorTerminating, std::string::npos);
+    const size_t dtorGuard = wrapper.find(kTerminatingGuard, dtor);
+    ASSERT_NE(dtorGuard, std::string::npos);
+    EXPECT_TRUE(GuardReturnImmediatelyFollows(wrapper, dtorGuard, kTerminatingGuard))
+        << "the destructor must return immediately on IsProcessTerminating(), before touching the context";
     const size_t invalidate = wrapper.find("destructionContext->Invalidate()", dtor);
     ASSERT_NE(invalidate, std::string::npos);
-    EXPECT_LT(dtorTerminating, invalidate)
+    EXPECT_LT(dtorGuard, invalidate)
         << "the destructor must skip the context entirely during process teardown";
-    const size_t shutdownLog = wrapper.find("skipping cleanup", dtor);
+    const size_t shutdownLog = wrapper.find("\"skipping cleanup\"", dtor);
     ASSERT_NE(shutdownLog, std::string::npos);
     EXPECT_LT(invalidate, shutdownLog)
         << "the shutdown early-return also frees the wrapper while the registration can still be live";
