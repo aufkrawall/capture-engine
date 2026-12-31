@@ -111,6 +111,15 @@ public:
         return liveContexts_.load(std::memory_order_relaxed);
     }
 
+    // Test-only: observe the invalidated state under the mutex. Invalidate() holds the mutex
+    // from publishing the flag until it blocks in the drain wait, so observing true proves
+    // the drain is actively waiting for an in-flight body - the handshake the race test
+    // synchronizes on.
+    bool InvalidatedForTesting() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return invalidated_;
+    }
+
 private:
     ~CallbackContext() {
         liveContexts_.fetch_sub(1, std::memory_order_relaxed);

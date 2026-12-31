@@ -447,17 +447,19 @@ TEST(SwapChainDestructionCallbackContextTest, InvalidateDrainsInFlightDispatchBe
     std::atomic<int> touchesAfterFree{0};
 
     // DXGI dispatching the callback on a foreign thread while the wrapper destructor runs on
-    // another. The body is held in flight when Invalidate() is called; the destroyer frees the
-    // wrapper's memory immediately after its hold release, like `delete this` at the end of
-    // the destructor. A correct Invalidate() drains the body first, so the body can never
-    // observe the freed wrapper.
+    // another. The body is held in flight until the destructor's Invalidate() has provably
+    // entered its drain wait: Invalidate() holds the context mutex from publishing the
+    // invalidated flag until it blocks there, so observing the flag through the mutex means
+    // the drain is actively waiting. The destroyer frees the wrapper's memory immediately
+    // after its hold release, like `delete this` at the end of the destructor. No fatal
+    // assertion runs while the threads are joinable: outcomes are collected, the body is
+    // always released and both threads always joined first.
     for (int iteration = 0; iteration < 64; ++iteration) {
         auto* wrapper = new FakeWrapper();
         auto* context = new Context(wrapper);
 
         std::atomic<bool> bodyEntered{false};
         std::atomic<bool> releaseBody{false};
-        std::atomic<bool> destroyStarted{false};
         std::atomic<bool> wrapperFreed{false};
 
         std::thread dispatcher([&] {
@@ -465,6 +467,9 @@ TEST(SwapChainDestructionCallbackContextTest, InvalidateDrainsInFlightDispatchBe
                 EXPECT_EQ(target, wrapper);
                 bodiesRan.fetch_add(1, std::memory_order_relaxed);
                 bodyEntered.store(true, std::memory_order_release);
+                // Unbounded on purpose: main sets releaseBody on every path below, and only
+                // while the body waits is the registration hold provably held - which is what
+                // keeps the context alive during main's observation of it.
                 while (!releaseBody.load(std::memory_order_acquire)) {
                     std::this_thread::yield();
                 }
@@ -475,21 +480,28 @@ TEST(SwapChainDestructionCallbackContextTest, InvalidateDrainsInFlightDispatchBe
             });
         });
 
-        ASSERT_TRUE(WaitForCondition([&] { return bodyEntered.load(std::memory_order_acquire); }));
+        const bool entered = WaitForCondition([&] { return bodyEntered.load(std::memory_order_acquire); });
 
         std::thread destroyer([&] {
-            destroyStarted.store(true, std::memory_order_release);
             context->Invalidate();
             context->ReleaseWrapperHold(/*registrationGone=*/false);
             delete wrapper;
             wrapperFreed.store(true, std::memory_order_release);
         });
 
-        ASSERT_TRUE(WaitForCondition([&] { return destroyStarted.load(std::memory_order_acquire); }));
-        releaseBody.store(true, std::memory_order_release);
+        // True only once Invalidate() has published the flag and blocked in the drain wait
+        // (it holds the mutex until then). Observed only while the body is provably still
+        // inside Dispatch (entered): its registration hold then keeps the context alive for
+        // the observer.
+        const bool drainEntered = entered && WaitForCondition([&] { return context->InvalidatedForTesting(); });
 
+        releaseBody.store(true, std::memory_order_release);
         dispatcher.join();
         destroyer.join();
+
+        EXPECT_TRUE(entered) << "dispatch body never entered (iteration " << iteration << ")";
+        EXPECT_TRUE(drainEntered) << "invalidation never became visible; the drain was not exercised (iteration "
+                                  << iteration << ")";
         // The dispatcher's Dispatch dropped the registration hold when it returned; the
         // destroyer's ReleaseWrapperHold dropped the wrapper hold. Whichever dropped last
         // freed the context - nothing may touch it now.
