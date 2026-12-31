@@ -1,10 +1,15 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <string>
+#include <thread>
 
+#include "hang_limit.h"
 #include "hook/d3d12/dx12_overlay_policy.h"
 #include "hook/present/swapchain_liveness.h"
+#include "hook/wrappers/dxgi_destruction_callback_context.h"
 #include "source_fragment_reader.h"
 
 // ---------------------------------------------------------------------------
@@ -328,4 +333,197 @@ TEST(SwapChainProbeLifetimeTest, DestructionNotifierUsesStdcallAbi) {
         EXPECT_NE(source.find("virtual HRESULT STDMETHODCALLTYPE UnregisterDestructionCallback("), std::string::npos)
             << path;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Review finding on the x86 STDMETHODCALLTYPE fix (PR #32): the corrected registration exposed an
+// existing use-after-free. On the final-Release path the wrapper destructor deliberately skips
+// UnregisterDestructionCallback (it can trip DXGI internal debug breakpoints with Streamline/FFX/
+// third-party overlays during startup), so DXGI keeps the registered callback with its pData
+// pointer. Foreign overlays (RTSS/Steam) can hold references that pin the real chain past the
+// wrapper's deletion (session 20260813_211734: 3 foreign refs remained); the chain's eventual
+// destruction then dispatched DestructionCallback with the FREED wrapper as pData. The fix hands
+// DXGI an independently owned, safely invalidated context instead
+// (hook/wrappers/dxgi_destruction_callback_context.h). The tests below drive that context
+// directly, including the retain-the-real-chain-beyond-wrapper-deletion scenario.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// Stands in for CWrapDXGISwapChain: the callback body touches it exactly like the real body
+// touches the wrapper (lock, flag store, pointer writes).
+struct FakeWrapper {
+    std::atomic<int> touches{0};
+};
+
+// Waits until the condition holds; gives up only at the shared hang limit (an upper bound for
+// a hang, never a timing expectation).
+template <typename Condition>
+bool WaitForCondition(const Condition& condition) {
+    const auto deadline = std::chrono::steady_clock::now() + ce::test_support::kHangLimit;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::yield();
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST(SwapChainDestructionCallbackContextTest, DispatchAfterWrapperDeletionIsSafeNoOp) {
+    using Context = ce::swapchain_destruction::CallbackContext<FakeWrapper>;
+    const uint32_t liveBefore = Context::LiveCountForTesting();
+
+    auto* wrapper = new FakeWrapper();
+    auto* context = new Context(wrapper);
+
+    // Final-Release path: the destructor skips the unregister (Streamline/FFX constraint),
+    // invalidates the context and drops the wrapper's hold. A foreign client retains the real
+    // chain, so the registration - and with it the context - stays live.
+    context->Invalidate();
+    context->ReleaseWrapperHold(/*registrationGone=*/false);
+    delete wrapper;  // the wrapper's memory is freed while the registration is still live
+
+    // The foreign client finally releases: DXGI destroys the chain and dispatches the
+    // still-registered callback. This must be a safe no-op that never runs the body (which
+    // would dereference the freed wrapper) and frees the context exactly once.
+    std::atomic<bool> bodyRan{false};
+    EXPECT_FALSE(context->Dispatch([&](FakeWrapper*) { bodyRan.store(true, std::memory_order_relaxed); }));
+    EXPECT_FALSE(bodyRan.load(std::memory_order_relaxed));
+    EXPECT_EQ(Context::LiveCountForTesting(), liveBefore);
+}
+
+TEST(SwapChainDestructionCallbackContextTest, DispatchWhileWrapperAliveRunsBodyAndKeepsContextForWrapper) {
+    using Context = ce::swapchain_destruction::CallbackContext<FakeWrapper>;
+    const uint32_t liveBefore = Context::LiveCountForTesting();
+
+    auto* wrapper = new FakeWrapper();
+    auto* context = new Context(wrapper);
+
+    // FSR FG swapchain recreation: the real chain is destroyed while the wrapper is still
+    // alive, so the callback must still run its body against the live wrapper (nulling
+    // m_pReal etc.).
+    std::atomic<bool> bodyRan{false};
+    EXPECT_TRUE(context->Dispatch([&](FakeWrapper* target) {
+        EXPECT_EQ(target, wrapper);
+        target->touches.fetch_add(1, std::memory_order_relaxed);
+        bodyRan.store(true, std::memory_order_relaxed);
+    }));
+    EXPECT_TRUE(bodyRan.load(std::memory_order_relaxed));
+    EXPECT_EQ(wrapper->touches.load(std::memory_order_relaxed), 1);
+    // The dispatch consumed the registration hold; the wrapper's hold keeps the context alive.
+    EXPECT_EQ(Context::LiveCountForTesting(), liveBefore + 1);
+
+    // The wrapper is destroyed later (its real-chain pointer was nulled by the body, so the
+    // destructor skips the unregister): invalidate + drop the wrapper hold frees the context
+    // exactly once.
+    context->Invalidate();
+    context->ReleaseWrapperHold(/*registrationGone=*/false);
+    EXPECT_EQ(Context::LiveCountForTesting(), liveBefore);
+    delete wrapper;
+}
+
+TEST(SwapChainDestructionCallbackContextTest, SucceededUnregisterFreesContextWithWrapper) {
+    using Context = ce::swapchain_destruction::CallbackContext<FakeWrapper>;
+    const uint32_t liveBefore = Context::LiveCountForTesting();
+
+    auto* wrapper = new FakeWrapper();
+    auto* context = new Context(wrapper);
+
+    // Non-releasing destructor path: the unregister succeeds, so DXGI will never dispatch
+    // again and both holds drop with the wrapper.
+    context->Invalidate();
+    context->ReleaseWrapperHold(/*registrationGone=*/true);
+    EXPECT_EQ(Context::LiveCountForTesting(), liveBefore);
+    delete wrapper;
+}
+
+TEST(SwapChainDestructionCallbackContextTest, InvalidateDrainsInFlightDispatchBeforeWrapperMemoryIsFreed) {
+    using Context = ce::swapchain_destruction::CallbackContext<FakeWrapper>;
+    const uint32_t liveBefore = Context::LiveCountForTesting();
+    std::atomic<int> bodiesRan{0};
+    std::atomic<int> touchesAfterFree{0};
+
+    // DXGI dispatching the callback on a foreign thread while the wrapper destructor runs on
+    // another. The body is held in flight when Invalidate() is called; the destroyer frees the
+    // wrapper's memory immediately after its hold release, like `delete this` at the end of
+    // the destructor. A correct Invalidate() drains the body first, so the body can never
+    // observe the freed wrapper.
+    for (int iteration = 0; iteration < 64; ++iteration) {
+        auto* wrapper = new FakeWrapper();
+        auto* context = new Context(wrapper);
+
+        std::atomic<bool> bodyEntered{false};
+        std::atomic<bool> releaseBody{false};
+        std::atomic<bool> destroyStarted{false};
+        std::atomic<bool> wrapperFreed{false};
+
+        std::thread dispatcher([&] {
+            context->Dispatch([&](FakeWrapper* target) {
+                EXPECT_EQ(target, wrapper);
+                bodiesRan.fetch_add(1, std::memory_order_relaxed);
+                bodyEntered.store(true, std::memory_order_release);
+                while (!releaseBody.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+                if (wrapperFreed.load(std::memory_order_acquire)) {
+                    touchesAfterFree.fetch_add(1, std::memory_order_relaxed);
+                }
+                target->touches.fetch_add(1, std::memory_order_relaxed);
+            });
+        });
+
+        ASSERT_TRUE(WaitForCondition([&] { return bodyEntered.load(std::memory_order_acquire); }));
+
+        std::thread destroyer([&] {
+            destroyStarted.store(true, std::memory_order_release);
+            context->Invalidate();
+            context->ReleaseWrapperHold(/*registrationGone=*/false);
+            delete wrapper;
+            wrapperFreed.store(true, std::memory_order_release);
+        });
+
+        ASSERT_TRUE(WaitForCondition([&] { return destroyStarted.load(std::memory_order_acquire); }));
+        releaseBody.store(true, std::memory_order_release);
+
+        dispatcher.join();
+        destroyer.join();
+        // The dispatcher's Dispatch dropped the registration hold when it returned; the
+        // destroyer's ReleaseWrapperHold dropped the wrapper hold. Whichever dropped last
+        // freed the context - nothing may touch it now.
+    }
+
+    EXPECT_EQ(bodiesRan.load(std::memory_order_relaxed), 64);
+    EXPECT_EQ(touchesAfterFree.load(std::memory_order_relaxed), 0)
+        << "an in-flight callback body touched the wrapper after its memory was freed";
+    EXPECT_EQ(Context::LiveCountForTesting(), liveBefore);
+}
+
+TEST(SwapChainProbeLifetimeTest, DestructionCallbackContextReplacesRawWrapperPData) {
+    const std::string wrapper = ReadProjectSource("hook/wrappers/dxgi_swapchain_wrap_lifetime.cpp");
+
+    // pData must be the independently owned context, never the raw wrapper pointer.
+    const size_t registerCall = wrapper.find("RegisterDestructionCallback(reinterpret_cast<void*>(&DestructionCallback)");
+    ASSERT_NE(registerCall, std::string::npos);
+    const size_t callEnd = wrapper.find(';', registerCall);
+    ASSERT_NE(callEnd, std::string::npos);
+    const std::string call = wrapper.substr(registerCall, callEnd - registerCall);
+    EXPECT_EQ(call.find("this"), std::string::npos)
+        << "pData = this lets DXGI dispatch the callback into freed wrapper memory";
+    EXPECT_NE(call.find("context"), std::string::npos);
+
+    // The destructor must invalidate the context before any early return that still frees the
+    // wrapper's memory - the shutdown path skips the unregister too.
+    const size_t dtor = wrapper.find("CWrapDXGISwapChain::~CWrapDXGISwapChain()");
+    ASSERT_NE(dtor, std::string::npos);
+    const size_t invalidate = wrapper.find("destructionContext->Invalidate()", dtor);
+    ASSERT_NE(invalidate, std::string::npos);
+    const size_t shutdownLog = wrapper.find("skipping cleanup", dtor);
+    ASSERT_NE(shutdownLog, std::string::npos);
+    EXPECT_LT(invalidate, shutdownLog)
+        << "the shutdown early-return also frees the wrapper while the registration can still be live";
+    EXPECT_NE(wrapper.find("destructionContext->ReleaseWrapperHold(", invalidate), std::string::npos)
+        << "the destructor must drop the wrapper's hold on the context";
 }
