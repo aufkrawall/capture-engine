@@ -11,7 +11,6 @@
 
 #include "hook/runtime/hook_common.h"
 #include "hook/hooking/inline_hook.h"
-#include "hook/wrappers/wrapper_base.h"
 #include "streamline_bridge_dlssg.h"
 #include "streamline_bridge_dlssg_gate.h"
 #include "streamline_bridge_present_timeline.h"
@@ -370,18 +369,14 @@ HRESULT HookedDlssgSetFullscreenStatePre(IDXGISwapChain* swapChain, BOOL fullscr
     if (serial.Waited()) {
         LogSerializedWait(fullscreen ? "SetFullscreenState(TRUE)" : "SetFullscreenState(FALSE)", swapChain);
     }
-    // The title can hold a CE-wrapped IDXGIOutput (from our wrapped adapter's EnumOutputs) and hand
-    // it to SetFullscreenState on the chain it holds; sl.dlss_g forwards target into real DXGI, which
-    // would call vtable slots beyond the wrapper's implemented interface set and crash. Hand the real
-    // output down; foreign/raw outputs and null pass DeWrap unchanged.
-    return original ? original(swapChain, fullscreen, DeWrap(target), skip) : S_OK;
+    return original ? original(swapChain, fullscreen, target, skip) : S_OK;
 }
 
 HRESULT HookedDlssgSetFullscreenStatePost(IDXGISwapChain* swapChain, BOOL fullscreen, IDXGIOutput* target) {
     auto* original = reinterpret_cast<SlHookSetFullscreenStatePostFn*>(
         InterlockedCompareExchangePointer(&g_originalDlssgSetFullscreenStatePost, nullptr, nullptr));
     g_fullscreenPending.store(-1, std::memory_order_release);
-    return original ? original(swapChain, fullscreen, DeWrap(target)) : S_OK;
+    return original ? original(swapChain, fullscreen, target) : S_OK;
 }
 
 HRESULT HookedDlssgResizeSwapChainPre(IDXGISwapChain* swapChain, UINT bufferCount, UINT width, UINT height,
