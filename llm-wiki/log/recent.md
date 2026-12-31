@@ -1,5 +1,16 @@
 # llm-wiki Log
 
+### 2026-12-31 - BioShock (2007) x86 crash on startup fixed (`ID3DDestructionNotifier` missing `STDMETHODCALLTYPE`)
+
+- Session `20261231_165332` (`bioshock.exe` x86, DX10 mode): `0xC0000005` WRITE AV in `ntdll!RtlAcquireSRWLockExclusive+0x12` at
+  `CWrapDXGISwapChain::DestructionCallback+0x1c` (`0x720af67c`).
+- Root cause: `hook/wrappers/dxgi_swapchain_wrap_lifetime.cpp` declared local `struct ID3DDestructionNotifier : public IUnknown` without
+  `STDMETHODCALLTYPE` in both `RegisterDestructionCallback()` and `~CWrapDXGISwapChain()`. Once `13b8bc7ed` fixed `kDestructionNotifierGuid`,
+  `QueryInterface` succeeded and the x86 `__thiscall` mismatch passed `DestructionCallback` at `[esp+4]` where `dxgi.dll` expected `this`.
+- Fixed by sharing a single `ID3DDestructionNotifierLocal` with `STDMETHODCALLTYPE` (plus null-check on `pNotifier` and failure logging), and
+  added `SwapChainProbeLifetimeTest.DestructionNotifierUsesStdcallAbi`. Audit confirmed `dx11_pre_third_party_capture.cpp` and
+  `dx12_pre_third_party_capture.cpp` already had `STDMETHODCALLTYPE`.
+
 ### 2026-12-31 - Sensor read times in the Web UI, a page that did not load, the desktop indicator's default
 
 - Overlay > Sensors > "Sensor read times" shows how long every sensor takes: `overlay-host-telemetry.md`, "Read times". Not yet seen with a

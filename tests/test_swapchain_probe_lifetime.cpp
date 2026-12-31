@@ -302,3 +302,30 @@ TEST(SwapChainProbeLifetimeTest, StreamlineBackbufferTagOnlyForStreamlinePresent
     ASSERT_NE(gateEnd, std::string::npos);
     EXPECT_LT(backbufferTag, gateEnd);
 }
+
+// BioShock (2007, x86 DX10) crashed in ntdll!RtlAcquireSRWLockExclusive with a WRITE AV at
+// CWrapDXGISwapChain::DestructionCallback+0x1c (session 20261231_165332). Commit 13b8bc7ed fixed
+// kDestructionNotifierGuid so QueryInterface succeeded, exposing that the local
+// ID3DDestructionNotifier methods omitted STDMETHODCALLTYPE (__stdcall). On x86, __thiscall passes
+// `this` in ECX while dxgi.dll reads `this` from [esp+4] and dereferences pCallbackFn as the
+// swapchain pointer.
+TEST(SwapChainProbeLifetimeTest, DestructionNotifierUsesStdcallAbi) {
+    const std::string wrapper = ReadProjectSource("hook/wrappers/dxgi_swapchain_wrap_lifetime.cpp");
+    EXPECT_NE(wrapper.find("0xa06eb39a, 0x50da, 0x425b, {0x8c, 0x31, 0x4e, 0xec, 0xd6, 0xc2, 0x70, 0xf3}"),
+              std::string::npos);
+    EXPECT_NE(wrapper.find("void WINAPI CWrapDXGISwapChain::DestructionCallback("), std::string::npos);
+    EXPECT_EQ(wrapper.find("virtual HRESULT RegisterDestructionCallback"), std::string::npos)
+        << "RegisterDestructionCallback must use STDMETHODCALLTYPE (__stdcall)";
+    EXPECT_EQ(wrapper.find("virtual HRESULT UnregisterDestructionCallback"), std::string::npos)
+        << "UnregisterDestructionCallback must use STDMETHODCALLTYPE (__stdcall)";
+
+    for (const char* path : {"hook/wrappers/dxgi_swapchain_wrap_lifetime.cpp",
+                             "hook/d3d11/dx11_pre_third_party_capture.cpp",
+                             "hook/d3d12/dx12_pre_third_party_capture.cpp"}) {
+        const std::string source = ReadProjectSource(path);
+        EXPECT_NE(source.find("virtual HRESULT STDMETHODCALLTYPE RegisterDestructionCallback("), std::string::npos)
+            << path;
+        EXPECT_NE(source.find("virtual HRESULT STDMETHODCALLTYPE UnregisterDestructionCallback("), std::string::npos)
+            << path;
+    }
+}

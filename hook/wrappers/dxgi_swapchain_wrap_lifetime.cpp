@@ -12,6 +12,16 @@ namespace {
 constexpr GUID kDestructionNotifierGuid = {
     0xa06eb39a, 0x50da, 0x425b, {0x8c, 0x31, 0x4e, 0xec, 0xd6, 0xc2, 0x70, 0xf3}};
 
+// Windows COM ID3DDestructionNotifier (d3dcommon.h) uses STDMETHODCALLTYPE (__stdcall).
+// Omitting STDMETHODCALLTYPE defaults virtual methods to __thiscall on x86, passing `this`
+// in ECX while dxgi.dll reads `this` from [esp+4] and dereferences pCallbackFn as the
+// swapchain pointer (crashing in RtlAcquireSRWLockExclusive on x86).
+struct ID3DDestructionNotifierLocal : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE RegisterDestructionCallback(void* pCallbackFn, void* pData,
+                                                                  UINT* pCookie) = 0;
+    virtual HRESULT STDMETHODCALLTYPE UnregisterDestructionCallback(UINT Cookie) = 0;
+};
+
 }  // namespace
 
 void CWrapDXGISwapChain::DetectSwapChainState() {
@@ -92,17 +102,16 @@ HRESULT CWrapDXGISwapChain::RegisterDestructionCallback() {
         return E_FAIL;
 
     // Try to register for destruction notification (requires DXGI 1.4+ / Windows 10).
-    struct ID3DDestructionNotifier : public IUnknown {
-        virtual HRESULT RegisterDestructionCallback(void* pCallbackFn, void* pData, UINT* pCookie) = 0;
-        virtual HRESULT UnregisterDestructionCallback(UINT Cookie) = 0;
-    };
-
-    ID3DDestructionNotifier* pNotifier = nullptr;
-    if (SUCCEEDED(m_pReal->QueryInterface(kDestructionNotifierGuid, reinterpret_cast<void**>(&pNotifier)))) {
-        HRESULT hr = pNotifier->RegisterDestructionCallback((void*)DestructionCallback, this, &m_DestructionCookie);
+    ID3DDestructionNotifierLocal* pNotifier = nullptr;
+    if (SUCCEEDED(m_pReal->QueryInterface(kDestructionNotifierGuid, reinterpret_cast<void**>(&pNotifier))) &&
+        pNotifier) {
+        HRESULT hr = pNotifier->RegisterDestructionCallback(reinterpret_cast<void*>(&DestructionCallback), this,
+                                                            &m_DestructionCookie);
         pNotifier->Release();
         if (SUCCEEDED(hr)) {
             WrapperLog("SwapChain: Registered destruction callback (cookie=%u)", m_DestructionCookie);
+        } else {
+            WrapperLog("SwapChain: RegisterDestructionCallback failed (hr=0x%08lX)", hr);
         }
         return hr;
     }
@@ -154,12 +163,9 @@ CWrapDXGISwapChain::~CWrapDXGISwapChain() {
                 wrapperReleasing, m_pReal != nullptr, m_DestructionCookie != 0)) {
             WrapperLog("SwapChain: Unregistering destruction callback (wrapper=%p cookie=%u)", this,
                        m_DestructionCookie);
-            struct ID3DDestructionNotifier : public IUnknown {
-                virtual HRESULT RegisterDestructionCallback(void* pCallbackFn, void* pData, UINT* pCookie) = 0;
-                virtual HRESULT UnregisterDestructionCallback(UINT Cookie) = 0;
-            };
-            ID3DDestructionNotifier* pNotifier = nullptr;
-            if (SUCCEEDED(m_pReal->QueryInterface(kDestructionNotifierGuid, reinterpret_cast<void**>(&pNotifier)))) {
+            ID3DDestructionNotifierLocal* pNotifier = nullptr;
+            if (SUCCEEDED(m_pReal->QueryInterface(kDestructionNotifierGuid, reinterpret_cast<void**>(&pNotifier))) &&
+                pNotifier) {
                 pNotifier->UnregisterDestructionCallback(m_DestructionCookie);
                 pNotifier->Release();
             }
