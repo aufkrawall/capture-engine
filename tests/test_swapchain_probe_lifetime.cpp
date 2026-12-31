@@ -1,10 +1,15 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <string>
+#include <thread>
 
+#include "hang_limit.h"
 #include "hook/d3d12/dx12_overlay_policy.h"
 #include "hook/present/swapchain_liveness.h"
+#include "hook/wrappers/dxgi_destruction_callback_context.h"
 #include "source_fragment_reader.h"
 
 // ---------------------------------------------------------------------------
@@ -301,4 +306,311 @@ TEST(SwapChainProbeLifetimeTest, StreamlineBackbufferTagOnlyForStreamlinePresent
     const size_t gateEnd = body.find("} else {", gate);
     ASSERT_NE(gateEnd, std::string::npos);
     EXPECT_LT(backbufferTag, gateEnd);
+}
+
+// BioShock (2007, x86 DX10) crashed in ntdll!RtlAcquireSRWLockExclusive with a WRITE AV at
+// CWrapDXGISwapChain::DestructionCallback+0x1c (session 20261231_165332). Commit 13b8bc7ed fixed
+// kDestructionNotifierGuid so QueryInterface succeeded, exposing that the local
+// ID3DDestructionNotifier methods omitted STDMETHODCALLTYPE (__stdcall). On x86, __thiscall passes
+// `this` in ECX while dxgi.dll reads `this` from [esp+4] and dereferences pCallbackFn as the
+// swapchain pointer.
+TEST(SwapChainProbeLifetimeTest, DestructionNotifierUsesStdcallAbi) {
+    const std::string wrapper = ReadProjectSource("hook/wrappers/dxgi_swapchain_wrap_lifetime.cpp");
+    EXPECT_NE(wrapper.find("0xa06eb39a, 0x50da, 0x425b, {0x8c, 0x31, 0x4e, 0xec, 0xd6, 0xc2, 0x70, 0xf3}"),
+              std::string::npos);
+    EXPECT_NE(wrapper.find("void WINAPI CWrapDXGISwapChain::DestructionCallback("), std::string::npos);
+    EXPECT_EQ(wrapper.find("virtual HRESULT RegisterDestructionCallback"), std::string::npos)
+        << "RegisterDestructionCallback must use STDMETHODCALLTYPE (__stdcall)";
+    EXPECT_EQ(wrapper.find("virtual HRESULT UnregisterDestructionCallback"), std::string::npos)
+        << "UnregisterDestructionCallback must use STDMETHODCALLTYPE (__stdcall)";
+
+    for (const char* path : {"hook/wrappers/dxgi_swapchain_wrap_lifetime.cpp",
+                             "hook/d3d11/dx11_pre_third_party_capture.cpp",
+                             "hook/d3d12/dx12_pre_third_party_capture.cpp"}) {
+        const std::string source = ReadProjectSource(path);
+        EXPECT_NE(source.find("virtual HRESULT STDMETHODCALLTYPE RegisterDestructionCallback("), std::string::npos)
+            << path;
+        EXPECT_NE(source.find("virtual HRESULT STDMETHODCALLTYPE UnregisterDestructionCallback("), std::string::npos)
+            << path;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Review finding on the x86 STDMETHODCALLTYPE fix (PR #32): the corrected registration exposed an
+// existing use-after-free. On the final-Release path the wrapper destructor deliberately skips
+// UnregisterDestructionCallback (it can trip DXGI internal debug breakpoints with Streamline/FFX/
+// third-party overlays during startup), so DXGI keeps the registered callback with its pData
+// pointer. Foreign overlays (RTSS/Steam) can hold references that pin the real chain past the
+// wrapper's deletion (session 20260813_211734: 3 foreign refs remained); the chain's eventual
+// destruction then dispatched DestructionCallback with the FREED wrapper as pData. The fix hands
+// DXGI an independently owned, safely invalidated context instead
+// (hook/wrappers/dxgi_destruction_callback_context.h). The tests below drive that context
+// directly, including the retain-the-real-chain-beyond-wrapper-deletion scenario.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// Stands in for CWrapDXGISwapChain: the callback body touches it exactly like the real body
+// touches the wrapper (lock, flag store, pointer writes).
+struct FakeWrapper {
+    std::atomic<int> touches{0};
+};
+
+// Waits until the condition holds; gives up only at the shared hang limit (an upper bound for
+// a hang, never a timing expectation).
+template <typename Condition>
+bool WaitForCondition(const Condition& condition) {
+    const auto deadline = std::chrono::steady_clock::now() + ce::test_support::kHangLimit;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::yield();
+    }
+    return true;
+}
+
+// True when the guard statement at guardPos is immediately followed by its own `return;` with
+// only whitespace in between - i.e. the executable guard AND its return, not some later return
+// in the same function and not comment text mentioning the condition.
+bool GuardReturnImmediatelyFollows(const std::string& text, size_t guardPos, const std::string& guardText) {
+    const size_t returnPos = text.find("return;", guardPos + guardText.size());
+    if (returnPos == std::string::npos) {
+        return false;
+    }
+    const std::string between = text.substr(guardPos + guardText.size(), returnPos - guardPos - guardText.size());
+    return between.find_first_not_of(" \t\r\n") == std::string::npos;
+}
+
+}  // namespace
+
+TEST(SwapChainDestructionCallbackContextTest, DispatchAfterWrapperDeletionIsSafeNoOp) {
+    using Context = ce::swapchain_destruction::CallbackContext<FakeWrapper>;
+    const uint32_t liveBefore = Context::LiveCountForTesting();
+
+    auto* wrapper = new FakeWrapper();
+    auto* context = new Context(wrapper);
+
+    // Final-Release path: the destructor skips the unregister (Streamline/FFX constraint),
+    // invalidates the context and drops the wrapper's hold. A foreign client retains the real
+    // chain, so the registration - and with it the context - stays live.
+    context->Invalidate();
+    context->ReleaseWrapperHold(/*registrationGone=*/false);
+    delete wrapper;  // the wrapper's memory is freed while the registration is still live
+
+    // The foreign client finally releases: DXGI destroys the chain and dispatches the
+    // still-registered callback. This must be a safe no-op that never runs the body (which
+    // would dereference the freed wrapper) and frees the context exactly once.
+    std::atomic<bool> bodyRan{false};
+    EXPECT_FALSE(context->Dispatch([&](FakeWrapper*) { bodyRan.store(true, std::memory_order_relaxed); }));
+    EXPECT_FALSE(bodyRan.load(std::memory_order_relaxed));
+    EXPECT_EQ(Context::LiveCountForTesting(), liveBefore);
+}
+
+TEST(SwapChainDestructionCallbackContextTest, DispatchWhileWrapperAliveRunsBodyAndKeepsContextForWrapper) {
+    using Context = ce::swapchain_destruction::CallbackContext<FakeWrapper>;
+    const uint32_t liveBefore = Context::LiveCountForTesting();
+
+    auto* wrapper = new FakeWrapper();
+    auto* context = new Context(wrapper);
+
+    // FSR FG swapchain recreation: the real chain is destroyed while the wrapper is still
+    // alive, so the callback must still run its body against the live wrapper (nulling
+    // m_pReal etc.).
+    std::atomic<bool> bodyRan{false};
+    EXPECT_TRUE(context->Dispatch([&](FakeWrapper* target) {
+        EXPECT_EQ(target, wrapper);
+        target->touches.fetch_add(1, std::memory_order_relaxed);
+        bodyRan.store(true, std::memory_order_relaxed);
+    }));
+    EXPECT_TRUE(bodyRan.load(std::memory_order_relaxed));
+    EXPECT_EQ(wrapper->touches.load(std::memory_order_relaxed), 1);
+    // The dispatch consumed the registration hold; the wrapper's hold keeps the context alive.
+    EXPECT_EQ(Context::LiveCountForTesting(), liveBefore + 1);
+
+    // The wrapper is destroyed later (its real-chain pointer was nulled by the body, so the
+    // destructor skips the unregister): invalidate + drop the wrapper hold frees the context
+    // exactly once.
+    context->Invalidate();
+    context->ReleaseWrapperHold(/*registrationGone=*/false);
+    EXPECT_EQ(Context::LiveCountForTesting(), liveBefore);
+    delete wrapper;
+}
+
+TEST(SwapChainDestructionCallbackContextTest, SucceededUnregisterFreesContextWithWrapper) {
+    using Context = ce::swapchain_destruction::CallbackContext<FakeWrapper>;
+    const uint32_t liveBefore = Context::LiveCountForTesting();
+
+    auto* wrapper = new FakeWrapper();
+    auto* context = new Context(wrapper);
+
+    // Non-releasing destructor path: the unregister succeeds, so DXGI will never dispatch
+    // again and both holds drop with the wrapper.
+    context->Invalidate();
+    context->ReleaseWrapperHold(/*registrationGone=*/true);
+    EXPECT_EQ(Context::LiveCountForTesting(), liveBefore);
+    delete wrapper;
+}
+
+TEST(SwapChainDestructionCallbackContextTest, InvalidateDrainsInFlightDispatchBeforeWrapperMemoryIsFreed) {
+    using Context = ce::swapchain_destruction::CallbackContext<FakeWrapper>;
+    const uint32_t liveBefore = Context::LiveCountForTesting();
+    std::atomic<int> bodiesRan{0};
+    std::atomic<int> touchesAfterFree{0};
+
+    // DXGI dispatching the callback on a foreign thread while the wrapper destructor runs on
+    // another. The body is held in flight until the destructor's Invalidate() has provably
+    // entered its drain wait: Invalidate() holds the context mutex from publishing the
+    // invalidated flag until it blocks there, so observing the flag through the mutex means
+    // the drain is actively waiting. The destroyer frees the wrapper's memory immediately
+    // after its hold release, like `delete this` at the end of the destructor. No fatal
+    // assertion runs while the threads are joinable: outcomes are collected, the body is
+    // always released and both threads always joined first.
+    for (int iteration = 0; iteration < 64; ++iteration) {
+        auto* wrapper = new FakeWrapper();
+        auto* context = new Context(wrapper);
+
+        std::atomic<bool> bodyEntered{false};
+        std::atomic<bool> releaseBody{false};
+        std::atomic<bool> wrapperFreed{false};
+
+        std::thread dispatcher([&] {
+            context->Dispatch([&](FakeWrapper* target) {
+                EXPECT_EQ(target, wrapper);
+                bodiesRan.fetch_add(1, std::memory_order_relaxed);
+                bodyEntered.store(true, std::memory_order_release);
+                // Unbounded on purpose: main sets releaseBody on every path below, and only
+                // while the body waits is the registration hold provably held - which is what
+                // keeps the context alive during main's observation of it.
+                while (!releaseBody.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+                if (wrapperFreed.load(std::memory_order_acquire)) {
+                    touchesAfterFree.fetch_add(1, std::memory_order_relaxed);
+                }
+                target->touches.fetch_add(1, std::memory_order_relaxed);
+            });
+        });
+
+        const bool entered = WaitForCondition([&] { return bodyEntered.load(std::memory_order_acquire); });
+
+        std::thread destroyer([&] {
+            context->Invalidate();
+            context->ReleaseWrapperHold(/*registrationGone=*/false);
+            delete wrapper;
+            wrapperFreed.store(true, std::memory_order_release);
+        });
+
+        // True only once Invalidate() has published the flag and blocked in the drain wait
+        // (it holds the mutex until then). Observed only while the body is provably still
+        // inside Dispatch (entered): its registration hold then keeps the context alive for
+        // the observer.
+        const bool drainEntered = entered && WaitForCondition([&] { return context->InvalidatedForTesting(); });
+
+        releaseBody.store(true, std::memory_order_release);
+        dispatcher.join();
+        destroyer.join();
+
+        EXPECT_TRUE(entered) << "dispatch body never entered (iteration " << iteration << ")";
+        EXPECT_TRUE(drainEntered) << "invalidation never became visible; the drain was not exercised (iteration "
+                                  << iteration << ")";
+        // The dispatcher's Dispatch dropped the registration hold when it returned; the
+        // destroyer's ReleaseWrapperHold dropped the wrapper hold. Whichever dropped last
+        // freed the context - nothing may touch it now.
+    }
+
+    EXPECT_EQ(bodiesRan.load(std::memory_order_relaxed), 64);
+    EXPECT_EQ(touchesAfterFree.load(std::memory_order_relaxed), 0)
+        << "an in-flight callback body touched the wrapper after its memory was freed";
+    EXPECT_EQ(Context::LiveCountForTesting(), liveBefore);
+}
+
+TEST(SwapChainProbeLifetimeTest, DestructionCallbackContextReplacesRawWrapperPData) {
+    const std::string wrapper = ReadProjectSource("hook/wrappers/dxgi_swapchain_wrap_lifetime.cpp");
+
+    // pData must be the independently owned context, never the raw wrapper pointer.
+    const size_t registerCall = wrapper.find("RegisterDestructionCallback(reinterpret_cast<void*>(&DestructionCallback)");
+    ASSERT_NE(registerCall, std::string::npos);
+    const size_t callEnd = wrapper.find(';', registerCall);
+    ASSERT_NE(callEnd, std::string::npos);
+    const std::string call = wrapper.substr(registerCall, callEnd - registerCall);
+    EXPECT_EQ(call.find("this"), std::string::npos)
+        << "pData = this lets DXGI dispatch the callback into freed wrapper memory";
+    EXPECT_NE(call.find("context"), std::string::npos);
+
+    // Process teardown: the callback entry must no-op on IsProcessTerminating() BEFORE
+    // Dispatch locks the context mutex - a thread terminated while holding that mutex would
+    // otherwise hang the dispatch under the loader lock. Match the executable guard statement
+    // and its own return, not the comments that mention IsProcessTerminating().
+    const std::string kTerminatingGuard = "if (IsProcessTerminating())";
+    const size_t callbackEntry = wrapper.find("void WINAPI CWrapDXGISwapChain::DestructionCallback(void* pData)");
+    ASSERT_NE(callbackEntry, std::string::npos);
+    const size_t callbackGuard = wrapper.find(kTerminatingGuard, callbackEntry);
+    ASSERT_NE(callbackGuard, std::string::npos);
+    EXPECT_TRUE(GuardReturnImmediatelyFollows(wrapper, callbackGuard, kTerminatingGuard))
+        << "the callback entry must return immediately on IsProcessTerminating() before Dispatch";
+    const size_t callbackDispatch = wrapper.find("context->Dispatch(", callbackEntry);
+    ASSERT_NE(callbackDispatch, std::string::npos);
+    EXPECT_LT(callbackGuard, callbackDispatch)
+        << "the teardown guard must run before Dispatch locks the context mutex";
+
+    // The destructor must invalidate the context before any early return that still frees the
+    // wrapper's memory - the shutdown path skips the unregister too - and must skip the
+    // context entirely on IsProcessTerminating() (a terminated mutex holder must not hang
+    // Invalidate() under the loader lock; reclamation is left to Windows). Same rule: match
+    // the executable if and its own return, and match the shutdown log by its quoted literal.
+    const size_t dtor = wrapper.find("CWrapDXGISwapChain::~CWrapDXGISwapChain()");
+    ASSERT_NE(dtor, std::string::npos);
+    const size_t dtorGuard = wrapper.find(kTerminatingGuard, dtor);
+    ASSERT_NE(dtorGuard, std::string::npos);
+    EXPECT_TRUE(GuardReturnImmediatelyFollows(wrapper, dtorGuard, kTerminatingGuard))
+        << "the destructor must return immediately on IsProcessTerminating(), before touching the context";
+    const size_t invalidate = wrapper.find("destructionContext->Invalidate()", dtor);
+    ASSERT_NE(invalidate, std::string::npos);
+    EXPECT_LT(dtorGuard, invalidate)
+        << "the destructor must skip the context entirely during process teardown";
+    const size_t shutdownLog = wrapper.find("\"skipping cleanup\"", dtor);
+    ASSERT_NE(shutdownLog, std::string::npos);
+    EXPECT_LT(invalidate, shutdownLog)
+        << "the shutdown early-return also frees the wrapper while the registration can still be live";
+    EXPECT_NE(wrapper.find("destructionContext->ReleaseWrapperHold(", invalidate), std::string::npos)
+        << "the destructor must drop the wrapper's hold on the context";
+}
+
+// Review round 3: Release()/AddRef() did loader-lock-unsafe work (WrapperLog file I/O, mirrored
+// DXGI calls) on the final-release path before reaching the guarded destructor. They must step
+// aside on IsProcessTerminating() before any of that, and IsWrapperZombie() must treat teardown
+// as zombie so the SetPrivateData family steps aside too. All anchors below match executable
+// statements - the comments above the guards deliberately do not contain them.
+TEST(SwapChainProbeLifetimeTest, WrapperRefcountEntryPointsStepAsideDuringProcessTeardown) {
+    const std::string com = ReadProjectSource("hook/wrappers/dxgi_swapchain_wrap_com.cpp");
+
+    const size_t releaseFn = com.find("ULONG STDMETHODCALLTYPE CWrapDXGISwapChain::Release()");
+    ASSERT_NE(releaseFn, std::string::npos);
+    const size_t releaseGuard = com.find("|| IsProcessTerminating())", releaseFn);
+    ASSERT_NE(releaseGuard, std::string::npos)
+        << "Release() must guard on IsProcessTerminating() in addition to the shutdown flag";
+    const size_t mirroredRelease = com.find("refs = m_pReal->Release();", releaseFn);
+    ASSERT_NE(mirroredRelease, std::string::npos);
+    EXPECT_LT(releaseGuard, mirroredRelease)
+        << "Release() must step aside during teardown before its mirrored DXGI call";
+    const size_t deleteLog = com.find("WrapperLog(\"SwapChain: Deleting wrapper", releaseFn);
+    ASSERT_NE(deleteLog, std::string::npos);
+    EXPECT_LT(releaseGuard, deleteLog)
+        << "Release() must step aside before its final-release logging (loader-lock file I/O)";
+
+    const size_t addRefFn = com.find("ULONG STDMETHODCALLTYPE CWrapDXGISwapChain::AddRef()");
+    ASSERT_NE(addRefFn, std::string::npos);
+    const size_t addRefGuard = com.find("|| IsProcessTerminating())", addRefFn);
+    ASSERT_NE(addRefGuard, std::string::npos)
+        << "AddRef() must guard on IsProcessTerminating() in addition to the shutdown flag";
+    const size_t mirroredAddRef = com.find("m_pReal->AddRef();", addRefFn);
+    ASSERT_NE(mirroredAddRef, std::string::npos);
+    EXPECT_LT(addRefGuard, mirroredAddRef)
+        << "AddRef() must step aside during teardown before its mirrored DXGI call";
+
+    const size_t zombie = com.find("inline bool CWrapDXGISwapChain::IsWrapperZombie() const");
+    ASSERT_NE(zombie, std::string::npos);
+    EXPECT_NE(com.find("|| IsProcessTerminating()", zombie), std::string::npos)
+        << "IsWrapperZombie() must treat process teardown as zombie so the SetPrivateData family steps aside";
 }

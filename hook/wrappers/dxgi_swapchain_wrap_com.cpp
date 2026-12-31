@@ -70,8 +70,12 @@ HRESULT STDMETHODCALLTYPE CWrapDXGISwapChain::QueryInterface(REFIID riid, void**
 }
 
 ULONG STDMETHODCALLTYPE CWrapDXGISwapChain::AddRef() {
-    // SAFETY: Check if we're in shutdown - if so, return fake reference count
-    if (dxgi_swapchain_wrap_g_WrapperShutdown.load(std::memory_order_acquire)) {
+    // SAFETY: Check if we're in shutdown or the process is terminating - if so, return a fake
+    // reference count without touching anything. During teardown the mirrored AddRef on the real
+    // swapchain below would call into a possibly partially torn-down driver, and the wrapper is
+    // left for Windows to reclaim; Release() steps aside on the same condition, so the fake
+    // reference cannot dangle against a concurrent delete.
+    if (dxgi_swapchain_wrap_g_WrapperShutdown.load(std::memory_order_acquire) || IsProcessTerminating()) {
         return 1;
     }
 
@@ -93,9 +97,15 @@ ULONG STDMETHODCALLTYPE CWrapDXGISwapChain::AddRef() {
 }
 
 ULONG STDMETHODCALLTYPE CWrapDXGISwapChain::Release() {
-    // SAFETY: Check if we're in shutdown - if so, just return without touching
-    // anything
-    if (dxgi_swapchain_wrap_g_WrapperShutdown.load(std::memory_order_acquire)) {
+    // SAFETY: Check if we're in shutdown or the process is terminating - if so, return without
+    // touching anything. On the final-release path this deliberately skips the WrapperLog file
+    // I/O and the mirrored Release on the real swapchain, both loader-lock-unsafe while other
+    // modules detach. The refcount is NOT decremented and the wrapper is NOT deleted: its
+    // references on the real chain keep that chain alive through teardown (so the stored pointer
+    // cannot dangle), and Windows reclaims everything at process exit. Returning 0 matches the
+    // existing shutdown path's contract. The destructor and the destruction-callback entry step
+    // aside on the same termination condition.
+    if (dxgi_swapchain_wrap_g_WrapperShutdown.load(std::memory_order_acquire) || IsProcessTerminating()) {
         return 0;
     }
 
@@ -161,8 +171,12 @@ void SetSwapchainWrapperShutdown() {
 }
 
 inline bool CWrapDXGISwapChain::IsWrapperZombie() const {
+    // Process teardown counts as zombie too: the SetPrivateData family must not call into DXGI
+    // while other modules detach under the loader lock - the same condition the Release/AddRef
+    // guards and the destruction-callback entry use.
     return m_Releasing.load(std::memory_order_acquire) || m_RefCount == 0 ||
-           m_DestructorCalled.load(std::memory_order_acquire) || dxgi_swapchain_wrap_g_WrapperShutdown.load(std::memory_order_acquire);
+           m_DestructorCalled.load(std::memory_order_acquire) ||
+           dxgi_swapchain_wrap_g_WrapperShutdown.load(std::memory_order_acquire) || IsProcessTerminating();
 }
 
 HRESULT STDMETHODCALLTYPE CWrapDXGISwapChain::SetPrivateData(REFGUID Name, UINT DataSize, const void* pData) {

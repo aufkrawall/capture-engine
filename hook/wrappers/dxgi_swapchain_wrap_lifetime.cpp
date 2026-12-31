@@ -1,5 +1,7 @@
 #include "dxgi_swapchain_wrap_internal.h"
 
+#include "dxgi_destruction_callback_context.h"
+
 namespace {
 
 // ID3DDestructionNotifier's IID as d3dcommon.h declares it
@@ -11,6 +13,16 @@ namespace {
 // carry the same value, and tests/test_dx12_pre_third_party_capture_wiring.cpp pins it.
 constexpr GUID kDestructionNotifierGuid = {
     0xa06eb39a, 0x50da, 0x425b, {0x8c, 0x31, 0x4e, 0xec, 0xd6, 0xc2, 0x70, 0xf3}};
+
+// Windows COM ID3DDestructionNotifier (d3dcommon.h) uses STDMETHODCALLTYPE (__stdcall).
+// Omitting STDMETHODCALLTYPE defaults virtual methods to __thiscall on x86, passing `this`
+// in ECX while dxgi.dll reads `this` from [esp+4] and dereferences pCallbackFn as the
+// swapchain pointer (crashing in RtlAcquireSRWLockExclusive on x86).
+struct ID3DDestructionNotifierLocal : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE RegisterDestructionCallback(void* pCallbackFn, void* pData,
+                                                                  UINT* pCookie) = 0;
+    virtual HRESULT STDMETHODCALLTYPE UnregisterDestructionCallback(UINT Cookie) = 0;
+};
 
 }  // namespace
 
@@ -44,8 +56,24 @@ void CWrapDXGISwapChain::DetectSwapChainState() {
 }
 
 void WINAPI CWrapDXGISwapChain::DestructionCallback(void* pData) {
-    auto* pSwapChain = static_cast<CWrapDXGISwapChain*>(pData);
-    if (pSwapChain) {
+    // Process teardown: Windows can have terminated a thread while it held the context mutex
+    // (or mid-dispatch, so the in-flight count never drains), and DXGI dispatches this from
+    // other modules' detach routines under the loader lock - locking the mutex here would
+    // hang the process. Leave reclamation to Windows. The wrapper destructor skips the
+    // context on the same IsProcessTerminating() condition, so the still-registered context
+    // is never dereferenced after the wrapper's memory is freed.
+    if (IsProcessTerminating())
+        return;
+    // pData is the independently owned callback context, never the raw wrapper: on the
+    // final-Release path the destructor deliberately skips unregistering, and foreign
+    // references (RTSS/Steam) can pin the real chain past the wrapper's deletion, so DXGI can
+    // dispatch this callback into freed wrapper memory. The context turns that dispatch into
+    // a safe no-op; while the wrapper is alive the body keeps today's behavior (nulling
+    // m_pReal etc., needed for FSR FG swapchain recreation).
+    auto* context = static_cast<ce::swapchain_destruction::CallbackContext<CWrapDXGISwapChain>*>(pData);
+    if (!context)
+        return;
+    context->Dispatch([ ](CWrapDXGISwapChain* pSwapChain) {
         WrapperLog("SwapChain: DestructionCallback for wrapper %p", pSwapChain);
 
         // DXGI runs this callback once the real swapchain's reference count has
@@ -84,7 +112,7 @@ void WINAPI CWrapDXGISwapChain::DestructionCallback(void* pData) {
         WrapperLog(
             "SwapChain: Real swapchain pointers nulled out for wrapper %p (mutex protected, mirroredRefs=%d)",
             pSwapChain, mirroredRefs);
-    }
+    });
 }
 
 HRESULT CWrapDXGISwapChain::RegisterDestructionCallback() {
@@ -92,17 +120,26 @@ HRESULT CWrapDXGISwapChain::RegisterDestructionCallback() {
         return E_FAIL;
 
     // Try to register for destruction notification (requires DXGI 1.4+ / Windows 10).
-    struct ID3DDestructionNotifier : public IUnknown {
-        virtual HRESULT RegisterDestructionCallback(void* pCallbackFn, void* pData, UINT* pCookie) = 0;
-        virtual HRESULT UnregisterDestructionCallback(UINT Cookie) = 0;
-    };
-
-    ID3DDestructionNotifier* pNotifier = nullptr;
-    if (SUCCEEDED(m_pReal->QueryInterface(kDestructionNotifierGuid, reinterpret_cast<void**>(&pNotifier)))) {
-        HRESULT hr = pNotifier->RegisterDestructionCallback((void*)DestructionCallback, this, &m_DestructionCookie);
+    ID3DDestructionNotifierLocal* pNotifier = nullptr;
+    if (SUCCEEDED(m_pReal->QueryInterface(kDestructionNotifierGuid, reinterpret_cast<void**>(&pNotifier))) &&
+        pNotifier) {
+        // The context is owned independently of the wrapper (see
+        // dxgi_destruction_callback_context.h): DXGI keeps the pData pointer until the chain
+        // is destroyed or the registration is removed, and on the final-Release path the
+        // destructor deliberately does not unregister, so the registration can outlive the
+        // wrapper.
+        auto* context = new ce::swapchain_destruction::CallbackContext<CWrapDXGISwapChain>(this);
+        HRESULT hr = pNotifier->RegisterDestructionCallback(reinterpret_cast<void*>(&DestructionCallback), context,
+                                                            &m_DestructionCookie);
         pNotifier->Release();
         if (SUCCEEDED(hr)) {
+            m_DestructionCallbackContext = context;
             WrapperLog("SwapChain: Registered destruction callback (cookie=%u)", m_DestructionCookie);
+        } else {
+            // No registration exists: drop both holds (wrapper + registration) so the context
+            // is freed immediately.
+            context->ReleaseWrapperHold(/*registrationGone=*/true);
+            WrapperLog("SwapChain: RegisterDestructionCallback failed (hr=0x%08lX)", hr);
         }
         return hr;
     }
@@ -128,6 +165,35 @@ CWrapDXGISwapChain::~CWrapDXGISwapChain() {
         return;
     }
 
+    // Process teardown: other threads can already be terminated - one of them possibly while
+    // holding the callback context's mutex or mid-dispatch - so Invalidate() could wait
+    // forever under the loader lock, and the cleanup below calls into DXGI that may be
+    // partially torn down. Leave reclamation to Windows and skip everything, including the
+    // context invalidation and hold release; the callback entry no-ops on the same
+    // IsProcessTerminating() condition, so the still-registered context is never dereferenced
+    // after this wrapper's memory is freed. No logging here either: this can run under the
+    // loader lock during DLL detach, where file I/O can deadlock (same rule as
+    // swapchain_lifetime_witness's NoteDestroyed). (The cooperative-shutdown path below is
+    // different: the game keeps running there, so it still invalidates to make late
+    // dispatches no-ops.)
+    if (IsProcessTerminating())
+        return;
+
+    // Invalidate the destruction-callback context before touching anything else. The wrapper's
+    // memory is freed when this destructor returns, but DXGI can still dispatch the registered
+    // callback afterwards: on the final-Release path the unregister below is deliberately
+    // skipped, and foreign overlays (RTSS/Steam) can hold references that pin the real chain
+    // past this destruction (session 20260813_211734: 3 foreign refs remained). The chain's
+    // eventual destruction would then call DestructionCallback with the freed wrapper as
+    // pData - a use-after-free. The independently owned context makes that dispatch a safe
+    // no-op. Invalidate() also waits out any callback body already running on another thread,
+    // so no body can touch this wrapper after this point (that drain additionally removes the
+    // old unlocked member reads below racing an in-flight body).
+    auto* destructionContext = m_DestructionCallbackContext;
+    if (destructionContext) {
+        destructionContext->Invalidate();
+    }
+
     // SAFETY: Check global shutdown flag - during shutdown we skip cleanup to
     // avoid crashes
     if (dxgi_swapchain_wrap_g_WrapperShutdown.load(std::memory_order_acquire)) {
@@ -135,6 +201,13 @@ CWrapDXGISwapChain::~CWrapDXGISwapChain() {
             "SwapChain: Destructor called during shutdown on wrapper %p - "
             "skipping cleanup",
             this);
+        if (destructionContext) {
+            // Shutdown skips the DXGI unregister (loader lock, possibly freed DXGI state), so
+            // the registration hold stays with DXGI and the context lives until the chain is
+            // destroyed or the process exits; the invalidated dispatch is a no-op.
+            destructionContext->ReleaseWrapperHold(/*registrationGone=*/false);
+            m_DestructionCallbackContext = nullptr;
+        }
         return;
     }
 
@@ -149,18 +222,20 @@ CWrapDXGISwapChain::~CWrapDXGISwapChain() {
     // wrapper never registers one: it borrows the runtime's CreateSwapChain reference, so the
     // real swapchain cannot be destroyed while the wrapper is alive and the callback could
     // never fire.
+    bool destructionCallbackUnregistered = false;
     if (!m_StreamlineRuntimeNonRetaining) {
         if (ce::dx12_overlay_policy::ShouldUnregisterSwapchainDestructionCallbackDuringWrapperDestructor(
                 wrapperReleasing, m_pReal != nullptr, m_DestructionCookie != 0)) {
             WrapperLog("SwapChain: Unregistering destruction callback (wrapper=%p cookie=%u)", this,
                        m_DestructionCookie);
-            struct ID3DDestructionNotifier : public IUnknown {
-                virtual HRESULT RegisterDestructionCallback(void* pCallbackFn, void* pData, UINT* pCookie) = 0;
-                virtual HRESULT UnregisterDestructionCallback(UINT Cookie) = 0;
-            };
-            ID3DDestructionNotifier* pNotifier = nullptr;
-            if (SUCCEEDED(m_pReal->QueryInterface(kDestructionNotifierGuid, reinterpret_cast<void**>(&pNotifier)))) {
-                pNotifier->UnregisterDestructionCallback(m_DestructionCookie);
+            ID3DDestructionNotifierLocal* pNotifier = nullptr;
+            if (SUCCEEDED(m_pReal->QueryInterface(kDestructionNotifierGuid, reinterpret_cast<void**>(&pNotifier))) &&
+                pNotifier) {
+                // Only a succeeded unregister proves DXGI will never dispatch again; on
+                // failure the registration hold stays with DXGI and a later dispatch no-ops
+                // on the invalidated context.
+                destructionCallbackUnregistered =
+                    SUCCEEDED(pNotifier->UnregisterDestructionCallback(m_DestructionCookie));
                 pNotifier->Release();
             }
         } else if (m_DestructionCookie != 0 && m_pReal) {
@@ -309,6 +384,15 @@ CWrapDXGISwapChain::~CWrapDXGISwapChain() {
             "SwapChain: post-destruction refcount probe skipped (wrapper=%p real=%p) - CE holds no "
             "reference on the real chain, so any probe could touch freed memory",
             this, pRealToFree);
+    }
+
+    // Last context operation: drop the wrapper's hold on the callback context (and the
+    // registration's hold too when the unregister above succeeded). The context may be deleted
+    // by this call - when the registration is still live it stays alive until DXGI dispatches
+    // the (now no-op) callback or the process exits - so nothing may touch it afterwards.
+    if (destructionContext) {
+        destructionContext->ReleaseWrapperHold(destructionCallbackUnregistered);
+        m_DestructionCallbackContext = nullptr;
     }
 }
 

@@ -24,6 +24,14 @@ static const GUID IID_IStreamlineBaseInterface = {
 extern void DrawOverlayOnSwapchain(IDXGISwapChain* pSwapChain, ID3D12CommandQueue* pQueue);
 extern bool IsOverlayEnabled();
 
+// Independently owned context handed to DXGI as the destruction callback's pData; defined in
+// dxgi_destruction_callback_context.h. DXGI can dispatch the callback after the wrapper is
+// freed, so the raw wrapper pointer must never be the pData.
+namespace ce::swapchain_destruction {
+template <typename Target>
+class CallbackContext;
+}
+
 /**
  * CWrapDXGISwapChain - Full IDXGISwapChain4 wrapper
  *
@@ -199,6 +207,11 @@ private:
 
     // Destruction notification (DXGI 1.4+)
     UINT m_DestructionCookie = 0;
+    // Independently owned callback context (see dxgi_destruction_callback_context.h): DXGI
+    // keeps this pData until the real chain is destroyed or the registration is removed, which
+    // can outlive the wrapper on the final-Release path (unregister is deliberately skipped
+    // there) when foreign references pin the chain.
+    ce::swapchain_destruction::CallbackContext<CWrapDXGISwapChain>* m_DestructionCallbackContext = nullptr;
     std::atomic<bool> m_SwapchainDestroyed{false};
     static void WINAPI DestructionCallback(void* pData);
     HRESULT RegisterDestructionCallback();
