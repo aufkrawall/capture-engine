@@ -1,5 +1,28 @@
 # llm-wiki Log
 
+### 2026-12-31 - Review round 2 on the destruction-callback context: teardown hang guards + race-test handshake
+
+- Finding 1 (process teardown hang): Windows can terminate a thread while it holds the `CallbackContext` mutex (or
+  mid-dispatch, so the in-flight count never drains); a late DXGI dispatch during teardown - from other modules' detach
+  routines under the loader lock - would block on that mutex forever, and `~CWrapDXGISwapChain`'s `Invalidate()` drain
+  could wait forever the same way. `SetSwapchainWrapperShutdown` has no caller in the tree, so the shutdown early-return
+  did not cover this. Fix: `DestructionCallback` returns on `IsProcessTerminating()` (hook/runtime/hook_common.h) before
+  `Dispatch` locks the mutex, and the destructor returns before touching the context on the same condition (no
+  Invalidate/hold release/cleanup/logging - loader-lock file I/O can deadlock; reclamation left to Windows). Both guards
+  share the condition, so the still-registered context is never dereferenced after wrapper free; the cooperative-shutdown
+  path (game alive) still invalidates. Wrapper TUs only build with `BUILDING_CAPTURE_HOOK` (checked compile_commands.json),
+  so no `VK_LAYER_CE_OVERLAY` guard is needed. Residual, accepted: a dispatch that passed the entry check just before
+  termination began can still hit a killed mutex holder - no userspace guard closes that window.
+- Finding 2 (race test did not exercise the drain): `destroyStarted` was published before `Invalidate()` entered its
+  wait, and `ASSERT_TRUE` could fatal-return with joinable threads (std::terminate). Fix: new test-only
+  `CallbackContext::InvalidatedForTesting()` - observing the flag takes the mutex, which `Invalidate()` holds until it
+  blocks in the drain wait, so true proves the drain is actively waiting; the test observes only while the body is
+  provably inside `Dispatch` (registration hold keeps the context alive), always releases the body and joins both threads
+  before any assertion. Negative controls verified: drain wait removed -> test fails; pre-guard lifetime.cpp -> source-text
+  assertions fail.
+- Note for this environment: `build.py` only parses `--gtest-filter` (hyphen, tools/build/build_cli.py `parse_flag_value`);
+  `--gtest_filter` (underscore) silently runs the FULL suite (~6 min). Two slow runs here were that typo, not a test hang.
+
 ### 2026-12-31 - Swapchain destruction callback use-after-free fixed with an independently owned context (PR #32 review)
 
 - Review finding on the x86 `STDMETHODCALLTYPE` fix: on the final-Release path `~CWrapDXGISwapChain` deliberately skips
