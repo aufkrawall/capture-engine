@@ -73,6 +73,10 @@ HRESULT RunCreateSwapChainForHwndEntrySemantics(PFN_CreateSwapChainForHwnd origi
                                                 IUnknown* pDevice, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1* pDesc,
                                                 const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFDesc, IDXGIOutput* pOut,
                                                 IDXGISwapChain1** ppSC) {
+// Never forward a CE-wrapped IDXGIOutput into the real factory chain below: real DXGI calls
+// vtable slots beyond the wrapper's implemented interface set and crashes (fullscreen
+// switching with foreign overlays active). Foreign/raw outputs and null pass DeWrap unchanged.
+pOut = DeWrap(pOut);
 if (HookIsShuttingDown()) {
     if (original)
         return original(pThis, pDevice, hWnd, pDesc, pFDesc, pOut, ppSC);
@@ -572,6 +576,9 @@ return hr;
 
 // Detour for global CreateSwapChainForHwnd hook
 HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwndGlobal(IDXGIFactory2* pThis, IUnknown* pDevice, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1* pDesc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFDesc, IDXGIOutput* pOut, IDXGISwapChain1** ppSC) {
+// Same output-unwrap contract as RunCreateSwapChainForHwndEntrySemantics: a CE-wrapped
+// IDXGIOutput must not reach real DXGI through this entry either.
+pOut = DeWrap(pOut);
 // CRITICAL: Pass through during shutdown
 if (HookIsShuttingDown()) {
     if (dx12_hook_oCreateSwapChainForHwndGlobal)

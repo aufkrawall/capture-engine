@@ -571,13 +571,13 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwnd(IDXGIFactory2* pFactory, 
     if (HookIsShuttingDown()) {
         return dx11_hook_oCreateSwapChainForHwnd
                    ? dx11_hook_oCreateSwapChainForHwnd(pFactory, DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc,
-                                                       pRestrictToOutput, ppSwapChain)
+                                                       DeWrap(pRestrictToOutput), ppSwapChain)
                    : DXGI_ERROR_INVALID_CALL;
     }
     if (DXGIShared::ShouldBypassSwapchainCreateForVulkan("DX11 CreateSwapChainForHwnd")) {
         return dx11_hook_oCreateSwapChainForHwnd
                    ? dx11_hook_oCreateSwapChainForHwnd(pFactory, DeWrap(pDevice), hWnd, pDesc, pFullscreenDesc,
-                                                       pRestrictToOutput, ppSwapChain)
+                                                       DeWrap(pRestrictToOutput), ppSwapChain)
                    : DXGI_ERROR_INVALID_CALL;
     }
     if (g_IPC && g_IPC->GetSharedMem() && g_IPC->GetSharedMem()->GetDebugLogging()) {
@@ -607,7 +607,7 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwnd(IDXGIFactory2* pFactory, 
 
     HookLog("DX11: BEFORE oCreateSwapChainForHwnd call");
     HRESULT hr = dx11_hook_oCreateSwapChainForHwnd(pFactory, DeWrap(pDevice), hWnd, pDescToUse, pFullscreenDesc,
-                                         pRestrictToOutput, ppSwapChain);
+                                         DeWrap(pRestrictToOutput), ppSwapChain);
     HookLog("DX11: AFTER oCreateSwapChainForHwnd call (hr=0x%08lX)", hr);
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateSwapChainForHwnd");

@@ -431,6 +431,9 @@ ce::swapchain_lifetime_witness::Watch(pSwapChain, hWnd);
 // assertion crashes when our proactive pre-check destroyed SCs that UE5's
 // deferred viewport code still referenced).
 HRESULT STDMETHODCALLTYPE DeepHookCreateSwapChainForHwnd(IDXGIFactory2* pThis, IUnknown* pDevice, HWND hWnd, const DXGI_SWAP_CHAIN_DESC1* pDesc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFDesc, IDXGIOutput* pOut, IDXGISwapChain1** ppSC) {
+// Same output-unwrap contract as the entry detours: a CE-wrapped IDXGIOutput must not
+// reach real DXGI through the deep hook either (it intercepts ALL callers).
+pOut = DeWrap(pOut);
 if (HookIsShuttingDown()) {
     if (dx12_hook_s_deepHookTrampoline)
         return dx12_hook_s_deepHookTrampoline(pThis, pDevice, hWnd, pDesc, pFDesc, pOut, ppSC);

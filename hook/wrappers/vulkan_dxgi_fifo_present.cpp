@@ -340,7 +340,9 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwnd(IDXGIFactory2* factory, I
     const CreateSwapChainForHwndFn original = g_createForHwnd.load(std::memory_order_acquire);
     if (!original)
         return DXGI_ERROR_INVALID_CALL;
-    const HRESULT result = original(factory, device, window, desc, fullscreenDesc, restrictToOutput, swapchain);
+    // Never forward a CE-wrapped IDXGIOutput into the real factory: real DXGI calls vtable slots
+    // beyond the wrapper's implemented interface set and crashes. Foreign/raw outputs pass through.
+    const HRESULT result = original(factory, device, window, desc, fullscreenDesc, DeWrap(restrictToOutput), swapchain);
     if (SUCCEEDED(result) && swapchain && *swapchain)
         RegisterAuthorizedSwapchain(*swapchain, "CreateSwapChainForHwnd", window);
     return result;
@@ -353,7 +355,7 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForCoreWindow(IDXGIFactory2* fact
     const CreateSwapChainForCoreWindowFn original = g_createForCoreWindow.load(std::memory_order_acquire);
     if (!original)
         return DXGI_ERROR_INVALID_CALL;
-    const HRESULT result = original(factory, device, window, desc, restrictToOutput, swapchain);
+    const HRESULT result = original(factory, device, window, desc, DeWrap(restrictToOutput), swapchain);
     if (SUCCEEDED(result) && swapchain && *swapchain) {
         // A CoreWindow is not a Win32 HWND and can never be a Vulkan Win32 WSI
         // target: pass through unregistered (the null window fails the
@@ -370,7 +372,7 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForComposition(IDXGIFactory2* fac
     const CreateSwapChainForCompositionFn original = g_createForComposition.load(std::memory_order_acquire);
     if (!original)
         return DXGI_ERROR_INVALID_CALL;
-    const HRESULT result = original(factory, device, desc, restrictToOutput, swapchain);
+    const HRESULT result = original(factory, device, desc, DeWrap(restrictToOutput), swapchain);
     if (SUCCEEDED(result) && swapchain && *swapchain) {
         // Composition swapchains have no Win32 target window at all: pass
         // through unregistered.
