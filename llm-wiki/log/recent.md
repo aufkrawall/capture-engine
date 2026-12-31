@@ -1,5 +1,33 @@
 # llm-wiki Log
 
+### 2026-12-31 - DXGI output unwrap contract: a wrapped IDXGIOutput never reaches real DXGI (BioShock/Steam Alt+Enter crash)
+
+- Root cause (reviewer dump analysis, AV 0xC0000005 in capture_hook_x86.dll at 0x4464B9): BioShock 2007 x86 DX10 crashed
+  on Alt+Enter with the Steam overlay loaded. `CWrapDXGISwapChain::SetFullscreenState` forwarded the game's IDXGIOutput -
+  a `CWrapDXGIOutput` from `CWrapDXGIAdapter::EnumOutputs` - unchanged into the real swapchain; real DXGI called vtable
+  slot +0x84 (beyond the wrapper's implemented interface set) and executed the IDXGIOutput6 type-name string as code.
+- Fix: new `IID_CWrapDXGIOutput` marker + `ICWrapDXGIOutput::GetReal()` in `hook/wrappers/wrapper_base.h`, mirroring the
+  `IID_CWrapDXGIAdapter` pattern (marker QI AddRefs, DeWrap Releases - net zero; returned real pointer borrowed).
+  `CWrapDXGIOutput` inherits the accessor and answers the marker in QueryInterface BEFORE the fallthrough to m_pReal;
+  `GetReal()` returns the base `m_pReal`. DeWrap's matrix gained the output row; foreign/raw outputs fail the marker QI
+  (E_NOINTERFACE, no AddRef) and pass through unchanged; null stays null. The FG/Streamline block-GUID list is untouched.
+- Applied at every audited wrapped-output -> real-DXGI path: swapchain `SetFullscreenState`; all 9 `pRestrictToOutput`
+  forwards in `dxgi_factory_wrap.cpp`; dx11 `DetourCreateSwapChainForHwnd`; dx12 entry/global/deep
+  `CreateSwapChainForHwnd` detours (top-of-function unwrap covers all downstream forwards incl. E_ACCESSDENIED retries);
+  `vulkan_dxgi_fifo_present.cpp` factory body detours; Streamline bridge `HookedDlssgSetFullscreenStatePre/Post`.
+- Audited and left: `GetFullscreenState`/`GetContainingOutput`/`GetRestrictToOutput` return REAL outputs to the game
+  (real->game direction, safe to pass back); `scanout_stall_report` only QIs/releases its output; CE-internal creates
+  pass null outputs; `CWrapDXGIOutput` methods forwarding `pConcernedDevice`/`pDevice` are the device bug class
+  (pre-existing, separate pass). Residual: a game holding a real chain (FG bypass) plus a wrapped output calling
+  SetFullscreenState directly on the real chain has no CE hop to sanitize (no such detour exists); only the Streamline
+  bridge covers that chain under DLSS-G.
+- Verification: NO build/test run per this loop's user policy; correctness by code reading and hand-traced refcounting.
+  `tests/test_dxgi_output_unwrap.cpp` adds DeWrap behavior tests (identity, net-zero refs, idempotence, marker QI
+  balance, foreign refusal) plus source-text wiring assertions per site; hand-traced to fail before the fix and pass
+  with it. The orchestrator runs the one build after review greenlight. recent.md sits at the ~230-line rotation
+  threshold - rotate on the next pass.
+- Commits: `22e15427d` (marker + contract), `54cfb6ec8` (sites + changelog), `6d0f7b1ea` (tests), plus this entry.
+
 ### 2026-12-31 - Review round 3 on the destruction-callback context: refcount entry-point guards + executable-matching test anchors
 
 - Finding 1: `CWrapDXGISwapChain::Release()` did loader-lock-unsafe work (WrapperLog file I/O, mirrored
