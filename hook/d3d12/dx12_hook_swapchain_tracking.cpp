@@ -327,6 +327,10 @@ if (!pSwapChain) {
     return;
 }
 
+// Late-attach witness: a chain that predates the injection still gets the native
+// SetFullscreenState body unwrap the first time CE meets it here.
+DXGIShared::InstallFullscreenStateUnwrapHook(pSwapChain, source);
+
 HookLogImportant("DX12: Refreshing Present hook path via %s swapchain %p", source ? source : "real", pSwapChain);
 {
     const auto& gfx = GetActiveGraphicsConfig();
@@ -743,6 +747,9 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
 }
 
 DXGIShared::NoteSwapChainCreated(hr, ppSC ? *ppSC : nullptr);
+if (SUCCEEDED(hr) && ppSC && *ppSC) {
+    DXGIShared::InstallFullscreenStateUnwrapHook(*ppSC, "DeepHookCreateSwapChainForHwnd");
+}
 // Post-track: record the new swapchain for future reactive recovery
 if (SUCCEEDED(hr) && ppSC && *ppSC && hWnd) {
     if (callerFromThirdPartyOverlay) {

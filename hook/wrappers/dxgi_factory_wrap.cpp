@@ -113,6 +113,12 @@ void AssignCreatedSwapchain(TSwapChain* pReal, IUnknown* pDevice, bool d3d12Comm
         return;
     }
 
+    // Witness the real chain for the native SetFullscreenState body unwrap: this
+    // function decides every outcome (wrapped, raw preserved identity, FG bypass),
+    // and a raw chain plus a wrapped output must still never reach real DXGI
+    // unsanitized. One process-wide claim; later calls early-out.
+    DXGIShared::InstallFullscreenStateUnwrapHook(static_cast<IDXGISwapChain*>(pReal), callName);
+
     // The object the application receives is by definition not a private interposer chain. A
     // present interposer that merely forwards the app's create unchanged would otherwise have its
     // own create classified as private and cost CE the overlay, so let the app-facing identity

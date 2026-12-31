@@ -311,6 +311,9 @@ if (hr == E_ACCESSDENIED && hWnd && recoveryScope.OwnsRecovery()) {
 
 DXGIShared::NoteSwapChainCreated(hr, ppSC ? *ppSC : nullptr);
 if (SUCCEEDED(hr) && ppSC && *ppSC) {
+    // Real chain witness for the native SetFullscreenState body unwrap (raw chain
+    // + wrapped output must never reach real DXGI unsanitized).
+    DXGIShared::InstallFullscreenStateUnwrapHook(*ppSC, "CreateSwapChainForHwnd INLINE");
     if (NotePresentInterposerPrivateSwapchainCreate("CreateSwapChainForHwnd INLINE", callerAddress, *ppSC, pDevice)) {
         return hr;
     }
@@ -456,6 +459,9 @@ HRESULT hr = original(pThis, pDevice, pDescToUse, ppSwapChain);
 ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(descriptorDecision.waitableObjectRequested, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                            "DetourCreateSwapChainGlobal");
 DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
+if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+    DXGIShared::InstallFullscreenStateUnwrapHook(*ppSwapChain, "DetourCreateSwapChainGlobal");
+}
 
 if (FAILED(hr)) {
     static std::atomic<int> s_createFailureLogCount{0};
@@ -655,6 +661,9 @@ HRESULT hr = dx12_hook_oCreateSwapChainForHwndGlobal(pThis, pDevice, hWnd, pDesc
 ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(descriptorDecision.waitableObjectRequested, hr, ppSC ? *ppSC : nullptr,
                                                            "DetourCreateSwapChainForHwndGlobal");
 DXGIShared::NoteSwapChainCreated(hr, ppSC ? *ppSC : nullptr);
+if (SUCCEEDED(hr) && ppSC && *ppSC) {
+    DXGIShared::InstallFullscreenStateUnwrapHook(*ppSC, "DetourCreateSwapChainForHwndGlobal");
+}
 
 if (ce::dx12_overlay_policy::ShouldSkipGlobalCreateSwapchainForHwndSideEffectsAfterInlineForward(
         inlineSideEffectGuard.InlineHandledForwardedCall())) {

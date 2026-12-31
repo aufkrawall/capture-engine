@@ -147,6 +147,12 @@ bool InstallHooks(IDXGISwapChain* pSwapChain, bool presentOnly = false);
 // leaves the Present entry and the swapchain identity untouched.
 bool InstallResizeReconciliationHooks(IDXGISwapChain* pSwapChain, const char* source);
 
+// Claims the native SetFullscreenState body below any foreign entry patch, so a
+// CE-wrapped IDXGIOutput never reaches real DXGI even when the caller holds a raw
+// chain (D3D10 compatibility mode, preserved identity, FG bypass). One
+// process-wide claim; the detour forwards the chain pointer untouched.
+bool InstallFullscreenStateUnwrapHook(IDXGISwapChain* pSwapChain, const char* source);
+
 // True once CE can rewrite the flags of application resize calls. Gates whether
 // CE may add a creation flag the application does not know about.
 bool ReconcilesApplicationResizeFlags();

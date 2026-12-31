@@ -392,6 +392,9 @@ HRESULT WINAPI DetourD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter,  D3D_
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable && pFinalDesc == &desc, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateDeviceAndSwapChain");
     DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        DXGIShared::InstallFullscreenStateUnwrapHook(*ppSwapChain, "DX11 CreateDeviceAndSwapChain detour");
+    }
 
     if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
         DX11Hook_RegisterDeviceIdentity(*ppDevice, "D3D11CreateDeviceAndSwapChain", true);
@@ -485,6 +488,9 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChain(IDXGIFactory* pFactory,  IUnknow
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateSwapChain");
     DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        DXGIShared::InstallFullscreenStateUnwrapHook(*ppSwapChain, "DX11 CreateSwapChain detour");
+    }
 
     if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
         DXGI_SWAP_CHAIN_DESC actualDesc = {};
@@ -612,6 +618,9 @@ HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwnd(IDXGIFactory2* pFactory, 
     ce::swapchain_flag_policy::NoteCeAddedFrameLatencyWaitable(ceAddedWaitable, hr, ppSwapChain ? *ppSwapChain : nullptr,
                                                                "DX11 CreateSwapChainForHwnd");
     DXGIShared::NoteSwapChainCreated(hr, ppSwapChain ? *ppSwapChain : nullptr);
+    if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
+        DXGIShared::InstallFullscreenStateUnwrapHook(*ppSwapChain, "DX11 CreateSwapChainForHwnd detour");
+    }
 
     if (SUCCEEDED(hr) && ppSwapChain && *ppSwapChain) {
         DXGI_SWAP_CHAIN_DESC actualDesc = {};
