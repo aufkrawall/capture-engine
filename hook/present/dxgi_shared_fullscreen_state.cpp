@@ -49,9 +49,13 @@ HRESULT STDMETHODCALLTYPE DetourSetFullscreenStateUnwrapOnly(IDXGISwapChain* pSw
     if (!original) {
         return DXGI_ERROR_INVALID_CALL;
     }
-    if (IsShuttingDown()) {
-        // Loader-lock teardown: do not QI a possibly foreign output here; forward
-        // exactly what the caller gave us, like the resize detours do.
+    if (IsProcessTerminating()) {
+        // True process teardown (DllMain DLL_PROCESS_DETACH): do not QI a possibly
+        // foreign output under the loader lock; forward exactly what the caller gave
+        // us. Ordinary host disconnection only sets the hook-shutdown flag
+        // (RequestHookShutdown in DeactivateHookRuntimeAndWaitForHost) while the game
+        // keeps running - that window must STILL unwrap, or the dormant runtime
+        // reintroduces the exact crash this detour exists to prevent.
         return original(pSwapChain, Fullscreen, pTarget);
     }
     // Only the output is unwrapped; the chain pointer goes down untouched, so raw

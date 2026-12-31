@@ -373,6 +373,35 @@ TEST(DxgiOutputUnwrapTest, NativeBodyDetourPassesForeignAndNullTargetsThrough) {
     DXGIShared::dxgi_shared_oSetFullscreenStateUnwrap = nullptr;
 }
 
+TEST(DxgiOutputUnwrapTest, NativeBodyDetourStillUnwrapsDuringOrdinaryHostDisconnect) {
+    // Review round 3, finding 2: RequestHookShutdown() also runs during ordinary host
+    // disconnection while the game keeps running (DeactivateHookRuntimeAndWaitForHost in
+    // main_host_lifecycle.cpp), so the teardown exception must key on IsProcessTerminating()
+    // (true DllMain process detach) and not on the hook-shutdown flag. Between
+    // RequestHookShutdown() and ResumeHookRuntime() the detour must STILL unwrap a wrapped
+    // target - otherwise the dormant runtime reintroduces the exact crash. The test host
+    // supplies IsProcessTerminating() as false (tests/test_stubs.cpp), so the unwrap path
+    // is the one under test here.
+    FakeForeignOutput real;
+    FakeCeOutputWrapper wrapper(static_cast<IDXGIOutput*>(&real));
+    const LONG wrapperRefsBefore = wrapper.Refs();
+
+    DXGIShared::dxgi_shared_oSetFullscreenStateUnwrap = &FakeOriginalSetFullscreenState;
+    RequestHookShutdown();
+    g_recordedFullscreen = RecordedFullscreenCall{};
+    const HRESULT hr = DXGIShared::DetourSetFullscreenStateUnwrapOnly(RawChainSentinel(), TRUE,
+                                                                     static_cast<IDXGIOutput*>(&wrapper));
+    ResumeHookRuntime();
+    DXGIShared::dxgi_shared_oSetFullscreenStateUnwrap = nullptr;
+
+    EXPECT_HRESULT_SUCCEEDED(hr);
+    EXPECT_EQ(1, g_recordedFullscreen.count);
+    EXPECT_EQ(static_cast<IDXGIOutput*>(&real), g_recordedFullscreen.target)
+        << "ordinary host disconnect is not process termination: the wrapped target must still be unwrapped";
+    EXPECT_EQ(RawChainSentinel(), g_recordedFullscreen.chain);
+    EXPECT_EQ(wrapperRefsBefore, wrapper.Refs());
+}
+
 TEST(DxgiOutputUnwrapTest, NativeBodyDetourFailsClosedWithoutPredecessor) {
     DXGIShared::dxgi_shared_oSetFullscreenStateUnwrap = nullptr;
     EXPECT_EQ(DXGI_ERROR_INVALID_CALL,
@@ -397,8 +426,11 @@ TEST(DxgiOutputUnwrapSourceTest, NativeBodyDetourUnwrapsOnlyTheTarget) {
         << "the native body detour must unwrap pTarget and forward the chain pointer untouched";
     EXPECT_EQ(0u, CountOccurrences(cpp, "DeWrap(pSwapChain)"))
         << "the chain pointer must never be unwrapped or substituted";
-    EXPECT_NE(std::string::npos, cpp.find("IsShuttingDown()"))
-        << "loader-lock teardown must forward without QI-ing a possibly foreign output";
+    EXPECT_NE(std::string::npos, cpp.find("IsProcessTerminating()"))
+        << "the teardown exception must key on true process termination, not the hook-shutdown flag "
+           "(ordinary host disconnect sets the latter while the game keeps running)";
+    EXPECT_EQ(0u, CountOccurrences(cpp, "IsShuttingDown()"))
+        << "the hook-shutdown flag must not gate the unwrap (review round 3, finding 2)";
     EXPECT_NE(std::string::npos, cpp.find("DXGI_ERROR_INVALID_CALL"))
         << "the detour must fail closed when no predecessor was published";
 }
