@@ -557,3 +557,41 @@ TEST(SwapChainProbeLifetimeTest, DestructionCallbackContextReplacesRawWrapperPDa
     EXPECT_NE(wrapper.find("destructionContext->ReleaseWrapperHold(", invalidate), std::string::npos)
         << "the destructor must drop the wrapper's hold on the context";
 }
+
+// Review round 3: Release()/AddRef() did loader-lock-unsafe work (WrapperLog file I/O, mirrored
+// DXGI calls) on the final-release path before reaching the guarded destructor. They must step
+// aside on IsProcessTerminating() before any of that, and IsWrapperZombie() must treat teardown
+// as zombie so the SetPrivateData family steps aside too. All anchors below match executable
+// statements - the comments above the guards deliberately do not contain them.
+TEST(SwapChainProbeLifetimeTest, WrapperRefcountEntryPointsStepAsideDuringProcessTeardown) {
+    const std::string com = ReadProjectSource("hook/wrappers/dxgi_swapchain_wrap_com.cpp");
+
+    const size_t releaseFn = com.find("ULONG STDMETHODCALLTYPE CWrapDXGISwapChain::Release()");
+    ASSERT_NE(releaseFn, std::string::npos);
+    const size_t releaseGuard = com.find("|| IsProcessTerminating())", releaseFn);
+    ASSERT_NE(releaseGuard, std::string::npos)
+        << "Release() must guard on IsProcessTerminating() in addition to the shutdown flag";
+    const size_t mirroredRelease = com.find("refs = m_pReal->Release();", releaseFn);
+    ASSERT_NE(mirroredRelease, std::string::npos);
+    EXPECT_LT(releaseGuard, mirroredRelease)
+        << "Release() must step aside during teardown before its mirrored DXGI call";
+    const size_t deleteLog = com.find("WrapperLog(\"SwapChain: Deleting wrapper", releaseFn);
+    ASSERT_NE(deleteLog, std::string::npos);
+    EXPECT_LT(releaseGuard, deleteLog)
+        << "Release() must step aside before its final-release logging (loader-lock file I/O)";
+
+    const size_t addRefFn = com.find("ULONG STDMETHODCALLTYPE CWrapDXGISwapChain::AddRef()");
+    ASSERT_NE(addRefFn, std::string::npos);
+    const size_t addRefGuard = com.find("|| IsProcessTerminating())", addRefFn);
+    ASSERT_NE(addRefGuard, std::string::npos)
+        << "AddRef() must guard on IsProcessTerminating() in addition to the shutdown flag";
+    const size_t mirroredAddRef = com.find("m_pReal->AddRef();", addRefFn);
+    ASSERT_NE(mirroredAddRef, std::string::npos);
+    EXPECT_LT(addRefGuard, mirroredAddRef)
+        << "AddRef() must step aside during teardown before its mirrored DXGI call";
+
+    const size_t zombie = com.find("inline bool CWrapDXGISwapChain::IsWrapperZombie() const");
+    ASSERT_NE(zombie, std::string::npos);
+    EXPECT_NE(com.find("|| IsProcessTerminating()", zombie), std::string::npos)
+        << "IsWrapperZombie() must treat process teardown as zombie so the SetPrivateData family steps aside";
+}
