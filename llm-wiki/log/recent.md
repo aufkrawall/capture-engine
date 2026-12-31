@@ -1,5 +1,30 @@
 # llm-wiki Log
 
+### 2026-12-31 - Review round 3 on the destruction-callback context: refcount entry-point guards + executable-matching test anchors
+
+- Finding 1: `CWrapDXGISwapChain::Release()` did loader-lock-unsafe work (WrapperLog file I/O, mirrored
+  `m_pReal->Release()`) on the final-release path before reaching the guarded destructor, and
+  `SetSwapchainWrapperShutdown` has no caller, so its shutdown guard did not cover teardown. Fix:
+  `Release()`/`AddRef()` extend their existing shutdown guard with `IsProcessTerminating()`; `Release()`
+  deliberately does not decrement the refcount, mirror the release or delete the wrapper on that path -
+  the wrapper's chain references keep the real chain alive through teardown (stored pointer cannot
+  dangle) and Windows reclaims everything; returning 0 matches the shutdown path's contract. AddRef
+  returns the shutdown path's fake count; with Release also stepping aside no concurrent delete can
+  dangle it. `IsWrapperZombie()` also treats termination as zombie so the SetPrivateData family steps
+  aside. Scope boundary left for the reviewer: QueryInterface/GetDevice/GetBuffer/SetFullscreenState/
+  GetFullscreenState/GetDesc have no existing shutdown-style guard and stay unguarded (reachable during
+  teardown only from already-terminated threads or now-guarded refcount ops; GetBuffer/GetDesc are
+  per-frame hot) - a separate hardening pass if wanted.
+- Finding 2: the source-text teardown assertions matched comment text (comments mention
+  `IsProcessTerminating()`), so removing the real guards still passed. Fix: assertions now match the
+  executable `if (IsProcessTerminating())` plus a `GuardReturnImmediatelyFollows` helper (its own
+  `return;` with only whitespace between), and the shutdown log by its quoted literal. Negative-control
+  logic verified by simulating the exact find() calls against guard-removed file variants (each removal
+  fails the corresponding assertion); no build/test run was performed for round 3 per user instruction -
+  the user builds and tests after merge.
+- Commits: `95edd6adc` (refcount entry-point guards + pin test + changelog), `27e731d30` (executable
+  test anchors), plus this log entry.
+
 ### 2026-12-31 - Review round 2 on the destruction-callback context: teardown hang guards + race-test handshake
 
 - Finding 1 (process teardown hang): Windows can terminate a thread while it holds the `CallbackContext` mutex (or
