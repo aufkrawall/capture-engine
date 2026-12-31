@@ -12,7 +12,8 @@ into a new archive once it grows past that, and the lint stage enforces the ceil
 
 | File | Lines | Covers |
 |---|---:|---|
-| `recent.md` | 202 | current (2026-12-28 .. 2026-12-31) |
+| `recent.md` | 224 | current (2026-12-31) |
+| `archive-2026-W53b.md` | 46 | 2026-12-28 .. 2026-12-30 |
 | `archive-2026-W53a.md` | 69 | 2026-12-27 |
 | `archive-2026-W52d.md` | 117 | 2026-12-26 |
 | `archive-2026-W52c.md` | 32 | 2026-12-25 |

@@ -1,5 +1,38 @@
 # llm-wiki Log
 
+### 2026-12-31 - Review round 4 on the DXGI output unwrap: return-site-safe x86 patch layout + termination-claim corrections
+
+- Finding 1 (High): the round-3 x86 layout displaced 8 bytes at +10 (the 5-byte call PLUS the instruction at +15),
+  and CDB confirms the helper at dxgi+0x559A4 returns to +15 - a thread suspended inside the helper passes
+  `ThreadQuiescence::IsRangeSafe` (IP outside the patch range) and then returns into CE patch bytes. Fix: for
+  `kPushImm32MovEax` only, the inline patch is now JUST the five-byte call replaced by a bare `jmp rel32` to an
+  out-of-line stack-undo stub (`BuildStub`: `83 C4 04` add esp,4 + `jmp rel32` detour, on its own finalized RX/CFG
+  page). `PatchSize`=5 so the displaced range is exactly the call; the trampoline jumps back to +15 (continueAddress
+  = resume+displaceSize), so the helper's return site is never overwritten - a suspended thread returns to intact
+  original code. Stack semantics hand-traced for both paths: every flow reaching +10 has executed [0,10) (original
+  flow, foreign trampolines, bypass trampolines), so on stub entry esp points at the pushed imm32 slot with the
+  caller's return address at +4; `add esp,4` restores the entry state and the detour is entered as if called
+  directly; the trampoline re-runs [0,10) + the relocated call, the helper returns into the trampoline's jump-back,
+  which lands on +15 with the same stack shape (re-pushed imm32 slot) as the original flow. Gate
+  `IsDisplacedRangeStubSafe` refuses any displaced range that is not exactly the five-byte E8 call (indirect calls
+  would put their return site inside a wider patch). Frame-pointer kinds are byte-for-byte unchanged (inline undo +
+  jump, no stub, no gate). Stub page freed on install rollback (patch never written, nothing references it) and
+  retained on removal like the trampoline (foreign saved chains may hold the patched entry bytes).
+- Finding 2 (Documentation): the round-3 wiki claim that `IsProcessTerminating()` is "true only on DllMain
+  DLL_PROCESS_DETACH, lpReserved!=NULL" was wrong - main_dllmain.cpp also sets it in the std::atexit handler (~52)
+  and the dynamic-detach path (~386). Corrected in this log, in the `hook_common.h` declaration comment, and in the
+  detour comment in dxgi_shared_fullscreen_state.cpp; the predicate itself is unchanged (reviewer-confirmed sound).
+  The round-3 commit message carries the same wrong claim and stays as history.
+- Verification: NO build/test run per this loop's user policy; hand-traced byte-level patch layout for both prologue
+  kinds, stack arithmetic on both stub paths, the suspended-thread scenario, and the quiescence range shrink
+  ([10,15) instead of [10,18)). Tests: `tests/test_deep_hook_x86_policy.cpp` updated for the new layout (PatchSize
+  5, entry patch = bare jmp to stub with rel math, BuildStub byte trace, `IsDisplacedRangeStubSafe` gate cases,
+  return-site invariant `resume+displaceSize == +15` with the suspended-thread trace documented); frame-pointer
+  tests unchanged byte-for-byte. existing round-2/3 unwrap tests unaffected (detour function unchanged).
+- Rotation: the 2026-12-28..12-30 entries moved to `llm-wiki/log/archive-2026-W53b.md`; README table refreshed.
+- Commits: `c31620257` (stub layout + installer + policy tests), `bdd9bcdeb` (setter-comment corrections), plus this
+  log entry and the rotation.
+
 ### 2026-12-31 - Review round 3 on the DXGI output unwrap: x86 prologue support + dormant-window predicate fix
 
 - Finding 1 (High): the x86 deep hook deterministically refused this machine's dxgi!SetFullscreenState prologue
@@ -19,7 +52,9 @@
 - Finding 2 (High): the detour forwarded wrapped targets unchanged under `IsShuttingDown()`, but
   `RequestHookShutdown()` also runs on ordinary host disconnection (main_host_lifecycle.cpp:199) while the game
   keeps running - the dormant window reintroduced the crash. Fix: the passthrough now keys on
-  `IsProcessTerminating()` (main.cpp: true only on DllMain DLL_PROCESS_DETACH, lpReserved!=NULL). Audit: all
+  `IsProcessTerminating()` (main.cpp: set by three paths - DllMain DLL_PROCESS_DETACH with lpReserved!=NULL, the
+  std::atexit handler in main_dllmain.cpp, and the dynamic-detach path; the round-3 "true only on DllMain detach"
+  claim was wrong, corrected in round 4). Audit: all
   round-1/2 output sites DeWrap at every forward including shutdown paths; resize detours forward no outputs.
   Adjacent pre-existing, out of scope: `DetourD3D11CreateDeviceAndSwapChain` forwards pAdapter unchanged in both
   paths (adapter-class).
@@ -188,48 +223,3 @@
 - "The page could not load": one script had not arrived. Seen in 1 of 316 test loads as `ERR_NO_BUFFER_SPACE`; which file it was for the user is not
   known, the old version logged nothing. The page now asks again and reports it as `[WebUI.Page]` (`webui.md`).
 - The desktop indicator is off by default, and switching it off now also stops its thread (`pseudo-overlay.md`). Existing config files keep their value.
-
-### 2026-12-30 - GPU power missing on a GTX 1050 Ti; the library's NVIDIA update is expensive
-
-- Tester log `20261230_111849`: NVML refuses power and the library asks NVML too, while RTSS uses NVAPI's power monitor. That is now CE's fallback; unconfirmed on his card.
-- One wanted GPU value ran all of the library's driver calls every second. Single NVIDIA cards are now read natively, only what is switched on:
-  `overlay-host-telemetry.md`, "NVIDIA values without the library". RTX 50 hotspot without the library's GPU part is untested on hardware.
-
-### 2026-12-30 - Dead Space (2023) crashes 7 s after launch: cause open, no fix made
-
-- Tester session `20261230_185427` (0.1.7170, DX12, Streamline 1.x, Steam overlay and RTSS loaded): access violation in the game's job thread
-  at `Dead Space.exe+0x13EBC2C`, about 1.4 s after the first Present. No CE frame in the unwound chain. The module loads on that thread at
-  18:54:43.87 are later than the fault (`ageMs=2157` at 45.601), so they are its aftermath.
-- Decoded from the dump: `field = layout + 0x20 + id * 32` with `id=0xFAE30526`. The layout is `JointModifySet`, whose ids are 0-15. The lookup is right,
-  its input is garbage. The caller (`+0x1051BC4C`) lies in the executable's 320 MB RWX `.00cfg` section, which is the copy protection's code.
-- Not shown to be CE: the difference to a valid id matches no add/sub/xor of original and patched bytes of the 38 logged inline-hook entries.
-  Not ruled out: CE's 15 import-table patches in the executable's `.sxdata` (`RVA 0x19F1A000`), `ntdll` fatal/`LdrLoadDll` inline hooks, combinations of values, RTSS, Steam, or the game alone.
-- Diagnostic fixes landed: `FaultNeighborhoodCollector::Collect` now preserves `RSP`-proximity order (`ExtractStackCandidatePointers` in `common/crash/fault_neighborhood_policy.h`) so immediate callers like `[rsp+0x28]` are not evicted by lower-address outer frames; added opt-in zero-overhead `hook_diag_isolate.txt` / `CE_HOOK_ISOLATE` (`hook/runtime/hook_diag_isolate*.h`) with `safe_probe`, `minimal_dx12`, and `dormant` presets for one-build tester bisection.
-- Next: tester run with `Dead Space.exe: safe_probe` (and `dormant` if it still crashes), plus baseline check with CE closed / without RTSS. Do not alter default hooking before that.
-
-### 2026-12-30 - Settings for the local cache
-
-- `[Output] local_cache` / `local_cache_dir` with Web UI rows. The switch covers a slow destination only; a lost one is always bridged. A spool
-  outside the usual folder leaves a note for recovery: `recording-output-paths.md`, "Slow and lost destinations". Pending on hardware.
-
-### 2026-12-30 - A network share that stalled for nine minutes ruined a recording
-
-- `20261230_040042` r0002: 30% repeats, 20.5 s behind, encoder idle. The spool only started when a write failed. Now the destination has its
-  own thread, 64 MB of memory and then the local spool, which is emptied while recording: `recording-output-paths.md`, "Slow and lost destinations".
-- The byte budget dropped 95% of the fresh frames and saved 10% of the bytes, because VBR spent them on the rest. It now lowers
-  the bitrate and keeps every frame (user decision), and capacity is an average: `cfr-capture-sync.md`, "Mux writer byte budget". Pending on hardware.
-
-### 2026-12-30 - NVENC VBR no longer saves up quiet parts without limit
-
-- Fortnite session `20261230_015641` was healthy, but 128 s of black were followed by 4.5 minutes at 195 of 200 Mbps (average 125).
-  NVENC balances the average over the whole session; same with all three codecs. Details: `nvenc-bitrate-reserve.md`.
-- `EncoderBitrateReserve` and FFmpeg patch 0013: a new start of the rate control at a due keyframe. A first version that lowered the
-  average starved the first frames of the next scene and was dropped. Game run on 0.1.7887 good; AMF and Quick Sync not looked at.
-
-### 2026-12-28 - Sensor library refused when marked as downloaded
-
-- Tester (0.1.7169 portable, GTX 1050 Ti, Windows 10): no CPU temperature/power, GPU power/voltage. `sensors.log`: `Bridge reported
-  LibraryLoadFailed`, exit code 2, 0.5 s after launch, elevated. The log had no error code, so the mark is the likely cause, not a
-  proven one; a marked copy reproduces it (`0x80131515`).
-- Fixed: `Assembly.UnsafeLoadFrom`, and the token carries the exception's HRESULT (`overlay-host-telemetry.md`).
-- That card also refuses NVML's power query (`metrics=0xc2`). LibreHardwareMonitor asks the same call, so GPU power probably stays blank.
