@@ -56,6 +56,14 @@ void CWrapDXGISwapChain::DetectSwapChainState() {
 }
 
 void WINAPI CWrapDXGISwapChain::DestructionCallback(void* pData) {
+    // Process teardown: Windows can have terminated a thread while it held the context mutex
+    // (or mid-dispatch, so the in-flight count never drains), and DXGI dispatches this from
+    // other modules' detach routines under the loader lock - locking the mutex here would
+    // hang the process. Leave reclamation to Windows. The wrapper destructor skips the
+    // context on the same IsProcessTerminating() condition, so the still-registered context
+    // is never dereferenced after the wrapper's memory is freed.
+    if (IsProcessTerminating())
+        return;
     // pData is the independently owned callback context, never the raw wrapper: on the
     // final-Release path the destructor deliberately skips unregistering, and foreign
     // references (RTSS/Steam) can pin the real chain past the wrapper's deletion, so DXGI can
@@ -156,6 +164,20 @@ CWrapDXGISwapChain::~CWrapDXGISwapChain() {
             this);
         return;
     }
+
+    // Process teardown: other threads can already be terminated - one of them possibly while
+    // holding the callback context's mutex or mid-dispatch - so Invalidate() could wait
+    // forever under the loader lock, and the cleanup below calls into DXGI that may be
+    // partially torn down. Leave reclamation to Windows and skip everything, including the
+    // context invalidation and hold release; the callback entry no-ops on the same
+    // IsProcessTerminating() condition, so the still-registered context is never dereferenced
+    // after this wrapper's memory is freed. No logging here either: this can run under the
+    // loader lock during DLL detach, where file I/O can deadlock (same rule as
+    // swapchain_lifetime_witness's NoteDestroyed). (The cooperative-shutdown path below is
+    // different: the game keeps running there, so it still invalidates to make late
+    // dispatches no-ops.)
+    if (IsProcessTerminating())
+        return;
 
     // Invalidate the destruction-callback context before touching anything else. The wrapper's
     // memory is freed when this destructor returns, but DXGI can still dispatch the registered

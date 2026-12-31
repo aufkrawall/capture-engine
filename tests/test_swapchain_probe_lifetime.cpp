@@ -526,12 +526,30 @@ TEST(SwapChainProbeLifetimeTest, DestructionCallbackContextReplacesRawWrapperPDa
         << "pData = this lets DXGI dispatch the callback into freed wrapper memory";
     EXPECT_NE(call.find("context"), std::string::npos);
 
+    // Process teardown: the callback entry must no-op on IsProcessTerminating() BEFORE
+    // Dispatch locks the context mutex - a thread terminated while holding that mutex would
+    // otherwise hang the dispatch under the loader lock.
+    const size_t callbackEntry = wrapper.find("void WINAPI CWrapDXGISwapChain::DestructionCallback(void* pData)");
+    ASSERT_NE(callbackEntry, std::string::npos);
+    const size_t callbackTerminating = wrapper.find("IsProcessTerminating()", callbackEntry);
+    ASSERT_NE(callbackTerminating, std::string::npos);
+    const size_t callbackDispatch = wrapper.find("context->Dispatch(", callbackEntry);
+    ASSERT_NE(callbackDispatch, std::string::npos);
+    EXPECT_LT(callbackTerminating, callbackDispatch)
+        << "the teardown guard must run before Dispatch locks the context mutex";
+
     // The destructor must invalidate the context before any early return that still frees the
-    // wrapper's memory - the shutdown path skips the unregister too.
+    // wrapper's memory - the shutdown path skips the unregister too - and must skip the
+    // context entirely on IsProcessTerminating() (a terminated mutex holder must not hang
+    // Invalidate() under the loader lock; reclamation is left to Windows).
     const size_t dtor = wrapper.find("CWrapDXGISwapChain::~CWrapDXGISwapChain()");
     ASSERT_NE(dtor, std::string::npos);
+    const size_t dtorTerminating = wrapper.find("IsProcessTerminating()", dtor);
+    ASSERT_NE(dtorTerminating, std::string::npos);
     const size_t invalidate = wrapper.find("destructionContext->Invalidate()", dtor);
     ASSERT_NE(invalidate, std::string::npos);
+    EXPECT_LT(dtorTerminating, invalidate)
+        << "the destructor must skip the context entirely during process teardown";
     const size_t shutdownLog = wrapper.find("skipping cleanup", dtor);
     ASSERT_NE(shutdownLog, std::string::npos);
     EXPECT_LT(invalidate, shutdownLog)
