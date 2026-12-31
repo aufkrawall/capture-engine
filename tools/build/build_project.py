@@ -612,7 +612,18 @@ def compile_project(
     )
     if should_run_tests and not run_test_phase(env, test_exe, flow_test_exe, gtest_filter, run_python_tools,
                                                rerun_flow_tests, full_flow_post_process):
-        sys.exit(1)
+        if is_confined_environment():
+            # Confined runs cannot pass environment-dependent checks (registry writes etc.).
+            # Keep building so an installer is still produced in build/packages; the failure
+            # stays recorded and the gate still exits nonzero (build_cli) - validate any such
+            # installer with a full unconfined gate run before shipping it.
+            global DEFERRED_TEST_FAILURE
+            DEFERRED_TEST_FAILURE = True
+            log("WARNING: test phase failed in a confined environment; continuing the build so an")
+            log("installer is still produced in build/packages. The gate still exits nonzero;")
+            log("validate with a full unconfined gate run before shipping the installer.")
+        else:
+            sys.exit(1)
 
     # 5. CaptureEngine (x64 only for now)
     log("Compiling CaptureEngine x64...")

@@ -760,6 +760,11 @@ def main():
         ensure_debug_logging()
         run_integration_tests(env, full_matrix=full_integration_flag)
 
+    if DEFERRED_TEST_FAILURE:
+        log("Gate result: FAILED (test phase failed in a confined environment). An installer was")
+        log("still produced in build/packages for testing; run a full unconfined gate before shipping.")
+        VERIFICATION_FINAL_EXIT_CODE = 1
+        sys.exit(VERIFICATION_FINAL_EXIT_CODE)
     VERIFICATION_FINAL_EXIT_CODE = 0
 
 
