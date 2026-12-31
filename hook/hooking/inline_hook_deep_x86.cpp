@@ -228,10 +228,13 @@ void* InstallDeepHookImplX86(void* target, void* wrapperFn, TrampolinePublisher 
         return nullptr;
     }
     g_deepHooks.back().installed = true;
+    const char* const undoName = undo.kind == ce::deep_hook_x86::PrologUndo::Kind::kPushImm32MovEax
+                                     ? "add esp,4"
+                                     : (undo.framePointerOnly ? "pop ebp" : "mov esp,ebp; pop ebp");
     HookLogImportant("DeepHook(x86): Installed at %p+%d (undo=%s displaced=%d trampoline=%p continues=%p, "
                      "foreign span=%d relocations=%u)",
-                     target, resumeOffset, undo.framePointerOnly ? "pop ebp" : "mov esp,ebp; pop ebp", displaceSize,
-                     trampoline, reinterpret_cast<void*>(static_cast<uintptr_t>(continueAddress)), existingJmpSize,
+                     target, resumeOffset, undoName, displaceSize, trampoline,
+                     reinterpret_cast<void*>(static_cast<uintptr_t>(continueAddress)), existingJmpSize,
                      static_cast<unsigned>(relocationsApplied));
     return trampoline;
 }

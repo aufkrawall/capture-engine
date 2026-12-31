@@ -96,4 +96,72 @@ TEST(DeepHookX86PolicyTest, PatchRefusesTooFewDisplacedBytesAndWrapsRelativeJump
     EXPECT_EQ(0xFFFFFF00u + 8u + ReadRel(patch + 4), 0x00000100u);
 }
 
+// Observed on this machine (CDB, review round 3): SysWOW64 dxgi.dll
+// IDXGISwapChain::SetFullscreenState (vtable slot 10, dxgi+0x2FD30) opens with
+//   68 C0 02 00 00    push 0x2C0
+//   B8 .. .. .. ..    mov eax, imm32   (immediate not captured; representative value used)
+//   E8 .. .. .. ..    call rel32       (displacement not captured; representative value used)
+// The resume offset lands after `mov eax,imm32` (entry patches up to the 6-byte minimum span
+// walk past the 5-byte push), so the analyzer sees exactly the ten-byte push+mov shape and the
+// call rel32 lands in the displaced range, where the shared GetRipRelativeDispOffset + Rel32
+// fixup relocates it.
+constexpr unsigned char kSetFullscreenState[] = {0x68, 0xC0, 0x02, 0x00, 0x00, 0xB8, 0x78, 0x56, 0x34, 0x12,
+                                                 0xE8, 0x40, 0x30, 0x20, 0x10};
+
+TEST(DeepHookX86PolicyTest, AcceptsTheObservedPushImm32MovEaxShape) {
+    PrologUndo undo;
+    ASSERT_TRUE(TryAnalyzeProlog(kSetFullscreenState, 10, &undo));
+    EXPECT_EQ(undo.kind, PrologUndo::Kind::kPushImm32MovEax);
+    EXPECT_FALSE(undo.framePointerOnly);
+    // add esp,4 (3 bytes) + jmp rel32 (5 bytes).
+    EXPECT_EQ(PatchSize(undo), 8);
+}
+
+TEST(DeepHookX86PolicyTest, RefusesTheObservedBytesOutsideTheNarrowShape) {
+    PrologUndo undo;
+    // The call rel32 inside the analyzed range: it would execute twice (once on the way to
+    // the patch, once when the trampoline re-runs the prologue) and the verbatim prologue
+    // copy would need a rel32 fixup - strict refusal keeps that invariant.
+    EXPECT_FALSE(TryAnalyzeProlog(kSetFullscreenState, 15, &undo));
+    // Push alone is not the accepted shape either.
+    EXPECT_FALSE(TryAnalyzeProlog(kSetFullscreenState, 5, &undo));
+    // Trailing byte past the two instructions.
+    EXPECT_FALSE(TryAnalyzeProlog(kSetFullscreenState, 11, &undo));
+    // Wrong second opcode.
+    unsigned char wrongSecond[10] = {0x68, 0xC0, 0x02, 0x00, 0x00, 0xB9, 0x78, 0x56, 0x34, 0x12};
+    EXPECT_FALSE(TryAnalyzeProlog(wrongSecond, 10, &undo));
+    // Frame-pointer prologues still decide exactly as before (no weakening of other sites).
+    EXPECT_TRUE(TryAnalyzeProlog(kPresent, 5, &undo));
+    EXPECT_EQ(undo.kind, PrologUndo::Kind::kFramePointer);
+    EXPECT_FALSE(TryAnalyzeProlog(kSetColorSpace1, 8, &undo));
+}
+
+TEST(DeepHookX86PolicyTest, PatchUndoesPushImm32WithAddEsp4ThenJumps) {
+    unsigned char patch[16] = {};
+    PrologUndo undo;
+    ASSERT_TRUE(TryAnalyzeProlog(kSetFullscreenState, 10, &undo));
+    // Stack arithmetic: `push imm32` did esp -= 4, so `add esp,4` returns esp to the
+    // caller's return address; the detour is then entered as if called directly.
+    ASSERT_TRUE(BuildPatch(undo, 0x2FD30u + 10u, 0x1BB01340u, 8, patch, sizeof(patch)));
+    EXPECT_EQ(patch[0], 0x83);
+    EXPECT_EQ(patch[1], 0xC4);
+    EXPECT_EQ(patch[2], 0x04);
+    EXPECT_EQ(patch[3], 0xE9);
+    // jmp rel32 is relative to the instruction after it: patchAddress + 3 + 5.
+    EXPECT_EQ(ReadRel(patch + 4), 0x1BB01340u - (0x2FD30u + 10u + 8u));
+}
+
+TEST(DeepHookX86PolicyTest, Rel32FixupLandsTheDisplacedCallOnItsAbsoluteTarget) {
+    // Requirement (b) math for the call rel32 in the displaced range: the shared relocation
+    // computes absoluteTarget = original instruction end + original disp, then
+    // newRel = Rel32(trampoline instruction end, absoluteTarget). Pin that round-trip.
+    const uint32_t originalCallAddress = 0x2FD30u + 10u;  // dxgi+0x2FD30 + resume offset 10
+    const uint32_t originalDisp = ReadRel(kSetFullscreenState + 11);  // disp field of the E8 at +10
+    const uint32_t absoluteTarget = originalCallAddress + 5u + originalDisp;
+    const uint32_t trampolineCallAddress = 0x70000000u;  // representative trampoline page
+    const uint32_t newRel = ce::deep_hook_x86::Rel32(trampolineCallAddress + 5u, absoluteTarget);
+    EXPECT_EQ(trampolineCallAddress + 5u + newRel, absoluteTarget)
+        << "the relocated call must land on the same absolute target (rel32 wraps mod 2^32)";
+}
+
 }  // namespace
