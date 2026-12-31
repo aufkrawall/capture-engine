@@ -23,6 +23,11 @@ TEST(SensorDriverOfferTest, TheOfferIsDueForCpuSensorsWithoutTheDriverOrAnAnswer
 TEST(SensorDriverOfferTest, EachConditionOfTheOfferIsRequired) {
     const HardwareSensorsConfig sensors = UsingCpuSensors();
     EXPECT_FALSE(ce::setup::SensorDriverOfferDue(sensors, false, false, false)) << "the sensor library is absent";
+    HardwareSensorsConfig clockFromWindows = sensors;
+    clockFromWindows.cpuTemperature = "off";
+    clockFromWindows.cpuPackagePower = "off";
+    clockFromWindows.cpuCoreClock = "windows";
+    EXPECT_FALSE(ce::setup::SensorDriverOfferDue(clockFromWindows, true, false, false)) << "Windows needs no driver";
     EXPECT_FALSE(ce::setup::SensorDriverOfferDue(sensors, true, true, false)) << "the driver is installed";
     EXPECT_FALSE(ce::setup::SensorDriverOfferDue(sensors, true, false, true)) << "the user chose don't ask again";
 }

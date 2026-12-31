@@ -162,6 +162,25 @@ TEST_F(NvapiSensorTest, NothingIsOpenedWithoutAnythingToReadOrWithSeveralGpus) {
     EXPECT_FALSE(OpenNvapiProvider(NvapiSensorApi{}, 1, kAll)) << "no NVIDIA driver";
 }
 
+TEST_F(NvapiSensorTest, AChosenValueIsReadBesideAnIntegratedGpuAndTheAutomaticOnesAreNot) {
+    FakeNvapi::state.name = "NVIDIA GeForce RTX 5070";
+    const auto provider = OpenNvapiProvider(FakeNvapi::Api(), 2, kAll, MetricBit(kGpuFan));
+    ASSERT_TRUE(provider);
+    EXPECT_EQ(provider->Metrics(), MetricBit(kGpuFan));
+    EXPECT_TRUE(provider->BridgeSensor(kGpuHotspot).empty()) << "among several GPUs the bridge follows the busiest";
+    FakeNvapi::state.gpus = 2;
+    EXPECT_FALSE(OpenNvapiProvider(FakeNvapi::Api(), 2, 0, MetricBit(kGpuFan)));
+}
+
+TEST_F(NvapiSensorTest, TheSourceTableNamesWhatNvapiReads) {
+    const auto provider = OpenNvapiProvider(FakeNvapi::Api(), 1, kAll);
+    ASSERT_TRUE(provider);
+    for (size_t metric = 0; metric < policy::kSelectorCount; ++metric) {
+        const char* key = policy::kMetrics[metric].key;
+        EXPECT_EQ(SourceReads(key, SourceChoice::Nvapi), (provider->Metrics() & MetricBit(metric)) != 0) << key;
+    }
+}
+
 TEST_F(NvapiSensorTest, ACardThatRefusesAValueKeepsItUnavailableAndIsAskedRarely) {
     FakeNvapi::state.powerStatus = kNotSupported;
     const auto provider = OpenNvapiProvider(FakeNvapi::Api(), 1, MetricBit(kGpuPackagePower));
@@ -237,10 +256,10 @@ TEST_F(NvapiSensorTest, TheMemorySensorFollowsTheSeries) {
 TEST_F(NvapiSensorTest, NoGpuMetricIsLeftForTheLibraryOnASingleGeForceCard) {
     HardwareSensorsConfig config;
     const MetricMask nvml = MetricBit(1) | MetricBit(6) | MetricBit(7);
-    const auto provider = OpenNvapiProvider(FakeNvapi::Api(), 1, NativelyWantedMetrics(config) & ~nvml);
+    const auto provider = OpenNvapiProvider(FakeNvapi::Api(), 1, NativelyWantedMetrics(config).automatic & ~nvml);
     ASSERT_TRUE(provider);
     HardwareSensorsConfig bridge;
-    PlanSources(config, {nvml, provider->Metrics()}, &bridge);
+    PlanSources(config, {{nvml, SourceChoice::Nvml}, {provider->Metrics(), provider->Source()}}, &bridge);
     for (size_t metric = 0; metric < policy::kSelectorCount; ++metric) {
         if (policy::kMetrics[metric].scope == policy::MetricScope::Gpu)
             EXPECT_EQ(bridge.*kSelectorFields[metric], "off") << policy::kMetrics[metric].key;

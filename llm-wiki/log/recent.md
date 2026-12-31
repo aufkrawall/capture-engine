@@ -135,6 +135,13 @@
   with it. The orchestrator runs the one build after review greenlight.
 - Commits: `22e15427d` (marker + contract), `54cfb6ec8` (sites + changelog), `6d0f7b1ea` (tests), plus this entry.
 
+### 2026-12-31 - A source per sensor in the settings
+
+- The sensor selectors take `nvml`, `nvapi`, `windows` and `lhm` beside `auto`, `off` and an identifier; no new keys, no protocol or ABI change.
+  Rules: `overlay-host-telemetry.md`, "A source per sensor". Rejected: falling back to `auto` when the chosen source cannot deliver, since the
+  value would then come from somewhere the setting does not say.
+- Checked with fake drivers and the browser step only; not yet with real drivers, nor on a PC with an integrated GPU beside the NVIDIA card.
+
 ### 2026-12-31 - Review round 3 on the destruction-callback context: refcount entry-point guards + executable-matching test anchors
 
 - Finding 1: `CWrapDXGISwapChain::Release()` did loader-lock-unsafe work (WrapperLog file I/O, mirrored

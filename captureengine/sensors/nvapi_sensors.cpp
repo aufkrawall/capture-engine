@@ -58,16 +58,20 @@ uint32_t MemorySensor(std::string_view name) {
 
 class NvapiProvider final : public NativeSensorProvider {
 public:
-    NvapiProvider(const NvapiSensorApi& api, void* gpu, const std::string& name, MetricMask metrics)
-        : api_(api), gpu_(gpu), name_(name), identifier_("native:nvapi:" + name), metrics_(metrics) {}
+    NvapiProvider(const NvapiSensorApi& api, void* gpu, const std::string& name, MetricMask metrics,
+                  bool onlyGpu)
+        : api_(api), gpu_(gpu), name_(name), identifier_("native:nvapi:" + name), metrics_(metrics),
+          onlyGpu_(onlyGpu) {}
 
     const char* Name() const override { return "nvapi"; }
+    SourceChoice Source() const override { return SourceChoice::Nvapi; }
     MetricMask Metrics() const override { return metrics_; }
 
     std::string BridgeSensor(size_t metric) const override {
-        // The only GPU is LibreHardwareMonitor's first one.
-        return metric == kGpuHotspot && IsBlackwell(name_) ? GpuHotspotReader::SensorIdentifier("/gpu-nvidia/0")
-                                                           : std::string();
+        // The only GPU is LibreHardwareMonitor's first one. Among several the bridge follows the busiest.
+        if (!onlyGpu_ || metric != kGpuHotspot || !IsBlackwell(name_))
+            return {};
+        return GpuHotspotReader::SensorIdentifier("/gpu-nvidia/0");
     }
 
     void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
@@ -193,6 +197,7 @@ private:
     std::string name_;
     std::string identifier_;
     MetricMask metrics_;
+    bool onlyGpu_;
     bool powerSupported_ = false;
     std::array<History, policy::kMetricCount> history_{};
 };
@@ -225,14 +230,18 @@ NvapiSensorApi LoadSystemNvapi() {
 }
 
 std::unique_ptr<NativeSensorProvider> OpenNvapiProvider(const NvapiSensorApi& api, unsigned int hardwareAdapters,
-                                                        MetricMask wanted) {
-    wanted &= kServedMetrics;
-    if (wanted == 0 || hardwareAdapters != 1 || !api.initialize || !api.enumPhysicalGpus || api.initialize() != kOk)
+                                                        MetricMask wanted, MetricMask chosen) {
+    const bool onlyGpu = hardwareAdapters == 1;
+    wanted = ((onlyGpu ? wanted : 0) | chosen) & kServedMetrics;
+    if (wanted == 0 || !api.initialize || !api.enumPhysicalGpus || api.initialize() != kOk)
         return nullptr;
     void* gpus[nvapi::kMaximumGpus] = {};
     uint32_t count = 0;
-    if (api.enumPhysicalGpus(gpus, &count) != kOk || count != 1)
+    if (api.enumPhysicalGpus(gpus, &count) != kOk || count != 1) {
+        if (count > 1)
+            LogInfo("[Sensors] NVAPI not used: nvidia_gpus=%u (which one is meant is open)", count);
         return nullptr;
+    }
     char name[nvapi::kNameCharacters] = {};
     if (!api.getFullName || api.getFullName(gpus[0], name) != kOk)
         name[0] = '\0';
@@ -241,7 +250,7 @@ std::unique_ptr<NativeSensorProvider> OpenNvapiProvider(const NvapiSensorApi& ap
     if (IsBlackwell(gpuName))
         wanted &= ~MetricBit(kGpuHotspot);
     LogInfo("[Sensors] NVAPI opened: device='%s' metrics=0x%x", gpuName.c_str(), wanted);
-    return std::make_unique<NvapiProvider>(api, gpus[0], gpuName, wanted);
+    return std::make_unique<NvapiProvider>(api, gpus[0], gpuName, wanted, onlyGpu);
 }
 
 }  // namespace ce::hardware_sensors

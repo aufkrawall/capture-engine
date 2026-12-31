@@ -31,6 +31,8 @@ constexpr size_t kCpuMaxCoreClock = 11;
 constexpr MetricMask kNvmlMetrics =
     MetricBit(kGpuTemperature) | MetricBit(kGpuPackagePower) | MetricBit(kGpuCoreClock) | MetricBit(kGpuMemoryClock);
 constexpr MetricMask kCpuClockMetrics = MetricBit(kCpuCoreClock) | MetricBit(kCpuMaxCoreClock);
+constexpr ProviderOffer kNvmlOffer{kNvmlMetrics, SourceChoice::Nvml};
+constexpr ProviderOffer kClockOffer{kCpuClockMetrics, SourceChoice::Windows};
 
 HardwareSensorsConfig Config(const char* backend) {
     HardwareSensorsConfig config;
@@ -40,7 +42,7 @@ HardwareSensorsConfig Config(const char* backend) {
 
 TEST(NativeSensorPlanTest, AutoReadsNativelyWhatAProviderServesAndBridgesTheRest) {
     HardwareSensorsConfig bridge;
-    const SourcePlan plan = PlanSources(Config("auto"), {kNvmlMetrics, kCpuClockMetrics}, &bridge);
+    const SourcePlan plan = PlanSources(Config("auto"), {kNvmlOffer, kClockOffer}, &bridge);
     EXPECT_EQ(plan.sources[kGpuTemperature], MetricSource::Native);
     EXPECT_EQ(plan.provider[kGpuTemperature], 0);
     EXPECT_EQ(plan.sources[kCpuCoreClock], MetricSource::Native);
@@ -61,12 +63,12 @@ TEST(NativeSensorPlanTest, AutoReadsNativelyWhatAProviderServesAndBridgesTheRest
 TEST(NativeSensorPlanTest, TheExtraGpuTemperaturesAreOffUntilAskedForAndThenBridged) {
     HardwareSensorsConfig bridge;
     HardwareSensorsConfig config = Config("auto");
-    SourcePlan plan = PlanSources(config, {kNvmlMetrics, kCpuClockMetrics}, &bridge);
+    SourcePlan plan = PlanSources(config, {kNvmlOffer, kClockOffer}, &bridge);
     EXPECT_EQ(plan.sources[kGpuHotspotTemperature], MetricSource::Off);
     EXPECT_EQ(plan.sources[kGpuMemoryTemperature], MetricSource::Off);
     config.gpuHotspotTemperature = "auto";
     config.gpuMemoryTemperature = "/gpu-nvidia/0/temperature/3";
-    plan = PlanSources(config, {kNvmlMetrics, kCpuClockMetrics}, &bridge);
+    plan = PlanSources(config, {kNvmlOffer, kClockOffer}, &bridge);
     EXPECT_EQ(plan.sources[kGpuHotspotTemperature], MetricSource::Bridge);
     EXPECT_EQ(plan.sources[kGpuMemoryTemperature], MetricSource::Bridge);
     EXPECT_EQ(plan.sources[kGpuTemperature], MetricSource::Native);
@@ -74,7 +76,7 @@ TEST(NativeSensorPlanTest, TheExtraGpuTemperaturesAreOffUntilAskedForAndThenBrid
     EXPECT_EQ(bridge.gpuMemoryTemperature, "/gpu-nvidia/0/temperature/3");
     EXPECT_EQ(bridge.gpuTemperature, "off");
     config.backend = "native";
-    plan = PlanSources(config, {kNvmlMetrics}, &bridge);
+    plan = PlanSources(config, {kNvmlOffer}, &bridge);
     EXPECT_EQ(plan.sources[kGpuHotspotTemperature], MetricSource::Unavailable);
 }
 
@@ -85,17 +87,17 @@ TEST(NativeSensorPlanTest, NoBridgeWhenEverythingRequestedIsNative) {
     config.gpuFan = "off";
     config.gpuVoltage = "off";
     HardwareSensorsConfig bridge;
-    const SourcePlan plan = PlanSources(config, {kNvmlMetrics, kCpuClockMetrics}, &bridge);
+    const SourcePlan plan = PlanSources(config, {kNvmlOffer, kClockOffer}, &bridge);
     EXPECT_FALSE(plan.bridgeNeeded);
 }
 
 TEST(NativeSensorPlanTest, NativeNeverBridgesAndLhmNeverReadsNatively) {
     HardwareSensorsConfig bridge;
-    const SourcePlan native = PlanSources(Config("native"), {kNvmlMetrics}, &bridge);
+    const SourcePlan native = PlanSources(Config("native"), {kNvmlOffer}, &bridge);
     EXPECT_FALSE(native.bridgeNeeded);
     EXPECT_EQ(native.sources[kGpuTemperature], MetricSource::Native);
     EXPECT_EQ(native.sources[kCpuTemperature], MetricSource::Unavailable);
-    const SourcePlan lhm = PlanSources(Config("lhm"), {kNvmlMetrics}, &bridge);
+    const SourcePlan lhm = PlanSources(Config("lhm"), {kNvmlOffer}, &bridge);
     EXPECT_EQ(lhm.sources[kGpuTemperature], MetricSource::Bridge);
     EXPECT_EQ(bridge.gpuTemperature, "auto");
 }
@@ -104,16 +106,57 @@ TEST(NativeSensorPlanTest, AnExactLibreHardwareMonitorIdentifierStaysOnTheBridge
     HardwareSensorsConfig config = Config("auto");
     config.gpuTemperature = "/gpu-nvidia/0/temperature/0";
     HardwareSensorsConfig bridge;
-    const SourcePlan plan = PlanSources(config, {kNvmlMetrics}, &bridge);
+    const SourcePlan plan = PlanSources(config, {kNvmlOffer}, &bridge);
     EXPECT_EQ(plan.sources[kGpuTemperature], MetricSource::Bridge);
     EXPECT_EQ(bridge.gpuTemperature, "/gpu-nvidia/0/temperature/0");
+}
+
+// The selector's own source goes before the backend, in both directions.
+TEST(NativeSensorPlanTest, AChosenSourceGoesBeforeTheBackend) {
+    HardwareSensorsConfig bridge;
+    HardwareSensorsConfig config = Config("native");
+    config.gpuTemperature = "lhm";
+    SourcePlan plan = PlanSources(config, {kNvmlOffer, kClockOffer}, &bridge);
+    EXPECT_EQ(plan.sources[kGpuTemperature], MetricSource::Bridge);
+    EXPECT_EQ(bridge.gpuTemperature, "auto") << "the bridge knows no source words";
+    EXPECT_EQ(plan.sources[kCpuTemperature], MetricSource::Unavailable) << "auto still follows the backend";
+    EXPECT_EQ(bridge.cpuTemperature, "off");
+
+    config = Config("lhm");
+    config.gpuTemperature = "nvml";
+    config.cpuCoreClock = "windows";
+    plan = PlanSources(config, {kNvmlOffer, kClockOffer}, &bridge);
+    EXPECT_EQ(plan.sources[kGpuTemperature], MetricSource::Native);
+    EXPECT_EQ(plan.sources[kCpuCoreClock], MetricSource::Native);
+    EXPECT_EQ(plan.sources[kCpuMaxCoreClock], MetricSource::Native) << "the fastest core follows the clock's source";
+    EXPECT_EQ(plan.sources[kGpuCoreClock], MetricSource::Bridge);
+    EXPECT_EQ(bridge.gpuTemperature, "off");
+    EXPECT_EQ(bridge.cpuCoreClock, "off");
+
+    const NativeRequest wanted = NativelyWantedMetrics(config);
+    EXPECT_EQ(wanted.automatic, 0u);
+    EXPECT_EQ(wanted.nvml, MetricBit(kGpuTemperature));
+    EXPECT_EQ(wanted.nvapi, 0u);
+    EXPECT_EQ(wanted.windows, kCpuClockMetrics);
+}
+
+TEST(NativeSensorPlanTest, OnlyTheChosenSourceIsTried) {
+    constexpr ProviderOffer nvapi{MetricBit(kGpuPackagePower), SourceChoice::Nvapi};
+    HardwareSensorsConfig bridge;
+    HardwareSensorsConfig config = Config("auto");
+    config.gpuPackagePower = "nvapi";
+    SourcePlan plan = PlanSources(config, {kNvmlOffer, nvapi}, &bridge);
+    EXPECT_EQ(plan.provider[kGpuPackagePower], 1) << "NVML serves it as well, and comes first";
+    plan = PlanSources(config, {kNvmlOffer}, &bridge);
+    EXPECT_EQ(plan.sources[kGpuPackagePower], MetricSource::Unavailable);
+    EXPECT_EQ(bridge.gpuPackagePower, "off") << "the library must not step in";
 }
 
 TEST(NativeSensorPlanTest, DisabledSensorsReadNothing) {
     HardwareSensorsConfig config = Config("auto");
     config.enabled = "off";
     HardwareSensorsConfig bridge;
-    const SourcePlan plan = PlanSources(config, {kNvmlMetrics, kCpuClockMetrics}, &bridge);
+    const SourcePlan plan = PlanSources(config, {kNvmlOffer, kClockOffer}, &bridge);
     for (size_t metric = 0; metric < ce::hardware_sensors::policy::kMetricCount; ++metric)
         EXPECT_EQ(plan.sources[metric], MetricSource::Off) << metric;
     EXPECT_FALSE(plan.bridgeNeeded);
@@ -121,7 +164,7 @@ TEST(NativeSensorPlanTest, DisabledSensorsReadNothing) {
 
 TEST(NativeSensorPlanTest, TheDescriptionNamesEverySource) {
     HardwareSensorsConfig bridge;
-    const SourcePlan plan = PlanSources(Config("auto"), {kNvmlMetrics}, &bridge);
+    const SourcePlan plan = PlanSources(Config("auto"), {kNvmlOffer}, &bridge);
     const std::string text = DescribeSourcePlan(plan, {"nvml"});
     EXPECT_NE(text.find("gpu_temperature=nvml"), std::string::npos) << text;
     EXPECT_NE(text.find("cpu_temperature=lhm"), std::string::npos) << text;
@@ -267,6 +310,38 @@ TEST(NativeSensorNvmlTest, SeveralGpusLeaveTheChoiceToTheBridge) {
     EXPECT_TRUE(OpenNvmlProvider(FakeNvml::Api(), 1, kNvmlMetrics));
 }
 
+// Naming NVML says which card is meant, so an integrated GPU beside it no longer matters; two NVIDIA cards do.
+TEST(NativeSensorNvmlTest, AChosenValueIsReadBesideAnIntegratedGpuAndTheAutomaticOnesAreNot) {
+    FakeNvml::initResult = 0;
+    FakeNvml::powerSupported = true;
+    FakeNvml::deviceCount = 1;
+    const auto provider = OpenNvmlProvider(FakeNvml::Api(), 2, kNvmlMetrics, MetricBit(kGpuTemperature));
+    ASSERT_TRUE(provider);
+    EXPECT_EQ(provider->Metrics(), MetricBit(kGpuTemperature));
+    FakeNvml::deviceCount = 2;
+    EXPECT_FALSE(OpenNvmlProvider(FakeNvml::Api(), 2, 0, MetricBit(kGpuTemperature)));
+    FakeNvml::deviceCount = 1;
+}
+
+// The words a setting may name (hardware_sensor_source.h) against what the providers read.
+TEST(NativeSensorNvmlTest, TheSourceTableNamesWhatNvmlAndWindowsRead) {
+    FakeNvml::initResult = 0;
+    FakeNvml::powerSupported = true;
+    FakeNvml::deviceCount = 1;
+    const auto nvml = OpenNvmlProvider(FakeNvml::Api(), 1, ~MetricMask{0});
+    const auto windows = OpenCpuClockProvider([] { return CpuClockSample{}; });
+    ASSERT_TRUE(nvml && windows);
+    ASSERT_EQ(kMetricSources.size(), policy::kSelectorCount);
+    for (size_t metric = 0; metric < policy::kSelectorCount; ++metric) {
+        const char* key = policy::kMetrics[metric].key;
+        EXPECT_EQ(kMetricSources[metric].key, key);
+        EXPECT_EQ(SourceReads(key, SourceChoice::Nvml), (nvml->Metrics() & MetricBit(metric)) != 0) << key;
+        EXPECT_EQ(SourceReads(key, SourceChoice::Windows), (windows->Metrics() & MetricBit(metric)) != 0) << key;
+        EXPECT_TRUE(SourceReads(key, SourceChoice::Library)) << key;
+        EXPECT_FALSE(SourceReads(key, SourceChoice::None)) << key;
+    }
+}
+
 TEST(NativeSensorCpuClockTest, ProcessorInstancesParseOnlyGroupAndNumber) {
     uint16_t group = 0;
     uint8_t number = 0;
@@ -339,7 +414,7 @@ public:
 
 TEST(NativeSensorSourcesTest, OnlyAssignedNativeMetricsReachTheSnapshotAndItIsFresh) {
     HardwareSensorsConfig config = Config("native");
-    HardwareSensorSources sources(config, [](MetricMask) {
+    HardwareSensorSources sources(config, [](const NativeRequest&) {
         std::vector<std::unique_ptr<NativeSensorProvider>> providers;
         providers.push_back(std::make_unique<FixedProvider>());
         return providers;
@@ -384,8 +459,8 @@ TEST(NativeSensorSourcesTest, AProviderIsAskedOnlyForTheMetricsTakenFromIt) {
     MetricMask asked = 0;
     MetricMask unusedAsked = 0;
     MetricMask wanted = 0;
-    HardwareSensorSources sources(config, [&](MetricMask mask) {
-        wanted = mask;
+    HardwareSensorSources sources(config, [&](const NativeRequest& request) {
+        wanted = request.All();
         std::vector<std::unique_ptr<NativeSensorProvider>> providers;
         providers.push_back(std::make_unique<CountingProvider>(kNvmlMetrics, &samples, &asked));
         providers.push_back(std::make_unique<CountingProvider>(MetricBit(kGpuPackagePower), &unusedSamples,
@@ -404,7 +479,7 @@ TEST(NativeSensorSourcesTest, NativeValuesAreReadOncePerConfiguredInterval) {
     config.pollIntervalMs = 1000;
     int samples = 0;
     MetricMask asked = 0;
-    HardwareSensorSources sources(config, [&](MetricMask) {
+    HardwareSensorSources sources(config, [&](const NativeRequest&) {
         std::vector<std::unique_ptr<NativeSensorProvider>> providers;
         providers.push_back(std::make_unique<CountingProvider>(MetricBit(kGpuTemperature), &samples, &asked));
         return providers;
@@ -458,7 +533,7 @@ TEST(NativeSensorSourcesTest, EveryReadHasItsOwnTimeAndWhatIsReadTogetherOnlyOne
     times::Recorder recorder;
     HardwareSensorSources sources(
         Config("native"),
-        [&](MetricMask) {
+        [&](const NativeRequest&) {
             std::vector<std::unique_ptr<NativeSensorProvider>> providers;
             providers.push_back(std::make_unique<SeveralReadsProvider>(
                 "nvml", MetricBit(kGpuTemperature) | MetricBit(kGpuPackagePower), 0, &gpu));
@@ -494,7 +569,7 @@ TEST(NativeSensorSourcesTest, NothingIsOpenedWhenSensorsAreOffOrLeftToTheLibrary
         HardwareSensorsConfig config = Config(off ? "auto" : "lhm");
         if (off)
             config.enabled = "off";
-        EXPECT_EQ(NativelyWantedMetrics(config), 0u);
+        EXPECT_EQ(NativelyWantedMetrics(config).All(), 0u);
     }
 }
 
@@ -502,10 +577,10 @@ TEST(NativeSensorPlanTest, AHiddenDisplaySwitchesAllOfItsSensorsOff) {
     HardwareSensorsConfig config = Config("auto");
     config.gpuHotspotTemperature = "auto";
     const MetricMask cpu = MetricBit(kCpuTemperature) | MetricBit(2) | kCpuClockMetrics;
-    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, true, false)), cpu);
-    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, false, true)) & cpu, 0u);
-    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, false, false)), 0u);
-    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, true, true)), NativelyWantedMetrics(config));
+    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, true, false)).All(), cpu);
+    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, false, true)).All() & cpu, 0u);
+    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, false, false)).All(), 0u);
+    EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, true, true)).All(), NativelyWantedMetrics(config).All());
 }
 
 }  // namespace

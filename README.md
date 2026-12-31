@@ -454,7 +454,8 @@ CPU/GPU temperature, package power, GPU fan speed, CPU/GPU core clock, GPU memor
 added to the overlay. On a PC with one NVIDIA GPU its values come straight from the driver; the bundled
 LibreHardwareMonitor bridge reads the rest. `[HardwareSensors] enabled=auto` turns the sensors on and
 every metric defaults to `auto`, except the GPU hotspot and VRAM temperatures (`gpu_hotspot_temperature`,
-`gpu_memory_temperature`), which are `off` until set to `auto`; a metric can instead name an exact LibreHardwareMonitor sensor ID or be `off`. A
+`gpu_memory_temperature`), which are `off` until set to `auto`; a metric can instead name its source
+(`nvml`, `nvapi`, `windows` or `lhm`, as far as it can read it) or an exact LibreHardwareMonitor sensor ID, or be `off`. A
 sensor that cannot be read stays blank instead of showing zero. No LibreHardwareMonitor code enters the game.
 
 GPU sensors work out of the box, except the hotspot of GeForce RTX 50 cards. That one and CPU temperature, package

@@ -91,8 +91,9 @@ NvapiSensorApi LoadSystemNvapi();
 
 // Serves the `wanted` metrics listed above, under the same single-GPU rule as OpenNvmlProvider. It serves them also on
 // a card that refuses one: LibreHardwareMonitor has no other way to read it, so handing it over would only cost its
-// full update. The one exception is the hotspot of Blackwell cards, which the bridge reads through PawnIO.
+// full update. The one exception is the hotspot of Blackwell cards, which the bridge reads through PawnIO. `chosen`
+// metrics, whose selector names NVAPI, are served beside other vendors' GPUs too, as in OpenNvmlProvider.
 std::unique_ptr<NativeSensorProvider> OpenNvapiProvider(const NvapiSensorApi& api, unsigned int hardwareAdapters,
-                                                        MetricMask wanted);
+                                                        MetricMask wanted, MetricMask chosen = 0);
 
 }  // namespace ce::hardware_sensors

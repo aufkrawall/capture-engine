@@ -96,6 +96,30 @@ TEST_F(ConfigTest, HardwareSensorsAcceptModesIntervalsAndExactIdentifiers) {
     EXPECT_EQ(config.hardwareSensors.gpuMemoryTemperature, "/gpu-amd/0/temperature/1");
 }
 
+TEST_F(ConfigTest, ASensorNamesOnlyASourceThatCanReadIt) {
+    WriteConfig(
+        "[HardwareSensors]\n"
+        "cpu_temperature=lhm\n"
+        "gpu_temperature=NVML\n"
+        "gpu_package_power=nvapi\n"
+        "cpu_core_clock=windows\n"
+        "gpu_fan=nvml\n"
+        "gpu_voltage=windows\n"
+        "gpu_hotspot_temperature=nvml\n"
+        "gpu_memory_temperature=nvapi\n");
+    AppConfig config;
+    LoadConfig(tempConfigFile, config);
+    EXPECT_EQ(config.hardwareSensors.cpuTemperature, "lhm");
+    EXPECT_EQ(config.hardwareSensors.gpuTemperature, "nvml");
+    EXPECT_EQ(config.hardwareSensors.gpuPackagePower, "nvapi");
+    EXPECT_EQ(config.hardwareSensors.cpuCoreClock, "windows");
+    EXPECT_EQ(config.hardwareSensors.gpuMemoryTemperature, "nvapi");
+    // NVML has no fan speed and no hotspot, Windows no GPU voltage: the default, like any unknown word.
+    EXPECT_EQ(config.hardwareSensors.gpuFan, "auto");
+    EXPECT_EQ(config.hardwareSensors.gpuVoltage, "auto");
+    EXPECT_EQ(config.hardwareSensors.gpuHotspotTemperature, "off");
+}
+
 TEST_F(ConfigTest, HardwareSensorsRejectUnsafeOrOutOfRangeValues) {
     WriteConfig(
         "[HardwareSensors]\n"

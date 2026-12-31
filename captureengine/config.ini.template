@@ -636,10 +636,16 @@ poll_interval_ms=1000
 ; and CPU clocks directly from the driver and Windows, without driver install or
 ; administrator rights, and starts LibreHardwareMonitor only for the rest (CPU
 ; temperature and power, other GPUs). native never starts
-; LibreHardwareMonitor; lhm reads everything through it as before.
+; LibreHardwareMonitor; lhm reads everything through it as before. A value below
+; that names its own source ignores this.
 backend=auto
-; Each value is off, auto, or an exact LibreHardwareMonitor identifier such as
-; /gpu-nvidia/0/temperature/0. Auto GPU selection follows the GPU with the
+; Each value is off, auto (the best source this PC has), one source, or an exact
+; LibreHardwareMonitor identifier such as /gpu-nvidia/0/temperature/0. Sources:
+; nvml (GPU temperature, power and clocks), nvapi (GPU power, fan, voltage, hotspot
+; and memory temperature), windows (CPU clock), lhm (every value). nvml and nvapi
+; read the PC's only NVIDIA card, also beside an integrated GPU. A chosen source
+; that cannot deliver leaves the value blank; nothing else is tried.
+; Auto GPU selection follows the GPU with the
 ; highest reported GPU Core load. Temperature, power and fan are appended to the
 ; existing CPU/GPU overlay rows; clocks and voltage get their own row, shown only
 ; while at least one of their sensors is readable. [Overlay] show_cpu/show_gpu

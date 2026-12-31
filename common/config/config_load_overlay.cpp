@@ -1,4 +1,5 @@
 #include "config_load_internal.h"
+#include "common/config/hardware_sensor_source.h"
 #include "common/overlay/overlay_font_policy.h"
 #include "common/overlay/overlay_position.h"
 
@@ -49,6 +50,9 @@ std::string ParseHardwareSensorSelector(ConfigReader& reader, const char* key, c
     std::string value = reader.GetStr("HardwareSensors", key, defaultValue);
     std::string normalized = NormalizeConfigToken(value);
     if (normalized == "off" || normalized == "auto")
+        return normalized;
+    // A source that cannot read this value (NVML has no fan speed) is refused like any other unknown word.
+    if (ce::hardware_sensors::SourceReads(key, ce::hardware_sensors::ChosenSource(normalized)))
         return normalized;
     if (IsSafeHardwareSensorIdentifier(value))
         return value;

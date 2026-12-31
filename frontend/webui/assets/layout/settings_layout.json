@@ -2247,7 +2247,7 @@
                   "key": "HardwareSensors.enabled",
                   "tier": "basic",
                   "widget": "segmented",
-                  "label": "Sensor source",
+                  "label": "Hardware sensors",
                   "help": "Automatic uses the extra sensor bridge when its files are present. On also warns when they are missing.",
                   "value_labels": {
                     "auto": "Automatic",
@@ -2260,7 +2260,7 @@
                   "tier": "basic",
                   "widget": "segmented",
                   "label": "Sensor backend",
-                  "help": "Automatic reads NVIDIA GPU sensors and CPU clocks natively and uses LibreHardwareMonitor (LHM) only for what is left.",
+                  "help": "Automatic reads NVIDIA GPU sensors and CPU clocks natively and uses LibreHardwareMonitor (LHM) only for what is left. It decides for every sensor below that is on Automatic. A source picked for one sensor is the only one tried for it.",
                   "value_labels": {
                     "auto": "Automatic",
                     "native": "Native (Windows/driver)",
@@ -2284,6 +2284,7 @@
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 },
@@ -2296,6 +2297,8 @@
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "nvml": "NVIDIA driver (NVML)",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 },
@@ -2304,10 +2307,12 @@
                   "tier": "basic",
                   "widget": "choice",
                   "label": "GPU hotspot temperature",
-                  "help": "The hottest spot of the chip. GeForce RTX 50 cards need the PawnIO driver and the elevation service or administrator privileges for it.",
+                  "help": "The hottest spot of the chip. GeForce RTX 50 cards need the PawnIO driver and the elevation service or administrator privileges for it, and Automatic or LibreHardwareMonitor as the source.",
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "nvapi": "NVIDIA driver (NVAPI)",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 },
@@ -2320,6 +2325,8 @@
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "nvapi": "NVIDIA driver (NVAPI)",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 },
@@ -2332,6 +2339,7 @@
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 },
@@ -2344,6 +2352,9 @@
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "nvml": "NVIDIA driver (NVML)",
+                    "nvapi": "NVIDIA driver (NVAPI)",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 },
@@ -2356,6 +2367,8 @@
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "nvapi": "NVIDIA driver (NVAPI)",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 },
@@ -2368,6 +2381,8 @@
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "windows": "Windows",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 },
@@ -2380,6 +2395,8 @@
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "nvml": "NVIDIA driver (NVML)",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 },
@@ -2392,6 +2409,8 @@
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "nvml": "NVIDIA driver (NVML)",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 },
@@ -2404,6 +2423,8 @@
                   "format": "sensor",
                   "value_labels": {
                     "auto": "Automatic",
+                    "nvapi": "NVIDIA driver (NVAPI)",
+                    "lhm": "LibreHardwareMonitor (LHM)",
                     "off": "Off"
                   }
                 }

@@ -63,6 +63,7 @@ public:
             FreeLibrary(static_cast<HMODULE>(api_.module));
     }
     const char* Name() const override { return "nvml"; }
+    SourceChoice Source() const override { return SourceChoice::Nvml; }
     MetricMask Metrics() const override { return metrics_; }
     void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
         wanted &= metrics_;
@@ -91,6 +92,7 @@ class CpuClockProvider final : public NativeSensorProvider {
 public:
     explicit CpuClockProvider(std::function<CpuClockSample()> read) : read_(std::move(read)) {}
     const char* Name() const override { return "pdh"; }
+    SourceChoice Source() const override { return SourceChoice::Windows; }
     MetricMask Metrics() const override { return kCpuClockMetrics; }
     MetricMask ReadTogether(size_t) const override { return kCpuClockMetrics; }
     void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
@@ -247,14 +249,14 @@ unsigned int CountHardwareAdapters() {
 }
 
 std::unique_ptr<NativeSensorProvider> OpenNvmlProvider(const NvmlApi& api, unsigned int hardwareAdapters,
-                                                       MetricMask wanted) {
+                                                       MetricMask wanted, MetricMask chosen) {
     const auto release = [&api]() {
         if (api.module)
             FreeLibrary(static_cast<HMODULE>(api.module));
     };
     if (!api.init || !api.shutdown || !api.deviceGetCount || !api.deviceGetHandleByIndex ||
         !api.deviceGetTemperature || !api.deviceGetPowerUsage || !api.deviceGetClockInfo ||
-        !(wanted & kNvmlMetrics)) {
+        !((wanted | chosen) & kNvmlMetrics)) {
         release();
         return nullptr;
     }
@@ -264,11 +266,13 @@ std::unique_ptr<NativeSensorProvider> OpenNvmlProvider(const NvmlApi& api, unsig
     }
     unsigned int count = 0;
     void* device = nullptr;
-    if (api.deviceGetCount(&count) != kNvmlSuccess || count != 1 || hardwareAdapters != 1 ||
+    const bool counted = api.deviceGetCount(&count) == kNvmlSuccess;
+    wanted = ((hardwareAdapters == 1 ? wanted : 0) | chosen) & kNvmlMetrics;
+    if (!counted || count != 1 || wanted == 0 ||
         api.deviceGetHandleByIndex(0, &device) != kNvmlSuccess || !device) {
         if (count != 0)
-            LogInfo("[Sensors] NVML not used: nvidia_gpus=%u hardware_gpus=%u (the bridge chooses among several)",
-                    count, hardwareAdapters);
+            LogInfo("[Sensors] NVML not used: nvidia_gpus=%u hardware_gpus=%u (the bridge chooses among several)%s",
+                    count, hardwareAdapters, chosen ? "; values that name NVML stay unavailable" : "");
         api.shutdown();
         release();
         return nullptr;
@@ -366,15 +370,30 @@ std::unique_ptr<NativeSensorProvider> OpenCpuClockProvider(std::function<CpuCloc
     return std::make_unique<CpuClockProvider>([clocks]() { return clocks->Read(); });
 }
 
-MetricMask NativelyWantedMetrics(const HardwareSensorsConfig& config) {
-    if (config.enabled == "off" || config.backend == "lhm")
-        return 0;
+NativeRequest NativelyWantedMetrics(const HardwareSensorsConfig& config) {
+    NativeRequest wanted;
+    if (config.enabled == "off")
+        return wanted;
     HardwareSensorsConfig selectors = config;
-    MetricMask wanted = 0;
     for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
         // An exact LibreHardwareMonitor identifier names a bridge sensor.
-        if (SelectorOf(selectors, metric) == "auto")
-            wanted |= MetricBit(metric);
+        const std::string& selector = SelectorOf(selectors, metric);
+        if (selector == "auto" && config.backend != "lhm")
+            wanted.automatic |= MetricBit(metric);
+        switch (ChosenSource(selector)) {
+            case SourceChoice::Nvml:
+                wanted.nvml |= MetricBit(metric);
+                break;
+            case SourceChoice::Nvapi:
+                wanted.nvapi |= MetricBit(metric);
+                break;
+            case SourceChoice::Windows:
+                wanted.windows |= MetricBit(metric);
+                break;
+            case SourceChoice::Library:
+            case SourceChoice::None:
+                break;
+        }
     }
     return wanted;
 }
@@ -388,7 +407,7 @@ HardwareSensorsConfig WithoutHiddenSensors(HardwareSensorsConfig config, bool sh
     return config;
 }
 
-SourcePlan PlanSources(const HardwareSensorsConfig& config, const std::vector<MetricMask>& providerMetrics,
+SourcePlan PlanSources(const HardwareSensorsConfig& config, const std::vector<ProviderOffer>& offers,
                        HardwareSensorsConfig* bridgeSelectors) {
     SourcePlan plan;
     plan.provider.fill(-1);
@@ -400,10 +419,12 @@ SourcePlan PlanSources(const HardwareSensorsConfig& config, const std::vector<Me
         MetricSource source = MetricSource::Off;
         if (enabled && selector != "off") {
             int provider = -1;
-            // Only "auto" may be served natively: an exact LibreHardwareMonitor identifier names a bridge sensor.
-            if (config.backend != "lhm" && selector == "auto") {
-                for (size_t i = 0; i < providerMetrics.size(); ++i) {
-                    if (providerMetrics[i] & MetricBit(metric)) {
+            const SourceChoice chosen = ChosenSource(selector);
+            const bool native = chosen != SourceChoice::None && chosen != SourceChoice::Library;
+            // Only "auto" and a native source's own word: an exact LibreHardwareMonitor identifier names a bridge sensor.
+            if (native || (config.backend != "lhm" && selector == "auto")) {
+                for (size_t i = 0; i < offers.size(); ++i) {
+                    if ((offers[i].metrics & MetricBit(metric)) && (!native || offers[i].source == chosen)) {
                         provider = static_cast<int>(i);
                         break;
                     }
@@ -412,8 +433,12 @@ SourcePlan PlanSources(const HardwareSensorsConfig& config, const std::vector<Me
             if (provider >= 0) {
                 source = MetricSource::Native;
                 plan.provider[metric] = provider;
+            } else if (native) {
+                // Another source's value under the chosen one's name would mislead.
+                source = MetricSource::Unavailable;
             } else {
-                source = config.backend == "native" ? MetricSource::Unavailable : MetricSource::Bridge;
+                source = config.backend == "native" && chosen != SourceChoice::Library ? MetricSource::Unavailable
+                                                                                       : MetricSource::Bridge;
             }
         }
         plan.sources[metric] = source;
@@ -428,6 +453,8 @@ SourcePlan PlanSources(const HardwareSensorsConfig& config, const std::vector<Me
             bridged = bridged || plan.sources[kCpuMaxCoreClock] == MetricSource::Bridge;
         if (!bridged)
             SelectorOf(bridge, metric) = "off";
+        else if (ChosenSource(SelectorOf(bridge, metric)) == SourceChoice::Library)
+            SelectorOf(bridge, metric) = "auto";  // the bridge and the elevation service know no source words
     }
     if (bridgeSelectors)
         *bridgeSelectors = std::move(bridge);
@@ -465,21 +492,21 @@ std::string DescribeSourcePlan(const SourcePlan& plan, const std::vector<std::st
 namespace {
 
 // Nothing is loaded or opened for a metric that is switched off.
-std::vector<std::unique_ptr<NativeSensorProvider>> OpenSystemProviders(MetricMask wanted) {
+std::vector<std::unique_ptr<NativeSensorProvider>> OpenSystemProviders(const NativeRequest& wanted) {
     std::vector<std::unique_ptr<NativeSensorProvider>> providers;
-    if (wanted & ~kCpuClockMetrics) {
+    MetricMask left = wanted.automatic & ~kCpuClockMetrics;
+    if (left | wanted.nvml | wanted.nvapi) {
         const unsigned int adapters = CountHardwareAdapters();
-        MetricMask left = wanted;
-        if (wanted & kNvmlMetrics) {
-            if (auto nvml = OpenNvmlProvider(LoadSystemNvml(), adapters, wanted)) {
+        if ((left | wanted.nvml) & kNvmlMetrics) {
+            if (auto nvml = OpenNvmlProvider(LoadSystemNvml(), adapters, left, wanted.nvml)) {
                 left &= ~nvml->Metrics();
                 providers.push_back(std::move(nvml));
             }
         }
-        if (auto nvapi = OpenNvapiProvider(LoadSystemNvapi(), adapters, left))
+        if (auto nvapi = OpenNvapiProvider(LoadSystemNvapi(), adapters, left, wanted.nvapi))
             providers.push_back(std::move(nvapi));
     }
-    if (wanted & kCpuClockMetrics) {
+    if ((wanted.automatic | wanted.windows) & kCpuClockMetrics) {
         if (auto cpu = OpenCpuClockProvider())
             providers.push_back(std::move(cpu));
     }
@@ -543,16 +570,16 @@ void HardwareSensorSources::Impl::RecordBridgeTimes(const HardwareSensorSnapshot
 HardwareSensorSources::~HardwareSensorSources() = default;
 
 bool HardwareSensorSources::Start() {
-    if (const MetricMask wanted = NativelyWantedMetrics(impl_->config))
+    if (const NativeRequest wanted = NativelyWantedMetrics(impl_->config); wanted.All() != 0)
         impl_->providers = impl_->factory ? impl_->factory(wanted) : OpenSystemProviders(wanted);
-    std::vector<MetricMask> masks;
+    std::vector<ProviderOffer> offers;
     std::vector<std::string> names;
     for (const auto& provider : impl_->providers) {
-        masks.push_back(provider ? provider->Metrics() : 0);
+        offers.push_back(provider ? ProviderOffer{provider->Metrics(), provider->Source()} : ProviderOffer{});
         names.emplace_back(provider ? provider->Name() : "-");
     }
     HardwareSensorsConfig bridgeSelectors;
-    plan_ = PlanSources(impl_->config, masks, &bridgeSelectors);
+    plan_ = PlanSources(impl_->config, offers, &bridgeSelectors);
     impl_->assigned.assign(impl_->providers.size(), 0);
     for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
         if (plan_.sources[metric] == MetricSource::Native)
@@ -572,6 +599,12 @@ bool HardwareSensorSources::Start() {
     }
     LogInfo("[Sensors] sources (backend=%s): %s", impl_->config.backend.c_str(),
             DescribeSourcePlan(plan_, names).c_str());
+    for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
+        const std::string& selector = SelectorOf(impl_->config, metric);
+        if (plan_.sources[metric] == MetricSource::Unavailable && ChosenSource(selector) != SourceChoice::None)
+            LogWarn("[Sensors] %s: the chosen source %s cannot read it on this PC; the value stays blank",
+                    policy::kMetrics[metric].key, selector.c_str());
+    }
     bool bridgeActive = false;
     if (plan_.bridgeNeeded) {
         impl_->bridge = std::make_unique<LibreHardwareMonitorPlugin>(bridgeSelectors);

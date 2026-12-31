@@ -243,6 +243,8 @@ On a PC whose only GPU is an NVIDIA card, the sensor process reads that card fro
 temperature, power and clocks, NVAPI for fan, voltage, hotspot and memory temperature, and for the power in watts where
 NVML refuses it. Only values that are switched on are read, once per `poll_interval_ms`. CPU clocks come from Windows.
 Everything else goes through the LibreHardwareMonitor bridge.
+A sensor whose setting names its source is read only there; with integrated graphics beside the NVIDIA card, that also
+works for NVML and NVAPI.
 
 The LibreHardwareMonitor bridge is compiled into `CaptureEngine.exe`: the sensor process launches the same executable
 in a contained bridge role that hosts the .NET Framework runtime already present on Windows and drives the managed

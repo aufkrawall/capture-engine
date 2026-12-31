@@ -12,6 +12,7 @@
 // nothing. The first direction therefore also accepts the keys the shipped config.ini template writes: a row may
 // only name a key the product actually has.
 #include "common/config/config_schema.h"
+#include "common/config/hardware_sensor_source.h"
 #include "frontend/webui/webui_layout.h"
 
 #include <gtest/gtest.h>
@@ -559,6 +560,32 @@ TEST_F(SettingsLayoutTest, EveryEnumValueReadsAsWords) {
 
 // The layout names a widget by its document name; the editor implements exactly the ones this loader knows, and
 // its own list is what the page switches on.
+// A sensor's list offers exactly the sources that can read it, with Automatic first.
+TEST_F(SettingsLayoutTest, EverySensorOffersTheSourcesThatCanReadIt) {
+    using namespace ce::hardware_sensors;
+    size_t sensors = 0;
+    for (const PlacedRow& placed : Flatten(layout_)) {
+        const LayoutRow& row = *placed.row;
+        constexpr std::string_view kSection = "HardwareSensors.";
+        if (row.format != "sensor" || !row.key.starts_with(kSection))
+            continue;
+        SCOPED_TRACE(row.key);
+        ++sensors;
+        const std::string_view key = std::string_view(row.key).substr(kSection.size());
+        std::vector<std::string> expected{"auto"};
+        for (const SourceWord& entry : kSourceWords) {
+            if (SourceReads(key, entry.source))
+                expected.emplace_back(entry.word);
+        }
+        expected.emplace_back("off");
+        std::vector<std::string> offered;
+        for (const auto& label : row.value_labels)
+            offered.push_back(label.first);
+        EXPECT_EQ(offered, expected);
+    }
+    EXPECT_EQ(sensors, kMetricSources.size());
+}
+
 TEST_F(SettingsLayoutTest, EveryWidgetIsOneTheEditorImplements) {
     const std::string editor = ReadRepositoryFile(kEditorPath);
     ASSERT_FALSE(editor.empty()) << "the editor is missing at " << kEditorPath;

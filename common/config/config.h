@@ -384,11 +384,14 @@ struct HardwareSensorsConfig {
     std::string enabled = "auto";
     uint32_t pollIntervalMs = 1000;
     // auto: NVIDIA GPU values (single-GPU machines) and CPU clocks natively, everything else through the bridge;
-    // native: never the bridge; lhm: everything through the bridge (libcengine 11, part 7).
+    // native: never the bridge; lhm: everything through the bridge (libcengine 11, part 7). A selector that names its
+    // own source goes before it.
     std::string backend = "auto";
 
-    // Each selector is off, auto, or an exact LibreHardwareMonitor sensor
-    // identifier such as /gpu-nvidia/0/temperature/0. The bridge reports a
+    // Each selector is off, auto, a source that can read the value (nvml,
+    // nvapi, windows or lhm, see hardware_sensor_source.h), or an exact
+    // LibreHardwareMonitor sensor identifier such as
+    // /gpu-nvidia/0/temperature/0. The bridge reports a
     // metric it cannot actually read as unavailable rather than as a zero, so
     // every selector can default to auto: without elevation LibreHardwareMonitor
     // has no kernel driver and the CPU power/clock rails read exactly 0. The two

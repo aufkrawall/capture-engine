@@ -31,6 +31,11 @@ Primary sources:
 - With one hardware GPU, an NVIDIA one, `NvmlProvider` serves temperature, power and clocks, `NvapiProvider` fan, voltage, hotspot (`GetThermalSensors`
   index 1), memory temperature (index 2 on RTX 50, 7 on RTX 40, else 9, as the library maps it), and power when NVML refuses it.
   Exact selectors, `backend=lhm` and several GPUs still use the library.
+- **A source per sensor (2026-12-31).** A selector may be `nvml`, `nvapi`, `windows` or `lhm`; `kMetricSources` (`common/config/hardware_sensor_source.h`) is
+  the one table the loader, the plan and the settings page's lists follow, tests compare it with what the providers serve and the layout offers. A word
+  the value has no such source for falls back to the default. The chosen source goes before `backend` and is the only one tried: otherwise
+  `unavailable`, with a `the chosen source ... cannot read it` warning. NVML/NVAPI serve *chosen* values also beside another vendor's GPU (one NVIDIA
+  card), where `auto` leaves the choice of GPU to the bridge. `lhm` reaches the bridge and the elevation service as `auto`; their protocol is unchanged.
 - NVAPI serves its metrics even on a card that refuses them: the library asks the same functions, so bridging would only bring back its full
   update. Three failures in a row reduce a metric to every 30th sample. Outcome changes are logged as `[Sensors:NVAPI] <metric>: ... (status=)`.
 - Power fallback: `NvAPI_GPU_PowerMonitorGetInfo` 0xC12EB19E (v1, 0xAA8 bytes, supported flag) and `PowerMonitorGetStatus` 0xF40238EF (v1, 0x59C

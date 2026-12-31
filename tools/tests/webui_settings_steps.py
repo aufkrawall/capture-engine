@@ -239,6 +239,29 @@ class SettingsPageSteps:
         self.click("Stop")
         self.page.wait_for(f"Boolean({button})", "the readings stopped")
 
+    def test_8j3_a_sensor_offers_its_sources(self) -> None:
+        self.page.evaluate("location.hash = '#overlay/sensors'")
+        row = "[data-key=\"HardwareSensors.gpu_package_power\"]"
+        self.page.wait_for(f"Boolean(document.querySelector('{row} select'))", "the GPU power row")
+        self.assertEqual(self.page.evaluate(f"[...document.querySelectorAll('{row} option')].map(o => o.textContent)"),
+                         ["Automatic", "NVIDIA driver (NVML)", "NVIDIA driver (NVAPI)", "LibreHardwareMonitor (LHM)",
+                          "Off", "Custom"])
+        self.assertEqual(self.page.evaluate(f"document.querySelector('{row} select').value"), "auto")
+        switch = "document.querySelector('.detail-switch')"
+        self.page.evaluate(f"{switch}.click()")
+        try:
+            self.assertTrue(self.page.evaluate(f"document.querySelector('{row}').offsetParent !== null"),
+                            "the advanced rows show")
+            self.page.evaluate(f"(() => {{ const s = document.querySelector('{row} select'); s.value = 'nvapi';"
+                               " s.dispatchEvent(new Event('change', {bubbles: true})); })()")
+            self.assertEqual(self.page.evaluate("ce.store.value('HardwareSensors.gpu_package_power')"), "nvapi")
+            self.page.evaluate(f"document.querySelector('{row}').scrollIntoView({{block: 'center'}})")
+            self.assertTrue(self.page.evaluate(f"document.querySelector('{row} .own-value__field').hidden"),
+                            "a source is a word of the list, not a custom identifier")
+            self.page.screenshot("8j3_sensor_source")
+        finally:
+            self.page.evaluate(f"ce.store.resetAll(); {switch}.click()")
+
     def test_8k_the_backup_tab_shows_a_redacted_summary(self) -> None:
         self.page.evaluate("location.hash = '#settings'")
         self.page.wait_for("Boolean(document.querySelector('.tabs__tab'))", "the Settings tabs")
