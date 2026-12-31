@@ -248,7 +248,10 @@ class SettingsPageSteps:
                           "Off", "Custom"])
         self.assertEqual(self.page.evaluate(f"document.querySelector('{row} select').value"), "auto")
         switch = "document.querySelector('.detail-switch')"
-        self.page.evaluate(f"{switch}.click()")
+        # An earlier step may have left the advanced rows showing.
+        was_on = self.page.evaluate(f"{switch}.getAttribute('aria-pressed') === 'true'")
+        if not was_on:
+            self.page.evaluate(f"{switch}.click()")
         try:
             self.assertTrue(self.page.evaluate(f"document.querySelector('{row}').offsetParent !== null"),
                             "the advanced rows show")
@@ -260,7 +263,9 @@ class SettingsPageSteps:
                             "a source is a word of the list, not a custom identifier")
             self.page.screenshot("8j3_sensor_source")
         finally:
-            self.page.evaluate(f"ce.store.resetAll(); {switch}.click()")
+            self.page.evaluate("ce.store.resetAll()")
+            if not was_on:
+                self.page.evaluate(f"{switch}.click()")
 
     def test_8k_the_backup_tab_shows_a_redacted_summary(self) -> None:
         self.page.evaluate("location.hash = '#settings'")
