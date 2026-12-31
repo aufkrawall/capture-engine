@@ -1,5 +1,27 @@
 # llm-wiki Log
 
+### 2026-12-31 - Swapchain destruction callback use-after-free fixed with an independently owned context (PR #32 review)
+
+- Review finding on the x86 `STDMETHODCALLTYPE` fix: on the final-Release path `~CWrapDXGISwapChain` deliberately skips
+  `UnregisterDestructionCallback` (`ShouldUnregisterSwapchainDestructionCallbackDuringWrapperDestructor` returns
+  `!wrapperReleasing && ...`; unregistering there can trip DXGI debug breakpoints with Streamline/FFX/overlays), so DXGI
+  kept the registration with `pData =` the raw wrapper. Foreign overlays (RTSS/Steam) can pin the real chain past the
+  wrapper's deletion (session 20260813_211734: 3 foreign refs); the chain's eventual destruction then dispatched
+  `DestructionCallback` into freed wrapper memory (reads `m_RealSwapchainRefs`, locks freed `m_ResourceLock`, writes
+  members). The shutdown early-return path had the same exposure.
+- Fix: new `hook/wrappers/dxgi_destruction_callback_context.h` (`ce::swapchain_destruction::CallbackContext<Target>`) -
+  pData is now an independently owned context holding the wrapper pointer, an invalidated flag, an in-flight counter and
+  two holds (wrapper + DXGI registration, atomic; self-deletes when the last drops). `Dispatch` no-ops once invalidated
+  and drains in-flight bodies via mutex + condition variable (body runs without the context mutex, so a Present holding
+  `m_ResourceLock` delays only the body); `~CWrapDXGISwapChain` invalidates at the top (before the shutdown
+  early-return) and drops the wrapper hold at the end, also dropping the registration hold when its unregister
+  succeeded. Unregister-skip policy unchanged. A context whose chain stays pinned until process exit lives as long as
+  the chain (unavoidable without unregistering). Tests: `SwapChainDestructionCallbackContextTest.*` (post-deletion
+  dispatch is a no-op, alive-dispatch keeps today's FSR FG behavior, unregister path, 64-iteration in-flight drain race)
+  plus source-text test `SwapChainProbeLifetimeTest.DestructionCallbackContextReplacesRawWrapperPData` (fails on pre-fix
+  code). Known remaining exposure, out of scope: dynamic DLL unload (FreeLibrary while the game runs) still leaves DXGI
+  calling unmapped callback code - unregistering under loader lock is why shutdown skips cleanup.
+
 ### 2026-12-31 - BioShock (2007) x86 crash on startup fixed (`ID3DDestructionNotifier` missing `STDMETHODCALLTYPE`)
 
 - Session `20261231_165332` (`bioshock.exe` x86, DX10 mode): `0xC0000005` WRITE AV in `ntdll!RtlAcquireSRWLockExclusive+0x12` at
