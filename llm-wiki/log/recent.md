@@ -1,5 +1,37 @@
 # llm-wiki Log
 
+### 2026-12-31 - Review round 3 on the DXGI output unwrap: x86 prologue support + dormant-window predicate fix
+
+- Finding 1 (High): the x86 deep hook deterministically refused this machine's dxgi!SetFullscreenState prologue
+  (CDB: slot 10 at dxgi+0x2FD30 opens `68 C0 02 00 00` push 0x2C0 / `B8 imm32` / `E8 rel32` - no frame pointer), so
+  with Steam loaded no native hook installed and raw chains stayed exposed on x86. Fix in
+  `hook/hooking/deep_hook_x86_policy.h`: `PrologUndo` gains a `Kind` enum; `TryAnalyzeProlog` accepts EXACTLY the
+  ten-byte analyzed shape `68 imm32 B8 imm32` and nothing else new - any E8/E9 inside the analyzed range keeps the
+  strict refusal (an in-range control transfer would execute twice: once on the way to the patch, once in the
+  trampoline re-run). Stack restoration: push imm32 does esp-=4, mov eax none (EAX volatile), so `BuildPatch` emits
+  `83 C4 04` (add esp,4) + `jmp rel32`, returning esp to the caller's return address exactly. Relocated execution:
+  the resume-offset walk lands at +10, so the `call rel32` sits in the DISPLACED range where the existing
+  `GetRipRelativeDispOffset` + `Rel32` fixup relocates it (E8/E9 are PC-relative on x86 too) - verified by reading
+  and pinned by a Rel32 round-trip test; the verbatim copy [0,10) holds no PC-relative bytes (strict gate). x64
+  untouched (separate `TryAnalyzeDeepHookProlog`). Deliberate narrow gate, flagged for the reviewer: if the resume
+  offset ever lands past the call (exotic fill-byte patches), the validator refuses and the site policy applies -
+  an in-range call was rejected as a double-execution hazard reading cannot clear.
+- Finding 2 (High): the detour forwarded wrapped targets unchanged under `IsShuttingDown()`, but
+  `RequestHookShutdown()` also runs on ordinary host disconnection (main_host_lifecycle.cpp:199) while the game
+  keeps running - the dormant window reintroduced the crash. Fix: the passthrough now keys on
+  `IsProcessTerminating()` (main.cpp: true only on DllMain DLL_PROCESS_DETACH, lpReserved!=NULL). Audit: all
+  round-1/2 output sites DeWrap at every forward including shutdown paths; resize detours forward no outputs.
+  Adjacent pre-existing, out of scope: `DetourD3D11CreateDeviceAndSwapChain` forwards pAdapter unchanged in both
+  paths (adapter-class).
+- Verification: NO build/test run per this loop's user policy; hand-traced prolog bytes, stack arithmetic, rel32
+  round-trip, resume-offset walk, refcounts. Tests: `tests/test_deep_hook_x86_policy.cpp` gained observed-bytes
+  acceptance/refusal cases, the add-esp-4 patch trace with rel math, and the Rel32 round-trip;
+  `tests/test_dxgi_output_unwrap.cpp` gained the host-disconnect regression (RequestHookShutdown..ResumeHookRuntime
+  must still unwrap; the test host stubs IsProcessTerminating()=false) and predicate pins - all hand-traced to fail
+  without the fixes and pass with them. Commits: `6d5ee1f44` (x86 prologue support + policy tests), `cc277a7f6`
+  (detour predicate + unwrap tests), plus this changelog/wiki entry. recent.md sits at 233 lines (~230 threshold) -
+  rotate on the next pass.
+
 ### 2026-12-31 - Review round 2 on the DXGI output unwrap: native SetFullscreenState body boundary + Streamline revert
 
 - Finding 1 (High): raw chains still exposed the crash. `AssignCreatedSwapchain` (dxgi_factory_wrap.cpp) returns raw
