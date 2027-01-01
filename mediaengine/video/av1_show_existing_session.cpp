@@ -240,7 +240,13 @@ void Av1ShowExistingSession::Publish() {
 // from the session's. It would retry refused rates with every frame, so the
 // context goes back to the last ones NVENC took.
 void Av1ShowExistingSession::BeforeSend(AVCodecContext* context, const Av1SubmitRates& rates) {
-    if (!started_ || rates == Av1SubmitRates{} || rates == rejectedRates_)
+    if (!started_)
+        return;
+    // Settle the outcome of the change the context still holds before anything replaces its rates: a receive can
+    // complete a pending submission's reconfiguration during a drain (encode.c pushes it to the codec from there),
+    // and that counter advance belongs to the outstanding change, not to the rates installed here.
+    ObserveOutstandingChange(context);
+    if (rates == Av1SubmitRates{} || rates == rejectedRates_)
         return;
     const Av1SubmitRates next{rates.bitRate > 0 ? rates.bitRate : context->bit_rate,
                               rates.maxRate > 0 ? rates.maxRate : context->rc_max_rate};
@@ -253,13 +259,20 @@ void Av1ShowExistingSession::BeforeSend(AVCodecContext* context, const Av1Submit
 }
 
 void Av1ShowExistingSession::AfterSend(AVCodecContext* context, bool sent) {
+    // The frame never reached the encoder, so FFmpeg ran no reconfiguration: the context still holds rates NVENC has
+    // not taken, and their outcome stays outstanding for the next send that reaches the encoder.
+    if (!sent)
+        return;
+    ObserveOutstandingChange(context);
+}
+
+// Attributes a reconfiguration outcome observed since the last check to the change the context still holds. The
+// counters advance when FFmpeg runs the reconfiguration, which a receive does as well as a send (encode.c pushes a
+// pending submission to the codec from there), so sends, drains and the finalization flush all observe them, and
+// BeforeSend observes before replacing the rates: every advance is attributed to the rates that caused it.
+void Av1ShowExistingSession::ObserveOutstandingChange(AVCodecContext* context) {
     if (!ratesChanged_)
         return;
-    if (!sent) {
-        // The frame never reached the encoder, so FFmpeg ran no reconfiguration: the context still holds rates
-        // NVENC has not taken, and their outcome stays outstanding for the next send that reaches the encoder.
-        return;
-    }
     const Av1SubmitRates applied{context->bit_rate, context->rc_max_rate};
     const int64_t reconfigs = ReadNvencInt(context, "bitrate_reconfigs", reconfigsSeen_);
     const int64_t failures = ReadNvencInt(context, "bitrate_reconfig_failures", reconfigureFailuresSeen_);
@@ -286,7 +299,7 @@ void Av1ShowExistingSession::AfterSend(AVCodecContext* context, bool sent) {
         reconfigsSeen_ = reconfigs;
         ratesChanged_ = false;
         acceptedRates_ = applied;
-        // Confirmed: the rates this send carried reached NVENC.
+        // Confirmed: the rates the outstanding change carried reached NVENC.
         if (reducedSharePending_)
             byteShareReduced_.store(true, std::memory_order_release);
         reducedSharePending_ = false;
@@ -294,7 +307,7 @@ void Av1ShowExistingSession::AfterSend(AVCodecContext* context, bool sent) {
     }
     // Neither counter moved: the submission is still pending inside the encoder (a full surface pool lets the send
     // return success without running the reconfiguration), or the rate control never reconfigures at all (constant
-    // QP). The change stays outstanding; a later send confirms or refuses it.
+    // QP). The change stays outstanding; a later observation confirms or refuses it.
 }
 
 void Av1ShowExistingSession::CheckRejectedRates() {

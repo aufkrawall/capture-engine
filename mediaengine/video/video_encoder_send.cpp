@@ -63,6 +63,10 @@ int VideoEncoder::DrainEncoderPackets(AVPacket* pkt, const char* label, bool log
         av1Repeats.WritePacket(pkt, [this](AVPacket* out) { EmitVideoPacket(out); });
         av_packet_unref(pkt);
     }
+    // A receive pushes a submission that was still pending inside the encoder (encode.c), so its reconfiguration can
+    // complete here rather than in a send. Observe the counters while the context still holds the rates that caused
+    // any advance, before a later send replaces them.
+    av1Repeats.ObserveOutstandingChange(codecCtx);
     return drained;
 }
 

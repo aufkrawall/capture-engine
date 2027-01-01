@@ -86,6 +86,27 @@ protected:
         }
         session_.AfterSend(context_, sent);
     }
+    // Plays a drain of encoder packets or the finalization flush: a receive pushes a submission that was still
+    // pending inside the encoder (encode.c), so its reconfiguration completes here rather than in a send. Like
+    // DrainEncoderPackets and the finalize flush, the session observes the counters afterwards.
+    void Drain(bool refuse = false) {
+        if (context_->bit_rate != applied_.bitRate || context_->rc_max_rate != applied_.maxRate) {
+            if (refuse) {
+                SetReported("bitrate_reconfig_failures", ++failures_);
+            } else {
+                SetReported("bitrate_reconfigs", ++reconfigs_);
+                applied_ = {context_->bit_rate, context_->rc_max_rate};
+            }
+        }
+        session_.ObserveOutstandingChange(context_);
+    }
+    // Advances the success counter without any observation: the reconfiguration completed between two observation
+    // points (a drain between submissions), and the next observation must attribute the advance to the change the
+    // context held when it ran.
+    void AdvanceUnobserved() {
+        SetReported("bitrate_reconfigs", ++reconfigs_);
+        applied_ = {context_->bit_rate, context_->rc_max_rate};
+    }
 
     Av1ShowExistingSession session_;
     AVCodecContext* context_ = nullptr;
@@ -233,6 +254,93 @@ TEST_F(Av1ShowExistingRatesTest, APendingChangeIsConfirmedWhenTheSuccessCounterL
     Send(Prepare());  // the played encoder applies the outstanding rates this time
     EXPECT_TRUE(session_.ByteShareReduced()) << "the observed reconfiguration confirmed the outstanding rates";
     EXPECT_TRUE(session_.FollowsByteShare()) << "a confirmation is not a refusal";
+}
+
+// A reconfiguration can complete between two submissions: a drain pushes a submission that was still pending inside
+// the encoder (encode.c), so its counter advance lands after the send's own observation. BeforeSend must settle that
+// advance against the change the context still holds before installing new rates - otherwise the outstanding
+// change's outcome is attributed to the rates installed next, and a reduced share is published that never reached
+// NVENC.
+TEST_F(Av1ShowExistingRatesTest, AnAdvanceBetweenSubmissionsIsAttributedToTheChangeThatCausedIt) {
+    ASSERT_TRUE(session_.FollowsByteShare());
+    // A: an unreduced change whose send left the submission pending inside the encoder (neither counter moved).
+    const Av1SubmitRates changeA{kBitRate * 2, kMaxRate * 2};
+    Send(changeA, false, true, /*pending=*/true);
+    EXPECT_EQ(context_->bit_rate, changeA.bitRate);
+    // A drain applies A after that send already looked: the success counter advances between the submissions.
+    AdvanceUnobserved();
+    // B: a reduced change installed while A's advance is still unobserved.
+    session_.SetByteShare(0.5);
+    const Av1SubmitRates changeB = Prepare();  // the first submit is a keyframe: the reduction goes out with its rates
+    Send(changeB, false, true, /*pending=*/true);
+    EXPECT_FALSE(session_.ByteShareReduced()) << "A carried no reduced share; its confirmation publishes nothing";
+    EXPECT_TRUE(session_.FollowsByteShare()) << "a confirmation is not a refusal";
+    EXPECT_EQ(context_->bit_rate, changeB.bitRate) << "B is installed and still outstanding";
+    // B's own reconfiguration confirms it and only now publishes the reduced share.
+    Send(changeB);
+    EXPECT_TRUE(session_.ByteShareReduced());
+}
+
+// A refusal observed after an advance between submissions must roll back to the rates the advance confirmed, not to
+// the rates preceding them.
+TEST_F(Av1ShowExistingRatesTest, ARefusalAfterAnAdvanceBetweenSubmissionsRollsBackToTheConfirmedRates) {
+    ASSERT_TRUE(session_.FollowsByteShare());
+    const Av1SubmitRates changeA{kBitRate * 2, kMaxRate * 2};
+    Send(changeA, false, true, /*pending=*/true);
+    AdvanceUnobserved();  // a drain applied A after the send already looked
+    const Av1SubmitRates changeB{kBitRate / 2, kMaxRate / 2, true};
+    Send(changeB, /*refuse=*/true);
+    EXPECT_EQ(context_->bit_rate, changeA.bitRate) << "the rollback restores A's accepted rates";
+    EXPECT_EQ(context_->rc_max_rate, changeA.maxRate);
+    EXPECT_FALSE(session_.FollowsByteShare()) << "the refusal ends bitrate-following";
+    EXPECT_FALSE(session_.ByteShareReduced()) << "A carried no reduced share and B was refused";
+    // The refused rates are not retried with the next frame.
+    session_.BeforeSend(context_, changeB);
+    EXPECT_EQ(context_->bit_rate, changeA.bitRate);
+    session_.AfterSend(context_, true);
+}
+
+// A drain between two submissions observes the advance itself (DrainEncoderPackets does this after every drain),
+// while the context still holds the rates that caused it: the confirmation belongs to the outstanding change, and a
+// reduced share installed afterwards publishes only when its own reconfiguration is observed.
+TEST_F(Av1ShowExistingRatesTest, ADrainBetweenSubmissionsConfirmsTheOutstandingChange) {
+    ASSERT_TRUE(session_.FollowsByteShare());
+    const Av1SubmitRates changeA{kBitRate * 2, kMaxRate * 2};
+    Send(changeA, false, true, /*pending=*/true);
+    Drain();  // the trailing drain applies A and observes it
+    EXPECT_FALSE(session_.ByteShareReduced()) << "A carried no reduced share";
+    session_.SetByteShare(0.5);
+    const Av1SubmitRates changeB = Prepare();
+    Send(changeB, false, true, /*pending=*/true);
+    EXPECT_FALSE(session_.ByteShareReduced()) << "B is still outstanding; A's confirmation published nothing";
+    Send(changeB);
+    EXPECT_TRUE(session_.ByteShareReduced()) << "B's own confirmation publishes its reduced share";
+}
+
+// The finalization flush drains the encoder after the last send. A reduction whose reconfiguration completes there
+// must still publish, although no send follows to observe it.
+TEST_F(Av1ShowExistingRatesTest, AReductionConfirmedDuringTheLastDrainStillPublishes) {
+    ASSERT_TRUE(session_.FollowsByteShare());
+    session_.SetByteShare(0.5);
+    const Av1SubmitRates reduced = Prepare();  // the first submit is a keyframe: the reduction goes out with its rates
+    Send(reduced, false, true, /*pending=*/true);
+    EXPECT_FALSE(session_.ByteShareReduced());
+    Drain();  // the flush pushes the pending submission and observes the counters, like video_encoder_lifecycle.cpp
+    EXPECT_TRUE(session_.ByteShareReduced()) << "the reduction reached NVENC during the last drain";
+    EXPECT_TRUE(session_.FollowsByteShare());
+}
+
+// A drain can refuse the outstanding change as well: the refusal is observed outside any send.
+TEST_F(Av1ShowExistingRatesTest, ADrainCanAlsoRefuseTheOutstandingChange) {
+    ASSERT_TRUE(session_.FollowsByteShare());
+    session_.SetByteShare(0.5);
+    const Av1SubmitRates reduced = Prepare();
+    Send(reduced, false, true, /*pending=*/true);
+    Drain(/*refuse=*/true);
+    EXPECT_FALSE(session_.FollowsByteShare()) << "the drain observed the refusal";
+    EXPECT_FALSE(session_.ByteShareReduced());
+    EXPECT_EQ(context_->bit_rate, kBitRate) << "rolled back to the last accepted rates";
+    EXPECT_EQ(context_->rc_max_rate, kMaxRate);
 }
 
 TEST_F(Av1ShowExistingRatesTest, ByteShareReducedOnlyOnceTheEncoderConfirmsIt) {

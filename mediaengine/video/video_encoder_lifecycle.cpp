@@ -533,6 +533,11 @@ void VideoEncoder::AsyncWriteLoop() {
                     av_packet_unref(pkt);
                     flushedCount++;
                 }
+                // The flush receives can push the last submission that was still pending inside the encoder and run
+                // its reconfiguration here, after the final send already looked. Observe the counters so a confirmed
+                // reduction still publishes before the session stops. Stop() ended the encoder thread first, so this
+                // writer thread is the only user of the session now.
+                av1Repeats.ObserveOutstandingChange(codecCtx);
                 av_packet_free(&pkt);
                 av1Repeats.Stop();
                 DLL_Log("[VideoEncoder] Async Finalize: Flushed %d remaining packets", flushedCount);

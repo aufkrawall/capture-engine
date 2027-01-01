@@ -86,10 +86,18 @@ public:
     // On the encoder's thread, around the send of a prepared frame. `sent` when the send reached the encoder:
     // only then can FFmpeg have run the reconfiguration, whose outcome the bitrate_reconfigs and
     // bitrate_reconfig_failures counters report. A send that returned success while neither counter advanced
-    // leaves the change outstanding: the submission is still pending inside the encoder, and a later send
-    // confirms or refuses it.
+    // leaves the change outstanding: the submission is still pending inside the encoder, and a later observation
+    // confirms or refuses it. BeforeSend settles any outcome observed since the last check before replacing the
+    // context's rates, so a counter advance is always attributed to the change that caused it, not to the rates
+    // installed next.
     void BeforeSend(AVCodecContext* context, const Av1SubmitRates& rates);
     void AfterSend(AVCodecContext* context, bool sent);
+    // After a drain of encoder packets and at the finalization flush: a receive pushes a submission that was still
+    // pending inside the encoder (encode.c), so its reconfiguration can complete outside any send. Observes the
+    // counters and confirms or refuses the outstanding change against the rates the context still holds, so a
+    // reduction confirmed during the last drain still publishes. Runs on the encoder thread for drains and on the
+    // writer thread for the flush, which the stop order reaches only after the encoder thread ended.
+    void ObserveOutstandingChange(AVCodecContext* context);
     // Between the two: asks for a new start of the rate control when `frame` is
     // a keyframe and the savings would outgrow the reserve.
     void BoundSavings(AVCodecContext* context, const AVFrame* frame);
@@ -171,15 +179,17 @@ private:
     bool byteShareUsed_ = false;  // from then on every frame names its rates
     ce::log_meter::ChangeGate byteShareLog_;
     Av1SubmitRates configuredRates_;
-    // Encoder's thread: what the context held before the last change, and the
-    // rates NVENC refused, which frames handed over earlier may still carry.
+    // Encoder's thread, and the writer thread at the finalization flush once the stop order has ended the encoder
+    // thread: what the context held before the last change, and the rates NVENC refused, which frames handed over
+    // earlier may still carry.
     bool ratesChanged_ = false;
     bool reducedSharePending_ = false;  // the outstanding change embeds a reduced byte share
     Av1SubmitRates acceptedRates_;
     Av1SubmitRates rejectedRates_;
     // Both reconfiguration counters as last observed (tools/patches/ffmpeg/0005): a changed rate is confirmed
     // only when the success counter advanced, refused when the failure counter did, and outstanding while
-    // neither moved.
+    // neither moved. Observed after every send and drain, at the finalization flush, and in BeforeSend before it
+    // replaces the context's rates, so every advance is attributed to the change that caused it.
     int64_t reconfigsSeen_ = 0;
     int64_t reconfigureFailuresSeen_ = 0;
     std::atomic<uint64_t> rejections_{0};
