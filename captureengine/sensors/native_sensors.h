@@ -50,7 +50,9 @@ public:
     // The metrics this provider reads on this machine (decided when it opened).
     virtual MetricMask Metrics() const = 0;
     // Reads the `wanted` ones of its metrics, and nothing else, into `snapshot`; a failed read leaves a value invalid.
-    virtual void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) = 0;
+    // Returns the metrics actually attempted: a provider that skips a read under its own backoff names none of them,
+    // and only attempts are worth a time.
+    virtual MetricMask Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) = 0;
     // The metrics one read yields together with `metric`: asked for one by one they would cost it several times.
     virtual MetricMask ReadTogether(size_t metric) const { return MetricBit(metric); }
     // The bridge sensor of a metric this provider does not read but whose place it knows, else empty. Naming it spares

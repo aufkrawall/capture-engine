@@ -431,9 +431,17 @@ void UpdateSystemMetrics(SharedMemoryLayout* shm, uint32_t targetPid, int64_t kn
         // Prefer hardware PMU (NVML matched by PCI bus/device) or direct WDDM
         // adapter-wide node running time (D3DKMTQueryStatistics) over PDH
         // \GPU Engine(*), avoiding both HAGS/DX9 per-process 0%<->100% jumps
-        // and FIFO-VSync queue-wait inflation.
-        const GpuLoadReading nativeReading = timed(
-            Read::GpuUsage, [&] { return g_HostMetrics.gpuLoadSampler.SampleAdapter(adapter.adapterLuid); });
+        // and FIFO-VSync queue-wait inflation. The reading names its own source,
+        // so this one read is not timed by the Windows wrapper above: NVML's
+        // cost is not Windows', and the WDDM fallback's is.
+        const ce::sensor_times::Stopwatch gpuLoadWatch;
+        const GpuLoadReading nativeReading = g_HostMetrics.gpuLoadSampler.SampleAdapter(adapter.adapterLuid);
+        if (times) {
+            const ce::sensor_times::Source gpuLoadSource =
+                metrics_policy::IsHardwarePmuSource(nativeReading.source) ? ce::sensor_times::Source::Nvml
+                                                                          : ce::sensor_times::Source::Windows;
+            times->Add(Read::GpuUsage, gpuLoadSource, 0, gpuLoadWatch.ElapsedUs());
+        }
         metrics_policy::GpuLoadStabilizerOutput stabilized;
         if (nativeReading.valid) {
             activeGpuLoadSource = nativeReading.source;

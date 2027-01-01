@@ -65,7 +65,7 @@ public:
     const char* Name() const override { return "nvml"; }
     SourceChoice Source() const override { return SourceChoice::Nvml; }
     MetricMask Metrics() const override { return metrics_; }
-    void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+    MetricMask Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
         wanted &= metrics_;
         unsigned int value = 0;
         if ((wanted & MetricBit(kGpuTemperature)) &&
@@ -79,6 +79,7 @@ public:
         if ((wanted & MetricBit(kGpuMemoryClock)) &&
             api_.deviceGetClockInfo(device_, kNvmlClockMemory, &value) == kNvmlSuccess)
             SetValue(snapshot.gpuMemoryClock, static_cast<float>(value), identifier_);
+        return wanted;  // every wanted metric gets its driver call, whatever it answers
     }
 
 private:
@@ -95,15 +96,18 @@ public:
     SourceChoice Source() const override { return SourceChoice::Windows; }
     MetricMask Metrics() const override { return kCpuClockMetrics; }
     MetricMask ReadTogether(size_t) const override { return kCpuClockMetrics; }
-    void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
-        if (!(wanted & Metrics()))
-            return;
+    MetricMask Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+        const MetricMask attempted = wanted & Metrics();
+        if (!attempted)
+            return 0;
+        // One counter read serves both clocks, and it happened whether it answered or not.
         const CpuClockSample sample = read_();
-        if (!sample.valid)
-            return;
-        SetValue(snapshot.cpuCoreClock, sample.averageMHz, "native:pdh:average");
-        if (sample.maximumMHz > 0.0f)
-            SetValue(snapshot.cpuMaxCoreClock, sample.maximumMHz, "native:pdh:maximum");
+        if (sample.valid) {
+            SetValue(snapshot.cpuCoreClock, sample.averageMHz, "native:pdh:average");
+            if (sample.maximumMHz > 0.0f)
+                SetValue(snapshot.cpuMaxCoreClock, sample.maximumMHz, "native:pdh:maximum");
+        }
+        return attempted;
     }
 
 private:
@@ -608,6 +612,11 @@ bool HardwareSensorSources::Start() {
     bool bridgeActive = false;
     if (plan_.bridgeNeeded) {
         impl_->bridge = std::make_unique<LibreHardwareMonitorPlugin>(bridgeSelectors);
+        // Every sample the bridge accepts is timed as it arrives, before the stored snapshot overwrites it, so a poll
+        // that drains a queue of samples loses none of their read times.
+        impl_->bridge->SetSampleListener([impl = impl_.get()](const HardwareSensorSnapshot& snapshot) {
+            impl->RecordBridgeTimes(snapshot);
+        });
         bridgeActive = impl_->bridge->Start();
     }
     const bool nativeActive = std::any_of(plan_.sources.begin(), plan_.sources.end(),
@@ -620,10 +629,10 @@ void HardwareSensorSources::Poll() {
 }
 
 void HardwareSensorSources::PollAt(uint64_t nowMs) {
-    if (impl_->bridge) {
+    // The bridge times every sample it accepts through the listener Start() registered, before its snapshot overwrites
+    // the previous one.
+    if (impl_->bridge)
         impl_->bridge->Poll();
-        impl_->RecordBridgeTimes(impl_->bridge->GetSnapshot());
-    }
     if (impl_->sampled && nowMs < impl_->nextSampleMs)
         return;
     // On a fixed grid, so that a caller waking up a little late does not stretch the interval.
@@ -647,10 +656,13 @@ void HardwareSensorSources::PollAt(uint64_t nowMs) {
             const MetricMask together = (impl_->providers[index]->ReadTogether(metric) | MetricBit(metric)) & left;
             left &= ~together;
             const ce::sensor_times::Stopwatch watch;
-            impl_->providers[index]->Sample(together, sampled);
-            if (impl_->times)
-                impl_->times->Add(static_cast<ce::sensor_times::Read>(metric),
-                                  TimedSource(impl_->providers[index]->Name()), together, watch.ElapsedUs());
+            const MetricMask attempted = impl_->providers[index]->Sample(together, sampled);
+            // Only a read that was attempted costs time; a skipped one must not pose as a zero-duration read.
+            if (impl_->times && attempted) {
+                const size_t first = static_cast<size_t>(std::countr_zero(attempted));
+                impl_->times->Add(static_cast<ce::sensor_times::Read>(first),
+                                  TimedSource(impl_->providers[index]->Name()), attempted, watch.ElapsedUs());
+            }
         }
         for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
             if (!(impl_->assigned[index] & MetricBit(metric)))

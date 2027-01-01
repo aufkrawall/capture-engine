@@ -87,7 +87,10 @@ struct NvapiSensorApi {
     int (*powerMonitorInfo)(void*, nvapi::PowerMonitorInfo*) = nullptr;
     int (*powerMonitorStatus)(void*, nvapi::PowerMonitorStatus*) = nullptr;
 };
-NvapiSensorApi LoadSystemNvapi();
+// The driver's own table, resolved once per process and returned by reference: a single intentional library reference
+// that is never released, and an initialization that is repeated only until it once succeeds, so that repeated sensor
+// lifecycles neither pile library references up nor repeat NVAPI's process-wide initialization.
+const NvapiSensorApi& LoadSystemNvapi();
 
 // Serves the `wanted` metrics listed above, under the same single-GPU rule as OpenNvmlProvider. It serves them also on
 // a card that refuses one: LibreHardwareMonitor has no other way to read it, so handing it over would only cost its

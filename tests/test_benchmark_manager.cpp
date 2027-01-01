@@ -197,6 +197,48 @@ TEST(BenchmarkHtmlReportTest, GeneratesSelfContainedInteractiveReport) {
     std::filesystem::remove_all(tempDir, ec);
 }
 
+TEST(BenchmarkHtmlReportTest, GpuUsageThatWasNeverReadStaysNullInsteadOfZero) {
+    BenchmarkResults results;
+    results.profileName = "TestGame";
+    results.executableName = "TestGame.exe";
+    results.timestampStr = "2026-09-04 12:00:00";
+    results.durationSeconds = 1.0f;
+    results.totalFrames = 2;
+
+    BenchmarkFrameRecord measured = {};
+    measured.timeSeconds = 0.0f;
+    measured.presentationFrameTimeMs = 16.6f;
+    measured.displayFrameTimeMs = 16.7f;
+    measured.presentationFps = 60.2f;
+    measured.displayFps = 59.8f;
+    measured.gpuUsage = 87.5f;
+    measured.validMask = kBenchSensorGpuUsage;
+    results.records.push_back(measured);
+
+    // The GPU display was hidden for this frame: the manager left the value zero and cleared the validity bit.
+    BenchmarkFrameRecord unread = measured;
+    unread.timeSeconds = 0.16f;
+    unread.gpuUsage = 0.0f;
+    unread.validMask = 0;
+    results.records.push_back(unread);
+
+    std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "ce_test_benchmarks_null_gpu";
+    std::filesystem::create_directories(tempDir);
+    const std::string htmlPath = SaveBenchmarkHtmlReport(results, tempDir.string());
+    ASSERT_FALSE(htmlPath.empty());
+    std::ifstream file(htmlPath);
+    ASSERT_TRUE(file.is_open());
+    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    file.close();
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+
+    // The unread frame is null in the data column, not a 0.0% that looks measured...
+    EXPECT_NE(content.find("gpu: [87.5,null]"), std::string::npos) << content;
+    // ...and the tooltip names the row only where a reading exists.
+    EXPECT_NE(content.find("if (typeof DATA.gpu[idx] === 'number')"), std::string::npos) << content;
+}
+
 namespace {
 
 using ce::frontend::webui::JsonKind;

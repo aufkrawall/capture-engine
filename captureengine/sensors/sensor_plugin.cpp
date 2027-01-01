@@ -557,6 +557,10 @@ struct LibreHardwareMonitorPlugin::Impl {
                 message.snapshot.receivedTickMs = GetTickCount64();
                 message.snapshot.readTimes = std::exchange(readTimes, {});
                 LogSelectedSensors(message.snapshot);
+                // Every accepted sample is offered before the stored snapshot overwrites it, so a poll that drains a
+                // queue of samples loses none of their readings.
+                if (sampleListener)
+                    sampleListener(message.snapshot);
                 snapshot.Store(std::move(message.snapshot));
                 if (samplesObserved < kElevationHintSampleCount)
                     ++samplesObserved;
@@ -590,6 +594,8 @@ struct LibreHardwareMonitorPlugin::Impl {
     HANDLE job = nullptr;
     SensorSnapshotCache snapshot;
     BridgeReadTimes readTimes;  // of the sample that is still to come
+    // Every accepted sample, offered before it replaces the stored snapshot.
+    std::function<void(const HardwareSensorSnapshot&)> sampleListener;
     SensorSnapshotDiagnostics snapshotDiagnostics;
     std::string outputBuffer;
     uint32_t rejectedMessages = 0;
@@ -638,6 +644,13 @@ HardwareSensorSnapshot LibreHardwareMonitorPlugin::GetSnapshot() const {
     if (brokerActive_) return broker_->Snapshot();
 #endif
     return impl_->snapshot.Read(impl_->running, GetTickCount64());
+}
+
+void LibreHardwareMonitorPlugin::SetSampleListener(std::function<void(const HardwareSensorSnapshot&)> listener) {
+    impl_->sampleListener = listener;
+#ifndef CE_ELEVATION_SERVICE
+    broker_->SetSampleListener(std::move(listener));
+#endif
 }
 
 }  // namespace ce::hardware_sensors

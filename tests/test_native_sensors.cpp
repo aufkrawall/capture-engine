@@ -403,12 +403,13 @@ class FixedProvider final : public NativeSensorProvider {
 public:
     const char* Name() const override { return "fixed"; }
     MetricMask Metrics() const override { return MetricBit(kGpuTemperature); }
-    void Sample(MetricMask, HardwareSensorSnapshot& snapshot) override {
+    MetricMask Sample(MetricMask, HardwareSensorSnapshot& snapshot) override {
         snapshot.gpuTemperature.value = 55.0f;
         snapshot.gpuTemperature.valid = true;
         snapshot.gpuTemperature.identifier = "native:fixed";
         snapshot.cpuTemperature.value = 99.0f;  // not this provider's metric: must not leak into the merge
         snapshot.cpuTemperature.valid = true;
+        return Metrics();
     }
 };
 
@@ -437,11 +438,12 @@ public:
         : metrics_(metrics), samples_(samples), asked_(asked) {}
     const char* Name() const override { return "counting"; }
     MetricMask Metrics() const override { return metrics_; }
-    void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+    MetricMask Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
         ++*samples_;
         *asked_ |= wanted;
         snapshot.gpuTemperature.value = static_cast<float>(*samples_);
         snapshot.gpuTemperature.valid = true;
+        return wanted;
     }
 
 private:
@@ -511,12 +513,13 @@ public:
     MetricMask ReadTogether(size_t metric) const override {
         return (together_ & MetricBit(metric)) ? together_ : MetricBit(metric);
     }
-    void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+    MetricMask Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
         reads_->push_back(wanted);
         for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
             if (wanted & MetricBit(metric))
                 snapshot.*kSnapshotFields[metric] = {static_cast<float>(metric + 1), true, name_};
         }
+        return wanted;
     }
 
 private:
@@ -562,6 +565,54 @@ TEST(NativeSensorSourcesTest, EveryReadHasItsOwnTimeAndWhatIsReadTogetherOnlyOne
     EXPECT_EQ(clocks.metrics, kCpuClockMetrics);
     EXPECT_EQ(reads[static_cast<size_t>(times::Read::CpuMaxCoreClock)].samples, 0u);
     EXPECT_EQ(reads[static_cast<size_t>(times::Read::GpuFan)].samples, 0u) << "nobody read it";
+}
+
+// A provider that skips a read under its own backoff, the way the NVAPI provider asks a refusing card only now and
+// then: the skip attempts nothing and must not be timed.
+class SkippingProvider final : public NativeSensorProvider {
+public:
+    const char* Name() const override { return "skipping"; }
+    MetricMask Metrics() const override { return MetricBit(kGpuTemperature); }
+    MetricMask Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+        if (skip)
+            return 0;
+        snapshot.gpuTemperature.value = 41.0f;
+        snapshot.gpuTemperature.valid = true;
+        return wanted;
+    }
+    bool skip = false;
+};
+
+TEST(NativeSensorSourcesTest, ASkippedReadIsNotTimedAsAZeroDurationOne) {
+    namespace times = ce::sensor_times;
+    times::Recorder recorder;
+    SkippingProvider* provider = nullptr;
+    HardwareSensorsConfig config = Config("native");
+    config.pollIntervalMs = 1000;
+    HardwareSensorSources sources(
+        config,
+        [&](const NativeRequest&) {
+            std::vector<std::unique_ptr<NativeSensorProvider>> providers;
+            auto owned = std::make_unique<SkippingProvider>();
+            provider = owned.get();
+            providers.push_back(std::move(owned));
+            return providers;
+        },
+        &recorder);
+    ASSERT_TRUE(sources.Start());
+    sources.PollAt(1000);
+    EXPECT_EQ(recorder.Current()[static_cast<size_t>(times::Read::GpuTemperature)].samples, 1u);
+    provider->skip = true;
+    sources.PollAt(2000);
+    sources.PollAt(3000);
+    const auto reads = recorder.Current();
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::GpuTemperature)].samples, 1u)
+        << "a skipped read attempts nothing and is not timed";
+    EXPECT_FALSE(sources.GetSnapshot().gpuTemperature.valid) << "the skipped read leaves the value invalid";
+    provider->skip = false;
+    sources.PollAt(4000);
+    EXPECT_EQ(recorder.Current()[static_cast<size_t>(times::Read::GpuTemperature)].samples, 2u)
+        << "a read attempted again is timed again";
 }
 
 TEST(NativeSensorSourcesTest, NothingIsOpenedWhenSensorsAreOffOrLeftToTheLibrary) {

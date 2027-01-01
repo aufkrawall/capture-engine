@@ -186,7 +186,12 @@ std::string SaveBenchmarkHtmlReport(const BenchmarkResults& results, const std::
 
         jsonCpu << sep << std::fixed << std::setprecision(1) << JsonNumber{r.cpuUsage};
         jsonCpuMax << sep << std::fixed << std::setprecision(1) << JsonNumber{r.cpuMaxCoreUsage};
-        jsonGpu << sep << std::fixed << std::setprecision(1) << JsonNumber{r.gpuUsage};
+        // A GPU usage whose validity bit is absent was never read (its display is hidden): null, never a 0.0% that
+        // looks measured.
+        if (r.validMask & kBenchSensorGpuUsage)
+            jsonGpu << sep << std::fixed << std::setprecision(1) << JsonNumber{r.gpuUsage};
+        else
+            jsonGpu << sep << "null";
         jsonRam << sep << std::fixed << std::setprecision(2) << JsonNumber{r.ramUsedGb};
         jsonVram << sep << std::fixed << std::setprecision(2) << JsonNumber{r.vramUsedGb};
 
@@ -642,7 +647,7 @@ canvas.addEventListener('mousemove', (e) => {
   `;
   if (DATA.cpuTemp[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">CPU Temp / Power:</span><span class="hud-v">${fmt(DATA.cpuTemp[idx], 0)}°C / ${fmt(DATA.cpuPower[idx], 0)}W</span></div>`;
   if (DATA.cpuClock[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">CPU Clock:</span><span class="hud-v">${fmt(DATA.cpuClock[idx], 0)} MHz</span></div>`;
-  rows += `<div class="hud-row"><span class="hud-k">GPU Usage:</span><span class="hud-v">${fmt(DATA.gpu[idx], 1)}%</span></div>`;
+  if (typeof DATA.gpu[idx] === 'number') rows += `<div class="hud-row"><span class="hud-k">GPU Usage:</span><span class="hud-v">${fmt(DATA.gpu[idx], 1)}%</span></div>`;
   if (DATA.gpuTemp[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Temp / Power:</span><span class="hud-v">${fmt(DATA.gpuTemp[idx], 0)}°C / ${fmt(DATA.gpuPower[idx], 0)}W</span></div>`;
   if (DATA.gpuHotspot[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Hotspot:</span><span class="hud-v">${fmt(DATA.gpuHotspot[idx], 0)}°C</span></div>`;
   if (DATA.gpuMemTemp[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">VRAM Temp:</span><span class="hud-v">${fmt(DATA.gpuMemTemp[idx], 0)}°C</span></div>`;

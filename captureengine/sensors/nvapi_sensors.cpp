@@ -74,7 +74,8 @@ public:
         return GpuHotspotReader::SensorIdentifier("/gpu-nvidia/0");
     }
 
-    void Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+    MetricMask Sample(MetricMask wanted, HardwareSensorSnapshot& snapshot) override {
+        MetricMask attempted = 0;
         for (size_t metric = 0; metric < policy::kMetricCount; ++metric) {
             if (!(wanted & metrics_ & MetricBit(metric)))
                 continue;
@@ -83,6 +84,7 @@ public:
             if (history.failures >= kPatience && ++history.skipped < kRetryInterval)
                 continue;
             history.skipped = 0;
+            attempted |= MetricBit(metric);
             const Reading reading = Read(metric);
             const policy::MetricDefinition& definition = policy::kMetrics[metric];
             const bool readable = reading.status == kOk && reading.value <= definition.maximum &&
@@ -96,6 +98,7 @@ public:
             value.valid = true;
             value.identifier = identifier_;
         }
+        return attempted;
     }
 
 private:
@@ -204,28 +207,55 @@ private:
 
 }  // namespace
 
-NvapiSensorApi LoadSystemNvapi() {
-    NvapiSensorApi api;
-    // Never unloaded: the driver's library keeps threads and state of its own.
-    const HMODULE module = LoadLibraryExW(L"nvapi64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!module)
-        return api;
-    using QueryInterface = void*(__cdecl*)(uint32_t);
-    const auto query = reinterpret_cast<QueryInterface>(GetProcAddress(module, "nvapi_QueryInterface"));
-    if (!query)
-        return api;
-    const auto resolve = [query](uint32_t id, auto* function) {
-        *function = reinterpret_cast<std::remove_pointer_t<decltype(function)>>(query(id));
-    };
-    resolve(0x0150E828, &api.initialize);
-    resolve(0xE5AC921F, &api.enumPhysicalGpus);
-    resolve(0xCEEE8E9F, &api.getFullName);
-    resolve(0x35AED5E8, &api.fanCoolersStatus);    // NvAPI_GPU_ClientFanCoolersGetStatus
-    resolve(0x5F608315, &api.tachReading);         // NvAPI_GPU_GetTachReading
-    resolve(0x465F9BCF, &api.voltRailsStatus);     // NvAPI_GPU_ClientVoltRailsGetStatus
-    resolve(0x65FE3AAD, &api.thermalSensors);      // NvAPI_GPU_GetThermalSensors
-    resolve(0xC12EB19E, &api.powerMonitorInfo);    // NvAPI_GPU_PowerMonitorGetInfo
-    resolve(0xF40238EF, &api.powerMonitorStatus);  // NvAPI_GPU_PowerMonitorGetStatus
+namespace {
+// NVAPI's initialization is process-wide state, so the system table hands out a caching entry point in place of the
+// driver's own: a repeated sensor lifecycle must not repeat it. Until one attempt succeeds, each new lifecycle may
+// try again - a driver that was not ready yet can answer later.
+int (*systemInitialize)() = nullptr;
+
+int InitializeSystemNvapiOnce() {
+    static bool initialized = false;
+    if (!initialized) {
+        const int status = systemInitialize();
+        if (status != kOk)
+            return status;
+        initialized = true;
+    }
+    return kOk;
+}
+}  // namespace
+
+const NvapiSensorApi& LoadSystemNvapi() {
+    // Resolved once per process: the single library reference below is intentional and never released (the driver's
+    // library keeps threads and state of its own); loading it again for every sensor lifecycle would only pile
+    // references up and repeat NVAPI's initialization.
+    static const NvapiSensorApi api = [] {
+        NvapiSensorApi resolved;
+        const HMODULE module = LoadLibraryExW(L"nvapi64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module)
+            return resolved;
+        using QueryInterface = void*(__cdecl*)(uint32_t);
+        const auto query = reinterpret_cast<QueryInterface>(GetProcAddress(module, "nvapi_QueryInterface"));
+        if (!query)
+            return resolved;
+        const auto resolve = [query](uint32_t id, auto* function) {
+            *function = reinterpret_cast<std::remove_pointer_t<decltype(function)>>(query(id));
+        };
+        resolve(0x0150E828, &resolved.initialize);
+        resolve(0xE5AC921F, &resolved.enumPhysicalGpus);
+        resolve(0xCEEE8E9F, &resolved.getFullName);
+        resolve(0x35AED5E8, &resolved.fanCoolersStatus);    // NvAPI_GPU_ClientFanCoolersGetStatus
+        resolve(0x5F608315, &resolved.tachReading);         // NvAPI_GPU_GetTachReading
+        resolve(0x465F9BCF, &resolved.voltRailsStatus);     // NvAPI_GPU_ClientVoltRailsGetStatus
+        resolve(0x65FE3AAD, &resolved.thermalSensors);      // NvAPI_GPU_GetThermalSensors
+        resolve(0xC12EB19E, &resolved.powerMonitorInfo);    // NvAPI_GPU_PowerMonitorGetInfo
+        resolve(0xF40238EF, &resolved.powerMonitorStatus);  // NvAPI_GPU_PowerMonitorGetStatus
+        if (resolved.initialize) {
+            systemInitialize = resolved.initialize;
+            resolved.initialize = &InitializeSystemNvapiOnce;
+        }
+        return resolved;
+    }();
     return api;
 }
 

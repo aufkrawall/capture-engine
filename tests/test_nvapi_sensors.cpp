@@ -106,9 +106,12 @@ struct FakeNvapi {
 class NvapiSensorTest : public ::testing::Test {
 protected:
     void SetUp() override { FakeNvapi::state = {}; }
-    static HardwareSensorSnapshot Sample(NativeSensorProvider& provider, MetricMask wanted = kAll) {
+    static HardwareSensorSnapshot Sample(NativeSensorProvider& provider, MetricMask wanted = kAll,
+                                         MetricMask* attempted = nullptr) {
         HardwareSensorSnapshot snapshot;
-        provider.Sample(wanted, snapshot);
+        const MetricMask mask = provider.Sample(wanted, snapshot);
+        if (attempted)
+            *attempted = mask;
         return snapshot;
     }
 };
@@ -186,11 +189,17 @@ TEST_F(NvapiSensorTest, ACardThatRefusesAValueKeepsItUnavailableAndIsAskedRarely
     const auto provider = OpenNvapiProvider(FakeNvapi::Api(), 1, MetricBit(kGpuPackagePower));
     ASSERT_TRUE(provider);
     EXPECT_EQ(provider->Metrics(), MetricBit(kGpuPackagePower)) << "the library could not read it either";
-    for (int sample = 0; sample < 32; ++sample)
-        EXPECT_FALSE(Sample(*provider).gpuPackagePower.valid);
+    for (int sample = 0; sample < 32; ++sample) {
+        MetricMask attempted = ~MetricMask{0};
+        EXPECT_FALSE(Sample(*provider, kAll, &attempted).gpuPackagePower.valid);
+        EXPECT_EQ(attempted, sample < 3 ? MetricBit(kGpuPackagePower) : MetricMask{0})
+            << "only an attempted read is named; the backoff's skipped polls attempt nothing";
+    }
     EXPECT_EQ(FakeNvapi::state.powerCalls, 3);
     FakeNvapi::state.powerStatus = 0;
-    EXPECT_TRUE(Sample(*provider).gpuPackagePower.valid) << "a card that wakes up is read again";
+    MetricMask attempted = 0;
+    EXPECT_TRUE(Sample(*provider, kAll, &attempted).gpuPackagePower.valid) << "a card that wakes up is read again";
+    EXPECT_EQ(attempted, MetricBit(kGpuPackagePower));
     EXPECT_TRUE(Sample(*provider).gpuPackagePower.valid);
     EXPECT_EQ(FakeNvapi::state.powerCalls, 5);
 }

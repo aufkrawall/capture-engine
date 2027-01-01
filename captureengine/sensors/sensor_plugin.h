@@ -4,6 +4,7 @@
 #include "sensor_selection_policy.h"
 
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -104,6 +105,9 @@ public:
     bool Start();
     void Poll();
     HardwareSensorSnapshot GetSnapshot() const;
+    // Called for every sample the bridge accepts, before it replaces the stored snapshot: a poll that drains several
+    // queued samples must not overwrite the earlier ones unseen, read times included.
+    void SetSampleListener(std::function<void(const HardwareSensorSnapshot&)> listener);
 
 private:
     struct Impl;

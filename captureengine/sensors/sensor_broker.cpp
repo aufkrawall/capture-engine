@@ -2,6 +2,11 @@
 #include "common/logging/logging.h"
 
 namespace ce::hardware_sensors {
+namespace {
+// One poll drains at most this many queued samples; a longer backlog waits for the next poll.
+constexpr int kMaximumSamplesPerPoll = 16;
+}  // namespace
+
 bool SensorBrokerBackend::Start() {
     const bool enabled = ce::elevation::ServiceEnabled() && config_.enabled != "off";
     HKEY driver = nullptr;
@@ -80,40 +85,58 @@ void SensorBrokerBackend::Poll() {
 void SensorBrokerBackend::PollSample() {
     if (!Start())
         return;
-    ce::elevation::SensorSample sample;
-    if (!client_.Sample(sample)) {
-        snapshot_.Clear();
-        return;
+    // The service answers the oldest sample it has not sent yet and repeats its last one when its queue is empty, so
+    // one poll drains every sample that queued while the helper was busy and none of their read times is overwritten
+    // unseen. A reply matching the last sample taken, in tick and sequence both, is that repetition and ends the drain.
+    for (int attempt = 0; attempt < kMaximumSamplesPerPoll; ++attempt) {
+        ce::elevation::SensorSample sample;
+        if (!client_.Sample(sample)) {
+            snapshot_.Clear();
+            lastSampleTickMs_ = 0;
+            lastSampleSequence_ = 0;
+            return;
+        }
+        const char* end = static_cast<const char*>(std::memchr(sample.line.data(), 0, sample.line.size()));
+        if (!end || sample.sampledTickMs > GetTickCount64()) {
+            client_.Disconnect();
+            snapshot_.Clear();
+            lastSampleTickMs_ = 0;
+            lastSampleSequence_ = 0;
+            return;
+        }
+        if (end == sample.line.data()) {
+            snapshot_.Clear();
+            return;
+        }
+        BridgeMessage message;
+        if (!ParseBridgeMessage(std::string_view(sample.line.data(), static_cast<size_t>(end - sample.line.data())),
+                                message) ||
+            message.kind != BridgeMessageKind::Sample) {
+            LogWarn("[Sensors:LHM] Rejected malformed service sample");
+            client_.Disconnect();
+            snapshot_.Clear();
+            lastSampleTickMs_ = 0;
+            lastSampleSequence_ = 0;
+            return;
+        }
+        if (sample.sampledTickMs == lastSampleTickMs_ && message.snapshot.sequence == lastSampleSequence_)
+            break;  // the service repeated its last sample: its queue is drained
+        message.snapshot.receivedTickMs = sample.sampledTickMs;
+        const char* const limit = sample.line.data() + sample.line.size();
+        const char* const times = end + 1;
+        const char* const timesEnd =
+            times < limit ? static_cast<const char*>(std::memchr(times, 0, static_cast<size_t>(limit - times)))
+                          : nullptr;
+        BridgeMessage timing;
+        if (timesEnd && ParseBridgeMessage(std::string_view(times, static_cast<size_t>(timesEnd - times)), timing) &&
+            timing.kind == BridgeMessageKind::ReadTimes)
+            message.snapshot.readTimes = timing.snapshot.readTimes;
+        if (listener_)
+            listener_(message.snapshot);
+        lastSampleTickMs_ = sample.sampledTickMs;
+        lastSampleSequence_ = message.snapshot.sequence;
+        snapshot_.Store(std::move(message.snapshot));
     }
-    const char* end = static_cast<const char*>(std::memchr(sample.line.data(), 0, sample.line.size()));
-    if (!end || sample.sampledTickMs > GetTickCount64()) {
-        client_.Disconnect();
-        snapshot_.Clear();
-        return;
-    }
-    if (end == sample.line.data()) {
-        snapshot_.Clear();
-        return;
-    }
-    BridgeMessage message;
-    if (!ParseBridgeMessage(std::string_view(sample.line.data(), static_cast<size_t>(end - sample.line.data())),
-                            message) ||
-        message.kind != BridgeMessageKind::Sample) {
-        LogWarn("[Sensors:LHM] Rejected malformed service sample");
-        client_.Disconnect();
-        snapshot_.Clear();
-        return;
-    }
-    message.snapshot.receivedTickMs = sample.sampledTickMs;
-    const char* const limit = sample.line.data() + sample.line.size();
-    const char* const times = end + 1;
-    const char* const timesEnd =
-        times < limit ? static_cast<const char*>(std::memchr(times, 0, static_cast<size_t>(limit - times))) : nullptr;
-    BridgeMessage timing;
-    if (timesEnd && ParseBridgeMessage(std::string_view(times, static_cast<size_t>(timesEnd - times)), timing) &&
-        timing.kind == BridgeMessageKind::ReadTimes)
-        message.snapshot.readTimes = timing.snapshot.readTimes;
-    snapshot_.Store(std::move(message.snapshot));
 }
 
 HardwareSensorSnapshot SensorBrokerBackend::Snapshot() const {

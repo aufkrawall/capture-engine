@@ -94,6 +94,10 @@
                     ]));
                 });
                 table.hidden = false;
+            } else {
+                // No readings in this answer: an earlier table would be obsolete next to the waiting message.
+                dom.clear(body);
+                table.hidden = true;
             }
             if (!result.ok) say(result.message);
             else if (data.available !== true) {
