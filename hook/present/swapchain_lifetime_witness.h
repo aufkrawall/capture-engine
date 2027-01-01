@@ -62,6 +62,12 @@ bool IsReleaseMachineryModule(const char* imageName);
 // once the stack has entered it (the frames above it are the witness's own). -1 when the stack never leaves it.
 int SelectReleaserFrame(const char* const* imageNames, size_t count);
 
+// Called once per destroyed witnessed chain, on the thread that dropped the last reference and before DXGI frees the
+// object: the last moment its address cannot belong to a new chain. The observer may only compare the pointer, and
+// must not lock or call into DXGI. One observer; setting it again replaces it.
+using DestructionObserver = void (*)(const IDXGISwapChain* destroyed);
+void SetDestructionObserver(DestructionObserver observer);
+
 void ResetForTesting();
 
 }  // namespace ce::swapchain_lifetime_witness

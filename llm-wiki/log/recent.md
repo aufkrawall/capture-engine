@@ -1,5 +1,18 @@
 # llm-wiki Log
 
+### 2027-01-01 - PostSL keep-alive submitted to the old queue when DXGI reused a swapchain address
+
+- `FlowDLSSUnloadOrder.AChainDestroyedWithoutTheDestroyHook...` failed about 1 in 98 runs with debug-layer id=907. The
+  chain PostSL proved last (`lastSuccessfulSwapchain`) is a raw address; the game's new chain got the dead one's
+  address, passed as the proved chain, and the explicit-OFF keep-alive drew on its back buffer through the old queue.
+- Fix: `swapchain_lifetime_witness::SetDestructionObserver` reports a chain's destruction before DXGI frees it;
+  `ForgetDestroyedPostSLSwapchain` then replaces the address with one no chain can have (not null: "PostSL proved a
+  chain before" still gates the keep-alive). Log: `DX12: PostSL forgot its proved swapchain`.
+- The scenario now asserts on every run that the address is forgotten; it fails without the observer. With the fix 68
+  of 68 repeats passed, one of them with real address reuse.
+- Not covered: a chain whose witness DXGI refused, and the other remembered addresses
+  (`LastSuccessfulNormalOverlaySwapchain`, `LastProvenOriginalQueueSwapchain`, `LastSwapchainQueueCaptureSwapchain`).
+
 ### 2027-01-01 - BioShock -dx9: D3D9 cap escaped under V-Sync; MHC2 correction lost while it runs (open)
 
 - Limiter: fixed, see the D3D9/D3D8 entry in `frame-pacing-and-limiter.md`. Hardware run pending.

@@ -424,6 +424,7 @@ ce::swapchain_liveness::ForgetNote(pSwapChain);
 // its address. Watch answers a witnessed live chain without locking. Outside CE's lock: DXGI takes its own
 // while storing the private data. The chain is live here (its create just returned or it is presenting), and
 // the witness holds no reference on it.
+ce::swapchain_lifetime_witness::SetDestructionObserver(&ForgetDestroyedPostSLSwapchain);
 ce::swapchain_lifetime_witness::Watch(pSwapChain, hWnd);
 }
 

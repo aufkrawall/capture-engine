@@ -101,12 +101,24 @@ TEST(FlowDLSSUnloadOrder, AChainDestroyedWithoutTheDestroyHookStillReleasesTheHe
     ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
     ASSERT_TRUE(game.ResizeSwapchain(352, 208)) << game.Error();
 
+    const auto getBinding = reinterpret_cast<void (*)(CEFlowQueueBinding*)>(
+        GetProcAddress(GetModuleHandleW(L"capture_hook_x64.dll"), "CEFlow_GetQueueBinding"));
+    ASSERT_NE(getBinding, nullptr);
+    CEFlowQueueBinding before{};
+    getBinding(&before);
+    ASSERT_NE(before.successfulPostSLSwapchain, nullptr) << "PostSL never proved the plugin's chain";
+
     setDestroyHook(false);
     ASSERT_TRUE(game.UnloadDLSSG()) << game.Error();
     ASSERT_TRUE(reallyLoaded());  // held
     // FidelityFX's replacement goes through Streamline's factory on a queue of its own, as GTA's does.
     ASSERT_TRUE(game.ReplaceStreamlineSwapchainOnNewQueue()) << game.Error() << "; logs: " << game.LogDirectory();
     setDestroyHook(true);
+    // DXGI sometimes puts the new chain at the destroyed one's address (1 run in 98): still remembered, it passed for
+    // the proved chain and the overlay went to the old presenter queue. Nothing may remember that address now.
+    CEFlowQueueBinding after{};
+    getBinding(&after);
+    EXPECT_NE(after.successfulPostSLSwapchain, before.successfulPostSLSwapchain) << "logs: " << game.LogDirectory();
     EXPECT_FALSE(reallyLoaded()) << "DLSS-G stayed loaded in Streamline; logs: " << game.LogDirectory();
     ASSERT_TRUE(game.RenderFrames(20)) << game.Error();
 

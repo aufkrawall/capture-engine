@@ -4,6 +4,7 @@
 
 #include <map>
 #include <new>
+#include <vector>
 
 #include "hook/present/swapchain_lifetime_witness.h"
 
@@ -147,6 +148,25 @@ TEST_F(SwapchainLifetimeWitnessTest, ANewChainAtADeadChainsAddressIsWitnessedAga
     EXPECT_EQ(report.window, TestWindow(0x2000));
     EXPECT_NE(report.generation, firstGeneration);
     second->~FakeSwapChain();
+}
+
+// State remembered by address has to be dropped before the address can belong to the next chain.
+TEST_F(SwapchainLifetimeWitnessTest, TheObserverHearsOfEachDestructionOnceAndBeforeTheNextChain) {
+    static std::vector<const IDXGISwapChain*> destroyed;
+    destroyed.clear();
+    witness::SetDestructionObserver([](const IDXGISwapChain* chain) { destroyed.push_back(chain); });
+    FakeSwapChain chain;
+    FakeSwapChain other;
+    ASSERT_TRUE(witness::Watch(&chain, TestWindow(0x1000)));
+    ASSERT_TRUE(witness::Watch(&other, TestWindow(0x2000)));
+    EXPECT_TRUE(destroyed.empty());
+    chain.DestroyPrivateData();
+    EXPECT_EQ(destroyed, std::vector<const IDXGISwapChain*>{&chain});
+    // The same address again: a new chain with its own destruction.
+    ASSERT_TRUE(witness::Watch(&chain, TestWindow(0x1000)));
+    EXPECT_EQ(destroyed.size(), 1u);
+    chain.DestroyPrivateData();
+    EXPECT_EQ(destroyed.size(), 2u);
 }
 
 // A witness replaced on the same object (a record evicted while its chain lived) reports its own generation's

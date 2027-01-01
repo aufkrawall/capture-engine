@@ -49,6 +49,8 @@ Registry& TheRegistry() {
 // answer must not take a lock. Cleared when that chain is destroyed or its record evicted.
 std::atomic<uintptr_t> g_LastWitnessedAlive{0};
 
+std::atomic<DestructionObserver> g_DestructionObserver{nullptr};
+
 void ForgetFastPath(uintptr_t key) {
     uintptr_t expected = key;
     g_LastWitnessedAlive.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
@@ -127,6 +129,9 @@ void NoteDestroyed(uintptr_t key, uint64_t generation) {
         snprintf(record.destroyedBy, sizeof(record.destroyedBy), "%s", releaser);
         window = record.window;
         lifetimeMs = now - record.watchedAtMs;
+    }
+    if (const DestructionObserver observer = g_DestructionObserver.load(std::memory_order_acquire)) {
+        observer(reinterpret_cast<const IDXGISwapChain*>(key));
     }
     static std::atomic<uint32_t> s_destroyedLogs{0};
     const uint32_t logNumber = s_destroyedLogs.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -263,6 +268,10 @@ const char* StateName(ChainState state) {
     }
 }
 
+void SetDestructionObserver(DestructionObserver observer) {
+    g_DestructionObserver.store(observer, std::memory_order_release);
+}
+
 bool Watch(IDXGISwapChain* swapchain, HWND window) {
     if (!swapchain) {
         return false;
@@ -394,6 +403,7 @@ size_t LogWindowChains(HWND window, const char* stage) {
 }
 
 void ResetForTesting() {
+    SetDestructionObserver(nullptr);
     Registry& registry = TheRegistry();
     std::lock_guard<std::mutex> lock(registry.mutex);
     registry.records.clear();

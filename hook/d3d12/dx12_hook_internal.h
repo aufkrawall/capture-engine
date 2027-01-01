@@ -525,6 +525,7 @@ void RealignInactiveCommandQueueToSwapchainQueue(const char* reason);
 
 
 void ResetPostSLLifecycleForTransition(const char* reason, bool clearRealQueueBehindSLWrapper, bool deferQueueReleaseUntilCallbacksDrain = false);
+void ForgetDestroyedPostSLSwapchain(const IDXGISwapChain* destroyed);
 void ClearPostSLPinnedSLWrapperQueue(const char* reason);
 void PrepareOverlayGpuRetirement();
 void StageDeferredOverlaySignal(ID3D12CommandQueue* queue, UINT64 value, int allocatorIndex);

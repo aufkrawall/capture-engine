@@ -112,6 +112,24 @@ dx12_hook_g_NativeOverlayAdapter.InvalidateCachedFrame();
 }
 
 
+// The chain PostSL proved last is remembered by address, and DXGI can give a dead chain's address to the next one. The
+// explicit-OFF keep-alive then took the game's new chain for the proved one and submitted to the old presenter queue
+// (D3D12 error 907, back buffer written from a foreign queue). "PostSL proved a chain before" stays true, so the
+// memory becomes an address no chain can have rather than null: what a new chain at another address always meant.
+// swapchain_lifetime_witness::DestructionObserver: compares only, before DXGI frees the object.
+void ForgetDestroyedPostSLSwapchain(const IDXGISwapChain* destroyed) {
+static char s_destroyedChain;
+IDXGISwapChain* expected = const_cast<IDXGISwapChain*>(destroyed);
+if (expected && dx12_hook_g_LastSuccessfulPostSLSwapchain.compare_exchange_strong(
+                    expected, reinterpret_cast<IDXGISwapChain*>(&s_destroyedChain), std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+    HookLogImportant("DX12: PostSL forgot its proved swapchain %p - DXGI destroyed it; a new chain at that address "
+                     "has to prove its own route",
+                     static_cast<const void*>(destroyed));
+}
+}
+
+
 void ResetPostSLLifecycleForTransition(const char* reason, bool clearRealQueueBehindSLWrapper, bool deferQueueReleaseUntilCallbacksDrain) {
 g_PostSLLifecycle.InvalidateGeneration();
 g_PostSLLifecycle.ResetStartupEvidence();

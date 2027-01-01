@@ -655,6 +655,8 @@ either runtime's chain.
   returned after a registration change - `DidObservationStraddleHandoff`), both protected-FFX-startup retirements on a
   Streamline signal, and PostSL admission (`AdmitPostSLForPresenter`, `MayStreamlineRouteDrawOn`).
 - A PostSL submit that leaves the device removed returns before `ConfirmRender`.
+- PostSL's proved chain is an address: `ForgetDestroyedPostSLSwapchain` drops it when the lifetime witness reports the
+  chain destroyed, so a new chain at that address is unproven (2027-01-01).
 - Logs: `[FG OWNERSHIP] slDLSSGGetState(ON) starts no DLSS FG: ...`, the front line now names `presentation held
   by=<presenter> lifetime= queue=` and `DLSS-G unloaded=`, `[FG PRESENTER] DLSS-G unloaded in Streamline ...`,
   `[PostSL OWNERSHIP] refused|confirmation=refused reason=device-removed ...`.
