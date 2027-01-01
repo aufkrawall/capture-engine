@@ -61,7 +61,12 @@ bool SensorBrokerBackend::Start() {
     }
     if (connected)
         stopLocal_();
-    if (!connected || !client_.Subscribe(request)) {
+    // Queue draining is negotiated per connection: the opt-in goes ahead of the subscription, so that every accepted
+    // sample is queued from the start, and only to a service that advertises it. An older service drops a connection
+    // that sends an operation it does not know, so it never sees the opt-in and keeps answering the latest snapshot.
+    const bool subscribed = connected && (!client_.SupportsSensorQueueDrain() || client_.DrainSensorQueue()) &&
+                            client_.Subscribe(request);
+    if (!subscribed) {
         client_.Disconnect();
         if (!failureLogged_)
             LogWarn("[Sensors:LHM] Elevation service unavailable; using the local sensor backend");
@@ -85,10 +90,12 @@ void SensorBrokerBackend::Poll() {
 void SensorBrokerBackend::PollSample() {
     if (!Start())
         return;
-    // The service answers the oldest sample it has not sent yet and repeats its last one when its queue is empty, so
-    // one poll drains every sample that queued while the helper was busy and none of their read times is overwritten
-    // unseen. A reply matching the last sample taken, in tick and sequence both, is that repetition and ends the drain.
-    for (int attempt = 0; attempt < kMaximumSamplesPerPoll; ++attempt) {
+    // A service that took the queue-drain opt-in answers the oldest sample it has not sent yet and repeats its last
+    // one when its queue is empty, so one poll drains every sample that queued while the helper was busy and none of
+    // their read times is overwritten unseen. A reply matching the last sample taken, in tick and sequence both, is
+    // that repetition and ends the drain. Without the opt-in the service answers the latest snapshot, one per poll.
+    const int attempts = client_.SupportsSensorQueueDrain() ? kMaximumSamplesPerPoll : 1;
+    for (int attempt = 0; attempt < attempts; ++attempt) {
         ce::elevation::SensorSample sample;
         if (!client_.Sample(sample)) {
             snapshot_.Clear();

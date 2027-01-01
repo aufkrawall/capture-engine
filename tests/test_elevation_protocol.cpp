@@ -3,10 +3,13 @@
 #include "common/setup/startup_policy.h"
 #include "common/ipc/elevation_windows.h"
 #include <shellapi.h>
+#include <filesystem>
+#include <string>
 #include <thread>
 #include <atomic>
 #include "elevationservice/service_internal.h"
 #include "common/ipc/elevation_lifetime.h"
+#include "source_fragment_reader.h"
 #include "tests/hang_limit.h"
 
 using namespace ce::elevation;
@@ -64,16 +67,18 @@ TEST(ElevationProtocolTest, RefusesVersionsOpcodesSizesAndReplyErrorsInRequests)
     }
 }
 
-// A client sends RestoreConfig and the flight-trace operations only to a service that advertises them: an older one
-// drops the connection instead. None of them carries a payload.
+// A client sends RestoreConfig, the flight-trace operations and the queue-drain opt-in only to a service that
+// advertises them: an older one drops the connection instead. None of them carries a payload.
 TEST(ElevationProtocolTest, AppendedOperationsAreAdvertisedAndCarryNoPayload) {
     EXPECT_NE(Capabilities{}.features & kConfigRestoreCapability, 0u);
     EXPECT_NE(Capabilities{}.features & kDisplayFlightTraceCapability, 0u);
     EXPECT_NE(Capabilities{}.features & kGpuTemperatureSensorsCapability, 0u);
+    EXPECT_NE(Capabilities{}.features & kSensorQueueDrainCapability, 0u);
     Header header;
     header.sequence = 1;
     for (Operation operation :
-         {Operation::RestoreConfig, Operation::StartDisplayFlightTrace, Operation::SealDisplayFlightTrace}) {
+         {Operation::RestoreConfig, Operation::StartDisplayFlightTrace, Operation::SealDisplayFlightTrace,
+          Operation::SensorQueueDrain}) {
         header.operation = operation;
         header.size = 0;
         EXPECT_TRUE(ValidateHeader(header, false));
@@ -81,8 +86,80 @@ TEST(ElevationProtocolTest, AppendedOperationsAreAdvertisedAndCarryNoPayload) {
         EXPECT_FALSE(ValidateHeader(header, false));
     }
     header.size = 0;
-    header.operation = static_cast<Operation>(static_cast<uint32_t>(Operation::SealDisplayFlightTrace) + 1);
+    header.operation = static_cast<Operation>(static_cast<uint32_t>(Operation::SensorQueueDrain) + 1);
     EXPECT_FALSE(ValidateHeader(header, false));
+}
+
+// Queue draining is negotiated: a client opts in only with a service that advertises the capability, because an older
+// service drops a connection that sends an operation it does not know; without the opt-in the service answers the
+// latest snapshot, which is what an older client expects.
+TEST(ElevationProtocolTest, QueueDrainOptInGoesOnlyToAServiceThatAdvertisesIt) {
+    const uint32_t current = Capabilities{}.features;
+    // An older service's Hello answer: the same bits minus the one it did not know.
+    const uint32_t older = current & ~kSensorQueueDrainCapability;
+    EXPECT_TRUE(AcceptsSensorQueueDrainOptIn(current));
+    EXPECT_FALSE(AcceptsSensorQueueDrainOptIn(older));
+    EXPECT_FALSE(AcceptsSensorQueueDrainOptIn(0));
+    EXPECT_EQ(kSensorQueueDrainCapability &
+                  (kSensorCapability | kDisplayTraceCapability | kProcessStartTraceCapability |
+                   kProcessOnlyTraceCapability | kConfigRestoreCapability | kDisplayFlightTraceCapability |
+                   kGpuTemperatureSensorsCapability),
+              0u) << "the bit is its own";
+    // The opt-in is a payload-free operation the current service knows.
+    Header header;
+    header.sequence = 1;
+    header.operation = Operation::SensorQueueDrain;
+    header.size = 0;
+    EXPECT_TRUE(ValidateHeader(header, false));
+    EXPECT_TRUE(ValidateRequest(header, nullptr, 0));
+}
+
+// The service's per-connection sample queue: an opted-in connection is answered its accepted samples oldest-first; a
+// connection without the opt-in - an older client - queues nothing and keeps the latest-snapshot answers.
+TEST(ElevationProtocolTest, QueuedSamplesAreAnsweredOldestFirstOnlyForAnOptedInConnection) {
+    const auto sample = [](uint32_t sequence) {
+        ce::hardware_sensors::HardwareSensorSnapshot snapshot;
+        snapshot.sequence = sequence;
+        snapshot.receivedTickMs = static_cast<uint64_t>(sequence) * 10;
+        return snapshot;
+    };
+    const ce::hardware_sensors::HardwareSensorSnapshot latest = sample(99);
+    SensorSampleQueue queue;
+    // Without the opt-in nothing queues and every answer is the latest snapshot.
+    queue.Accept(sample(1));
+    queue.Accept(sample(2));
+    EXPECT_EQ(queue.Next(latest).sequence, 99u);
+    EXPECT_EQ(queue.Next(latest).sequence, 99u);
+    // With the opt-in the accepted samples are answered oldest-first, then the latest again once the queue is drained.
+    queue.OptIn();
+    queue.Accept(sample(1));
+    queue.Accept(sample(2));
+    queue.Accept(sample(3));
+    EXPECT_EQ(queue.Next(latest).sequence, 1u);
+    EXPECT_EQ(queue.Next(latest).sequence, 2u);
+    EXPECT_EQ(queue.Next(latest).sequence, 3u);
+    EXPECT_EQ(queue.Next(latest).sequence, 99u) << "an empty queue answers the latest snapshot again, as before";
+    // A new subscription starts the queue over.
+    queue.Clear();
+    EXPECT_EQ(queue.Next(latest).sequence, 99u);
+}
+
+// The queue is bounded: a client that falls behind loses the oldest samples instead of growing it without bound.
+TEST(ElevationProtocolTest, TheSampleQueueIsBoundedAndTheOldestMakesWay) {
+    constexpr uint32_t kQueueBound = 32;  // the service's bound on unanswered samples per connection
+    const auto sample = [](uint32_t sequence) {
+        ce::hardware_sensors::HardwareSensorSnapshot snapshot;
+        snapshot.sequence = sequence;
+        return snapshot;
+    };
+    const ce::hardware_sensors::HardwareSensorSnapshot latest = sample(1000);
+    SensorSampleQueue queue;
+    queue.OptIn();
+    for (uint32_t sequence = 1; sequence <= kQueueBound + 8; ++sequence)
+        queue.Accept(sample(sequence));
+    for (uint32_t sequence = 9; sequence <= kQueueBound + 8; ++sequence)
+        EXPECT_EQ(queue.Next(latest).sequence, sequence);
+    EXPECT_EQ(queue.Next(latest).sequence, 1000u) << "the queue is drained and answers the latest snapshot";
 }
 
 // The client moves the sealed file the service names; only the service's own folder and file pattern qualify.
@@ -344,4 +421,17 @@ TEST(ElevationProtocolTest, ConsumerTraceRightsAreReadOnlyAndIncludeRealtimeAcce
     EXPECT_TRUE(kConsumerTraceRights & WMIGUID_QUERY);
     EXPECT_EQ(kConsumerTraceRights & (WMIGUID_SET | WMIGUID_EXECUTE | TRACELOG_CREATE_REALTIME |
                                       TRACELOG_CREATE_ONDISK | TRACELOG_GUID_ENABLE), 0ul);
+}
+
+// The broker sends the queue-drain opt-in only to a service that advertises it: an older service drops a connection
+// that sends an operation it does not know, so the capability gate must stand before the send.
+TEST(ElevationProtocolTest, TheBrokerGatesTheQueueDrainOptInOnTheServiceCapability) {
+    const std::string broker =
+        ce::test_source::ReadFile(ce::test_source::FindSource("captureengine", "sensor_broker.cpp"));
+    ASSERT_FALSE(broker.empty());
+    const size_t gate = broker.find("client_.SupportsSensorQueueDrain()");
+    const size_t send = broker.find("client_.DrainSensorQueue()");
+    ASSERT_NE(gate, std::string::npos);
+    ASSERT_NE(send, std::string::npos);
+    EXPECT_LT(gate, send);
 }

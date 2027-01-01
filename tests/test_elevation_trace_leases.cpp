@@ -94,7 +94,8 @@ TEST(ElevationTraceLeases, ProcessLeaseOperationsAreAppendedAndAdvertised) {
     EXPECT_EQ(static_cast<uint32_t>(Operation::RestoreConfig), 9u);
     EXPECT_EQ(static_cast<uint32_t>(Operation::StartDisplayFlightTrace), 10u);
     EXPECT_EQ(static_cast<uint32_t>(Operation::SealDisplayFlightTrace), 11u);
-    header.operation = static_cast<Operation>(12);
+    EXPECT_EQ(static_cast<uint32_t>(Operation::SensorQueueDrain), 12u);
+    header.operation = static_cast<Operation>(13);
     EXPECT_FALSE(ValidateHeader(header, false));
 
     const Capabilities capabilities;

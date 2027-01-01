@@ -2,7 +2,6 @@
 #include "captureengine/sensors/sensor_bridge_host.h"
 #include "common/logging/logging.h"
 #include <algorithm>
-#include <deque>
 #include <vector>
 #include "common/ipc/elevation_lifetime.h"
 
@@ -13,8 +12,6 @@ Handle stopEvent;
 Handle clientsChanged;
 ClientLifetime clientLifetime;
 std::atomic<DWORD> serviceState{SERVICE_START_PENDING};
-// A client that falls behind must not grow its queue of unanswered samples without bound; the oldest makes way.
-constexpr size_t kMaxPendingSensorSamples = 32;
 
 void PublishStatus(DWORD state, DWORD error = ERROR_SUCCESS) {
     SERVICE_STATUS status{};
@@ -48,8 +45,9 @@ void LogWorkerFailure(const char* message) noexcept {
 
 void ServeClient(Handle pipe, const std::wstring& owner, TraceManager& traces) {
     Handle controller;
-    // Samples the bridge accepted but this client has not been answered with yet, oldest first.
-    std::deque<ce::hardware_sensors::HardwareSensorSnapshot> pendingSamples;
+    // The samples the bridge accepted but this connection has not been answered with yet; fills only for a connection
+    // that opted into queue draining.
+    SensorSampleQueue sampleQueue;
     std::unique_ptr<ce::hardware_sensors::LibreHardwareMonitorPlugin> sensors;
     // One lease of each kind per connection; a dropped client releases both.
     struct TraceLease {
@@ -106,14 +104,13 @@ void ServeClient(Handle pipe, const std::wstring& owner, TraceManager& traces) {
                     std::memcpy(&sensorRequest, input.data(), sizeof(sensorRequest));
                     sensors = std::make_unique<ce::hardware_sensors::LibreHardwareMonitorPlugin>(
                         MakeSensorConfig(sensorRequest));
-                    // Every sample the bridge accepts is queued for this client, so that a poll draining several
-                    // queued samples answers them one by one instead of overwriting all but the latest.
-                    pendingSamples.clear();
+                    // Every sample the bridge accepts is offered to the connection's queue, so that a poll draining
+                    // several queued samples answers them one by one instead of overwriting all but the latest; the
+                    // queue itself fills only for a connection that opted into draining.
+                    sampleQueue.Clear();
                     sensors->SetSampleListener(
-                        [&pendingSamples](const ce::hardware_sensors::HardwareSensorSnapshot& snapshot) {
-                            if (pendingSamples.size() >= kMaxPendingSensorSamples)
-                                pendingSamples.pop_front();
-                            pendingSamples.push_back(snapshot);
+                        [&sampleQueue](const ce::hardware_sensors::HardwareSensorSnapshot& snapshot) {
+                            sampleQueue.Accept(snapshot);
                         });
                     if (!sensors->Start()) {
                         sensors.reset();
@@ -121,6 +118,11 @@ void ServeClient(Handle pipe, const std::wstring& owner, TraceManager& traces) {
                     }
                     break;
                 }
+                // Opt-in to oldest-first answers from this connection's queue; without it SampleSensors keeps
+                // answering the latest snapshot, as services before this operation did.
+                case Operation::SensorQueueDrain:
+                    sampleQueue.OptIn();
+                    break;
                 case Operation::Status:
                     capabilities.controllerPid = GetProcessId(controller.Get());
                     if ((trace.display || trace.processStart) && traces.ProcessStartAvailable())
@@ -138,14 +140,10 @@ void ServeClient(Handle pipe, const std::wstring& owner, TraceManager& traces) {
                         reply.error = ERROR_NOT_READY;
                         break;
                     }
-                    // The oldest sample not yet answered, so that none of a drained queue is dropped; with nothing
-                    // queued the latest snapshot is answered again, as before.
-                    if (!pendingSamples.empty()) {
-                        sample = MakeSensorSample(pendingSamples.front());
-                        pendingSamples.pop_front();
-                    } else {
-                        sample = MakeSensorSample(sensors->GetSnapshot());
-                    }
+                    // An opted-in connection drains its queue oldest-first, so that none of a drained queue is
+                    // dropped; any other connection, and an empty queue, is answered with the latest snapshot, as
+                    // before.
+                    sample = MakeSensorSample(sampleQueue.Next(sensors->GetSnapshot()));
                     reply.size = sizeof(sample);
                     break;
                 case Operation::AcquireTrace:

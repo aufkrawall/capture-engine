@@ -12,6 +12,15 @@ public:
     bool SupportsSensorRequest() const {
         return (features_ & kGpuTemperatureSensorsCapability) != 0;
     }
+    // Whether the connected service queues accepted samples per connection and answers them oldest-first for a
+    // connection that opted in; an older service keeps answering the latest snapshot, one per poll.
+    bool SupportsSensorQueueDrain() const {
+        return AcceptsSensorQueueDrainOptIn(features_);
+    }
+    // Opts this connection into oldest-first answers from the service's sample queue, ahead of the subscription so
+    // that every accepted sample is queued from the start. False when the service does not advertise queue draining
+    // or the exchange failed.
+    bool DrainSensorQueue();
     bool Subscribe(const SensorRequest& request);
     bool Sample(SensorSample& sample);
     bool AcquireTrace();

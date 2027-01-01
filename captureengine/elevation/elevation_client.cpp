@@ -262,6 +262,11 @@ bool Client::SealDisplayFlightTrace(SealedDisplayTrace& sealed) {
 bool Client::Subscribe(const SensorRequest& request) {
     return Exchange(Operation::SubscribeSensors, &request, sizeof(request), nullptr, 0);
 }
+bool Client::DrainSensorQueue() {
+    if (!SupportsSensorQueueDrain())
+        return false;
+    return Exchange(Operation::SensorQueueDrain, nullptr, 0, nullptr, 0);
+}
 bool Client::Sample(SensorSample& sample) {
     return Exchange(Operation::SampleSensors, nullptr, 0, &sample, sizeof(sample));
 }

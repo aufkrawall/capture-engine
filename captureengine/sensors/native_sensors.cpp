@@ -538,12 +538,9 @@ struct HardwareSensorSources::Impl {
     bool sampled = false;
     uint64_t nextSampleMs = 0;
     ce::sensor_times::Recorder* times = nullptr;
-    // What the bridge's CPU and GPU reads serve, and the last of its samples whose times were taken.
+    // What the bridge's CPU and GPU reads serve.
     MetricMask bridgedCpu = 0;
     MetricMask bridgedGpu = 0;
-    uint32_t timedBridgeSequence = 0;
-
-    void RecordBridgeTimes(const HardwareSensorSnapshot& snapshot);
 };
 
 HardwareSensorSources::HardwareSensorSources(const HardwareSensorsConfig& config, ProviderFactory factory,
@@ -554,12 +551,14 @@ HardwareSensorSources::HardwareSensorSources(const HardwareSensorsConfig& config
     impl_->times = times;
 }
 
-void HardwareSensorSources::Impl::RecordBridgeTimes(const HardwareSensorSnapshot& snapshot) {
+void RecordBridgeReadTimes(ce::sensor_times::Recorder* times, MetricMask bridgedCpu, MetricMask bridgedGpu,
+                           const HardwareSensorSnapshot& snapshot) {
     using ce::sensor_times::Read;
     using ce::sensor_times::Source;
-    if (!times || snapshot.sequence == 0 || snapshot.sequence == timedBridgeSequence)
+    // Once per accepted sample, from the listener Start() registered; a restarted bridge begins again at sequence 1,
+    // so no sequence-keyed dedup may drop a sample here.
+    if (!times || snapshot.sequence == 0)
         return;
-    timedBridgeSequence = snapshot.sequence;
     const BridgeReadTimes& read = snapshot.readTimes;
     const bool ownHotspot = read.hotspotUs != BridgeReadTimes::kNotRead;
     const MetricMask hotspot = MetricBit(policy::kGpuHotspotMetric);
@@ -615,7 +614,7 @@ bool HardwareSensorSources::Start() {
         // Every sample the bridge accepts is timed as it arrives, before the stored snapshot overwrites it, so a poll
         // that drains a queue of samples loses none of their read times.
         impl_->bridge->SetSampleListener([impl = impl_.get()](const HardwareSensorSnapshot& snapshot) {
-            impl->RecordBridgeTimes(snapshot);
+            RecordBridgeReadTimes(impl->times, impl->bridgedCpu, impl->bridgedGpu, snapshot);
         });
         bridgeActive = impl_->bridge->Start();
     }

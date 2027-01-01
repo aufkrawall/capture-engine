@@ -42,7 +42,12 @@ enum class Operation : uint32_t {
     // client names a path. Both report their outcome in the answer, never as the reply's error, which would end the
     // connection and with it the client's display lease.
     StartDisplayFlightTrace,
-    SealDisplayFlightTrace
+    SealDisplayFlightTrace,
+    // Opt-in to oldest-first SampleSensors answers from this connection's queue of accepted samples. No payload. A
+    // client sends it only to a service advertising kSensorQueueDrainCapability - an older service drops a connection
+    // that sends an operation it does not know - and without it the service keeps answering the latest snapshot, as
+    // services before this operation did.
+    SensorQueueDrain
 };
 
 struct Header {
@@ -68,11 +73,21 @@ inline constexpr uint32_t kDisplayFlightTraceCapability = 32;
 // SensorRequest carries the GPU hotspot and memory temperature selectors (11 instead of 9), and the sample line their
 // values.
 inline constexpr uint32_t kGpuTemperatureSensorsCapability = 64;
+// The service queues every accepted sample per connection and answers SampleSensors oldest-first for a connection
+// that opted in with Operation::SensorQueueDrain; without the opt-in it answers the latest snapshot, as older
+// services did.
+inline constexpr uint32_t kSensorQueueDrainCapability = 128;
+// Whether a service advertising `features` takes the queue-drain opt-in. A client sends Operation::SensorQueueDrain
+// only when this holds: an older service drops a connection that sends an operation it does not know, and without the
+// opt-in keeps answering the latest snapshot, one sample per poll.
+inline bool AcceptsSensorQueueDrainOptIn(uint32_t serviceFeatures) {
+    return (serviceFeatures & kSensorQueueDrainCapability) != 0;
+}
 struct Capabilities {
     uint32_t protocolVersion = kProtocolVersion;
     uint32_t features = kSensorCapability | kDisplayTraceCapability | kProcessOnlyTraceCapability |
                         kConfigRestoreCapability | kDisplayFlightTraceCapability |
-                        kGpuTemperatureSensorsCapability;
+                        kGpuTemperatureSensorsCapability | kSensorQueueDrainCapability;
     uint32_t serverPid = 0;
     uint32_t controllerPid = 0;
 };
@@ -139,7 +154,7 @@ inline bool IsSealedDisplayTracePath(const std::array<wchar_t, 260>& path) {
 }
 
 inline bool IsOperation(Operation operation) {
-    return operation >= Operation::Hello && operation <= Operation::SealDisplayFlightTrace;
+    return operation >= Operation::Hello && operation <= Operation::SensorQueueDrain;
 }
 
 inline size_t RequestSize(Operation operation) {

@@ -634,4 +634,54 @@ TEST(NativeSensorPlanTest, AHiddenDisplaySwitchesAllOfItsSensorsOff) {
     EXPECT_EQ(NativelyWantedMetrics(WithoutHiddenSensors(config, true, true)).All(), NativelyWantedMetrics(config).All());
 }
 
+// Every accepted bridge sample is timed as it arrives, on the local parser and on the broker's drain alike. A
+// restarted bridge begins again at sequence 1: its samples are new readings and are recorded even when their
+// sequences repeat an earlier generation's - a sequence-keyed dedup would drop them.
+TEST(NativeSensorSourcesTest, BridgeTimesAreRecordedPerAcceptedSampleEvenAcrossARestart) {
+    namespace times = ce::sensor_times;
+    times::Recorder recorder;
+    const MetricMask bridgedCpu = MetricBit(kCpuTemperature);
+    const MetricMask bridgedGpu = MetricBit(kGpuTemperature);
+    HardwareSensorSnapshot sample;
+    sample.sequence = 1;
+    sample.readTimes.cpuUs = 120;
+    sample.readTimes.gpuUs = 340;
+    RecordBridgeReadTimes(&recorder, bridgedCpu, bridgedGpu, sample);
+    auto reads = recorder.Current();
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryCpu)].samples, 1u);
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryCpu)].lastUs, 120u);
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryCpu)].metrics, bridgedCpu);
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryGpu)].samples, 1u);
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryGpu)].lastUs, 340u);
+    // The bridge restarts and begins again at sequence 1: the repeated sequence is a new sample, recorded again.
+    RecordBridgeReadTimes(&recorder, bridgedCpu, bridgedGpu, sample);
+    reads = recorder.Current();
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryCpu)].samples, 2u);
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryGpu)].samples, 2u);
+    // Sequence 0 marks "no sample yet" and records nothing; without a recorder nothing is recorded anywhere.
+    const HardwareSensorSnapshot none;
+    RecordBridgeReadTimes(&recorder, bridgedCpu, bridgedGpu, none);
+    RecordBridgeReadTimes(nullptr, bridgedCpu, bridgedGpu, sample);
+    EXPECT_EQ(recorder.Current()[static_cast<size_t>(times::Read::LibraryCpu)].samples, 2u);
+    EXPECT_EQ(recorder.Current()[static_cast<size_t>(times::Read::LibraryGpu)].samples, 2u);
+}
+
+// The hotspot read through PawnIO is timed on its own and excluded from the GPU read it is not part of.
+TEST(NativeSensorSourcesTest, TheHotspotTimeIsRecordedApartFromTheGpuRead) {
+    namespace times = ce::sensor_times;
+    times::Recorder recorder;
+    const MetricMask bridgedGpu = MetricBit(kGpuTemperature) | MetricBit(kGpuHotspotTemperature);
+    HardwareSensorSnapshot sample;
+    sample.sequence = 7;
+    sample.readTimes.gpuUs = 500;
+    sample.readTimes.hotspotUs = 60;
+    RecordBridgeReadTimes(&recorder, 0, bridgedGpu, sample);
+    const auto reads = recorder.Current();
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryGpu)].metrics, MetricBit(kGpuTemperature));
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryGpu)].lastUs, 500u);
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryHotspot)].metrics, MetricBit(kGpuHotspotTemperature));
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryHotspot)].lastUs, 60u);
+    EXPECT_EQ(reads[static_cast<size_t>(times::Read::LibraryCpu)].samples, 0u) << "cpuUs was not read";
+}
+
 }  // namespace

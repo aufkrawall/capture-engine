@@ -130,6 +130,14 @@ SourcePlan PlanSources(const HardwareSensorsConfig& config, const std::vector<Pr
                        HardwareSensorsConfig* bridgeSelectors);
 std::string DescribeSourcePlan(const SourcePlan& plan, const std::vector<std::string>& providerNames);
 
+// The read times of one accepted bridge sample, recorded as it arrives - on the local parser and on the broker's
+// drain alike, before the stored snapshot overwrites it, so a poll that drains several queued samples loses none of
+// them. Called once per accepted sample: a restarted bridge begins again at sequence 1, and each of its samples is a
+// new reading, so nothing here may dedup by sequence. `bridgedCpu`/`bridgedGpu` are the metrics the bridge's CPU and
+// GPU reads serve.
+void RecordBridgeReadTimes(ce::sensor_times::Recorder* times, MetricMask bridgedCpu, MetricMask bridgedGpu,
+                           const HardwareSensorSnapshot& snapshot);
+
 class HardwareSensorSources {
 public:
     using ProviderFactory = std::function<std::vector<std::unique_ptr<NativeSensorProvider>>(const NativeRequest&)>;
