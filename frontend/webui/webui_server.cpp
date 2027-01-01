@@ -17,8 +17,10 @@ namespace {
 // reject anything that is not a request long before this.
 constexpr size_t kReadChunk = 8192;
 constexpr size_t kMaxBufferedBytes = 192 * 1024;  // raised to fit the one large-body route's limit, see Start()
-// What a client that stopped reading may leave queued before it is dropped. A status frame is well under 2 KiB
-// and four go out per second, so this holds minutes of frames for a slow reader and nothing for a dead one.
+// What an event stream whose page stopped reading may leave queued before it is dropped. A status frame is well
+// under 2 KiB and four go out per second, so this holds minutes of frames for a slow reader and nothing for a dead
+// one. Ordinary answers are not bounded by this: they are finite, and a full-screen poster is megabytes that the
+// browser reads as fast as the loop writes them.
 constexpr size_t kMaxPendingOutBytes = 256 * 1024;
 // The longest the loop thread sleeps. Every state has an earlier deadline (status, header, token, idle), so this only
 // bounds a deadline the computation might miss; a stop, a token and an event wake the loop through the transport.
@@ -708,8 +710,10 @@ void WebUiServer::FlushWrites() {
             if (connection.closing)
                 finished.push_back(entry.first);
         }
-        // A page that stopped reading must not let the 4 Hz status stream grow without bound.
-        if (!failed && connection.out.size() - connection.sent > kMaxPendingOutBytes)
+        // A page that stopped reading must not let the 4 Hz status stream grow without bound. Only a stream is
+        // bounded here: an ordinary answer is finite and may be large (a full-screen poster), and cutting it off
+        // mid-transfer would leave the page with a picture that never arrives.
+        if (!failed && connection.stream && connection.out.size() - connection.sent > kMaxPendingOutBytes)
             failed = true;
         if (failed)
             finished.push_back(entry.first);

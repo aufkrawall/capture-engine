@@ -123,7 +123,10 @@ class LibraryPageSteps:
             self.page.evaluate("ce.thumbnails.hold(true); window.__thumbs.attach('local')")
             self.page.evaluate(settled)
             self.assertEqual(self.page.evaluate(asked), "[]", "an open file has the agent to itself")
-            # An opened recording is asked for in the size of the screen, whatever the tiles wait for.
+            # An opened recording is asked for in the size of the screen, whatever the tiles wait for: the width
+            # covers the longer edge, and the height covers the display's own height, so a portrait recording on a
+            # portrait display is not shrunk into a landscape box. A display taller than the route's bound is asked
+            # at the bound.
             widths = self.page.evaluate("""(() => {
                 const screen = Object.getOwnPropertyDescriptor(window, 'screen');
                 const asked = [];
@@ -137,7 +140,7 @@ class LibraryPageSteps:
                 window.__thumbs.asked.splice(0).forEach(a => asked.push(a.width));
                 return JSON.stringify(asked);
             })()""")
-            self.assertEqual(widths, '["1920x1080","1920x1080","2560x1440","3840x2160","3840x2160","3840x2160"]')
+            self.assertEqual(widths, '["1920x1080","1920x1920","2560x1440","3840x2160","3840x2160","3840x4096"]')
             self.page.evaluate("ce.thumbnails.hold(false)")
             self.page.wait_for(f"{asked} === '[\"one\"]'", "the first tile's picture, and only that one")
             self.page.evaluate(answer.format("'load'"))
@@ -503,6 +506,45 @@ class LibraryPageSteps:
             self.assertEqual(self.page.evaluate(names), "new.mp4,old.mp4", "the older answer is not drawn")
         finally:
             self.page.evaluate("window.__listing.restore(); ce.thumbnails.setMode('all'); location.hash = '#home'")
+            self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
+
+    def test_8g5_leaving_while_the_probe_is_pending_starts_nothing_after_destroy(self) -> None:
+        # The probe is held, the page is left before it answers, and only then is it answered. Its identity check
+        # must not pass against a file the destroyed page still held open: that answer would start the full-screen
+        # picture and draw the switcher into a dialog the page has already taken down.
+        self.page.evaluate("""(() => {
+            ce.thumbnails.setMode('off');  // the call is counted, no picture is actually asked for
+            const real = { send: ce.api.send, sharpen: ce.thumbnails.sharpen };
+            const held = window.__probe = { waiting: [], sharpened: 0,
+                restore: () => { ce.api.send = real.send; ce.thumbnails.sharpen = real.sharpen; } };
+            ce.api.send = (method, path, body) => typeof path === 'string' && path.indexOf('api/v1/library/info') === 0
+                ? new Promise(done => held.waiting.push(done)) : real.send(method, path, body);
+            ce.thumbnails.sharpen = (item, ready) => { held.sharpened += 1; return real.sharpen(item, ready); };
+            held.answer = at => held.waiting[at]({ ok: true, data: { durationMs: 6000, video: true, audio: true,
+                width: 1920, height: 1080, container: 'matroska',
+                audioTracks: [{ index: 0, codec: 'aac', channels: 2, sampleRate: 48000 }] } });
+            location.hash = '#library';
+        })()""")
+        try:
+            self.page.wait_for("document.querySelectorAll('.library__tile').length === 3", "the three media files")
+            self.library_open("capture")
+            self.page.wait_for("window.__probe.waiting.length === 1", "the held probe")
+            # Away before the probe answers: the page's destroy() runs with the request still pending.
+            self.page.evaluate("location.hash = '#home'")
+            self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
+            self.page.evaluate("window.__probe.answer(0)")
+            self.page.evaluate("new Promise(done => setTimeout(done))")
+            self.assertEqual(self.page.evaluate("window.__probe.sharpened"), 0,
+                             "the answer of a destroyed page starts no full-screen picture")
+            # The same answer on a page that is still there does start it, so the count above can see the call.
+            self.page.evaluate("location.hash = '#library'")
+            self.page.wait_for("document.querySelectorAll('.library__tile').length === 3", "the files again")
+            self.library_open("capture")
+            self.page.wait_for("window.__probe.waiting.length === 2", "the second held probe")
+            self.page.evaluate("window.__probe.answer(1)")
+            self.page.wait_for("window.__probe.sharpened === 1", "the picture a live page starts")
+        finally:
+            self.page.evaluate("window.__probe.restore(); ce.thumbnails.setMode('all'); location.hash = '#home'")
             self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
     def test_8h_the_library_player_plays_seeks_and_switches_tracks_over_real_segments(self) -> None:

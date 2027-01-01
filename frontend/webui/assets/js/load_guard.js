@@ -9,7 +9,8 @@
 // little more than the missing file.
 //
 // This is the first file of the page and not deferred: only a listener that is already there hears a file fail. What was
-// missing is kept for the tab (sessionStorage) until js/boot.js, on a page that works, tells Capture Engine's log.
+// missing is kept for the tab (sessionStorage) until js/boot.js, on a page that works, tells Capture Engine's log. When
+// the retries are used up and no module of the page is left to word it, the guard says so itself and forgets the count.
 
 (function (ce) {
     'use strict';
@@ -19,6 +20,9 @@
     const failed = [];
     let reloading = false;
     let reported = false;
+    // Whether a module of the page called the exported recover: one that is alive words a failure itself, so the
+    // guard stays quiet. Only the load listener below calls recover() without setting this.
+    let asked = false;
 
     // The file alone: the path before it is the session's secret.
     function fileOf(url) {
@@ -67,13 +71,50 @@
         return files.length === 0 ? '' : files.join(', ') + ' (reloads: ' + (value ? value.reloads : 0) + ')';
     }
 
+    // The retries are used up and still no module of the page runs that could say so - boot.js itself may be one of
+    // the missing files. The guard words it with the DOM alone, and forgets the count so a reload by hand starts to
+    // count anew instead of inheriting an exhausted one.
+    function giveUp() {
+        const value = stored();
+        try {
+            window.sessionStorage.removeItem(KEY);
+        } catch (error) {
+            // Nothing was stored either.
+        }
+        const files = (value ? value.files : []).concat(failed);
+        const notice = document.createElement('p');
+        notice.id = 'load-problem';
+        notice.setAttribute('role', 'alert');
+        notice.textContent = 'Capture Engine could not load' +
+            (files.length === 0 ? '' : ': ' + files.join(', ') + ' did not arrive') +
+            '. Reload the page, or open it again from the tray icon.';
+        const body = document.body || document.documentElement;
+        body.insertBefore(notice, body.firstChild);
+    }
+
     window.addEventListener('error', function (event) {
         const part = event.target;
         if (!part || (part.tagName !== 'SCRIPT' && !(part.tagName === 'LINK' && part.rel === 'stylesheet'))) return;
         failed.push(fileOf(part.src || part.href));
     }, true);
     // js/boot.js asks before it starts; this is for a boot.js or a stylesheet that is itself the missing file.
-    window.addEventListener('load', recover);
+    window.addEventListener('load', function () {
+        if (recover()) return;
+        // Nothing reloaded and nothing was reported: with the retries used up and no module of the page alive to
+        // word it, the guard says so itself.
+        if (asked || failed.length === 0 || reported) return;
+        const before = stored();
+        if (!before || before.reloads < MAX_RELOADS) return;
+        giveUp();
+    });
 
-    ce.loadGuard = { recover: recover, takeReport: takeReport };
+    ce.loadGuard = {
+        // boot.js calls this one before it starts; the call is what tells the guard that a module of the page is
+        // alive to word a failure itself.
+        recover: function () {
+            asked = true;
+            return recover();
+        },
+        takeReport: takeReport
+    };
 }(window.ce = window.ce || {}));

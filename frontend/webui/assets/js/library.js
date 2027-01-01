@@ -627,6 +627,10 @@
             destroy: function () {
                 destroyed = true;
                 pendingOpenPath = '';
+                // A probe still on its way must not find its file open when it answers: the identity check below
+                // would pass, and the answer would start the full-screen picture and draw the switcher into a dialog
+                // this page has already taken down.
+                openItem = null;
                 document.removeEventListener('visibilitychange', onVisible);
                 grid.destroy();
                 offScreenshot();

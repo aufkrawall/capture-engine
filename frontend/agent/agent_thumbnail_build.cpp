@@ -28,6 +28,15 @@ private:
     HRESULT result_;
 };
 
+// A build that failed after the encoder wrote the file would leave it in the cache folder otherwise: the cache
+// accounts only what it commits, so an orphaned picture would grow the folder past its cap until some later sweep
+// happened to run. Best effort, like every deletion in the cache - a file another program holds open stays, and the
+// failure the page is told about is the encode's own.
+void RemoveAbandonedOutput(const std::wstring& path) {
+    if (!path.empty())
+        DeleteFileW(path.c_str());
+}
+
 }  // namespace
 
 ThumbnailBuilder::ThumbnailBuilder(ThumbnailProducer shell, ThumbnailProducer decode, ThumbnailEncoder encode)
@@ -141,11 +150,16 @@ ThumbnailBuild ThumbnailBuilder::Produce(const ThumbnailJob& job) const {
     build.width = image.width;
     build.height = image.height;
     if (!encode_ || !encode_(image, build.png, build.path, build.bytes, why)) {
+        // The encoder may have written part of the file before it failed.
+        RemoveAbandonedOutput(build.path);
         build.result = ThumbnailBuildResult::EncodeFailed;
         build.why = "encode failed: " + why;
         return build;
     }
     if (build.bytes == 0 || build.bytes > kMaxThumbnailImageBytes) {
+        // Past the bound is a file the route would not serve either; it goes before the return, not into a folder
+        // the cap does not see.
+        RemoveAbandonedOutput(build.path);
         build.result = ThumbnailBuildResult::EncodeFailed;
         build.why = "the encoder wrote " + std::to_string(build.bytes) + " bytes";
         return build;

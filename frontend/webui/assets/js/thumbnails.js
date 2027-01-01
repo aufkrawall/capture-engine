@@ -26,6 +26,9 @@
     // The widths the agent has for an opened recording: the first that covers the screen, because a press makes the
     // player fill it. The agent never enlarges, so a smaller recording costs its own size only.
     const PREVIEW_WIDTHS = [1920, 2560, 3840];
+    // The tallest box the route answers (webui_thumbnail_api.h, kMaxBoxEdge): a display taller than this in device
+    // pixels is asked at the bound rather than refused.
+    const MAX_BOX_EDGE = 4096;
 
     let mode = 'all';
     let held = false;
@@ -42,11 +45,22 @@
             PREVIEW_WIDTHS[PREVIEW_WIDTHS.length - 1];
     }
 
-    function url(item, width) {
+    // The height of the box an opened recording is asked at: the display's own height in device pixels, so a
+    // portrait recording on a portrait display is not shrunk into a landscape box (a 1080x1920 recording on a
+    // 1080x1920 display answered 607x1080 out of a 1920x1080 one). Never below the 16:9 height the width implies,
+    // so a landscape display keeps the box it has, and never above what the route answers.
+    function previewHeight(width) {
+        const pixels = Math.ceil(window.screen.height * (window.devicePixelRatio || 1));
+        return Math.min(Math.max(pixels, Math.round(width * 9 / 16)), MAX_BOX_EDGE);
+    }
+
+    function url(item, width, height) {
         // The file's own write time when the listing has it, so the agent's freshness check agrees with the file.
         const written = [item.modifiedMs, item.capturedMs].filter(Number.isFinite)[0];
         const version = written === undefined ? '0' : written + '&v=' + written;
-        return ROUTE + encodeURIComponent(item.path) + '&width=' + width + '&height=' + width * 9 / 16 +
+        // Without a height of its own the box is the 16:9 one a tile draws.
+        const box = height === undefined ? width * 9 / 16 : height;
+        return ROUTE + encodeURIComponent(item.path) + '&width=' + width + '&height=' + box +
             '&mtime=' + version;
     }
 
@@ -123,7 +137,8 @@
         // what gives it up. Without one nothing is called: the tile's picture is on screen and stays.
         sharpen: function (item, ready) {
             if (!wanted(item)) return function () {};
-            const address = url(item, previewWidth());
+            const width = previewWidth();
+            const address = url(item, width, previewHeight(width));
             const picture = dom.el('img', { attrs: { alt: '' } });
             let live = true;
             picture.addEventListener('load', function () {

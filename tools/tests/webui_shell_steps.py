@@ -110,6 +110,26 @@ class ShellPageSteps:
         self.page.reload()
         self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Connected'", "the page")
 
+    def test_1e_a_boot_script_that_is_gone_for_good_is_worded_by_the_guard(self) -> None:
+        # boot.js itself never arrives, so no module of the page runs to word the failure or clear the count: the
+        # guard says it with the DOM alone, and forgets the retries so a reload by hand starts to count anew. The
+        # served name is content-hashed (js/boot.<hash>.js), so the pattern and the named file avoid the hash.
+        self.page.call("Network.enable")
+        self.page.call("Network.setBlockedURLs", urls=["*js/boot.*"])
+        try:
+            self.page.call("Page.reload", ignoreCache=True)
+            self.page.wait_for("document.getElementById('load-problem') !== null", "the guard's own notice")
+            self.assertIn("boot.", self.page.evaluate("document.getElementById('load-problem').textContent"))
+            self.assertIn("did not arrive", self.page.evaluate("document.getElementById('load-problem').textContent"))
+            self.assertEqual(self.page.evaluate("sessionStorage.getItem('ce-load-problem')"), None,
+                             "the exhausted count is forgotten")
+        finally:
+            self.page.call("Network.setBlockedURLs", urls=[])
+            self.page.call("Network.disable")
+        # With boot.js back, a reload by hand loads the page and it works.
+        self.page.reload()
+        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Connected'", "the page")
+
     def test_2_home_shows_no_figures_without_a_recording(self) -> None:
         self.page.wait_for("document.querySelector('.hero__title').textContent === 'Ready to record'", "Ready")
         self.assertEqual(self.live(), {}, "figures of a recording that does not exist")

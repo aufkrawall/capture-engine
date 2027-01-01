@@ -37,6 +37,7 @@ using ce::frontend::agent::AgentStatus;
 using ce::frontend::agent::AgentThumbnail;
 using ce::frontend::agent::AgentThumbnailOptions;
 using ce::frontend::agent::kMaxThumbnailBuilds;
+using ce::frontend::agent::kMaxThumbnailImageBytes;
 using ce::frontend::agent::ThumbnailBuilder;
 using ce::frontend::agent::ThumbnailBuildResult;
 using ce::frontend::agent::ThumbnailImage;
@@ -268,6 +269,41 @@ TEST_F(ThumbnailBuildTest, OneSlowFileDoesNotHoldUpAnother) {
         FAIL() << "the queued thumbnail did not finish";
     EXPECT_EQ(late->result, ThumbnailBuildResult::Written);
     EXPECT_EQ(stuck.calls, static_cast<int>(kMaxThumbnailBuilds) + 2) << "a file without a slot was not started";
+}
+
+// An encoder that writes past the 8 MiB bound: a detailed shell thumbnail with transparency encodes to a PNG that
+// large. The build fails, and the file it wrote must be gone before the failure is returned - the cache accounts
+// only what it commits, so an orphaned picture would grow the folder past its cap until a later sweep ran.
+TEST_F(ThumbnailBuildTest, AnOversizedPictureIsRemovedBeforeTheFailureIsReturned) {
+    const auto shell = [](const std::wstring&, uint32_t, uint32_t, ThumbnailImage& out, std::string&) {
+        out.width = 320;
+        out.height = 180;
+        out.pixels.assign(static_cast<size_t>(out.width) * out.height * 4, 0xFF);
+        out.pixels[3] = 0x00;  // one pixel lets the background through, which only PNG keeps
+        return true;
+    };
+    const auto oversized = [this](const ThumbnailImage&, bool, const std::wstring& path, uint64_t& bytes,
+                                 std::string&) {
+        ++encoded_;
+        bytes = kMaxThumbnailImageBytes + 1;
+        return WriteBytes(path, std::string(static_cast<size_t>(bytes), '\x42'));
+    };
+    ThumbnailBuilder builder(shell, {}, oversized);
+    ThumbnailJob job;
+    job.key.box_width = 320;
+    job.key.box_height = 180;
+    job.file = clip_.wstring();
+    job.png_path = (base_ / "cache" / "oversized.png").wstring();
+    job.jpeg_path = (base_ / "cache" / "oversized.jpeg").wstring();
+    const auto build = builder.Build(job, ce::test_support::kHangLimit);
+    ASSERT_TRUE(build.has_value()) << "the oversized thumbnail did not finish";
+    EXPECT_EQ(build->result, ThumbnailBuildResult::EncodeFailed);
+    EXPECT_TRUE(build->png) << "a picture with transparency is a PNG";
+    EXPECT_EQ(encoded_, 1);
+    // The failure is returned with no file left behind: nothing unaccounted stays in the cache folder.
+    std::error_code ignored;
+    EXPECT_FALSE(std::filesystem::exists(job.png_path, ignored)) << "the oversized output was left behind";
+    EXPECT_TRUE(std::filesystem::is_empty(base_ / "cache", ignored));
 }
 
 }  // namespace
