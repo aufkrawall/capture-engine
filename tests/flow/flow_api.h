@@ -179,6 +179,9 @@ struct CEFlowEarlyLoaderProbe {
     bool disableNgxOta = false;
     // A configured NGX snippet override folder (dlss_fg_dll_path) for loader-redirect fallback scenarios.
     const char* dlssFgOverrideDirectory = nullptr;
+    // Optional process-local profile value, distinct from later host-active-profile publications.
+    // Null leaves the config file's value unchanged.
+    const bool* keepColorCalibration = nullptr;
 };
 using CEFlow_Init_t = bool (*)(const char* configPath, SharedMemoryLayout* hostMemory,
                               CEFlowEarlyLoaderProbe* earlyLoaderProbe);

@@ -34,8 +34,10 @@ void ExpectAnswers(const GammaRoutes& routes, bool blocked, const char* when) {
     EXPECT_EQ(routes.kmtAdjust(zeroedArguments) == 0, blocked) << when;
 }
 
-TEST(FlowColorCalibration, GammaWritesAreDroppedOnlyWhileTheOptionIsOn) {
-    FlowGame game(CurrentTestName());
+void ExpectHostPublicationIgnored(bool localKeep, bool publishedKeep, const char* when) {
+    CEFlowEarlyLoaderProbe probe{};
+    probe.keepColorCalibration = &localKeep;
+    FlowGame game(CurrentTestName(), &probe);
     const auto pump = reinterpret_cast<void (*)()>(
         GetProcAddress(GetModuleHandleW(L"capture_hook_x64.dll"), "CEFlow_PumpHookThread"));
     ASSERT_NE(pump, nullptr);
@@ -46,15 +48,21 @@ TEST(FlowColorCalibration, GammaWritesAreDroppedOnlyWhileTheOptionIsOn) {
     ASSERT_NE(routes.kmtAdjust, nullptr);
 
     pump();
-    ExpectAnswers(routes, false, "default: the game keeps its gamma");
+    ExpectAnswers(routes, localKeep, "the process-local resolved profile");
 
-    game.CaptureMemory()->graphicsConfig.keepColorCalibration = true;
+    const uint32_t ownPid = game.CaptureMemory()->GetSourcePid();
+    game.CaptureMemory()->SetSourcePid(ownPid == 1 ? 2 : 1);
+    game.CaptureMemory()->graphicsConfig.keepColorCalibration = publishedKeep;
     pump();
-    ExpectAnswers(routes, true, "option on");
+    ExpectAnswers(routes, localKeep, when);
+}
 
-    game.CaptureMemory()->graphicsConfig.keepColorCalibration = false;
-    pump();
-    ExpectAnswers(routes, false, "option off again: the originals answer through the trampolines");
+TEST(FlowColorCalibration, AnotherGamesDisabledProfileDoesNotRemoveProtection) {
+    ExpectHostPublicationIgnored(true, false, "another game's disabled profile leaves protection enabled");
+}
+
+TEST(FlowColorCalibration, AnotherGamesEnabledProfileDoesNotBlockGammaControls) {
+    ExpectHostPublicationIgnored(false, true, "another game's enabled profile leaves gamma controls untouched");
 }
 
 }  // namespace

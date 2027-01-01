@@ -5,6 +5,9 @@
 - Streamline/FFX installation entry points now enforce `no_sl_ngx_hooks` themselves, covering delayed loads and periodic
   retries. The isolation parser treats quotes as enclosing syntax only at a selector's start and rejects malformed scoped
   lines instead of applying them globally.
+- `keep_color_calibration` latches the process-local resolved value at startup, so host target changes cannot alter another
+  game's protection. Gamma routes track installation independently and retry transient patch refusals. Its D3DKMT routes
+  honor `no_opengl_hooks`/`minimal_dx12`.
 
 ### 2027-01-01 - Driver crash ended a 2.5 h recording; the game stayed unrecordable (tester, RTX 5090, 0.1.7896)
 

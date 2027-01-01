@@ -8,6 +8,7 @@
 #include "common/logging/log_meter.h"
 #include "hook/hooking/inline_hook.h"
 #include "hook/runtime/hook_common.h"
+#include "hook/runtime/hook_diag_isolate.h"
 
 namespace ce::color_calibration_guard {
 namespace {
@@ -19,15 +20,14 @@ using D3DKMTGamma_t = LONG(APIENTRY*)(const void*);
 constexpr LONG kStatusSuccess = 0;
 constexpr LONG kStatusUnsuccessful = static_cast<LONG>(0xC0000001L);
 
-std::atomic<bool> g_keepCalibration{false};
-bool g_installAttempted = false;  // hook thread only
+ProcessCalibrationSetting g_setting;
 
 void* volatile g_originalSetDeviceGammaRamp = nullptr;
 void* volatile g_originalKmtSetGammaRamp = nullptr;
 void* volatile g_originalKmtAdjustGamma = nullptr;
 
 bool ShouldBlock() {
-    return g_keepCalibration.load(std::memory_order_acquire) && !HookIsShuttingDown();
+    return g_setting.keep() && !HookIsShuttingDown();
 }
 
 // Games may write a ramp every frame during a fade, so one line per change of what is written.
@@ -76,59 +76,89 @@ void PublishTrampoline(void* trampoline, void* context) {
     InterlockedExchangePointer(static_cast<void* volatile*>(context), trampoline);
 }
 
+struct Route {
+    const char* name;
+    void* detour;
+    void* volatile* original;
+    CalibrationRouteKind kind;
+    uint32_t failedAttempts = 0;  // hook thread only
+};
+
+Route g_routes[] = {
+    {"SetDeviceGammaRamp", reinterpret_cast<void*>(&DetourSetDeviceGammaRamp), &g_originalSetDeviceGammaRamp,
+     CalibrationRouteKind::kSetDeviceGammaRamp},
+    {"D3DKMTSetGammaRamp", reinterpret_cast<void*>(&DetourKmtSetGammaRamp), &g_originalKmtSetGammaRamp,
+     CalibrationRouteKind::kD3DKMTSetGammaRamp},
+    {"D3DKMTAdjustFullscreenGamma", reinterpret_cast<void*>(&DetourKmtAdjustGamma), &g_originalKmtAdjustGamma,
+     CalibrationRouteKind::kD3DKMTAdjustFullscreenGamma},
+};
+CalibrationRouteRetry<std::size(g_routes)> g_routeRetry;  // hook thread only
+
 void Install() {
     const HMODULE gdi32 = GetModuleHandleA("gdi32.dll");
     if (!gdi32) {
         return;  // asked again on the next pass
     }
-    g_installAttempted = true;
 
-    struct Route {
-        const char* name;
-        void* detour;
-        void* volatile* original;
-    };
-    const Route routes[] = {
-        {"SetDeviceGammaRamp", reinterpret_cast<void*>(&DetourSetDeviceGammaRamp), &g_originalSetDeviceGammaRamp},
-        {"D3DKMTSetGammaRamp", reinterpret_cast<void*>(&DetourKmtSetGammaRamp), &g_originalKmtSetGammaRamp},
-        {"D3DKMTAdjustFullscreenGamma", reinterpret_cast<void*>(&DetourKmtAdjustGamma), &g_originalKmtAdjustGamma},
-    };
-    void* trampolines[std::size(routes)] = {};
-    InlineHook::PublishedHookSpec hooks[std::size(routes)];
+    void* trampolines[std::size(g_routes)] = {};
+    InlineHook::PublishedHookSpec hooks[std::size(g_routes)];
     size_t count = 0;
-    size_t routeOf[std::size(routes)] = {};
-    for (size_t i = 0; i < std::size(routes); ++i) {
-        void* target = reinterpret_cast<void*>(GetProcAddress(gdi32, routes[i].name));
+    size_t routeOf[std::size(g_routes)] = {};
+    const bool skipD3DKMT = ce::hook_diag_isolate::SkipOpenGLHooks();
+    for (size_t i = 0; i < std::size(g_routes); ++i) {
+        Route& route = g_routes[i];
+        if (!g_routeRetry.ShouldAttempt(i)) {
+            continue;
+        }
+        if (!IsCalibrationRouteAllowed(route.kind, skipD3DKMT)) {
+            g_routeRetry.MarkUnavailable(i);
+            continue;
+        }
+        void* target = reinterpret_cast<void*>(GetProcAddress(gdi32, route.name));
         if (!target) {
-            HookLogImportant("ColorCalibration: gdi32.dll has no %s; that route is not guarded", routes[i].name);
+            g_routeRetry.MarkUnavailable(i);
+            HookLogImportant("ColorCalibration: gdi32.dll has no %s; that route is not guarded", route.name);
             continue;
         }
         hooks[count].target = target;
-        hooks[count].detour = routes[i].detour;
+        hooks[count].detour = route.detour;
         hooks[count].outTrampoline = &trampolines[count];
         hooks[count].publisher = &PublishTrampoline;
-        hooks[count].publisherContext = const_cast<void**>(routes[i].original);
+        hooks[count].publisherContext = const_cast<void**>(route.original);
         routeOf[count] = i;
         ++count;
     }
+    if (count == 0) {
+        return;
+    }
     InlineHook::InstallPublishedBatch(hooks, count);
     for (size_t i = 0; i < count; ++i) {
-        HookLogImportant("ColorCalibration: %s %s", routes[routeOf[i]].name,
-                         hooks[i].installed ? "guarded" : "could NOT be hooked; that route is not guarded");
+        Route& route = g_routes[routeOf[i]];
+        if (hooks[i].installed) {
+            g_routeRetry.MarkInstalled(routeOf[i]);
+            route.failedAttempts = 0;
+        } else {
+            ++route.failedAttempts;
+        }
+        if (hooks[i].installed || log_meter::ShouldLogCadence(route.failedAttempts, 3, 300)) {
+            HookLogImportant("ColorCalibration: %s %s", route.name,
+                             hooks[i].installed ? "guarded" : "could NOT be hooked yet; retrying");
+        }
     }
 }
 
 }  // namespace
 
 void Service() {
-    // A host that went away leaves the last published choice; HookIsShuttingDown covers a dormant hook.
-    if (const SharedMemoryLayout* shared = GetHookSharedMemory()) {
-        const bool keep = shared->graphicsConfig.keepColorCalibration;
-        if (g_keepCalibration.exchange(keep, std::memory_order_acq_rel) != keep) {
-            HookLogImportant("ColorCalibration: keep_color_calibration=%s", keep ? "on" : "off");
+    // The process-local config is resolved for this executable, unlike the host's one active
+    // profile publication. Latch it so another game's target change cannot alter this process.
+    if (g_LocalConfigLoaded.load(std::memory_order_acquire) && g_pLocalConfig) {
+        const bool localKeep = g_pLocalConfig->graphics.keepColorCalibration;
+        if (g_setting.ResolveLocalProfile(localKeep)) {
+            HookLogImportant("ColorCalibration: keep_color_calibration=%s", localKeep ? "on" : "off");
         }
     }
-    if (!g_installAttempted && g_keepCalibration.load(std::memory_order_acquire)) {
+    if (g_setting.keep() && g_routeRetry.NeedsAttempt()) {
         Install();
     }
 }

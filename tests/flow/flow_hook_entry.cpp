@@ -177,6 +177,8 @@ extern "C" __declspec(dllexport) bool CEFlow_Init(const char* configPath, Shared
     EnsureLocalConfigAllocated();
     LoadConfig(configPath, *g_pLocalConfig);
     if (earlyLoaderProbe) {
+        if (earlyLoaderProbe->keepColorCalibration)
+            g_pLocalConfig->graphics.keepColorCalibration = *earlyLoaderProbe->keepColorCalibration;
         if (earlyLoaderProbe->overrideDirectory)
             g_pLocalConfig->graphics.streamlineDllPath = earlyLoaderProbe->overrideDirectory;
         if (earlyLoaderProbe->dlssFgOverrideDirectory)
