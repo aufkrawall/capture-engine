@@ -518,8 +518,15 @@ def sanitizer_regression_command(ccache_flag: bool, jobs: Optional[int] = None) 
     return cmd
 
 
-def run_sanitizer_regression_pass(ccache_flag: bool, jobs: Optional[int] = None) -> None:
-    """Run a second validation pass with ASan/UBSan + unit tests."""
+def run_sanitizer_regression_pass(ccache_flag: bool, jobs: Optional[int] = None) -> str:
+    """Run a second validation pass with ASan/UBSan + unit tests.
+
+    Returns "passed" on success and "deferred" when the child's only failure was a
+    confined test phase (the child aborts with DEFERRED_TEST_FAILURE_EXIT_CODE because
+    its isolated stage packages nothing); the caller maps "deferred" onto the gate's
+    deferral decision (build_cli.handle_sanitizer_pass_status). Raises RuntimeError
+    for any other child failure, exactly like before (review round 1, finding 1).
+    """
     cmd = sanitizer_regression_command(ccache_flag, jobs)
 
     log("=== Running sanitizer regression cadence pass ===")
@@ -534,6 +541,22 @@ def run_sanitizer_regression_pass(ccache_flag: bool, jobs: Optional[int] = None)
     child_env["CE_ISOLATED_BUILD_ROOT"] = SANITIZER_STAGE_ROOT
     result = run_logged_subprocess(cmd, cwd=PROJECT_ROOT, env=child_env)
     elapsed = time.time() - sanitizer_start
+    if result.returncode == DEFERRED_TEST_FAILURE_EXIT_CODE:
+        # The child's only failure was a confined test phase: it aborted immediately
+        # with the dedicated code because its isolated stage packages nothing. Report
+        # it as deferred (the failure stays recorded) and let the parent gate map it
+        # onto its own deferral decision instead of aborting before packaging.
+        log(
+            "WARNING: sanitizer child test phase failed in a confined environment "
+            f"(exit code {result.returncode}); reporting it as deferred so the parent gate can continue."
+        )
+        record_verification_step(
+            "sanitize_regression",
+            "deferred",
+            duration_seconds=elapsed,
+            details={"exit_code": result.returncode, "confined_test_failure": True},
+        )
+        return "deferred"
     if result.returncode != 0:
         log(f"ERROR: Sanitizer regression pass failed (exit code {result.returncode})")
         record_verification_step(
@@ -550,3 +573,4 @@ def run_sanitizer_regression_pass(ccache_flag: bool, jobs: Optional[int] = None)
         record_verification_artifact("sanitize_regression_detail_log", sanitizer_detail_log)
     record_sanitizer_stage_success()
     record_verification_step("sanitize_regression", "passed", duration_seconds=elapsed)
+    return "passed"
