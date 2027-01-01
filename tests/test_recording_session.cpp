@@ -35,6 +35,7 @@ struct Effects final : RecordingEffects {
     std::function<void()> onStop;
     int starts = 0;
     int automaticDisabled = 0;
+    int mediaLost = 0;
     uint64_t pendingMs = 0;
     uint64_t liveMs = 0;
     bool exact = false;
@@ -83,7 +84,10 @@ struct Effects final : RecordingEffects {
         }
     }
     void ClearMediaFailure(uint32_t, bool mediaGone) override { deadMediaCleared = mediaGone; }
-    void DisableAutomaticRecording() override { ++automaticDisabled; }
+    void Failed(ce::controller::RecordingFailure failure) override {
+        automaticDisabled += failure == ce::controller::RecordingFailure::Integrity;
+        mediaLost += failure == ce::controller::RecordingFailure::MediaLost;
+    }
 };
 
 class RecordingSessionTest : public testing::Test {
@@ -209,10 +213,11 @@ TEST_F(RecordingSessionTest, ChildLossBeforeLiveAndIntegrityFailureAreReconciled
     session.Observe(observation);
     EXPECT_EQ(effects.failures, 2);
     EXPECT_EQ(effects.automaticDisabled, 1);
+    EXPECT_EQ(effects.mediaLost, 0) << "a failure the media reported is not a crash";
     EXPECT_FALSE(effects.streamingFailure);
 }
 
-TEST_F(RecordingSessionTest, MediaDeathAfterLiveClearsVisibleStateAndDisablesAutomaticRecording) {
+TEST_F(RecordingSessionTest, MediaDeathAfterLiveClearsVisibleStateAndIsReportedAsACrash) {
     Start();
     auto observation = Observation();
     observation.live = true;
@@ -222,7 +227,8 @@ TEST_F(RecordingSessionTest, MediaDeathAfterLiveClearsVisibleStateAndDisablesAut
     session.Observe(observation);
     EXPECT_TRUE(effects.deadMediaCleared);
     EXPECT_EQ(effects.failures, 1);
-    EXPECT_EQ(effects.automaticDisabled, 1);
+    EXPECT_EQ(effects.mediaLost, 1);
+    EXPECT_EQ(effects.automaticDisabled, 0);
     EXPECT_EQ(effects.stops, 0);
     EXPECT_FALSE(session.Snapshot().requested);
 }
@@ -394,7 +400,11 @@ struct ObserverProbe final : ce::engine::RecordingObserver {
     }
     void OnRequestedChanged(bool requested) override { events.emplace_back(requested ? "requested" : "released"); }
     void OnFinalizing() override { events.emplace_back("finalizing"); }
-    void OnFailed(bool integrity) override { events.emplace_back(integrity ? "integrity-failure" : "failure"); }
+    void OnFailed(ce::controller::RecordingFailure failure) override {
+        events.emplace_back(failure == ce::controller::RecordingFailure::Generic     ? "failure"
+                            : failure == ce::controller::RecordingFailure::Integrity ? "integrity-failure"
+                                                                                     : "media-lost");
+    }
 };
 
 uint64_t FixedNowMs() noexcept {
@@ -500,11 +510,13 @@ TEST_F(RecordingObserverTest, FinalizingAndFailuresAreForwardedAtTheirEffectsSte
     effects.Notice(RecordingNotice::Requested, snapshot, "test");
     effects.Notice(RecordingNotice::Finalizing, snapshot, "test", 120);
     effects.Notice(RecordingNotice::Failed, snapshot, "test");
-    effects.DisableAutomaticRecording();
+    effects.Failed(ce::controller::RecordingFailure::Generic);
+    effects.Failed(ce::controller::RecordingFailure::Integrity);
+    effects.Failed(ce::controller::RecordingFailure::MediaLost);
     snapshot.requested = false;
     effects.Notice(RecordingNotice::Requested, snapshot, "test");
     EXPECT_EQ(probe.events, (std::vector<std::string>{"requested", "finalizing", "failure", "integrity-failure",
-                                                      "released"}));
+                                                      "media-lost", "released"}));
 }
 
 TEST_F(RecordingObserverTest, NoticesWithoutAPresentationEffectDoNotReachTheObserver) {

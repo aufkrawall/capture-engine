@@ -17,7 +17,8 @@ void AutoRecordScript::OnRuntimeState(int32_t state, uint64_t nowMs) {
 
 bool AutoRecordScript::OnRecordingState(int32_t state, uint32_t failure) {
     ++epoch_;
-    requested_ = state == CE_RECORDING_STARTING || state == CE_RECORDING_LIVE;
+    requested_ = state == CE_RECORDING_STARTING || state == CE_RECORDING_LIVE ||
+                 (requested_ && failure == kRecordingFailureRestarting);
     if (failure == kRecordingFailureIntegrity && Active()) {
         disabled_ = true;
         return true;

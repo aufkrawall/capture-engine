@@ -183,7 +183,6 @@ void RecordingOwner::Notice(RecordingNotice notice, const RecordingSnapshot& sna
             break;
         case RecordingNotice::Failed:
             PublishRecordingFailureOverlayNotification(reason, snapshot.streaming, snapshot.lastFailure);
-            observer_.OnFailed(false);
             break;
         case RecordingNotice::Finalizing:
             if (elapsedMs)
@@ -222,6 +221,6 @@ void RecordingOwner::ClearMediaFailure(uint32_t failure, bool mediaGone) {
     children_.ClearMediaFailure(failure, mediaGone);
 }
 
-void RecordingOwner::DisableAutomaticRecording() { observer_.OnFailed(true); }
+void RecordingOwner::Failed(ce::controller::RecordingFailure failure) { observer_.OnFailed(failure); }
 
 }  // namespace ce::engine

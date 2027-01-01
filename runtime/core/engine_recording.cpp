@@ -9,6 +9,8 @@
 #include "common/ipc/shared_defs.h"
 #include "common/logging/logging.h"
 
+#include <utility>
+
 namespace ce::engine {
 namespace {
 
@@ -109,7 +111,11 @@ ce_status_t Engine::RunRecordingCommand(const Command& command, std::string& mes
             message = "unknown recording command";
             return CE_E_INVALID_ARGUMENT;
     }
+    // A command that arrives before a planned restart decides instead of it.
+    const bool canceledRestart = std::exchange(crashRestart_, std::nullopt).has_value();
     if (command.kind == CommandKind::StopRecording && !before.requested) {
+        if (canceledRestart)
+            return CE_OK;
         message = "no recording is requested";
         return CE_E_INVALID_STATE;
     }
@@ -146,6 +152,41 @@ ce_status_t Engine::RunRecordingCommand(const Command& command, std::string& mes
         resumeReplayAfterRecording_ = false;
     }
     return CE_OK;
+}
+
+// The media process is gone while the user still wants the recording: without a restart nothing is recorded until they
+// notice. A stream is left alone: going on air again is the user's decision.
+bool Engine::PlanCrashRestart() {
+    if (stopping_ || activeRecordingMode_ == CE_MODE_STREAM)
+        return false;
+    if (!crashRestartPolicy_.Admit(clock_.nowMs())) {
+        LogError("[Controller] Media process crashed again after %u restarts in a row; the recording stays off",
+                 crashRestartPolicy_.InARow());
+        return false;
+    }
+    LogWarn("[Controller] Media process crashed while recording; starting the recording again (mode=%d restart=%u/%u)",
+            activeRecordingMode_, crashRestartPolicy_.InARow(), ce::controller::CrashRestartPolicy::kMaxInARow);
+    crashRestart_ = CrashRestart{activeRecordingMode_, resumeReplayAfterRecording_};
+    return true;
+}
+
+// Through the same command path a client uses, so admission and the published state agree.
+void Engine::RunCrashRestart() {
+    if (!crashRestart_)
+        return;
+    const CrashRestart restart = *std::exchange(crashRestart_, std::nullopt);
+    Command command;
+    command.kind = CommandKind::StartRecording;
+    command.mode = restart.mode;
+    command.text = "restart after media crash";
+    std::string message;
+    if (RunRecordingCommand(command, message) == CE_OK) {
+        resumeReplayAfterRecording_ = restart.resumeReplayAfterwards;
+        return;
+    }
+    LogError("[Controller] Restart after the media crash was refused: %s", message.c_str());
+    // Clients were told that a start follows; this IDLE takes it back.
+    pendingFailure_ = (std::max)(pendingFailure_, kRecordingFailureIntegrity);
 }
 
 void Engine::OnStartIntent(RecordingStartIntent intent) {

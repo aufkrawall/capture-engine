@@ -4,6 +4,8 @@
 // balloon and the web page's toast show the same line, with the file's leaf name only.
 #include "frontend/app/runtime_notice.h"
 
+#include "frontend/app/auto_record.h"
+
 #include <gtest/gtest.h>
 
 namespace {
@@ -57,6 +59,25 @@ TEST(FrontendRuntimeNotice, ARecoveredRecordingNamesItsFile) {
         FAIL() << "notice has no value";
     EXPECT_EQ(notice->text, "Recovered an interrupted recording: Game 2026-12-04.mp4");
     EXPECT_FALSE(notice->error);
+}
+
+TEST(FrontendRuntimeNotice, ARecordingThatStartsAgainAfterACrashIsExplained) {
+    ce_event_t event{};
+    event.struct_size = sizeof(event);
+    event.type = CE_EVENT_RECORDING_STATE;
+    event.data.recording.state = CE_RECORDING_IDLE;
+    event.data.recording.mode = CE_MODE_VIDEO;
+    event.data.recording.failure = ce::frontend::kRecordingFailureRestarting;
+    const auto video = DescribeRuntimeNotice(event);
+    event.data.recording.mode = CE_MODE_REPLAY_BUFFER;
+    const auto replay = DescribeRuntimeNotice(event);
+    if (!video || !replay)
+        FAIL() << "notice has no value";
+    EXPECT_EQ(video->text, "The recording process crashed. A new recording is starting.");
+    EXPECT_EQ(replay->text, "The recording process crashed. The replay buffer is starting again.");
+    EXPECT_TRUE(video->error);
+    event.data.recording.failure = ce::frontend::kRecordingFailureIntegrity;
+    EXPECT_FALSE(DescribeRuntimeNotice(event).has_value()) << "the overlay already says that it failed";
 }
 
 TEST(FrontendRuntimeNotice, OtherEventsHaveNoNotice) {

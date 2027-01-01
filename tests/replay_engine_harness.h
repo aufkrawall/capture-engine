@@ -170,6 +170,7 @@ private:
 struct ReplayEngine {
     std::shared_ptr<SettingsScript> settings = std::make_shared<SettingsScript>();
     std::shared_ptr<ReplayScript> children = std::make_shared<ReplayScript>();
+    std::function<std::vector<RecoveredRecordingInfo>(const volatile long* cancel)> recover;  // null: no recovery
 
     // The runtime over these fakes, once it reached READY (nullptr when it did not start).
     std::unique_ptr<Runtime> Start() {
@@ -180,6 +181,7 @@ struct ReplayEngine {
             return std::unique_ptr<ce::runtime::HostChildren>(std::make_unique<ReplayChildren>(script));
         };
         parts.settings = std::make_unique<FakeSettings>(settings);
+        parts.recoverRecordings = recover;
         ce_status_t status = CE_E_INTERNAL;
         std::unique_ptr<Runtime> runtime = RuntimeFactory::Assemble(std::move(parts), &status);
         EXPECT_EQ(status, CE_OK);

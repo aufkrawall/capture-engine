@@ -15,6 +15,7 @@
 #include "runtime/inject/inject_control.h"
 #include "runtime/platform/main_vulkan_residency.h"
 #include "runtime/platform/setup_actions.h"
+#include "runtime/recording/crash_restart_policy.h"
 #include "common/platform/window_heartbeat.h"
 
 #include <array>
@@ -70,7 +71,7 @@ private:
     void OnStartIntent(RecordingStartIntent intent) override;
     void OnRequestedChanged(bool requested) override;
     void OnFinalizing() override;
-    void OnFailed(bool integrity) override;
+    void OnFailed(ce::controller::RecordingFailure failure) override;
 
     // Lifecycle (engine_lifecycle.cpp)
     bool Startup();
@@ -90,6 +91,10 @@ private:
                         std::optional<AppConfig>& replaced);
     ce_status_t RunRecordingCommand(const Command& command, std::string& message);  // engine_recording.cpp
     void ServiceOnce(int64_t& healthUs, int64_t& configUs);
+    // The restart after a media crash (engine_recording.cpp): planned when the recording fails, run on the next tick,
+    // when its IDLE event is out and the child recovery that noticed the crash has returned.
+    bool PlanCrashRestart();
+    void RunCrashRestart();
     // Replay Buffer lifecycle (engine_lifecycle.cpp): the media's clip publications, the smart-mode restart, and the
     // start of the buffer itself (startup auto_start, resume, handoff).
     void ServiceReplayBuffer();
@@ -123,6 +128,8 @@ private:
     // The recording recovery (engine_recovery.cpp): one worker at a time, results published on this thread.
     void StartRecovery(const char* reason);
     void CollectRecovery();
+    void RunDeferredRecovery();
+    bool RecordingToFile() const;
     void StopRecovery();
 
     RuntimeParts& parts_;
@@ -164,6 +171,14 @@ private:
     bool resumeReplayAfterRecording_ = false;
     bool pendingResumeReplay_ = false;
 
+    // The recording to start again after its media process crashed, and how often that may happen.
+    struct CrashRestart {
+        int32_t mode = CE_MODE_VIDEO;
+        bool resumeReplayAfterwards = false;  // the crashed recording had replaced a replay buffer
+    };
+    std::optional<CrashRestart> crashRestart_;
+    ce::controller::CrashRestartPolicy crashRestartPolicy_;
+
     // One RECORDING_FINALIZED slot per requested recording (taken at request time). Finalizations collected from
     // the children wait in order until their recording's slot can be taken.
     std::map<uint64_t, EventQueue::Reservation> finalizationSlots_;
@@ -196,6 +211,7 @@ private:
         volatile long cancel = 0;
         std::vector<RecoveredRecordingInfo> results;
         bool rerun = false;  // another trigger arrived while the worker ran
+        bool deferred = false;  // a trigger arrived while a recording was being written to a file
     };
     RecoveryRun recovery_;
 };

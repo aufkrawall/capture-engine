@@ -398,6 +398,13 @@ int FrontendMain(HINSTANCE hInstance) {
         cli.autoRecordRequested ? ce::frontend::AutoRecordScript(cli.autoRecord.delayMs, cli.autoRecord.durationMs)
                                 : ce::frontend::AutoRecordScript();
     const HANDLE eventHandle = static_cast<HANDLE>(runtime.eventHandle());
+    const auto showNotice = [&](const ce_event_t& event) {
+        if (const auto notice = ce::frontend::DescribeRuntimeNotice(event)) {
+            frontendLog.Write(notice->error ? cengine::LogLevel::Warning : cengine::LogLevel::Info,
+                              "[Controller] " + notice->text);
+            tray->ShowNotification("Capture Engine", notice->text.c_str());
+        }
+    };
     bool shutdownRequested = false;
     bool runtimeEnded = false;
     bool runtimeFailed = false;
@@ -470,6 +477,7 @@ int FrontendMain(HINSTANCE hInstance) {
                     if (autoRecord.OnRecordingState(state, raw->data.recording.failure))
                         frontendLog.Write(cengine::LogLevel::Error,
                                           "[Controller] Auto-record disabled after a recording-integrity failure");
+                    showNotice(*raw);  // only a recording that starts again after a crash has one
                     break;
                 }
                 case CE_EVENT_REPLAY_SAVED:
@@ -477,11 +485,7 @@ int FrontendMain(HINSTANCE hInstance) {
                     // A saved or failed clip, a repaired recording: one wording for the log and the tray balloon
                     // (frontend/app/runtime_notice.h). The open page words its own toast from the structured event it
                     // was just handed (`replay`, `recording`), so one fact is one notification, not two.
-                    if (const auto notice = ce::frontend::DescribeRuntimeNotice(*raw)) {
-                        frontendLog.Write(notice->error ? cengine::LogLevel::Warning : cengine::LogLevel::Info,
-                                          "[Controller] " + notice->text);
-                        tray->ShowNotification("Capture Engine", notice->text.c_str());
-                    }
+                    showNotice(*raw);
                     break;
                 }
                 case CE_EVENT_HOTKEY_CAPTURED:

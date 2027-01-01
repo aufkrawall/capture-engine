@@ -2,6 +2,8 @@
 // Copyright (c) 2026 aufkrawall
 #include "frontend/app/runtime_notice.h"
 
+#include "frontend/app/auto_record.h"
+
 #include <filesystem>
 #include <utility>
 
@@ -37,6 +39,14 @@ std::optional<RuntimeNotice> DescribeRuntimeNotice(const ce_event_t& event) {
             // A recording a crash interrupted was repaired (libcengine 11, part 3): say where it is.
             return RuntimeNotice{"Recovered an interrupted recording: " + LeafName(event.data.finalized.output_path),
                                  false};
+        case CE_EVENT_RECORDING_STATE:
+            // Otherwise a second file, or a gap in the replay buffer, would appear without a reason.
+            if (event.data.recording.failure != kRecordingFailureRestarting)
+                return std::nullopt;
+            return RuntimeNotice{event.data.recording.mode == CE_MODE_REPLAY_BUFFER
+                                     ? "The recording process crashed. The replay buffer is starting again."
+                                     : "The recording process crashed. A new recording is starting.",
+                                 true};
         default:
             return std::nullopt;
     }

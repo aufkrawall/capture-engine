@@ -141,7 +141,9 @@ recording command. The engine's pump collects them and runs them after the curre
 `RequestShutdown`; every admitted command gets exactly one COMMAND_COMPLETED, also when it is still queued at
 shutdown (`CE_E_INVALID_STATE`, not executed). A command's RECORDING_STATE change is published before its
 completion, so a client that sees the completion already sees the new state. Mode is the last start intent
-(`pendingIntent` clears once live). RECORDING_STATE `failure`: 1 generic, 2 integrity (automation stops).
+(`pendingIntent` clears once live). RECORDING_STATE `failure`: 1 generic, 2 integrity (automation stops),
+3 the media process crashed and the runtime starts the recording again itself (STARTING follows, or another IDLE with 1
+or 2 if that start is refused; a client must not toggle in between).
 
 **DR-28 The client may name the settings file (`ce_runtime_desc_t.settings_path`).** Evidence (2026-10-20,
 `a856c28c`): the frontend move left the runtime always reading `<package_dir>\config.ini`, which silently broke

@@ -246,6 +246,8 @@ void Engine::Loop() {
         DWORD waitMs = LoopWaitMs((options_.features & CE_FEATURE_WATCH_SETTINGS) != 0 ? parts_.settings->WaitMs()
                                                                                        : kIdleLoopWaitMs,
                                   publishedRecordingState_ == CE_RECORDING_LIVE);
+        if (crashRestart_)
+            waitMs = 0;  // every second until the restart is missing from the recording
         if (IsHotkeyCaptureArmed()) {
             // A capture ends at its deadline even when no key arrives, so the loop never sleeps past it. A capture
             // that ends on a keystroke signals its own wake event, which the wait below returns on.
@@ -470,6 +472,7 @@ void Engine::ServiceOnce(int64_t& healthUs, int64_t& configUs) {
     // A fatal media transport failure, or a recording the media ended on its own, must clear recording ownership
     // before the HELPER step and health recovery can mistake the intentional stop for a crash: a media child that
     // finished such a recording and exited between two ticks is retired here and announced as finalized, not lost.
+    RunCrashRestart();
     recording_->Reconcile(std::nullopt);
     ServiceReplayBuffer();
     ReportHelpers();
@@ -490,6 +493,7 @@ void Engine::ServiceOnce(int64_t& healthUs, int64_t& configUs) {
     ReportFinalizations();
     CollectSetup();
     CollectRecovery();
+    RunDeferredRecovery();
     const int64_t afterHealthUs = clock_.nowUs();
     healthUs = afterHealthUs - startUs;
     // External edits are applied only when the runtime watches its file. A refused edit is announced once, and
@@ -643,13 +647,17 @@ void Engine::OnFinalizing() {
         desktop_->OnFinalizing();
 }
 
-void Engine::OnFailed(bool integrity) {
+void Engine::OnFailed(ce::controller::RecordingFailure failure) {
+    using ce::controller::RecordingFailure;
+    uint32_t published = failure == RecordingFailure::Generic ? kRecordingFailureGeneric : kRecordingFailureIntegrity;
+    if (failure == RecordingFailure::MediaLost && PlanCrashRestart())
+        published = kRecordingFailureRestarting;
+    pendingFailure_ = (std::max)(pendingFailure_, published);
     // A recording that failed never hands back to the replay buffer it replaced: an armed resume would come back
-    // after a later, unrelated recording.
+    // after a later, unrelated recording. A planned restart carries its own copy.
     resumeReplayAfterRecording_ = false;
-    pendingFailure_ = (std::max)(pendingFailure_, integrity ? kRecordingFailureIntegrity : kRecordingFailureGeneric);
     // A media helper that died while recording left its staging file behind; the controller survived, so it repairs
-    // it now instead of at the next start.
+    // it now instead of at the next start, or after the recording that is started again.
     StartRecovery("recording failed");
 }
 

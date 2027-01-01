@@ -16,7 +16,9 @@
   takes one, and long repairs log their progress.
 - Log only: `Source Sync` printed 384307168201969 s after WASAPI restarted the loopback device position (unsigned
   underflow); it now measures from the new start. No automated test, the value is used nowhere else.
-- Pending: a hardware run (end the media process during a recording, then record the same game again).
+- The engine now starts the recording again after such a crash, at most 3 times in a row
+  (`library/04-runtime-modules.md`); before, the recording stayed off until the user noticed, 18 min in this session.
+- Pending: a hardware run (end the media process during a recording: a second recording must start and hold frames).
 
 ### 2027-01-01 - PostSL keep-alive submitted to the old queue when DXGI reused a swapchain address
 

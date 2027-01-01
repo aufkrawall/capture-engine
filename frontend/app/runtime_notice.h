@@ -2,8 +2,8 @@
 // Copyright (c) 2026 aufkrawall
 #pragma once
 
-// The one wording of the runtime events the app tells the user about: a saved or failed replay clip and a repaired
-// recording. The tray shows it as a balloon and writes it to the log. An open page words the same two facts from the
+// The one wording of the runtime events the app tells the user about: a saved or failed replay clip, a repaired
+// recording and a recording that starts again after a crash. The tray shows it as a balloon and writes it to the log. An open page words the same two facts from the
 // structured events it receives (`replay`, `recording`: frontend/webui/webui_events.h), so a page is told each of them
 // once and this text stays the tray's own. Only the file's leaf name is shown, never its folder.
 

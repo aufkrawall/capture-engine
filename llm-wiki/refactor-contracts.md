@@ -35,6 +35,7 @@ Completion requires fewer caller decisions, not simply smaller files or headers.
   (child ownership rechecked 2026-10-07; host_children.cpp and child_process_lifecycle.h).
 - Video needs inject and media; audio-only also supports direct media acceptance. Sensor readiness
   failure is nonfatal for video. A media integrity failure disables automatic recording.
+  A media process that dies while live is restarted by the engine instead (bounded; `library/04-runtime-modules.md`).
 - Existing CapturePipelinePhase/lifecycle helpers remain the media authority. Do not add another
   media state machine to the controller. Ordinary frontend code consumes commands/observations.
 - Discovery/shared mappings require exact ABI validation. Release/acquire and existing generation

@@ -27,17 +27,15 @@ void RecordingSession::ClearIntent(const char* reason) {
     effects_.Notice(RecordingNotice::Requested, state_, reason);
 }
 
-void RecordingSession::Fail(const char* reason, uint32_t failure, bool mediaGone, bool stopChild,
-                            bool disableAutomatic) {
+void RecordingSession::Fail(const char* reason, uint32_t failure, bool stopChild, RecordingFailure kind) {
     CommandGuard command(commandInFlight_);
     state_.lastFailure = failure;
     ClearIntent(reason);
     if (stopChild)
         StopChildEndpoints(reason, 1000);
     effects_.Notice(RecordingNotice::Failed, state_, reason);
-    effects_.ClearMediaFailure(failure, mediaGone);
-    if (disableAutomatic)
-        effects_.DisableAutomaticRecording();
+    effects_.ClearMediaFailure(failure, kind == RecordingFailure::MediaLost);
+    effects_.Failed(kind);
 }
 
 // The media ended the live recording itself (ce::media_end) and finalizes it as after a requested stop. Its child is
@@ -80,16 +78,16 @@ CommandOutcome RecordingSession::Start(RecordingStartIntent intent, uint64_t now
         return CommandOutcome::Rejected;
     if (!ready) {
         if (intent == RecordingStartIntent::AudioOnly)
-            Fail("audio-only media readiness failure", 0, false, false, false);
+            Fail("audio-only media readiness failure", 0, false, RecordingFailure::Generic);
         else
-            Fail("media readiness failure", 0, false, false, false);
+            Fail("media readiness failure", 0, false, RecordingFailure::Generic);
         return CommandOutcome::Rejected;
     }
     // Only the published intent tells the media that this start is a stream. Without it the helpers would take the
     // start for a recording and write a file nobody asked for.
     if (intent == RecordingStartIntent::Streaming && !published &&
         !effects_.PublishIntent(intent, "stream shared-state retry")) {
-        Fail("stream intent not published", 0, false, false, false);
+        Fail("stream intent not published", 0, false, RecordingFailure::Generic);
         return CommandOutcome::Rejected;
     }
     CommandOutcome outcome = CommandOutcome::Rejected;
@@ -114,7 +112,7 @@ CommandOutcome RecordingSession::Start(RecordingStartIntent intent, uint64_t now
     if (outcome != CommandOutcome::Accepted) {
         Fail(intent == RecordingStartIntent::AudioOnly ? "audio-only start command failure"
              : effects_.InjectConnected() ? "inject start command failure" : "inject unavailable",
-             0, false, false, false);
+             0, false, RecordingFailure::Generic);
     }
     return outcome;
 }
@@ -176,14 +174,14 @@ void RecordingSession::Observe(const RecordingObservation& observation) {
     // endpoint.
     const bool needsInject = CapturesVideo(state_.pendingIntent);
     if (observation.failure != 0) {
-        Fail("recording failure", observation.failure, false, true, true);
+        Fail("recording failure", observation.failure, true, RecordingFailure::Integrity);
     } else if (ce::media_end::EndsRequest(ended, state_.requestedSince)) {
         EndByMedia(ce::media_end::ReasonName(ended.reason));
     } else if (state_.pendingIntent != RecordingStartIntent::Idle &&
                (!observation.mediaAvailable || (needsInject && !observation.injectAvailable))) {
-        Fail("required child exited before recording live", 0, false, true, false);
+        Fail("required child exited before recording live", 0, true, RecordingFailure::Generic);
     } else if (state_.observedLive && !observation.mediaAvailable) {
-        Fail("media process exited while recording live", 0, true, false, true);
+        Fail("media process exited while recording live", 0, false, RecordingFailure::MediaLost);
     }
 }
 

@@ -20,6 +20,14 @@ void Engine::StartRecovery(const char* reason) {
         recovery_.rerun = true;
         return;
     }
+    if (RecordingToFile()) {
+        // A repair reads and rewrites a whole file, usually on the drive the recording is going to.
+        if (!recovery_.deferred)
+            LogInfo("[RecordingRecovery] pass waits for the end of the recording (%s)", reason ? reason : "-");
+        recovery_.deferred = true;
+        return;
+    }
+    recovery_.deferred = false;
     recovery_.done.store(false, std::memory_order_relaxed);
     recovery_.cancel = 0;
     recovery_.results.clear();
@@ -40,6 +48,19 @@ void Engine::StartRecovery(const char* reason) {
     } catch (const std::exception& error) {
         LogError("[RecordingRecovery] the recovery thread could not start: %s", error.what());
     }
+}
+
+// A recording that is being written to a file, or is about to be started again after a crash.
+bool Engine::RecordingToFile() const {
+    if (!crashRestart_ && !recording_->Snapshot().requested)
+        return false;
+    const int32_t mode = crashRestart_ ? crashRestart_->mode : activeRecordingMode_;
+    return mode == CE_MODE_VIDEO || mode == CE_MODE_AUDIO_ONLY;
+}
+
+void Engine::RunDeferredRecovery() {
+    if (recovery_.deferred && !RecordingToFile())
+        StartRecovery("after the recording");
 }
 
 void Engine::CollectRecovery() {

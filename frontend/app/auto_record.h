@@ -12,6 +12,8 @@ namespace ce::frontend {
 // RECORDING_STATE `failure` of a recording-integrity failure (the value the runtime reports; `failure` 1 is a
 // generic failure). Only this one ends the script: it must not start recordings again.
 inline constexpr uint32_t kRecordingFailureIntegrity = 2;
+// The recording process crashed and the runtime starts the recording again itself.
+inline constexpr uint32_t kRecordingFailureRestarting = 3;
 
 // The `--auto-record=DELAY_MS,DURATION_MS` script of the app (llm-wiki/library/05), as a pure state
 // machine: events in, "what now" and "wake me at" out. It owns no thread, timer or runtime handle, so the
@@ -24,6 +26,8 @@ inline constexpr uint32_t kRecordingFailureIntegrity = 2;
 //  * a recording that ended by itself, or was stopped by hand, is started again at once (no failure);
 //  * a RECORDING_STATE event with failure == kRecordingFailureIntegrity ends the script without a shutdown.
 //    Other failures leave it running, as before, so the next event decides again;
+//  * with failure == kRecordingFailureRestarting the recording still counts as requested: the runtime starts it
+//    again, and a start from here would race with that and stop it;
 //  * STOPPING / STOPPED / FAILED end the script: nothing is toggled while the runtime shuts down.
 //
 // Commands are asynchronous, so the script never offers a second toggle while one is in flight. After an

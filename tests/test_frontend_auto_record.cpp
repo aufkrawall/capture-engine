@@ -11,6 +11,7 @@ namespace {
 
 using ce::frontend::AutoRecordScript;
 using ce::frontend::kRecordingFailureIntegrity;
+using ce::frontend::kRecordingFailureRestarting;
 using Step = AutoRecordScript::Step;
 constexpr uint32_t kForever = AutoRecordScript::kWaitForever;
 
@@ -169,6 +170,26 @@ TEST(FrontendAutoRecordTest, AGenericFailureOfALiveRecordingIsStartedAgainNotGiv
     EXPECT_FALSE(script.OnRecordingState(CE_RECORDING_IDLE, 1)) << "a generic failure is retried, not final";
     EXPECT_TRUE(script.Active());
     EXPECT_EQ(script.Poll(kStartDue + 20), Step::ToggleRecording);
+}
+
+// A toggle of its own would race with the runtime's restart and stop the new recording.
+TEST(FrontendAutoRecordTest, ARecordingTheRuntimeStartsAgainIsLeftAloneUntilItsEnd) {
+    AutoRecordScript script = ReadyScript();
+    StartRecording(script);
+    EXPECT_FALSE(script.OnRecordingState(CE_RECORDING_IDLE, kRecordingFailureRestarting));
+    EXPECT_EQ(script.Poll(kStartDue + 1), Step::None);
+    script.OnRecordingState(CE_RECORDING_STARTING, 0);
+    EXPECT_EQ(script.Poll(kStopDue - 1), Step::None);
+    EXPECT_EQ(script.Poll(kStopDue), Step::ToggleRecording);
+    EXPECT_TRUE(script.RecordingRequested());
+}
+
+TEST(FrontendAutoRecordTest, ARefusedRestartEndsTheScript) {
+    AutoRecordScript script = ReadyScript();
+    StartRecording(script);
+    script.OnRecordingState(CE_RECORDING_IDLE, kRecordingFailureRestarting);
+    EXPECT_TRUE(script.OnRecordingState(CE_RECORDING_IDLE, kRecordingFailureIntegrity));
+    EXPECT_FALSE(script.Active());
 }
 
 TEST(FrontendAutoRecordTest, RecordingRequestedFollowsTheLastRecordingState) {

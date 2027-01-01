@@ -23,8 +23,8 @@ public:
     virtual void OnRequestedChanged(bool requested) = 0;
     // A stop arrived while the start was still pending; media is finalizing asynchronously.
     virtual void OnFinalizing() = 0;
-    // The session ended on a recording failure; `integrity` = automation must not restart it.
-    virtual void OnFailed(bool integrity) = 0;
+    // The session ended on a recording failure. Once per failure, after the failed session was released.
+    virtual void OnFailed(ce::controller::RecordingFailure failure) = 0;
 };
 
 // The helpers' readiness as the engine sampled it for its HELPER events.
@@ -74,7 +74,7 @@ private:
     void Notice(ce::controller::RecordingNotice notice, const ce::controller::RecordingSnapshot& snapshot,
                 const char* reason, uint64_t elapsedMs, bool exact) override;
     void ClearMediaFailure(uint32_t failure, bool mediaGone) override;
-    void DisableAutomaticRecording() override;
+    void Failed(ce::controller::RecordingFailure failure) override;
 
     ce::controller::CommandOutcome RequestChildRecordingStop(ce::runtime::HostChild child, const char* childName,
                                                              const char* reason, uint32_t timeoutMs);

@@ -81,6 +81,9 @@ struct Admission {
 inline constexpr uint32_t kRecordingFailureGeneric = 1;
 // A recording-integrity failure: automation such as an auto-record script must not start again.
 inline constexpr uint32_t kRecordingFailureIntegrity = 2;
+// The media process crashed and the runtime starts the same recording again by itself: STARTING follows, or another
+// IDLE with one of the values above when that start is refused.
+inline constexpr uint32_t kRecordingFailureRestarting = 3;
 
 // The API 2.3 recording telemetry as the runtime measures it. 0 means "not measured": no recording is live, or no
 // part of the tree publishes that reading yet (llm-wiki/webui.md, item 8).

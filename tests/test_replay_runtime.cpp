@@ -82,7 +82,7 @@ struct ReplayEffects final : RecordingEffects {
         }
     }
     void ClearMediaFailure(uint32_t, bool) override {}
-    void DisableAutomaticRecording() override {}
+    void Failed(ce::controller::RecordingFailure) override {}
 };
 
 TEST(ReplaySessionTest, TheReplayIntentRunsTheVideoCapturePathAndNeverStreams) {
@@ -478,12 +478,17 @@ TEST(ReplayEngineTest, AFailedReplacementRecordingDoesNotResumeTheBuffer) {
     // The handoff replaces the buffer with a video recording, and that media helper dies while it records.
     ASSERT_EQ(runtime->Submit(Make(CommandKind::StartRecording, CE_MODE_VIDEO)).status, CE_OK);
     ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_LIVE, CE_MODE_VIDEO)));
+    // The crash is answered with one restart, and that start is refused.
+    engine.children->injectStartFails = true;
     {
         std::lock_guard<std::mutex> lock(engine.children->mutex);
         engine.children->present[HostChild::Media] = false;
     }
-    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_IDLE, CE_MODE_VIDEO)))
-        << "the lost media helper ended the recording on a failure";
+    ASSERT_TRUE(WaitFor(*runtime, [](const ce_event_t& e) {
+        return RecordingState(CE_RECORDING_IDLE, CE_MODE_VIDEO)(e) &&
+               e.data.recording.failure == kRecordingFailureIntegrity;
+    })) << "the lost media helper ended the recording on a failure";
+    engine.children->injectStartFails = false;
 
     // A later, unrelated recording ends: the failed replacement must not have left the resume armed.
     ASSERT_EQ(runtime->Submit(Make(CommandKind::StartRecording, CE_MODE_VIDEO)).status, CE_OK);

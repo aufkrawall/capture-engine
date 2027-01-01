@@ -293,6 +293,15 @@ with these changes:
   forwards to `DesktopOverlay`, the event queue and the frontend.
 - `DisableAutomaticRecording` → becomes a RECORDING_STATE event field (`failure` with an
   integrity class). The frontend's auto-record script stops itself on it.
+- **Restart after a media crash (2027-01-01).** `RecordingEffects::Failed(RecordingFailure)` is the last step of every
+  failed session. `MediaLost` (media gone while live, nothing reported) makes the engine plan a restart
+  (`PlanCrashRestart` / `RunCrashRestart`, `engine_recording.cpp`): it runs on the next tick, after the IDLE event, in
+  the same mode and through the client command path. `CrashRestartPolicy` allows 3 in a row; 10 minutes after the last
+  one a new row starts. Not restarted: streams, failures the media reported, media that ended the recording itself, a
+  crash before live. A restart that is refused or fails to start is not tried again. An armed replay-buffer resume
+  survives the restart.
+- **Repairs wait for a recording to a file**, video or audio (`RecordingToFile`, `engine_recovery.cpp`): a repair reads
+  and rewrites a whole file, usually on the same drive. Replay buffer and streams do not hold it back.
 - `PublishRecordingFailureOverlayNotification` stays (in-game notification via `InjectControl`).
 
 Public state mapping (from `RecordingSnapshot` + notices):

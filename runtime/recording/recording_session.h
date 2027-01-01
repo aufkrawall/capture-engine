@@ -35,6 +35,13 @@ struct RecordingObservation {
     bool injectAvailable = true;
 };
 
+// Why a session ended on a failure.
+enum class RecordingFailure : uint8_t {
+    Generic,    // it may be started again by anyone
+    Integrity,  // automation must not start it again
+    MediaLost,  // the media process was gone while the recording was live: a crash, nothing it reported itself
+};
+
 // Implementation/test transport and presentation seam. No renderer/config/codec dependencies.
 class RecordingEffects {
 public:
@@ -52,7 +59,8 @@ public:
     virtual void Notice(RecordingNotice notice, const RecordingSnapshot& snapshot, const char* reason,
                         uint64_t elapsedMs = 0, bool exact = false) = 0;
     virtual void ClearMediaFailure(uint32_t failure, bool mediaGone) = 0;
-    virtual void DisableAutomaticRecording() = 0;
+    // The last step of a failed session: ownership is already released.
+    virtual void Failed(RecordingFailure failure) = 0;
 };
 
 // All operations run on the controller thread. Media phase/finalization stay media-owned.
@@ -73,7 +81,7 @@ public:
 private:
     void ClearIntent(const char* reason);
     CommandOutcome StopChildEndpoints(const char* reason, uint32_t timeoutMs);
-    void Fail(const char* reason, uint32_t failure, bool mediaGone, bool stopChild, bool disableAutomatic);
+    void Fail(const char* reason, uint32_t failure, bool stopChild, RecordingFailure kind);
     void EndByMedia(const char* reason);
     RecordingEffects& effects_;
     RecordingSnapshot state_;
