@@ -200,11 +200,12 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD ul_reason_for_call,
                static_cast<unsigned long>(GetCurrentProcessId()), sizeof(void*) == 8 ? "x64" : "x86");
       {
         const auto& diagState = ce::hook_diag_isolate::State();
-        if (diagState.mask != ce::hook_diag_isolate::kNone || diagState.unknownTokenCount != 0) {
-          EarlyLog("HookDiagIsolate: active for '%s' mask=0x%X (%s) source=%s unknownTokens=%u%s%s", fileName,
-                   diagState.mask, ce::hook_diag_isolate::FormatMask(diagState.mask).c_str(),
+        if (diagState.mask != ce::hook_diag_isolate::kNone || diagState.unknownTokenCount != 0 ||
+            diagState.malformedLineCount != 0) {
+          EarlyLog("HookDiagIsolate: active for '%s' mask=0x%X (%s) source=%s unknownTokens=%u malformedLines=%u%s%s",
+                   fileName, diagState.mask, ce::hook_diag_isolate::FormatMask(diagState.mask).c_str(),
                    diagState.source[0] ? diagState.source : "unknown", diagState.unknownTokenCount,
-                   diagState.firstUnknownToken[0] ? " firstUnknown=" : "",
+                   diagState.malformedLineCount, diagState.firstUnknownToken[0] ? " firstUnknown=" : "",
                    diagState.firstUnknownToken[0] ? diagState.firstUnknownToken : "");
         }
       }

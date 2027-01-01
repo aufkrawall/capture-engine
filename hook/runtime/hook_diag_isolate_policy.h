@@ -34,6 +34,7 @@ struct ParseResult {
     uint32_t mask = kNone;
     uint32_t matchedLines = 0;
     uint32_t unknownTokenCount = 0;
+    uint32_t malformedLineCount = 0;
     char firstUnknownToken[48] = {};
 };
 
@@ -82,6 +83,25 @@ inline bool IsTokenSeparator(char ch) {
     return ch == ',' || ch == ';' || ch == '|' || static_cast<unsigned char>(ch) <= ' ';
 }
 
+inline bool HasExecutableToken(std::string_view line) {
+    size_t pos = 0;
+    while (pos < line.size()) {
+        while (pos < line.size() && IsTokenSeparator(line[pos])) {
+            ++pos;
+        }
+        size_t end = pos;
+        while (end < line.size() && !IsTokenSeparator(line[end])) {
+            ++end;
+        }
+        const std::string_view token = line.substr(pos, end - pos);
+        if (token.size() >= 4 && EqualsIgnoreCaseAscii(token.substr(token.size() - 4), ".exe")) {
+            return true;
+        }
+        pos = end;
+    }
+    return false;
+}
+
 inline uint32_t ParseSingleToken(std::string_view token, bool& recognized) {
     recognized = true;
     if (EqualsIgnoreCaseAscii(token, "none") || EqualsIgnoreCaseAscii(token, "off") || token == "0") {
@@ -121,23 +141,31 @@ inline uint32_t ParseSingleToken(std::string_view token, bool& recognized) {
     return kNone;
 }
 
-inline size_t FindProcessSeparatorColon(std::string_view line) {
-    // Ignore colons inside quotes (e.g. "E:\Games\Dead Space.exe": safe_probe)
-    // and an unquoted Windows drive-letter colon (e.g. E:\Games\Dead Space.exe: safe_probe).
-    char quote = '\0';
+inline size_t FindProcessSeparatorColon(std::string_view line, bool& malformed) {
+    malformed = false;
+    // Quotes enclose a selector only when they are its first character. An apostrophe in an
+    // unquoted name (Tom Clancy's Game.exe) is literal and must not hide the separator.
+    if (!line.empty() && (line.front() == '"' || line.front() == '\'')) {
+        const char quote = line.front();
+        const size_t closingQuote = line.find(quote, 1);
+        if (closingQuote == std::string_view::npos) {
+            malformed = true;
+            return std::string_view::npos;
+        }
+        size_t colon = closingQuote + 1;
+        while (colon < line.size() && static_cast<unsigned char>(line[colon]) <= ' ') {
+            ++colon;
+        }
+        if (colon == line.size() || line[colon] != ':') {
+            malformed = true;
+            return std::string_view::npos;
+        }
+        return colon;
+    }
+
+    // Ignore an unquoted Windows drive-letter colon (E:\Games\Dead Space.exe: safe_probe).
     for (size_t i = 0; i < line.size(); ++i) {
-        const char ch = line[i];
-        if (quote != '\0') {
-            if (ch == quote) {
-                quote = '\0';
-            }
-            continue;
-        }
-        if (ch == '"' || ch == '\'') {
-            quote = ch;
-            continue;
-        }
-        if (ch == ':') {
+        if (line[i] == ':') {
             if (i == 1 && std::isalpha(static_cast<unsigned char>(line[0]))) {
                 continue;
             }
@@ -162,7 +190,8 @@ inline bool ProcessMatchesSelector(std::string_view selector, std::string_view p
 // Parses a diagnostic hook-isolation specification from `CE_HOOK_ISOLATE` or
 // `hook_diag_isolate.txt`. Each non-empty, non-`#` line is either `<flags>` or
 // `<process.exe>: <flags>`, with flags separated by commas, semicolons, pipes
-// or whitespace. Matching lines OR their masks together.
+// or whitespace. Matching lines OR their masks together. Malformed scoped
+// lines are rejected and counted rather than parsed as global flags.
 inline ParseResult ParseSpecification(std::string_view text, std::string_view processName) {
     ParseResult result;
     // Strip optional UTF-8 BOM produced by Windows editors such as Notepad.
@@ -193,7 +222,12 @@ inline ParseResult ParseSpecification(std::string_view text, std::string_view pr
         }
 
         std::string_view flagsText = line;
-        const size_t colon = detail::FindProcessSeparatorColon(line);
+        bool malformed = false;
+        const size_t colon = detail::FindProcessSeparatorColon(line, malformed);
+        if (malformed || (colon == std::string_view::npos && detail::HasExecutableToken(line))) {
+            ++result.malformedLineCount;
+            continue;
+        }
         if (colon != std::string_view::npos) {
             const std::string_view selector = line.substr(0, colon);
             if (!detail::ProcessMatchesSelector(selector, processName)) {

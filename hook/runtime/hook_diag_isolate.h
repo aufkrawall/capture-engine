@@ -16,6 +16,7 @@ namespace ce::hook_diag_isolate {
 struct DiagnosticState {
     uint32_t mask = kNone;
     uint32_t unknownTokenCount = 0;
+    uint32_t malformedLineCount = 0;
     char firstUnknownToken[48] = {};
     char source[32] = {};
 };
@@ -82,6 +83,7 @@ inline void StoreState(const ParseResult& parsed, const char* sourceLabel) {
     g_DiagnosticState = {};
     g_DiagnosticState.mask = parsed.mask;
     g_DiagnosticState.unknownTokenCount = parsed.unknownTokenCount;
+    g_DiagnosticState.malformedLineCount = parsed.malformedLineCount;
     std::memcpy(g_DiagnosticState.firstUnknownToken, parsed.firstUnknownToken,
                 sizeof(g_DiagnosticState.firstUnknownToken));
     if (sourceLabel) {

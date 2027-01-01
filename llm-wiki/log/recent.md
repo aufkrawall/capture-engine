@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2027-01-01 - Release review slice C: graphics hook isolation and lifetime fixes
+
+- Streamline/FFX installation entry points now enforce `no_sl_ngx_hooks` themselves, covering delayed loads and periodic
+  retries. The isolation parser treats quotes as enclosing syntax only at a selector's start and rejects malformed scoped
+  lines instead of applying them globally.
+
 ### 2027-01-01 - Driver crash ended a 2.5 h recording; the game stayed unrecordable (tester, RTX 5090, 0.1.7896)
 
 - Session `itsab2`: AV1 NVENC, 4K 225 fps, `split_encode_mode=3` (3 strips), HotS inject, Blender in the background.

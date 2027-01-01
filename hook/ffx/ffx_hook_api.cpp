@@ -1,5 +1,6 @@
 #include "ffx_hook_internal.h"
 #include "common/logging/log_meter.h"
+#include "hook/runtime/hook_diag_isolate.h"
 
 namespace FFXHook {
 void* GetPresentCallbackBridgeKey(void* ffx_hook_context) {
@@ -9,6 +10,9 @@ void* GetPresentCallbackBridgeKey(void* ffx_hook_context) {
 
 namespace FFXHook {
 void RegisterDynamicHooks() {
+    if (ce::hook_diag_isolate::SkipStreamlineNgxHooks()) {
+        return;
+    }
     ffx_hook_RegisterDynamicHooksOnce();
 }
 }
@@ -21,6 +25,10 @@ bool InstallBridgeOnTrackedContexts(void* swapChain) {
 
 namespace FFXHook {
 void Init() {
+    // Module-load notifications and the DX12 render-loop retry both come here.
+    if (ce::hook_diag_isolate::SkipStreamlineNgxHooks()) {
+        return;
+    }
     std::lock_guard<std::mutex> lock(ffx_hook_g_InitMutex);
 
     static int s_initCallCount = 0;

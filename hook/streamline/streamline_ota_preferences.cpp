@@ -46,6 +46,7 @@
 #include <atomic>
 
 #include "hook/runtime/hook_common.h"
+#include "hook/runtime/hook_diag_isolate.h"
 #include "common/graphics/ngx_ota_policy.h"
 #include "hook/ngx/ngx_ota_runtime.h"
 #include "streamline_api_generation.h"
@@ -158,6 +159,10 @@ uint64_t ForwardSlInit2x(void* target, const void* preferences, uint64_t sdkVers
 }
 
 void InstallSlInitRouteIfConfigured() {
+    // Delayed loads and the monitor retry this entry point, so isolation belongs here too.
+    if (ce::hook_diag_isolate::SkipStreamlineNgxHooks()) {
+        return;
+    }
     // Nothing to install when no profile asks for it.
     if (!ce::ngx_ota::ShouldClearStreamlineOtaPreferences(ce::ngx_ota::CurrentMode())) {
         return;
