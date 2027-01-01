@@ -271,7 +271,7 @@ TEST(InjectFrameRingIngestTest, ASkipThatEndedAfterIngestionMovedPastIsReturnedB
 
 // It ended inside the completion, after the slot was returned (valid cleared) and before the acknowledgement prefix
 // was published: the slot still names it and holds nothing. The scan must neither count nor complete it again, and
-// the next completion publishes the prefix.
+// it publishes the completed prefix itself - no later completion is needed to advance readIndex.
 TEST(InjectFrameRingIngestTest, AConsumerThatEndedAfterReturningASlotHoldsNothing) {
     auto ring = std::make_unique<FrameRingBuffer>();
     Publish(*ring, 0);
@@ -283,10 +283,55 @@ TEST(InjectFrameRingIngestTest, AConsumerThatEndedAfterReturningASlotHoldsNothin
     ring->slots[0].valid.store(0, std::memory_order_release);
     EXPECT_EQ(ce::ReleaseSlotsOfEndedConsumers(*ring, [](uint32_t pid) { return pid != kMedia; }).released, 0u)
         << "a returned slot holds nothing, whatever name it still carries";
-    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), 0u);
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), 1u)
+        << "the scan publishes the completed prefix itself";
     Consumer next(*ring, kNextMedia);
     ce::InjectFrameRingLease frame = next.cursor.Take();
     frame.Reset();
     EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), 2u);
+    EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+}
+
+// The last published frame, whose consumer ended inside its completion: the slot is returned but the prefix was
+// never published, and no later completion comes - the layer waits for readIndex == writeIndex before it produces
+// further frames, and with ingestIndex == writeIndex the next start has nothing to discard. The scan must publish
+// the completed prefix on its own.
+TEST(InjectFrameRingIngestTest, AnEndedCompletionOfTheLastFrameIsPublishedByTheScanAlone) {
+    auto ring = std::make_unique<FrameRingBuffer>();
+    Publish(*ring, 0);
+    Consumer crashed(*ring);
+    ce::InjectFrameRingLease held = crashed.cursor.Take();  // ingestIndex == writeIndex == 1 from here on
+    held.Abandon();  // its process is gone: nothing returns the lease
+    // The completion's own store landed before the process ended; the publication loop never ran.
+    ring->slots[0].valid.store(0, std::memory_order_release);
+    ASSERT_EQ(ring->readIndex.load(std::memory_order_acquire), 0u);
+    const auto ended = ce::ReleaseSlotsOfEndedConsumers(*ring, [](uint32_t pid) { return pid != kMedia; });
+    EXPECT_EQ(ended.released, 0u) << "the returned slot holds nothing, whatever name it still carries";
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), 1u);
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), ring->writeIndex.load(std::memory_order_acquire));
+    EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+    uint32_t discarded = 0;
+    EXPECT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(*ring, discarded));
+    EXPECT_EQ(discarded, 0u) << "ingestIndex == writeIndex: the next start has nothing to discard";
+}
+
+// A recording start that ended inside its discard: ingestion already stood at writeIndex and the slots the run had
+// not reached are still valid behind it - one named by a consumer that ended before ingesting it, the others
+// unnamed. The scan returns both kinds, so readIndex reaches writeIndex and the layer's generation wait ends.
+TEST(InjectFrameRingIngestTest, AScanReturnsWhatARunThatEndedInsideItsDiscardLeftBehindIngestion) {
+    auto ring = std::make_unique<FrameRingBuffer>();
+    Publish(*ring, 0);
+    Publish(*ring, 1);
+    Publish(*ring, 2);
+    ring->slots[0].consumerPid.store(kMedia, std::memory_order_release);  // named, never ingested
+    ring->ingestIndex.store(3, std::memory_order_release);  // the discard's ingestion store landed; its loop did not
+    const auto ended = ce::ReleaseSlotsOfEndedConsumers(*ring, [](uint32_t pid) { return pid != kMedia; });
+    EXPECT_EQ(ended.pid, kMedia);
+    EXPECT_EQ(ended.released, 1u) << "only the named slot has an owner to attribute";
+    EXPECT_EQ(ring->slots[0].valid.load(std::memory_order_acquire), 0u);
+    EXPECT_EQ(ring->slots[1].valid.load(std::memory_order_acquire), 0u)
+        << "unnamed behind ingestion: nothing live holds it";
+    EXPECT_EQ(ring->slots[2].valid.load(std::memory_order_acquire), 0u);
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), 3u);
     EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
 }

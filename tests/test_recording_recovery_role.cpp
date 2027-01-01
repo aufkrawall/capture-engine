@@ -94,8 +94,11 @@ TEST_F(RecordingRecoveryRoleTest, ACancelStopsBeforeTheNextFileAndKeepsItsEntry)
 
 // The walk used to announce a repair for every staging file that existed - whether its writer still held it or not -
 // and never for a file a spool would recreate. The commencement signal now comes from the recovery implementation,
-// which the role hands the pass's callback to.
-TEST(RecordingRecoveryRoleTest, TheCommencementSignalComesFromTheRecoveryImplementation) {
+// which the role hands the pass's callback to. That forwarding needs a loaded mediaengine.dll, which unit tests
+// cannot provide, so the wiring is pinned here at source level; the signal's behavior is tested where it fires
+// (test_recording_recovery.cpp, test_recording_recovery_failures.cpp). A suite of its own: GoogleTest rejects
+// different fixture classes within one suite.
+TEST(RecordingRecoveryRoleSourceTest, TheCommencementSignalComesFromTheRecoveryImplementation) {
     const std::string source = ce::test_source::ReadLogicalSource(
         std::filesystem::current_path() / "captureengine" / "media" / "recording_recovery_role.cpp");
     ASSERT_FALSE(source.empty());

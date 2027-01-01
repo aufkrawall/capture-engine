@@ -523,8 +523,19 @@ RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
     }
 
     bool replayedFinalizedSpool = false;
+    // The commencement signal fires exactly once: from the spool replay when one applies (before its copy, which can
+    // take minutes), otherwise at the repair of the established content below.
+    bool commencementSignalled = false;
+    const auto signalCommencement = [&repairing, &commencementSignalled]() {
+        if (commencementSignalled)
+            return;
+        commencementSignalled = true;
+        if (repairing)
+            repairing();
+    };
     // Always asked: only the attempt to open the spool tells "there is none" from "nobody can say now".
-    const ce::mux::SpoolReplayResult replay = ce::mux::ReplaySpoolForStaging(staging, spoolDirectory, cancel);
+    const ce::mux::SpoolReplayResult replay =
+        ce::mux::ReplaySpoolForStaging(staging, spoolDirectory, cancel, {}, signalCommencement);
     switch (replay.outcome) {
         case ce::mux::SpoolReplayOutcome::kTargetBusy:
             report.outcome = RecoveryOutcome::kWriterAlive;
@@ -595,9 +606,8 @@ RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
             static_cast<long long>(size.QuadPart));
     // The repair commences here: the writer is gone and the content to repair is established, whether the staging
     // file was there or this run recreated it from its spool. Files still held by their writer, missing ones and
-    // unreadable ones returned above, never reach this signal.
-    if (repairing)
-        repairing();
+    // unreadable ones returned above, never reach this signal. A spool replay signaled it already, before its copy.
+    signalCommencement();
     std::vector<StreamPlan> plans;
     int64_t commonEndUs = 0;
     std::string planDetail;

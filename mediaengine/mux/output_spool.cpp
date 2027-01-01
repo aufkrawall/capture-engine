@@ -162,7 +162,8 @@ const char* SpoolFolderProblem(const std::filesystem::path& folder) {
 }
 
 SpoolReplayResult ReplaySpool(const std::filesystem::path& stagingPath, const SpoolPlace& place,
-                              const volatile long* cancel, const std::function<void()>& onProgress) {
+                              const volatile long* cancel, const std::function<void()>& onProgress,
+                              const std::function<void()>& onCommencement) {
     const std::filesystem::path& spoolPath = place.path;
     SpoolReplayResult result;
     const auto end = [&result](SpoolReplayOutcome outcome, std::string detail = {}) {
@@ -241,6 +242,10 @@ SpoolReplayResult ReplaySpool(const std::filesystem::path& stagingPath, const Sp
     const uint64_t currentTargetSize = static_cast<uint64_t>(targetSizeLi.QuadPart);
     if (currentTargetSize < header.baseFileSize)
         return end(SpoolReplayOutcome::kCorruptSpool, "target file shorter than spool base offset");
+    // The replay commences here: the writer is gone (the exclusive open succeeded) and the spool is readable, and
+    // what follows modifies the target. The copy behind it can take minutes, so the commencement signal precedes it.
+    if (onCommencement)
+        onCommencement();
     if (currentTargetSize > header.baseFileSize && !file_io::SetFileSize(target.h, header.baseFileSize))
         return end(SpoolReplayOutcome::kTargetUnreachable, "target base truncate failed");
 
@@ -404,8 +409,10 @@ void RemoveSpoolForStaging(const std::filesystem::path& stagingPath, const std::
 
 SpoolReplayResult ReplaySpoolForStaging(const std::filesystem::path& stagingPath,
                                         const std::filesystem::path& spoolDirectory, const volatile long* cancel,
-                                        const std::function<void()>& onProgress) {
-    SpoolReplayResult result = ReplaySpool(stagingPath, LocateSpool(stagingPath, spoolDirectory), cancel, onProgress);
+                                        const std::function<void()>& onProgress,
+                                        const std::function<void()>& onCommencement) {
+    SpoolReplayResult result =
+        ReplaySpool(stagingPath, LocateSpool(stagingPath, spoolDirectory), cancel, onProgress, onCommencement);
     if (result.outcome == SpoolReplayOutcome::kReplayed)
         RemoveSpoolForStaging(stagingPath, spoolDirectory);
     return result;

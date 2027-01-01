@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -265,6 +266,35 @@ TEST_F(RecordingRecoveryFailureTest, ASpoolOnlyRepairSignalsItsCommencement) {
         ce::media::RecoverInterruptedRecording(staging, nullptr, SpoolDirectory(), {}, [&] { ++announced; });
     ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
     EXPECT_EQ(announced, 1);
+    std::filesystem::remove(report.output);
+}
+
+// The commencement signal precedes the spool's own writes: a replay whose copy runs for minutes announces before
+// the first byte reaches the destination, not after it - and exactly once, though both the replay and the repair
+// behind it could signal.
+TEST_F(RecordingRecoveryFailureTest, ASpoolReplaySignalsCommencementBeforeItsWritesReachTheTarget) {
+    std::string skip;
+    const Bytes recording = Crashed(L"mkv", {{"pcm_s16le", 3.0}}, &skip);
+    if (!skip.empty())
+        GTEST_SKIP() << skip;
+    ASSERT_FALSE(recording.empty());
+    const std::filesystem::path staging = Save({}, L"mkv");
+    std::filesystem::remove(staging);  // the staging file is gone; only the spool holds the recording
+    WriteSpool(staging, 0, recording, {});
+    uintmax_t sizeAtSignal = std::numeric_limits<uintmax_t>::max();
+    int announced = 0;
+    const RecoveryReport report = ce::media::RecoverInterruptedRecording(
+        staging, nullptr, SpoolDirectory(), {},
+        [&] {
+            ++announced;
+            std::error_code ec;
+            const uintmax_t size = std::filesystem::file_size(staging, ec);
+            sizeAtSignal = ec ? 0 : size;  // not created yet counts as empty
+        });
+    ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+    EXPECT_EQ(announced, 1);
+    EXPECT_EQ(sizeAtSignal, 0u)
+        << "the signal precedes the spool's writes: nothing of the recording is in the target yet";
     std::filesystem::remove(report.output);
 }
 

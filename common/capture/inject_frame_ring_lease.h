@@ -8,6 +8,21 @@
 
 namespace ce {
 
+// Publishes the longest contiguous completed prefix of the ring, up to `limit`: writeIndex for a completion,
+// ingestIndex for recovery, which must never let readIndex pass ingestion. Bounded and safe beside every other
+// cursor movement: the compare_exchange re-reads the cursor, a slot is cleared only before it is published past, and
+// the producer reuses no slot below readIndex. A valid slot stops the scan, so no live lease is ever passed.
+inline void AdvanceCompletedInjectFrameRingPrefix(FrameRingBuffer& ring, uint32_t limit) noexcept {
+    for (uint32_t attempts = 0; attempts < static_cast<uint32_t>(FRAME_RING_SIZE); ++attempts) {
+        uint32_t current = ring.readIndex.load(std::memory_order_acquire);
+        if (current == limit || ring.slots[current % FRAME_RING_SIZE].valid.load(std::memory_order_acquire) != 0) {
+            break;
+        }
+        ring.readIndex.compare_exchange_weak(current, current + 1, std::memory_order_release,
+                                             std::memory_order_acquire);
+    }
+}
+
 // Marks one metadata slot complete, then publishes only the longest contiguous
 // completed prefix. Frames are selected asynchronously by the encoder, so a
 // later frame may finish before an earlier one; publishing readIndex directly
@@ -15,9 +30,10 @@ namespace ce {
 // that the encoder still owns.
 //
 // Completion is a single store to `valid`. A consumer that ends anywhere inside it leaves either a slot that still
-// names it (ReleaseSlotsOfEndedConsumers returns that) or a returned slot whose stale name the scan ignores, because
-// it reclaims only slots that are still valid. The name comes off when the scan returns the slot, when the next Take
-// or Skip reuses it, or when DiscardUnreadInjectFrameRingSlots discards it.
+// names it (ReleaseSlotsOfEndedConsumers returns that), a returned slot whose stale name the scan ignores because it
+// reclaims only slots that are still valid, or - ending between the store and the prefix publication - an invalid
+// slot at the head, which the scan's own prefix advancement publishes. The name comes off when the scan returns the
+// slot, when the next Take or Skip reuses it, or when DiscardUnreadInjectFrameRingSlots discards it.
 inline void CompleteInjectFrameRingSlot(FrameRingBuffer& ring, uint32_t ringIndex) noexcept {
     const uint32_t readIndex = ring.readIndex.load(std::memory_order_acquire);
     const uint32_t writeIndex = ring.writeIndex.load(std::memory_order_acquire);
@@ -28,16 +44,7 @@ inline void CompleteInjectFrameRingSlot(FrameRingBuffer& ring, uint32_t ringInde
     }
 
     ring.slots[ringIndex % FRAME_RING_SIZE].valid.store(0, std::memory_order_release);
-
-    for (uint32_t attempts = 0; attempts < static_cast<uint32_t>(FRAME_RING_SIZE); ++attempts) {
-        uint32_t current = ring.readIndex.load(std::memory_order_acquire);
-        const uint32_t published = ring.writeIndex.load(std::memory_order_acquire);
-        if (current == published || ring.slots[current % FRAME_RING_SIZE].valid.load(std::memory_order_acquire) != 0) {
-            break;
-        }
-        ring.readIndex.compare_exchange_weak(current, current + 1, std::memory_order_release,
-                                             std::memory_order_acquire);
-    }
+    AdvanceCompletedInjectFrameRingPrefix(ring, writeIndex);
 }
 
 struct EndedConsumerSlots {
@@ -48,19 +55,28 @@ struct EndedConsumerSlots {
 // Returns the slots of a consumer that ended while it held them: a media process that crashed, or one that abandoned a
 // GPU read it could not finish. Nobody else can, and the producer neither reuses nor replaces its textures before. The
 // reads themselves ended with the process. Slots behind ingestIndex only: the next consumer's start discards the rest,
-// and readIndex must not pass ingestion. Safe beside a running consumer and producer: whoever takes the dead process's
-// name off a slot is the only one to complete it, and the slot cannot be published again before that.
+// and readIndex must not pass ingestion. Safe beside a running consumer and producer: the producer writes no slot
+// behind ingestIndex, and a live consumer's slot always names it (below), so returning a valid unnamed slot here
+// touches no live lease.
 //
-// Take and Skip stamp consumerPid before they advance ingestIndex, so a slot in this window that is still valid always
-// names the consumer to ask about. A returned slot keeps its owner's name until the slot is reused or discarded; it
-// holds nothing, so the scan leaves it alone.
+// Take and Skip stamp consumerPid before they advance ingestIndex, so a slot in this window that is still valid and
+// held names the consumer to ask about. A valid slot without a name can only be left over from a run that ended
+// between taking a name off and returning the slot (this scan, a completion, or a discard that already moved
+// ingestion past it); the scan returns those too, with no owner left to attribute. A returned slot keeps its owner's
+// name until the slot is reused or discarded; it holds nothing, so the scan leaves it alone.
 template <typename IsAlive>
 EndedConsumerSlots ReleaseSlotsOfEndedConsumers(FrameRingBuffer& ring, IsAlive&& isAlive) {
     EndedConsumerSlots ended;
-    const uint32_t readIndex = ring.readIndex.load(std::memory_order_acquire);
-    const uint32_t ingested = ring.ingestIndex.load(std::memory_order_acquire) - readIndex;
-    if (ingested > static_cast<uint32_t>(FRAME_RING_SIZE))
+    const uint32_t ingestIndex = ring.ingestIndex.load(std::memory_order_acquire);
+    uint32_t readIndex = ring.readIndex.load(std::memory_order_acquire);
+    if (static_cast<uint32_t>(ingestIndex - readIndex) > static_cast<uint32_t>(FRAME_RING_SIZE))
         return ended;
+    // A completion that ended between clearing its slot and publishing the prefix leaves an invalid slot at the head
+    // that the scan below skips; publish the completed prefix first, bounded by ingestion. Only already-invalid slots
+    // advance and a valid one stops the scan, so no live lease is passed.
+    AdvanceCompletedInjectFrameRingPrefix(ring, ingestIndex);
+    readIndex = ring.readIndex.load(std::memory_order_acquire);
+    const uint32_t ingested = ingestIndex - readIndex;
     uint32_t alivePid = 0;  // one consumer holds most slots: ask the system about it once
     for (uint32_t offset = 0; offset < ingested; ++offset) {
         const uint32_t index = readIndex + offset;
@@ -69,7 +85,13 @@ EndedConsumerSlots ReleaseSlotsOfEndedConsumers(FrameRingBuffer& ring, IsAlive&&
             continue;  // returned already; the name it still carries holds nothing
         std::atomic<uint32_t>& holder = slot.consumerPid;
         uint32_t pid = holder.load(std::memory_order_acquire);
-        if (pid == 0 || pid == alivePid)
+        if (pid == 0) {
+            // Valid and unnamed behind ingestion: no live consumer holds it, so a run ended between taking the name
+            // off and returning the slot. Return it; no owner is left to attribute.
+            CompleteInjectFrameRingSlot(ring, index);
+            continue;
+        }
+        if (pid == alivePid)
             continue;
         if (pid != ended.pid && isAlive(pid)) {
             alivePid = pid;
@@ -100,14 +122,18 @@ inline bool DiscardUnreadInjectFrameRingSlots(FrameRingBuffer& ring, uint32_t& d
         return false;
     }
 
+    // Ingestion moves first: a completion publishes readIndex towards writeIndex, and a run that ended between the
+    // slot completions and this store would leave readIndex past ingestIndex, which every later recording start
+    // rejects. With ingestion already at writeIndex readIndex can never pass it; a run that ends mid-way leaves
+    // valid slots behind ingestion, which the ended-consumer scan returns (ReleaseSlotsOfEndedConsumers).
+    ring.ingestIndex.store(writeIndex, std::memory_order_release);
     for (uint32_t index = ingestIndex; index != writeIndex; ++index) {
         // Never acquired here; take off any name a consumer that ended before ingesting it left. Complete no longer
-        // clears names, and the ended-consumer scan looks behind ingestIndex only.
+        // clears names; the scan beside this run returns what it finds, by owner where a name is left.
         ring.slots[index % FRAME_RING_SIZE].consumerPid.store(0, std::memory_order_relaxed);
         CompleteInjectFrameRingSlot(ring, index);
         ++discarded;
     }
-    ring.ingestIndex.store(writeIndex, std::memory_order_release);
     return true;
 }
 

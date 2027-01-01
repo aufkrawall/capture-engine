@@ -65,11 +65,15 @@ struct SpoolReplayResult {
     std::string detail;
 };
 
-// Applies a local .spool file onto `stagingPath` and removes the .spool file when replay succeeds.
+// Applies a local .spool file onto `stagingPath` and removes the .spool file when replay succeeds. `onCommencement`
+// (optional) is called once, on the calling thread, when the replay has established that it applies the spool - the
+// target is exclusively open and the spool header is valid - and is about to modify the target: before the copy,
+// which can take minutes.
 SpoolReplayResult ReplaySpoolForStaging(const std::filesystem::path& stagingPath,
                                         const std::filesystem::path& spoolDirectory = {},
                                         const volatile long* cancel = nullptr,
-                                        const std::function<void()>& onProgress = {});
+                                        const std::function<void()>& onProgress = {},
+                                        const std::function<void()>& onCommencement = {});
 
 // A run of writes that follow each other in the destination.
 struct SpoolBatch {

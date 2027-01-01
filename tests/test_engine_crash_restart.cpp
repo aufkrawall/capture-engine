@@ -270,7 +270,8 @@ TEST(EngineCrashRestartTest, ARestartWhoseReplacementDiesBeforeLiveIsTerminal) {
 
 // Arms the harness hook that drops the media process on the engine thread and then submits `command` in the window
 // between the crash being processed and the next tick running the planned restart. The submitted request id lands in
-// the returned probe; the hook's captures own themselves, so it stays safe while the runtime shuts down.
+// the returned probe; the hook holds the script weakly, so the script is not kept alive by its own callback, and a
+// hook copied out for a late Service call no-ops once the harness is gone.
 struct RestartWindowProbe {
     std::atomic<uint64_t> request{0};
 };
@@ -279,19 +280,23 @@ std::shared_ptr<RestartWindowProbe> SubmitInTheRestartWindow(ReplayEngine& engin
     auto probe = std::make_shared<RestartWindowProbe>();
     const auto script = engine.children;
     Runtime* rt = &runtime;
+    const std::weak_ptr<ReplayScript> weakScript = script;
     {
         std::lock_guard<std::mutex> lock(script->mutex);
-        script->afterService = [script, rt, command, probe]() {
+        script->afterService = [weakScript, rt, command, probe]() {
+            const auto live = weakScript.lock();
+            if (!live)
+                return;
             if (probe->request.load() != 0)
                 return;
             bool submit = false;
             {
-                std::lock_guard<std::mutex> lock(script->mutex);
-                const auto it = script->present.find(HostChild::Media);
-                const bool mediaDown = it != script->present.end() && !it->second;
+                std::lock_guard<std::mutex> lock(live->mutex);
+                const auto it = live->present.find(HostChild::Media);
+                const bool mediaDown = it != live->present.end() && !it->second;
                 if (!mediaDown) {
                     // First firing: drop the media process. The next tick's sample processes the crash.
-                    script->present[HostChild::Media] = false;
+                    live->present[HostChild::Media] = false;
                     return;
                 }
                 submit = true;  // the crash was processed in this tick's sample, before this hook ran
