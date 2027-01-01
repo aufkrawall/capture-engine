@@ -440,6 +440,106 @@ def should_package_outputs(
     return not tests_only and not no_build and not sanitize and not isolated_root and not skip_package
 
 
+# --- Confined-run deferral support -----------------------------------------------------------------
+# Review round 2 (lint ceiling): moved here from build_common.py / build_project.py /
+# build_cli.py to keep every fragment under the 800-line ceiling. build.py execs all
+# fragments in ONE shared namespace before main() runs, so the textual location is
+# irrelevant at runtime; the call sites stay in build_project.py (compile_project) and
+# build_cli.py (both sanitizer parent paths, end of main).
+
+# Confinement markers set by agent harnesses and other sandboxes. Confined runs cannot
+# complete environment-dependent checks (registry writes etc.), so a failed test phase
+# defers instead of aborting when the run would package a setup installer: the build
+# continues, an installer is still produced in build/packages, and the gate still exits
+# nonzero. Runs that produce no setup artifact keep the immediate failure exit.
+CONFINED_ENV_MARKERS = ("RR_SANDBOXED", "CE_CONFINED")
+DEFERRED_TEST_FAILURE = False
+# Dedicated exit code for a sanitizer regression child whose only failure was a
+# confined test phase. The child's isolated stage packages nothing, so it aborts
+# immediately with this code instead of 1; the parent gate maps it to deferral
+# (handle_sanitizer_pass_status below) instead of aborting before packaging.
+# 75 = EX_TEMPFAIL (temporary failure - re-run unconfined). Top-level deferred gates
+# still exit 1 (build_cli end of main).
+DEFERRED_TEST_FAILURE_EXIT_CODE = 75
+
+
+def is_confined_environment() -> bool:
+    for marker in CONFINED_ENV_MARKERS:
+        value = os.environ.get(marker, "")
+        if value and value.lower() not in ("0", "false", "no"):
+            return True
+    return False
+
+
+def defer_or_abort_test_phase_failure(*, packaging_eligible: bool, sanitizer_regression_child: bool) -> None:
+    """Handle a failed test phase; returns only when the failure is deferred.
+
+    Unconfined runs abort with exit 1 exactly like before. Confined runs defer (set
+    DEFERRED_TEST_FAILURE and keep building) only when the run would actually package
+    a setup installer; confined runs that produce no setup artifact keep the old
+    immediate abort - exit 1 for direct runs, or the dedicated
+    DEFERRED_TEST_FAILURE_EXIT_CODE for the sanitizer regression child so the parent
+    gate can tell a confined test-phase failure apart from a compilation failure and
+    defer instead of aborting before packaging (review round 1, findings 1+2).
+    """
+    if not is_confined_environment():
+        sys.exit(1)
+    if packaging_eligible:
+        global DEFERRED_TEST_FAILURE
+        DEFERRED_TEST_FAILURE = True
+        log("WARNING: test phase failed in a confined environment; continuing the build so an")
+        log("installer is still produced in build/packages. The gate still exits nonzero;")
+        log("validate with a full unconfined gate run before shipping the installer.")
+        return
+    if sanitizer_regression_child:
+        global VERIFICATION_FINAL_EXIT_CODE
+        VERIFICATION_FINAL_EXIT_CODE = DEFERRED_TEST_FAILURE_EXIT_CODE
+        sys.exit(DEFERRED_TEST_FAILURE_EXIT_CODE)
+    sys.exit(1)
+
+
+def handle_sanitizer_pass_status(status: str, packaging_eligible: bool) -> None:
+    """Map a sanitizer regression pass status onto the gate's deferral decision.
+
+    Called from both parent paths (sequential and concurrent) in build_cli. "deferred"
+    means the isolated child's only failure was a confined test phase (it exited with
+    DEFERRED_TEST_FAILURE_EXIT_CODE): defer like a parent-side confined test failure
+    when this run would package a setup installer, otherwise abort like any other
+    sanitizer failure (nothing would be produced anyway). Any other status needs no
+    action here - real failures raise inside run_sanitizer_regression_pass.
+    (Review round 1, finding 1.)
+    """
+    if status != "deferred":
+        return
+    global DEFERRED_TEST_FAILURE
+    if packaging_eligible:
+        DEFERRED_TEST_FAILURE = True
+        log("WARNING: sanitizer validation deferred (confined test phase in the isolated child);")
+        log("continuing to packaging. The gate still exits nonzero; validate with a full unconfined gate run.")
+        return
+    log("ERROR: sanitizer validation failed in a confined environment and this run produces no setup installer.")
+    sys.exit(1)
+
+
+def finalize_deferred_gate_result() -> None:
+    """Log the deferred gate result honestly and exit 1 (build_cli end of main, review round 1 finding 2).
+
+    The installer claim is conditional on the actual setup artifact existing - a
+    deferred run whose packaging was excluded or produced no setup executable must
+    not claim one. The gate exits 1 in all deferred cases.
+    """
+    global VERIFICATION_FINAL_EXIT_CODE
+    setup_artifact = os.path.join(PACKAGE_OUTPUT_DIR, versioned_package_name(SETUP_PACKAGE_NAME))
+    if os.path.isfile(setup_artifact):
+        log("Gate result: FAILED (test phase failed in a confined environment). An installer was")
+        log(f"still produced at {setup_artifact} for testing; run a full unconfined gate before shipping.")
+    else:
+        log("Gate result: FAILED (test phase failed in a confined environment). No setup installer was")
+        log("produced (packaging did not run or produced no setup artifact); run a full unconfined gate run.")
+    VERIFICATION_FINAL_EXIT_CODE = 1
+    sys.exit(VERIFICATION_FINAL_EXIT_CODE)
+
+
 def sanitizer_stage_outputs() -> List[str]:
     capture_dir = os.path.join(SANITIZER_STAGE_ROOT, "installed", "captureengine")
     return [
@@ -518,8 +618,15 @@ def sanitizer_regression_command(ccache_flag: bool, jobs: Optional[int] = None) 
     return cmd
 
 
-def run_sanitizer_regression_pass(ccache_flag: bool, jobs: Optional[int] = None) -> None:
-    """Run a second validation pass with ASan/UBSan + unit tests."""
+def run_sanitizer_regression_pass(ccache_flag: bool, jobs: Optional[int] = None) -> str:
+    """Run a second validation pass with ASan/UBSan + unit tests.
+
+    Returns "passed" on success and "deferred" when the child's only failure was a
+    confined test phase (the child aborts with DEFERRED_TEST_FAILURE_EXIT_CODE because
+    its isolated stage packages nothing); the caller maps "deferred" onto the gate's
+    deferral decision (handle_sanitizer_pass_status below, called from build_cli).
+    Raises RuntimeError for any other child failure, exactly like before (review round 1, finding 1).
+    """
     cmd = sanitizer_regression_command(ccache_flag, jobs)
 
     log("=== Running sanitizer regression cadence pass ===")
@@ -534,6 +641,22 @@ def run_sanitizer_regression_pass(ccache_flag: bool, jobs: Optional[int] = None)
     child_env["CE_ISOLATED_BUILD_ROOT"] = SANITIZER_STAGE_ROOT
     result = run_logged_subprocess(cmd, cwd=PROJECT_ROOT, env=child_env)
     elapsed = time.time() - sanitizer_start
+    if result.returncode == DEFERRED_TEST_FAILURE_EXIT_CODE:
+        # The child's only failure was a confined test phase: it aborted immediately
+        # with the dedicated code because its isolated stage packages nothing. Report
+        # it as deferred (the failure stays recorded) and let the parent gate map it
+        # onto its own deferral decision instead of aborting before packaging.
+        log(
+            "WARNING: sanitizer child test phase failed in a confined environment "
+            f"(exit code {result.returncode}); reporting it as deferred so the parent gate can continue."
+        )
+        record_verification_step(
+            "sanitize_regression",
+            "deferred",
+            duration_seconds=elapsed,
+            details={"exit_code": result.returncode, "confined_test_failure": True},
+        )
+        return "deferred"
     if result.returncode != 0:
         log(f"ERROR: Sanitizer regression pass failed (exit code {result.returncode})")
         record_verification_step(
@@ -550,3 +673,4 @@ def run_sanitizer_regression_pass(ccache_flag: bool, jobs: Optional[int] = None)
         record_verification_artifact("sanitize_regression_detail_log", sanitizer_detail_log)
     record_sanitizer_stage_success()
     record_verification_step("sanitize_regression", "passed", duration_seconds=elapsed)
+    return "passed"

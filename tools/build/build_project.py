@@ -214,6 +214,7 @@ def compile_project(
     release_jobs_callback=None,
     rerun_flow_tests=False,
     full_flow_post_process=False,
+    sanitizer_regression_child=False,
 ):
     ensure_dirs()
     remove_obsolete_process_loopback_helper_artifacts()
@@ -612,7 +613,19 @@ def compile_project(
     )
     if should_run_tests and not run_test_phase(env, test_exe, flow_test_exe, gtest_filter, run_python_tools,
                                                rerun_flow_tests, full_flow_post_process):
-        sys.exit(1)
+        # Review round 1: defer only when this run would package a setup installer
+        # (Windows); excluded runs keep the immediate abort (dedicated code for the child).
+        defer_or_abort_test_phase_failure(
+            packaging_eligible=should_package_outputs(
+                tests_only=tests_only,
+                no_build=False,  # compile_project is never invoked for --no-build runs
+                sanitize=env.get("CE_SANITIZE") == "1",
+                isolated_root=bool(ISOLATED_BUILD_ROOT),
+                skip_package=env.get("CE_SKIP_PACKAGE") == "1",
+            )
+            and IS_WINDOWS,
+            sanitizer_regression_child=sanitizer_regression_child,
+        )
 
     # 5. CaptureEngine (x64 only for now)
     log("Compiling CaptureEngine x64...")

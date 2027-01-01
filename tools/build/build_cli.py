@@ -154,6 +154,7 @@ def main():
     apply_workspace_temp_environment()
 
     global DETAIL_LOG_FILE, LOG_FILE, VERIFICATION_FINAL_EXIT_CODE, CONCISE_OUTPUT, VERBOSE_COMMANDS, LIFE_SIGN
+    global DEFERRED_TEST_FAILURE
 
     args = sys.argv[1:]
     hold_machine_build_lock(args)
@@ -578,6 +579,18 @@ def main():
         if sanitizer_future is not None and sanitizer_future.done():
             env["CE_BUILD_JOBS"] = str(total_jobs)
 
+    # Packaging eligibility for the confined-deferral decision (review round 1,
+    # findings 1+2): computed once here so the sanitizer parent paths and the
+    # packaging schedule below agree. Deferral additionally requires a Windows host
+    # (only Windows assembles the setup executable - see package_build_outputs).
+    package_outputs_eligible = should_package_outputs(
+        tests_only=tests_only_flag,
+        no_build=no_build_flag,
+        sanitize=sanitize_flag,
+        isolated_root=bool(ISOLATED_BUILD_ROOT),
+        skip_package=env.get("CE_SKIP_PACKAGE") == "1",
+    )
+
     if sanitize_regression_flag and not sanitize_regression_child:
         if sanitize_flag:
             log("Sanitizer regression cadence requested in sanitizer mode; skipping nested pass")
@@ -614,10 +627,11 @@ def main():
                 )
             else:
                 try:
-                    run_sanitizer_regression_pass(ccache_flag=ccache_flag)
+                    sanitizer_status = run_sanitizer_regression_pass(ccache_flag=ccache_flag)
                 except RuntimeError as error:
                     log(f"ERROR: {error}")
                     sys.exit(1)
+                handle_sanitizer_pass_status(sanitizer_status, package_outputs_eligible and IS_WINDOWS)
 
     build_start = time.time()
     if no_build_flag:
@@ -653,6 +667,7 @@ def main():
             # verify_flag also covers --verify-runtime and a resumed verification, which sys.argv does not show.
             rerun_flow_tests=verify_flag or FLOW_TEST_RERUN_FLAG in sys.argv,
             full_flow_post_process=verify_flag,
+            sanitizer_regression_child=sanitize_regression_child,
         )
     record_verification_step(
         "build",
@@ -671,10 +686,10 @@ def main():
     )
     if sanitizer_future is not None:
         try:
-            sanitizer_future.result()
+            sanitizer_status = sanitizer_future.result()
             record_verification_step(
                 "verification_parallelism",
-                "passed",
+                "passed" if sanitizer_status == "passed" else sanitizer_status,
                 details={
                     "product_jobs": parallel_product_jobs,
                     "sanitizer_jobs": parallel_sanitizer_jobs,
@@ -690,6 +705,7 @@ def main():
                 env.pop("CE_BUILD_JOBS", None)
             else:
                 env["CE_BUILD_JOBS"] = original_job_setting
+        handle_sanitizer_pass_status(sanitizer_status, package_outputs_eligible and IS_WINDOWS)
 
     # Publish the database before advisory lint so clang-tidy sees this build's
     # exact compiler, flags, and sources. The atexit hook still preserves a
@@ -717,13 +733,7 @@ def main():
     # so the packaged binaries are final.
     package_executor = None
     package_future = None
-    if should_package_outputs(
-        tests_only=tests_only_flag,
-        no_build=no_build_flag,
-        sanitize=sanitize_flag,
-        isolated_root=bool(ISOLATED_BUILD_ROOT),
-        skip_package=env.get("CE_SKIP_PACKAGE") == "1",
-    ):
+    if package_outputs_eligible:
         package_executor = ThreadPoolExecutor(max_workers=1)
         package_future = package_executor.submit(package_build_outputs, portable_archives_flag)
 
@@ -760,6 +770,8 @@ def main():
         ensure_debug_logging()
         run_integration_tests(env, full_matrix=full_integration_flag)
 
+    if DEFERRED_TEST_FAILURE:
+        finalize_deferred_gate_result()
     VERIFICATION_FINAL_EXIT_CODE = 0
 
 
