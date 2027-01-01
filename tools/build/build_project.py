@@ -202,33 +202,6 @@ def run_test_phase(
     return unit_ok and flow_ok
 
 
-def defer_or_abort_test_phase_failure(*, packaging_eligible: bool, sanitizer_regression_child: bool) -> None:
-    """Handle a failed test phase; returns only when the failure is deferred.
-
-    Unconfined runs abort with exit 1 exactly like before. Confined runs defer (set
-    DEFERRED_TEST_FAILURE and keep building) only when the run would actually package
-    a setup installer; confined runs that produce no setup artifact keep the old
-    immediate abort - exit 1 for direct runs, or the dedicated
-    DEFERRED_TEST_FAILURE_EXIT_CODE for the sanitizer regression child so the parent
-    gate can tell a confined test-phase failure apart from a compilation failure and
-    defer instead of aborting before packaging (review round 1, findings 1+2).
-    """
-    if not is_confined_environment():
-        sys.exit(1)
-    if packaging_eligible:
-        global DEFERRED_TEST_FAILURE
-        DEFERRED_TEST_FAILURE = True
-        log("WARNING: test phase failed in a confined environment; continuing the build so an")
-        log("installer is still produced in build/packages. The gate still exits nonzero;")
-        log("validate with a full unconfined gate run before shipping the installer.")
-        return
-    if sanitizer_regression_child:
-        global VERIFICATION_FINAL_EXIT_CODE
-        VERIFICATION_FINAL_EXIT_CODE = DEFERRED_TEST_FAILURE_EXIT_CODE
-        sys.exit(DEFERRED_TEST_FAILURE_EXIT_CODE)
-    sys.exit(1)
-
-
 def compile_project(
     env,
     clang_bin,
@@ -640,10 +613,8 @@ def compile_project(
     )
     if should_run_tests and not run_test_phase(env, test_exe, flow_test_exe, gtest_filter, run_python_tools,
                                                rerun_flow_tests, full_flow_post_process):
-        # Review round 1: defer only when this run would actually package a setup
-        # installer (full product run on Windows); confined runs that produce no setup
-        # artifact keep the old immediate abort - with the dedicated exit code for the
-        # sanitizer regression child so the parent gate can defer instead of aborting.
+        # Review round 1: defer only when this run would package a setup installer
+        # (Windows); excluded runs keep the immediate abort (dedicated code for the child).
         defer_or_abort_test_phase_failure(
             packaging_eligible=should_package_outputs(
                 tests_only=tests_only,

@@ -440,31 +440,6 @@ _VERIFICATION_RECORD_LOCK = threading.Lock()
 VERIFICATION_FINAL_EXIT_CODE = 0
 VERIFICATION_ATEXIT_REGISTERED = False
 VERIFICATION_FINALIZED = False
-# Confinement markers set by agent harnesses and other sandboxes. Confined runs cannot
-# complete environment-dependent checks (registry writes etc.), so a failed test phase
-# defers instead of aborting when the run would package a setup installer: the build
-# continues, an installer is still produced in build/packages, and the gate still exits
-# nonzero (see build_project.py / build_cli.py). Runs that produce no setup artifact
-# keep the immediate failure exit.
-CONFINED_ENV_MARKERS = ("RR_SANDBOXED", "CE_CONFINED")
-DEFERRED_TEST_FAILURE = False
-# Dedicated exit code for a sanitizer regression child whose only failure was a
-# confined test phase. The child's isolated stage packages nothing, so it aborts
-# immediately with this code instead of 1; the parent gate maps it to deferral
-# (build_cli.handle_sanitizer_pass_status) instead of aborting before packaging.
-# 75 = EX_TEMPFAIL (temporary failure - re-run unconfined). Top-level deferred gates
-# still exit 1 (build_cli end of main).
-DEFERRED_TEST_FAILURE_EXIT_CODE = 75
-
-
-def is_confined_environment() -> bool:
-    for marker in CONFINED_ENV_MARKERS:
-        value = os.environ.get(marker, "")
-        if value and value.lower() not in ("0", "false", "no"):
-            return True
-    return False
-
-
 WORKSPACE_TEMP_DIR = os.path.join(ISOLATED_BUILD_ROOT, "tmp") if ISOLATED_BUILD_ROOT else os.path.join(BUILD_DIR, "tmp")
 # Machine-wide and location-independent (tools/clang_tidy_cache.PathAliases), so the
 # release runner reuses results the developer tree already computed for identical inputs.

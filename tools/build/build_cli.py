@@ -144,48 +144,6 @@ Output & Diagnostics:
     print(help_text)
 
 
-def handle_sanitizer_pass_status(status: str, packaging_eligible: bool) -> None:
-    """Map a sanitizer regression pass status onto the gate's deferral decision.
-
-    Called from both parent paths (sequential and concurrent). "deferred" means the
-    isolated child's only failure was a confined test phase (it exited with
-    DEFERRED_TEST_FAILURE_EXIT_CODE): defer like a parent-side confined test failure
-    when this run would package a setup installer, otherwise abort like any other
-    sanitizer failure (nothing would be produced anyway). Any other status needs no
-    action here - real failures raise inside run_sanitizer_regression_pass.
-    (Review round 1, finding 1.)
-    """
-    if status != "deferred":
-        return
-    global DEFERRED_TEST_FAILURE
-    if packaging_eligible:
-        DEFERRED_TEST_FAILURE = True
-        log("WARNING: sanitizer validation deferred (confined test phase in the isolated child);")
-        log("continuing to packaging. The gate still exits nonzero; validate with a full unconfined gate run.")
-        return
-    log("ERROR: sanitizer validation failed in a confined environment and this run produces no setup installer.")
-    sys.exit(1)
-
-
-def finalize_deferred_gate_result() -> None:
-    """Log the deferred gate result honestly and exit 1 (end of main, review round 1 finding 2).
-
-    The installer claim is conditional on the actual setup artifact existing - a
-    deferred run whose packaging was excluded or produced no setup executable must
-    not claim one. The gate exits 1 in all deferred cases.
-    """
-    global VERIFICATION_FINAL_EXIT_CODE
-    setup_artifact = os.path.join(PACKAGE_OUTPUT_DIR, versioned_package_name(SETUP_PACKAGE_NAME))
-    if os.path.isfile(setup_artifact):
-        log("Gate result: FAILED (test phase failed in a confined environment). An installer was")
-        log(f"still produced at {setup_artifact} for testing; run a full unconfined gate before shipping.")
-    else:
-        log("Gate result: FAILED (test phase failed in a confined environment). No setup installer was")
-        log("produced (packaging did not run or produced no setup artifact); run a full unconfined gate run.")
-    VERIFICATION_FINAL_EXIT_CODE = 1
-    sys.exit(VERIFICATION_FINAL_EXIT_CODE)
-
-
 def main():
     if "--help" in sys.argv or "-h" in sys.argv:
         print_help()
