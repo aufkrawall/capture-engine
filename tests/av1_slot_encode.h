@@ -114,10 +114,11 @@ inline std::string EncodeSlots(const std::vector<int>& content, bool showExistin
         frame->pict_type = AV_PICTURE_TYPE_NONE;
         if (showExisting)
             session.BeforeSend(ctx, session.PrepareSubmit(frame));
-        if (avcodec_send_frame(ctx, frame) < 0)
+        const int sendResult = avcodec_send_frame(ctx, frame);
+        if (sendResult < 0)
             error = "send_frame failed at slot " + std::to_string(slot);
         if (showExisting)
-            session.AfterSend(ctx);
+            session.AfterSend(ctx, sendResult >= 0);
         ++out->encoderFrames;
         if (showExisting)
             session.NoteRepeatCacheHoldsLastSubmit();

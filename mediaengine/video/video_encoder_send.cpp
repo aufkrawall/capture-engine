@@ -127,8 +127,8 @@ bool VideoEncoder::SendFrameNow(AVFrame* frame, const ce::media::Av1SubmitRates&
         ret = timedSend();
         retries++;
     }
-    av1Repeats.AfterSend(codecCtx);
     const bool success = ret >= 0;
+    av1Repeats.AfterSend(codecCtx, success);
     if (ret == AVERROR(EAGAIN)) {
         DLL_Log("[VideoEncoder] %s send_frame remained EAGAIN after %d drain attempts", label, retries);
     } else if (ret < 0) {

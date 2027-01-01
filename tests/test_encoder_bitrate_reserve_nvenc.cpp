@@ -4,6 +4,7 @@
 #include <d3d11.h>
 
 #include <algorithm>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
@@ -40,14 +41,26 @@ constexpr double kMaximum = 8e6;
 
 // FFmpeg registering an NVENC codec says nothing about this GPU: on a machine without the codec's support the
 // recording below would fail its hardware assertions instead of skipping. The picture-order tests probe the same
-// way, by opening the encoder. nullptr when it opens, else why it is unavailable.
+// way, by opening the encoder. nullptr when it opens, else why it is confirmed unavailable. An unexpected
+// initialization error fails the test here, with FFmpeg's answer as the diagnostics, instead of skipping.
+// FFmpeg reports unsupported devices, params, codecs and capabilities as AVERROR(ENOSYS); "No capable devices
+// found" comes back as AVERROR_EXTERNAL with that log line, so the probe listens to the log as well.
+std::string g_nvencProbeLog;
+void NvencProbeLogCallback(void*, int, const char* fmt, va_list vl) {
+    char line[1024];
+    vsnprintf(line, sizeof(line), fmt, vl);
+    g_nvencProbeLog += line;
+}
+
 const char* NvencEncoderUnavailable(const char* name) {
     const AVCodec* codec = avcodec_find_encoder_by_name(name);
     if (!codec)
         return "not built";
     AVCodecContext* context = avcodec_alloc_context3(codec);
-    if (!context)
-        return "out of memory";
+    if (!context) {
+        ADD_FAILURE() << name << ": avcodec_alloc_context3 failed (out of memory) - that is not an unavailable GPU";
+        return "probe could not run";
+    }
     context->width = static_cast<int>(kWidth);
     context->height = static_cast<int>(kHeight);
     context->time_base = {1, kFps};
@@ -56,9 +69,24 @@ const char* NvencEncoderUnavailable(const char* name) {
     context->bit_rate = 4'000'000;
     context->rc_max_rate = 8'000'000;
     context->gop_size = kFps;
+    g_nvencProbeLog.clear();
+    av_log_set_callback(&NvencProbeLogCallback);
     const int opened = avcodec_open2(context, codec, nullptr);
+    av_log_set_callback(&av_log_default_callback);
+    const std::string log = g_nvencProbeLog;
+    g_nvencProbeLog.clear();
     avcodec_free_context(&context);
-    return opened >= 0 ? nullptr : "unavailable on this GPU";
+    if (opened >= 0)
+        return nullptr;
+    if (opened == AVERROR(ENOSYS))
+        return "unsupported on this GPU";
+    if (log.find("No capable devices found") != std::string::npos)
+        return "no capable GPU found";
+    char error[AV_ERROR_MAX_STRING_SIZE];
+    av_strerror(opened, error, sizeof(error));
+    ADD_FAILURE() << name << ": avcodec_open2 failed unexpectedly (" << opened << ": " << error
+                  << ") - that is not an unavailable GPU. FFmpeg said: " << log;
+    return "probe error";
 }
 
 struct Pictures {

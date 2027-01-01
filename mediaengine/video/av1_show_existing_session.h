@@ -52,7 +52,13 @@ struct Av1ShowExistingInputs {
 struct Av1SubmitRates {
     int64_t bitRate = 0;
     int64_t maxRate = 0;
-    bool operator==(const Av1SubmitRates&) const = default;
+    // These rates embed a reduced byte share. Not part of the comparison: it says how the rates were derived, and
+    // submits with equal rates are interchangeable for the encoder. Published as ByteShareReduced() once the
+    // encoder thread confirms the send applied them.
+    bool carriesReducedShare = false;
+    bool operator==(const Av1SubmitRates& other) const {
+        return bitRate == other.bitRate && maxRate == other.maxRate;
+    }
 };
 
 // nullptr when the session may use show-existing repeats, else a stable reason.
@@ -77,9 +83,10 @@ public:
     // Every frame handed to the encoder, before the hand-off: predicts or
     // forces its keyframe and returns the rates it is to be encoded with.
     Av1SubmitRates PrepareSubmit(AVFrame* frame);
-    // On the encoder's thread, around the send of a prepared frame.
+    // On the encoder's thread, around the send of a prepared frame. `sent` when the send reached the encoder:
+    // only then did FFmpeg run the reconfiguration whose outcome the failure counter reports.
     void BeforeSend(AVCodecContext* context, const Av1SubmitRates& rates);
-    void AfterSend(AVCodecContext* context);
+    void AfterSend(AVCodecContext* context, bool sent);
     // Between the two: asks for a new start of the rate control when `frame` is
     // a keyframe and the savings would outgrow the reserve.
     void BoundSavings(AVCodecContext* context, const AVFrame* frame);
@@ -117,9 +124,10 @@ public:
     bool FollowsByteShare() const {
         return byteShareWorks_.load(std::memory_order_relaxed);
     }
-    // Sticky: a reduced share really went to the encoder with a keyframe's rates, not only was requested. The
-    // recording manifest marks the encoder settings as changed by this, so a stop before the next keyframe (which
-    // applies nothing) leaves it clear.
+    // Sticky: a reduced share really went to the encoder - confirmed on the encoder thread when the send carrying
+    // the reduced rates was accepted, not when it was requested or handed over. The recording manifest marks the
+    // encoder settings as changed by this, so a stop before the next keyframe (which applies nothing) leaves it
+    // clear.
     bool ByteShareReduced() const {
         return byteShareReduced_.load(std::memory_order_acquire);
     }
@@ -162,6 +170,7 @@ private:
     // Encoder's thread: what the context held before the last change, and the
     // rates NVENC refused, which frames handed over earlier may still carry.
     bool ratesChanged_ = false;
+    bool reducedSharePending_ = false;  // the outstanding change embeds a reduced byte share
     Av1SubmitRates acceptedRates_;
     Av1SubmitRates rejectedRates_;
     int64_t reconfigureFailuresSeen_ = 0;

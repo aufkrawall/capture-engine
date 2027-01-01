@@ -69,3 +69,41 @@ index d546056..05cd13b 100644
      { "weighted_pred","Enable weighted prediction",         OFFSET(weighted_pred),AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
  #ifdef NVENC_HAVE_AV1_HGOP_SUPPORT
      { "b_ref_mode",   "Use B frames as references",         OFFSET(b_ref_mode),   AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, NV_ENC_BFRAME_REF_MODE_HIERARCHICAL, VE, .unit = "b_ref_mode" },
+diff --git a/libavcodec/nvenc_h264.c b/libavcodec/nvenc_h264.c
+index 2142491..07e427f 100644
+--- a/libavcodec/nvenc_h264.c
++++ b/libavcodec/nvenc_h264.c
+@@ -128,6 +128,14 @@ static const AVOption options[] = {
+                                                             OFFSET(qp_cb_offset), AV_OPT_TYPE_INT,   { .i64 = 0 }, -12, 12, VE },
+     { "qp_cr_offset", "Quantization parameter offset for cr channel",
+                                                             OFFSET(qp_cr_offset), AV_OPT_TYPE_INT,   { .i64 = 0 }, -12, 12, VE },
++    { "idr_free_bitrate_change", "Apply bitrate changes without forcing an IDR when the GPU supports dynamic bitrate",
++                                                            OFFSET(idr_free_bitrate_change), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
++    { "dyn_bitrate_supported", "Set at open: the GPU applies bitrate changes without reinitialization",
++                                                            OFFSET(dyn_bitrate_supported), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 1, VE | AV_OPT_FLAG_READONLY },
++    { "bitrate_reconfigs", "Bitrate reconfigurations NVENC applied",
++                                                            OFFSET(bitrate_reconfigs), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
++    { "bitrate_reconfig_failures", "Bitrate reconfigurations NVENC rejected",
++                                                            OFFSET(bitrate_reconfig_failures), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
+     { "qmin",         "Specifies the minimum QP used for rate control",
+                                                             OFFSET(qmin),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "qmax",         "Specifies the maximum QP used for rate control",
+diff --git a/libavcodec/nvenc_hevc.c b/libavcodec/nvenc_hevc.c
+index 32e3fbd..f9efeca 100644
+--- a/libavcodec/nvenc_hevc.c
++++ b/libavcodec/nvenc_hevc.c
+@@ -123,6 +123,14 @@ static const AVOption options[] = {
+                                                             OFFSET(qp_cb_offset), AV_OPT_TYPE_INT,   { .i64 = 0 }, -12, 12, VE },
+     { "qp_cr_offset", "Quantization parameter offset for cr channel",
+                                                             OFFSET(qp_cr_offset), AV_OPT_TYPE_INT,   { .i64 = 0 }, -12, 12, VE },
++    { "idr_free_bitrate_change", "Apply bitrate changes without forcing an IDR when the GPU supports dynamic bitrate",
++                                                            OFFSET(idr_free_bitrate_change), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
++    { "dyn_bitrate_supported", "Set at open: the GPU applies bitrate changes without reinitialization",
++                                                            OFFSET(dyn_bitrate_supported), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 1, VE | AV_OPT_FLAG_READONLY },
++    { "bitrate_reconfigs", "Bitrate reconfigurations NVENC applied",
++                                                            OFFSET(bitrate_reconfigs), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
++    { "bitrate_reconfig_failures", "Bitrate reconfigurations NVENC rejected",
++                                                            OFFSET(bitrate_reconfig_failures), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
+     { "qmin",         "Specifies the minimum QP used for rate control",
+                                                             OFFSET(qmin),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "qmax",         "Specifies the maximum QP used for rate control",

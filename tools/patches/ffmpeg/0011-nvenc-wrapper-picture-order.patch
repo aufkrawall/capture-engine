@@ -600,7 +600,7 @@ index eae0342..b48bfe0 100644
                                                              OFFSET(qp_delta_map), AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
      { "qp_delta_map_frames", "Frames submitted with a QP delta map",
 diff --git a/libavcodec/nvenc_h264.c b/libavcodec/nvenc_h264.c
-index 763d193..05d2877 100644
+index a3675ae..5f7c44b 100644
 --- a/libavcodec/nvenc_h264.c
 +++ b/libavcodec/nvenc_h264.c
 @@ -132,6 +132,10 @@ static const AVOption options[] = {
@@ -615,7 +615,7 @@ index 763d193..05d2877 100644
                                                              OFFSET(qp_delta_map), AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
      { "qp_delta_map_frames", "Frames submitted with a QP delta map",
 diff --git a/libavcodec/nvenc_hevc.c b/libavcodec/nvenc_hevc.c
-index 25358a1..49ca664 100644
+index d507e20..6d2bbf1 100644
 --- a/libavcodec/nvenc_hevc.c
 +++ b/libavcodec/nvenc_hevc.c
 @@ -127,6 +127,10 @@ static const AVOption options[] = {

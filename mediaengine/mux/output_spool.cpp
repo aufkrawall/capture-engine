@@ -218,12 +218,13 @@ SpoolReplayResult ReplaySpool(const std::filesystem::path& stagingPath, const Sp
     constexpr uint64_t kMaxFileOffset = static_cast<uint64_t>(std::numeric_limits<LONGLONG>::max());
     if (header.baseFileSize > kMaxFileOffset || header.logicalFileSize > kMaxFileOffset)
         return end(SpoolReplayOutcome::kCorruptSpool, "header file size out of signed 64-bit range");
-    // A damaged header can name its first record beyond the end of the file: no record would be replayed, and
+    // A damaged header can name its first record at or beyond the end of the file: no record would be replayed, and
     // truncating the target to the base would destroy what it holds. Only a spool that was just created still starts
-    // its first record beyond its own end - the header alone, not one record written yet.
-    if (headerV2.firstRecord > spoolFileSize &&
+    // its first record beyond its own end - the header alone, not one record written yet. Version 1 stores no first
+    // record; its records start right behind the header, which a header-only spool ends at, so it keeps passing.
+    if (header.version == 2 && headerV2.firstRecord >= spoolFileSize &&
         !(headerV2.firstRecord == kFirstRecordOffset && spoolFileSize == sizeof(SpoolFileHeaderV2)))
-        return end(SpoolReplayOutcome::kCorruptSpool, "first record beyond end of spool");
+        return end(SpoolReplayOutcome::kCorruptSpool, "first record at or beyond end of spool");
 
     HandleGuard target{CreateFileW(stagingPath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
                                    header.baseFileSize == 0 ? OPEN_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,

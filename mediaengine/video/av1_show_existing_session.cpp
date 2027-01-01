@@ -145,6 +145,7 @@ void Av1ShowExistingSession::Start(AVCodecContext* context, uint32_t pipelineDep
     StartReserve(context);
     reconfigureFailuresSeen_ = ReadNvencInt(context, "bitrate_reconfig_failures", 0);
     ratesChanged_ = false;
+    reducedSharePending_ = false;
     acceptedRates_ = {context->bit_rate, context->rc_max_rate};
     configuredRates_ = acceptedRates_;
     byteShare_ = 1.0;
@@ -242,22 +243,33 @@ void Av1ShowExistingSession::BeforeSend(AVCodecContext* context, const Av1Submit
     context->bit_rate = next.bitRate;
     context->rc_max_rate = next.maxRate;
     ratesChanged_ = true;
+    reducedSharePending_ = rates.carriesReducedShare;
 }
 
-void Av1ShowExistingSession::AfterSend(AVCodecContext* context) {
+void Av1ShowExistingSession::AfterSend(AVCodecContext* context, bool sent) {
     if (!ratesChanged_)
         return;
+    if (!sent) {
+        // The frame never reached the encoder, so FFmpeg ran no reconfiguration: the context still holds rates
+        // NVENC has not taken, and their outcome stays outstanding for the next send that reaches the encoder.
+        return;
+    }
     ratesChanged_ = false;
     const Av1SubmitRates applied{context->bit_rate, context->rc_max_rate};
     const int64_t failures = ReadNvencInt(context, "bitrate_reconfig_failures", reconfigureFailuresSeen_);
     if (failures <= reconfigureFailuresSeen_) {
         acceptedRates_ = applied;
+        // Confirmed: the rates this send carried reached NVENC.
+        if (reducedSharePending_)
+            byteShareReduced_.store(true, std::memory_order_release);
+        reducedSharePending_ = false;
         return;
     }
     reconfigureFailuresSeen_ = failures;
     rejectedRates_ = applied;
     context->bit_rate = acceptedRates_.bitRate;
     context->rc_max_rate = acceptedRates_.maxRate;
+    reducedSharePending_ = false;
     rejections_.fetch_add(1, std::memory_order_acq_rel);
     // NVENC refused a rate change: bitrate-following cannot work in this session. The CFR budget must shed frames
     // instead of waiting for reductions that never come.
@@ -309,9 +321,6 @@ Av1SubmitRates Av1ShowExistingSession::RatesForSubmit(bool key) {
         const auto log = byteShareLog_.Observe(byteShare_ < appliedByteShare_ ? 1 : 2, GetTickCount64());
         appliedByteShare_ = byteShare_;
         byteShareUsed_ = true;
-        // From this keyframe's send on, the reduction reaches NVENC; until it, a requested share applied nothing.
-        if (appliedByteShare_ < 1.0)
-            byteShareReduced_.store(true, std::memory_order_release);
         if (log) {
             DLL_Log("[VideoEncoder] bitrate x%.2f from this keyframe on (the writer is too slow for more)%s",
                     appliedByteShare_, ce::log_meter::SuppressedNote(log.suppressed).c_str());
@@ -324,7 +333,9 @@ Av1SubmitRates Av1ShowExistingSession::RatesForSubmit(bool key) {
     const auto scaled = [this](int64_t rate) {
         return static_cast<int64_t>(static_cast<double>(rate) * appliedByteShare_);
     };
-    return {scaled(base.bitRate), scaled(base.maxRate)};
+    // The reduced share rides with these rates until the encoder thread confirms the send applied them (AfterSend);
+    // until then a requested share has reached nothing.
+    return {scaled(base.bitRate), scaled(base.maxRate), appliedByteShare_ < 1.0};
 }
 
 void Av1ShowExistingSession::OnSubmitDropped(int64_t pts) {

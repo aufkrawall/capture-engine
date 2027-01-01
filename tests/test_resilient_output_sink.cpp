@@ -98,6 +98,42 @@ protected:
         return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     }
 
+    // A v2 spool with one record of `payload` at target offset `base`, as the live writer leaves it: the 40-byte
+    // header, then the record at the 64 KiB first-record offset. Returns the spool file size.
+    uint64_t WriteOneRecordV2Spool(const std::string& payload, uint64_t base) {
+        const auto spoolPath = ce::mux::SpoolPathForStaging(staging_, options_.spoolDirectory);
+        std::filesystem::create_directories(spoolPath.parent_path());
+        struct Header {
+            uint32_t magic;
+            uint32_t version;
+            uint64_t baseFileSize;
+            uint64_t logicalFileSize;
+            uint32_t finalized;
+            uint32_t reserved;
+            uint64_t firstRecord;
+        } header{0x4C505343u, 2u, base, base + payload.size(), 1u, 0u, 64ull * 1024ull};
+        struct Record {
+            uint32_t magic;
+            uint32_t payloadBytes;
+            uint64_t targetOffset;
+        } record{0x524C5053u, static_cast<uint32_t>(payload.size()), base};
+        std::ofstream out(spoolPath, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(&header), sizeof(header));
+        out.seekp(64 * 1024);
+        out.write(reinterpret_cast<const char*>(&record), sizeof(record));
+        out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+        out.close();
+        return std::filesystem::file_size(spoolPath);
+    }
+
+    // Damages the first-record field of a v2 spool header (behind the 32-byte common header).
+    void PatchSpoolFirstRecord(uint64_t firstRecord) {
+        const auto spoolPath = ce::mux::SpoolPathForStaging(staging_, options_.spoolDirectory);
+        std::fstream file(spoolPath, std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(32);
+        file.write(reinterpret_cast<const char*>(&firstRecord), sizeof(firstRecord));
+    }
+
     static constexpr char kPayload[] = "recording tail and trailer";
     std::filesystem::path directory_;
     std::filesystem::path staging_;
@@ -336,6 +372,82 @@ TEST_F(ResilientOutputSinkTest, OnlyAnUnfinalizedCrashSpoolCanEndWithAPartialRec
     EXPECT_EQ(ce::mux::ReplaySpoolForStaging(staging_, options_.spoolDirectory).outcome,
               ce::mux::SpoolReplayOutcome::kReplayed);
     EXPECT_FALSE(std::filesystem::exists(spoolPath));
+}
+
+// A damaged v2 header that names its first record exactly at the end of the spool: no record would be replayed, so
+// the replay must refuse before it truncates the destination - the spool is the only copy of what follows the base.
+TEST_F(ResilientOutputSinkTest, ReplayRefusesAV2SpoolWhoseFirstRecordIsExactlyAtItsEnd) {
+    UnblockTarget();
+    const std::string original = "KEEP-ORIGINAL-CONTENT";
+    { std::ofstream target(staging_, std::ios::binary | std::ios::trunc); target << original; }
+    const uint64_t spoolSize = WriteOneRecordV2Spool("spooled tail", 4);
+    PatchSpoolFirstRecord(spoolSize);
+    const auto result = ce::mux::ReplaySpoolForStaging(staging_, options_.spoolDirectory);
+    EXPECT_EQ(result.outcome, ce::mux::SpoolReplayOutcome::kCorruptSpool);
+    EXPECT_EQ(TargetBytes(), original) << "the destination must not be truncated before the damage is seen";
+    EXPECT_TRUE(SpoolExists(staging_, options_.spoolDirectory)) << "the spool stays for a later attempt";
+}
+
+TEST_F(ResilientOutputSinkTest, ReplayRefusesAV2SpoolWhoseFirstRecordIsBeyondItsEnd) {
+    UnblockTarget();
+    const std::string original = "KEEP-ORIGINAL-CONTENT";
+    { std::ofstream target(staging_, std::ios::binary | std::ios::trunc); target << original; }
+    const uint64_t spoolSize = WriteOneRecordV2Spool("spooled tail", 4);
+    PatchSpoolFirstRecord(spoolSize + 4096);
+    const auto result = ce::mux::ReplaySpoolForStaging(staging_, options_.spoolDirectory);
+    EXPECT_EQ(result.outcome, ce::mux::SpoolReplayOutcome::kCorruptSpool);
+    EXPECT_EQ(TargetBytes(), original) << "the destination must not be truncated before the damage is seen";
+    EXPECT_TRUE(SpoolExists(staging_, options_.spoolDirectory)) << "the spool stays for a later attempt";
+}
+
+// The one v2 cursor past its own end that is genuine: a spool that was created and never took a record.
+TEST_F(ResilientOutputSinkTest, ReplayKeepsAFreshHeaderOnlyV2Spool) {
+    UnblockTarget();
+    const std::string original = "KEEP";
+    { std::ofstream target(staging_, std::ios::binary | std::ios::trunc); target << original; }
+    const auto spoolPath = ce::mux::SpoolPathForStaging(staging_, options_.spoolDirectory);
+    std::filesystem::create_directories(spoolPath.parent_path());
+    struct Header {
+        uint32_t magic;
+        uint32_t version;
+        uint64_t baseFileSize;
+        uint64_t logicalFileSize;
+        uint32_t finalized;
+        uint32_t reserved;
+        uint64_t firstRecord;
+    } header{0x4C505343u, 2u, 4u, 4u, 0u, 0u, 64ull * 1024ull};
+    { std::ofstream out(spoolPath, std::ios::binary | std::ios::trunc);
+      out.write(reinterpret_cast<const char*>(&header), sizeof(header)); }
+    const auto result = ce::mux::ReplaySpoolForStaging(staging_, options_.spoolDirectory);
+    EXPECT_EQ(result.outcome, ce::mux::SpoolReplayOutcome::kReplayed) << result.detail;
+    EXPECT_EQ(result.replayedRecords, 0u);
+    EXPECT_EQ(TargetBytes(), original);
+    EXPECT_FALSE(SpoolExists(staging_, options_.spoolDirectory));
+}
+
+// Version 1 names no first record: its records would start right behind the 32-byte header, which a header-only
+// spool ends at - exact EOF is genuine there and keeps replaying.
+TEST_F(ResilientOutputSinkTest, ReplayKeepsAHeaderOnlyV1Spool) {
+    UnblockTarget();
+    const std::string original = "KEEP";
+    { std::ofstream target(staging_, std::ios::binary | std::ios::trunc); target << original; }
+    const auto spoolPath = ce::mux::SpoolPathForStaging(staging_, options_.spoolDirectory);
+    std::filesystem::create_directories(spoolPath.parent_path());
+    struct Header {
+        uint32_t magic;
+        uint32_t version;
+        uint64_t baseFileSize;
+        uint64_t logicalFileSize;
+        uint32_t finalized;
+        uint32_t reserved;
+    } header{0x4C505343u, 1u, 4u, 4u, 0u, 0u};
+    { std::ofstream out(spoolPath, std::ios::binary | std::ios::trunc);
+      out.write(reinterpret_cast<const char*>(&header), sizeof(header)); }
+    const auto result = ce::mux::ReplaySpoolForStaging(staging_, options_.spoolDirectory);
+    EXPECT_EQ(result.outcome, ce::mux::SpoolReplayOutcome::kReplayed) << result.detail;
+    EXPECT_EQ(result.replayedRecords, 0u);
+    EXPECT_EQ(TargetBytes(), original);
+    EXPECT_FALSE(SpoolExists(staging_, options_.spoolDirectory));
 }
 
 }  // namespace

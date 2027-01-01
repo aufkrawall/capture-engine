@@ -72,11 +72,16 @@ inline bool IsOutputIoDeadlineExpired(uint64_t deadlineMs, uint64_t nowMs) {
 inline constexpr uint64_t kLiveOutputIoTimeoutMs = 5000;
 inline constexpr uint64_t kLocalOutputIoTimeoutMs = 30000;
 
+// A flush makes a network drive send everything it has cached, which takes a slow one far longer than one write.
+// The local output sink arms its flushes with this deadline.
+inline constexpr uint64_t kTargetFlushTimeoutMs = 300000ull;
+
 // How long Stop() keeps waiting on an async writer that has stopped advancing.
-// Every blocking output operation is already bounded by the I/O deadline above
-// and cancelled when it expires, so a writer that stalls longer than one
-// deadline plus the time to fail that operation and finish is genuinely hung.
-inline constexpr uint64_t kWriterFinalizeStallTimeoutMs = kLocalOutputIoTimeoutMs + 15000;
+// Every blocking output operation is already bounded by its own deadline and cancelled when it expires, so a writer
+// that stalls longer than the longest deadline plus the time to fail that operation and finish is genuinely hung.
+// The longest is the sink's flush above: a slow network drive legitimately takes minutes to send what it cached,
+// and Stop() must not report a writer inside that permitted flush as a finalize timeout.
+inline constexpr uint64_t kWriterFinalizeStallTimeoutMs = kTargetFlushTimeoutMs + kLocalOutputIoTimeoutMs + 15000;
 
 // Finalize wait that judges the writer by progress, not by total duration.
 // The writer drains everything queued at stop before the trailer, so on a slow

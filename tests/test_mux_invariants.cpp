@@ -298,10 +298,13 @@ TEST(MuxInvariantTest, WriterFinalizeStallsOnlyAfterNoProgressForTheStallTimeout
 
 // A single blocked output operation is cancelled at its I/O deadline; the
 // writer then fails it and moves on. Stop() must not abandon the writer before
-// that cancellation had a chance to unblock it.
+// that cancellation had a chance to unblock it. The longest permitted operation
+// is the local sink's flush, which a slow network drive may take minutes over -
+// a writer inside one is not stalled.
 TEST(MuxInvariantTest, WriterFinalizeStallTimeoutOutlastsTheOutputIoDeadline) {
     EXPECT_GT(ce::mux::kWriterFinalizeStallTimeoutMs, ce::mux::kLocalOutputIoTimeoutMs);
     EXPECT_GT(ce::mux::kWriterFinalizeStallTimeoutMs, ce::mux::kLiveOutputIoTimeoutMs);
+    EXPECT_GT(ce::mux::kWriterFinalizeStallTimeoutMs, ce::mux::kTargetFlushTimeoutMs);
 }
 
 // libopus marks its drained tail packet with its real-sample count and an end skip of frame - duration, so

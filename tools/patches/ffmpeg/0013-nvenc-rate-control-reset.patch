@@ -88,7 +88,7 @@ index b48bfe0..a6c691b 100644
                                                              OFFSET(picture_order), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
      { "picture_order_active", "Whether the wrapper reorders B-frames",
 diff --git a/libavcodec/nvenc_h264.c b/libavcodec/nvenc_h264.c
-index 05d2877..4df9405 100644
+index 5f7c44b..a6aff68 100644
 --- a/libavcodec/nvenc_h264.c
 +++ b/libavcodec/nvenc_h264.c
 @@ -132,6 +132,12 @@ static const AVOption options[] = {
@@ -105,7 +105,7 @@ index 05d2877..4df9405 100644
                                                              OFFSET(picture_order), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
      { "picture_order_active", "Whether the wrapper reorders B-frames",
 diff --git a/libavcodec/nvenc_hevc.c b/libavcodec/nvenc_hevc.c
-index 49ca664..fc6dca9 100644
+index 6d2bbf1..934b9de 100644
 --- a/libavcodec/nvenc_hevc.c
 +++ b/libavcodec/nvenc_hevc.c
 @@ -127,6 +127,12 @@ static const AVOption options[] = {

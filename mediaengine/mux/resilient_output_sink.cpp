@@ -372,14 +372,20 @@ bool ResilientOutputSink::StartSpoolLocked(SpoolReason reason, const char* opera
 void ResilientOutputSink::RetireSpoolLocked(Lock& lock) {
     lock.unlock();
     ArmTargetDeadline(kTargetFlushTimeoutMs);
-    const bool flushed = FlushFileBuffers(targetHandle_) != FALSE;
+    const bool flushed = (!options_.beforeRetireFlush || options_.beforeRetireFlush()) &&
+                         FlushFileBuffers(targetHandle_) != FALSE;
     const DWORD error = GetLastError();
     ClearTargetDeadline();
     lock.lock();
-    if (!flushed && !abandon_ && spoolCursor_ >= spool_.End())
+    if (!flushed && !abandon_) {
+        // A failed flush leaves everything the destination took since the spool began unconfirmed - also what the
+        // muxer appended while the flush ran. Give the handle up and rewind to the durable spool base, so the whole
+        // spool is written again once the destination is back.
         LoseTargetLocked("flush_target", error);
-    if (abandon_ || !flushed || spoolCursor_ < spool_.End())
-        return;  // stopped, flush failed, or the muxer appended while the flush ran: the loop writes that first
+        return;
+    }
+    if (abandon_ || spoolCursor_ < spool_.End())
+        return;  // stopped, or the muxer appended while the flush ran: the loop writes that first
     const uint64_t nowMs = NowMs();
     DLL_Log("[OutputSpool] '%s' has caught up: %.1f MB went through the local spool in %.1f s, at most %.1f MB waited",
             PathForLog(stagingPath_).c_str(), static_cast<double>(spoolPayloadBytes_) / kMiB,

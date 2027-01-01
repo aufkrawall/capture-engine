@@ -55,6 +55,11 @@ public:
         std::unique_lock<std::mutex> lock(mutex_);
         return changed_.wait_for(lock, kHangLimit, [this] { return waiting_ && allowed_ == 0; });
     }
+    // The same without waiting, for polling loops that advance a fake clock meanwhile.
+    bool IsHeld() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return waiting_ && allowed_ == 0;
+    }
 
 private:
     std::mutex mutex_;
@@ -87,6 +92,7 @@ protected:
 
     void TearDown() override {
         gate_.Open();
+        retireGate_.Open();  // a test that failed while the retirement flush was held must not hang the discard
         sink_.Discard();
         std::error_code ec;
         std::filesystem::remove_all(directory_, ec);
@@ -147,6 +153,7 @@ protected:
     }
 
     TargetGate gate_;
+    TargetGate retireGate_;  // holds the retirement flush open in the failed-flush test
     std::filesystem::path directory_;
     std::filesystem::path staging_;
     ce::mux::ResilientOutputSinkOptions options_;
@@ -262,6 +269,70 @@ TEST_F(SlowTargetTest, TheSpoolGivesBackWhatTheDestinationHas) {
     std::string recovered;
     EXPECT_EQ(RecoverCopyOfNow(&recovered).outcome, ce::mux::SpoolReplayOutcome::kReplayed);
     EXPECT_TRUE(recovered == expected_);
+}
+
+// A failed flush that retires the spool loses the destination even when the muxer appended while the flush ran:
+// what the destination took is unconfirmed then, so the whole spool is written again from its durable base.
+TEST_F(SlowTargetTest, AFailedRetirementFlushLosesTheDestinationAndRewindsTheSpool) {
+    std::atomic<uint64_t> now = 1000;
+    options_.nowMs = [&] { return now.load(); };
+    options_.reconnectProbeIntervalMs = 100;
+    options_.memoryBacklogBytes = 1024 * 1024;
+    // The retirement flush waits at retireGate_ (held open while the muxer appends) and fails when told to; the
+    // gate is opened again in TearDown, so a failed test cannot hang the discard.
+    std::atomic<bool> failRetireFlush = false;
+    std::atomic<int> flushes = 0;
+    options_.beforeRetireFlush = [&] {
+        ++flushes;
+        retireGate_.Pass();
+        if (failRetireFlush.load()) {
+            SetLastError(ERROR_WRITE_FAULT);
+            return false;
+        }
+        return true;
+    };
+    Open();
+    gate_.Open();
+    Append(4000);  // straight to the destination, in front of the spool's base
+    ASSERT_TRUE(sink_.WaitUntilTargetIdle(kHangLimitMs));
+    HANDLE blocker = CreateFileW(staging_.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(blocker, INVALID_HANDLE_VALUE);
+    ASSERT_TRUE(LockFile(blocker, 0, 0, 0xFFFFFFFFu, 0xFFFFFFFFu));  // the destination is lost
+    Append(5000);                                                   // fails over to the spool
+    ASSERT_TRUE(sink_.WaitUntilTargetIdle(kHangLimitMs));
+    ASSERT_TRUE(sink_.IsSpooling());
+    ASSERT_TRUE(UnlockFile(blocker, 0, 0, 0xFFFFFFFFu, 0xFFFFFFFFu));
+    CloseHandle(blocker);
+    // The destination returns, takes the spool down and retires it: the flush is held open.
+    for (const auto start = std::chrono::steady_clock::now(); !retireGate_.IsHeld();) {
+        ASSERT_LT(std::chrono::steady_clock::now() - start, kHangLimit);
+        now += options_.reconnectProbeIntervalMs;
+        std::this_thread::yield();
+    }
+    Append(3000);    // the muxer appends while the flush runs
+    gate_.Allow(0);  // hold the destination's next write, so the rewind is observable
+    failRetireFlush = true;
+    retireGate_.Allow(1);  // the flush fails
+    // The destination is lost and opened again, truncated back to the spool's base; the whole spool is rewritten
+    // from there, and that rewrite stands in front of the gate.
+    for (const auto start = std::chrono::steady_clock::now(); !gate_.IsHeld();) {
+        ASSERT_LT(std::chrono::steady_clock::now() - start, kHangLimit);
+        now += options_.reconnectProbeIntervalMs;
+        std::this_thread::yield();
+    }
+    EXPECT_EQ(std::filesystem::file_size(staging_), 4000u) << "the destination was rewound to the spool's base";
+    failRetireFlush = false;
+    retireGate_.Open();
+    gate_.Open();
+    ASSERT_TRUE(sink_.WaitUntilTargetIdle(kHangLimitMs));
+    EXPECT_FALSE(sink_.IsSpooling());
+    EXPECT_FALSE(SpoolExists());
+    EXPECT_EQ(flushes.load(), 2);
+    EXPECT_EQ(sink_.Close(&io_), 0);
+    EXPECT_FALSE(sink_.HasPendingSpool());
+    EXPECT_TRUE(ReadAll(staging_) == expected_);
 }
 
 TEST_F(SlowTargetTest, AFullLocalDiskMakesTheMuxerWaitInsteadOfEndingTheRecording) {

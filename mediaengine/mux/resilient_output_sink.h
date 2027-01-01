@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "mux_invariants.h"
 #include "mux_queue_pressure.h"
 #include "output_spool.h"
 
@@ -34,8 +35,6 @@ inline constexpr uint64_t kSpoolGiveBackBytes = 256ull * 1024ull * 1024ull;
 inline constexpr uint64_t kTargetReconnectProbeIntervalMs = 5000ull;
 // One write to the destination that takes longer counts as a lost destination.
 inline constexpr uint64_t kTargetIoTimeoutMs = 30000ull;
-// A flush makes a network drive send everything it has cached, which takes a slow one far longer than one write.
-inline constexpr uint64_t kTargetFlushTimeoutMs = 300000ull;
 
 struct ResilientOutputSinkOptions {
     std::filesystem::path spoolDirectory;  // empty -> SpoolDirectoryForThisUser(); recovery looks here
@@ -60,6 +59,9 @@ struct ResilientOutputSinkOptions {
     std::function<bool()> isAbortRequested;
     // On the destination's thread, before each write to it.
     std::function<void()> beforeTargetWrite;
+    // On the destination's thread, before the flush that retires the spool. False fails the flush with
+    // GetLastError(), like a drive that stops answering in the middle of it.
+    std::function<bool()> beforeRetireFlush;
 };
 
 // Seekable AVIO output sink for local recordings. A thread of its own writes to the destination, so a destination that

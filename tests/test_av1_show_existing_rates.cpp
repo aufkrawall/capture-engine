@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "mediaengine/video/av1_show_existing_session.h"
@@ -67,11 +68,11 @@ protected:
         frame_->pts = nextPts_++;
         return session_.PrepareSubmit(frame_);
     }
-    void Send(const Av1SubmitRates& rates, bool refuse = false) {
+    void Send(const Av1SubmitRates& rates, bool refuse = false, bool sent = true) {
         session_.BeforeSend(context_, rates);
         if (refuse)
             SetReported("bitrate_reconfig_failures", ++failures_);
-        session_.AfterSend(context_);
+        session_.AfterSend(context_, sent);
     }
 
     Av1ShowExistingSession session_;
@@ -107,7 +108,7 @@ TEST_F(Av1ShowExistingRatesTest, RefusedRatesAreTriedOnceHoweverManyQueuedFrames
     for (int queued = 0; queued < 5; ++queued) {
         session_.BeforeSend(context_, refused);
         EXPECT_EQ(context_->bit_rate, kBitRate);
-        session_.AfterSend(context_);
+        session_.AfterSend(context_, true);
     }
     // Other rates still go through.
     const Av1SubmitRates lower{kBitRate * 2, kMaxRate * 2};
@@ -156,16 +157,81 @@ TEST_F(Av1ShowExistingRatesTest, ARefusedRateChangeEndsByteShareFollowing) {
     EXPECT_EQ(reduced, (Av1SubmitRates{kBitRate / 2, kMaxRate / 2}));
     Send(reduced, true);
     EXPECT_FALSE(session_.FollowsByteShare()) << "no further reduction is asked for after a refusal";
+    EXPECT_FALSE(session_.ByteShareReduced()) << "a refused reduction never reached the encoder";
 }
 
-TEST_F(Av1ShowExistingRatesTest, ByteShareReducedOnlyOnceAKeyframeAppliesIt) {
+TEST_F(Av1ShowExistingRatesTest, ByteShareReducedOnlyOnceTheEncoderConfirmsIt) {
     EXPECT_FALSE(session_.ByteShareReduced());
     session_.SetByteShare(0.5);
     EXPECT_FALSE(session_.ByteShareReduced()) << "a requested share applies nothing before the next keyframe";
-    Prepare();  // the first frame is a keyframe: the reduction goes out with its rates
-    EXPECT_TRUE(session_.ByteShareReduced());
+    const Av1SubmitRates reduced = Prepare();  // the first frame is a keyframe: the reduction goes out with its rates
+    EXPECT_FALSE(session_.ByteShareReduced()) << "handing the rates over applies nothing by itself";
+    Send(reduced);
+    EXPECT_TRUE(session_.ByteShareReduced()) << "the encoder confirmed the send that carried the reduced rates";
     session_.SetByteShare(1.0);
     EXPECT_TRUE(session_.ByteShareReduced()) << "once a reduction reached the encoder, the mark is sticky";
 }
+
+TEST_F(Av1ShowExistingRatesTest, ADroppedReductionIsNotPublished) {
+    session_.SetByteShare(0.5);
+    const Av1SubmitRates reduced = Prepare();  // the first frame is a keyframe: the reduction goes out with its rates
+    // The hand-over fails before the encoder thread sees the frame.
+    session_.OnSubmitDropped(frame_->pts);
+    EXPECT_FALSE(session_.ByteShareReduced());
+    // A send that never reached the encoder confirms nothing either; what it armed stays outstanding.
+    Send(reduced, false, false);
+    session_.OnSubmitDropped(frame_->pts);
+    EXPECT_FALSE(session_.ByteShareReduced());
+    // The next submit carries the same reduced rates; its confirmed send publishes them.
+    Send(Prepare());
+    EXPECT_TRUE(session_.ByteShareReduced());
+}
+
+// The session class steers the rate control of every NVENC codec despite its name (av1_show_existing_session.h), so
+// the capability and the reconfiguration counters must be readable through each codec's own option table -
+// tools/patches/ffmpeg/0005 exposes them. Runs on unopened contexts, so it needs no GPU.
+class NvencCodecRateOptionsTest : public testing::TestWithParam<const char*> {};
+
+TEST_P(NvencCodecRateOptionsTest, CapabilityAndRejectionCountersAreExposed) {
+    const AVCodec* codec = avcodec_find_encoder_by_name(GetParam());
+    if (!codec)
+        GTEST_SKIP() << GetParam() << " not built";
+    AVCodecContext* context = avcodec_alloc_context3(codec);
+    ASSERT_NE(context, nullptr);
+    context->gop_size = 240;
+    context->bit_rate = kBitRate;
+    context->rc_max_rate = kMaxRate;
+    for (const char* name : {"dyn_bitrate_supported", "bitrate_reconfigs", "bitrate_reconfig_failures"})
+        EXPECT_NE(av_opt_find(context->priv_data, name, nullptr, 0, 0), nullptr) << name;
+    ce::media::Av1ShowExistingInputs inputs;
+    inputs.encoder = GetParam();
+    inputs.fps = 120;
+    inputs.keyframeIntervalSeconds = 2;
+    AVDictionary* options = nullptr;
+    Av1ShowExistingSession session;
+    session.Configure(inputs, codec, &options);
+    av_dict_free(&options);
+    SetReportedOption(context, "dyn_bitrate_supported", 1);
+    session.Start(context, 4);
+    EXPECT_TRUE(session.FollowsByteShare()) << "the capability is read through this codec's options";
+    // A refused reconfiguration must be countable through this codec's options too.
+    session.SetByteShare(0.5);
+    AVFrame* frame = av_frame_alloc();
+    ASSERT_NE(frame, nullptr);
+    frame->pts = 0;
+    const Av1SubmitRates reduced = session.PrepareSubmit(frame);
+    session.BeforeSend(context, reduced);
+    SetReportedOption(context, "bitrate_reconfig_failures", 1);
+    session.AfterSend(context, true);
+    EXPECT_FALSE(session.FollowsByteShare()) << "the refusal counter is read through this codec's options";
+    EXPECT_FALSE(session.ByteShareReduced()) << "the refused reduction never reached the encoder";
+    av_frame_free(&frame);
+    session.Stop();
+    avcodec_free_context(&context);
+}
+
+INSTANTIATE_TEST_SUITE_P(Codecs, NvencCodecRateOptionsTest,
+                         testing::Values("av1_nvenc", "hevc_nvenc", "h264_nvenc"),
+                         [](const auto& info) { return std::string(info.param); });
 
 }  // namespace
