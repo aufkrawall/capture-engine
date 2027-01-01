@@ -177,7 +177,9 @@ inline size_t FindProcessSeparatorColon(std::string_view line, bool& malformed) 
 
 inline bool ProcessMatchesSelector(std::string_view selector, std::string_view processName) {
     const std::string_view cleaned = StripOptionalQuotes(selector);
-    if (cleaned.empty() || cleaned == "*") {
+    // Only the explicit '*' wildcard matches every process. An empty selector is
+    // rejected as malformed by ParseSpecification and must never match here.
+    if (cleaned == "*") {
         return true;
     }
     const std::string_view expectedBase = BaseNameAscii(cleaned);
@@ -230,6 +232,11 @@ inline ParseResult ParseSpecification(std::string_view text, std::string_view pr
         }
         if (colon != std::string_view::npos) {
             const std::string_view selector = line.substr(0, colon);
+            if (detail::StripOptionalQuotes(selector).empty()) {
+                // An empty selector would otherwise match every process; reject the line.
+                ++result.malformedLineCount;
+                continue;
+            }
             if (!detail::ProcessMatchesSelector(selector, processName)) {
                 continue;
             }

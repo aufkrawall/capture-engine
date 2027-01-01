@@ -153,6 +153,34 @@ TEST(HookDiagIsolateTest, MalformedQuotedSelectorsAreRejectedInsteadOfBecomingGl
     EXPECT_EQ(quoted.malformedLineCount, 0u);
 }
 
+TEST(HookDiagIsolateTest, EmptyScopedSelectorsAreRejectedInsteadOfBecomingGlobalFlags) {
+    const char* malformedSpecs[] = {
+        ": dormant\n",
+        "\"\": dormant\n",
+        "'' : dormant\n",
+        "\"   \": dormant\n",
+    };
+    for (const char* spec : malformedSpecs) {
+        const diag::ParseResult parsed = diag::ParseSpecification(spec, "witcher3.exe");
+        EXPECT_EQ(parsed.mask, diag::kNone) << spec;
+        EXPECT_EQ(parsed.matchedLines, 0u) << spec;
+        EXPECT_EQ(parsed.unknownTokenCount, 0u) << spec;
+        EXPECT_EQ(parsed.malformedLineCount, 1u) << spec;
+    }
+
+    // The '*' wildcard remains the intentional match-every-process selector.
+    const diag::ParseResult wildcard = diag::ParseSpecification("*: dormant\n", "witcher3.exe");
+    EXPECT_EQ(wildcard.mask, diag::kForceDormant);
+    EXPECT_EQ(wildcard.matchedLines, 1u);
+    EXPECT_EQ(wildcard.malformedLineCount, 0u);
+
+    // A rejected empty selector must not leak its flags onto an unrelated process.
+    const diag::ParseResult mixed = diag::ParseSpecification(": dormant\nno_exe_iat\n", "witcher3.exe");
+    EXPECT_EQ(mixed.mask, diag::kSkipPrimaryExeIat);
+    EXPECT_EQ(mixed.matchedLines, 1u);
+    EXPECT_EQ(mixed.malformedLineCount, 1u);
+}
+
 TEST(HookDiagIsolateTest, WildcardAndMultiLineSpecsCombineAndRecordUnknownTokens) {
     const char* spec =
         "*: no_exe_iat\n"
