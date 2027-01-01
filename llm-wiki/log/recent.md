@@ -9,6 +9,17 @@
   nonzero with a warning. Unconfined runs are unchanged (fail fast, no installer on test failure). Verified by an
   unfiltered sandboxed gate (0.1.7904): installer produced despite the environmental registry-test failure, exit 1;
   FG flow 347/347 passed, re-confirming the filtered run's single flow flake was not a regression.
+- PR #34 review round 1 refined the claim set (findings 1-4): deferral now happens only when the run would actually
+  package a setup installer (full product run on Windows via `should_package_outputs` + `IS_WINDOWS`); runs that
+  produce no setup artifact (`--skip-package`, `--sanitize`, isolated, tests-only, `--no-build`, non-Windows) keep
+  the immediate exit-1 abort. A confined sanitizer regression child aborts with dedicated exit code 75
+  (`DEFERRED_TEST_FAILURE_EXIT_CODE`) so the parent maps it to deferral in both parent paths (sequential and
+  concurrent) instead of aborting before packaging; any other child failure still aborts. The end-of-main installer
+  claim is now conditional on `build/packages/captureengine-setup-<version>.exe` actually existing (otherwise it logs
+  that no installer was produced); the gate exits 1 in all deferred cases. Regression coverage added in
+  `tools/tests/test_packaging.py` (confined deferral matrix, child exit-code mapping, parent status mapping,
+  artifact-honest final message, wiring pins) and `tools/tests/test_flow_failure_logs.py` (phase-failure ->
+  deferral chaining). AGENTS.md bullet updated to match.
 - Notes: a `--gtest-filter` run also skips the Python tool self-tests (`run_tests` returns early when a filter is
   set) - one more reason the unconfined full gate stays the authoritative check. Rotation: the PR #32 review-round
   entries and older same-day entries moved to `llm-wiki/log/archive-2026-W53c.md`; README table refreshed.
@@ -154,4 +165,3 @@
   Rules: `overlay-host-telemetry.md`, "A source per sensor". Rejected: falling back to `auto` when the chosen source cannot deliver, since the
   value would then come from somewhere the setting does not say.
 - Checked with fake drivers and the browser step only; not yet with real drivers, nor on a PC with an integrated GPU beside the NVIDIA card.
-
