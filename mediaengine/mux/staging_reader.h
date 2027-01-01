@@ -53,6 +53,9 @@ public:
     bool Next(AVPacket* packet);
     End ReachedEnd() const { return end_; }
 
+    uint64_t SizeBytes() const { return size_; }
+    uint64_t PositionBytes() const { return position_; }
+
     // What went wrong with the storage, for the log: "read error 64 at 1048576 of 9000000".
     std::string FailureDetail() const;
 

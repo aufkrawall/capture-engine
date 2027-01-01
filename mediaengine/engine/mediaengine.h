@@ -235,7 +235,8 @@ MEDIAENGINE_API void MediaEngine_MeasureRenderEndpointLatencies(const char* cons
 // NUL-terminated) to outputPath when it fits, and the common track end to *endUs. A nonzero *cancel stops the copy
 // (kFailed: the staging file stays as it was). Process-wide: does not require MediaEngine_Create.
 MEDIAENGINE_API int MediaEngine_RecoverRecording(const wchar_t* stagingPath, wchar_t* outputPath,
-                                                 uint32_t outputCapacity, int64_t* endUs, const volatile long* cancel);
+                                                 uint32_t outputCapacity, int64_t* endUs, const volatile long* cancel,
+                                                 MediaEngineLogFn logCallback, void* logContext);
 
 // Set shared memory pointers for fallback capture paths
 // Retargets short recording-state publications independently of codec calls.

@@ -28,6 +28,12 @@ std::string Utf8(const std::wstring& wide) {
     return utf8;
 }
 
+// The repair's own lines. The process-wide sink belongs to the media role and is not set in the client's process, where
+// every one of them was lost.
+void LogRepairLine(void*, const char* message) {
+    LogInfo("%s", message);
+}
+
 }  // namespace
 
 std::vector<RecoveredRecording> RecoverJournalEntries(const ce::capture_output::InFlightJournal& journal,
@@ -93,7 +99,8 @@ std::vector<RecoveredRecording> RecoverInterruptedRecordings(const std::wstring&
                                              int64_t* endUs) {
         wchar_t buffer[32768];
         const int outcome = ce::mediaengine_api::MediaEngine_RecoverRecording(
-            staging.c_str(), buffer, static_cast<uint32_t>(sizeof(buffer) / sizeof(buffer[0])), endUs, cancel);
+            staging.c_str(), buffer, static_cast<uint32_t>(sizeof(buffer) / sizeof(buffer[0])), endUs, cancel,
+            &LogRepairLine, nullptr);
         *output = buffer;
         return outcome;
     };

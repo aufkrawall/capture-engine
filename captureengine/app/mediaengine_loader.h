@@ -76,7 +76,8 @@ typedef void (*MediaEngine_ReportCaptureGpuMemory_t)(MediaEngineHandle engine, u
 typedef void (*MediaEngine_MeasureRenderEndpointLatencies_t)(const char* const* devices, uint32_t deviceCount,
                                                              void* latencyChannel, double* outLatencyMs);
 typedef int (*MediaEngine_RecoverRecording_t)(const wchar_t* stagingPath, wchar_t* outputPath, uint32_t outputCapacity,
-                                              int64_t* endUs, const volatile long* cancel);
+                                              int64_t* endUs, const volatile long* cancel,
+                                              MediaEngineLogFn logCallback, void* logContext);
 
 typedef bool (*MediaEngine_SubmitFrameWithResultV1_t)(MediaEngineHandle engine, const VideoFrameSubmissionDesc*,
                                                        ce::media::FrameSubmissionResultV1*);

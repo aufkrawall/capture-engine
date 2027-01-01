@@ -73,7 +73,10 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
   the engine runs it on a worker after READY, after a failed recording, and after any degraded/failed finalization
   (`engine_recovery.cpp`, `Engine::ReportFinalizations`), publishes `CE_EVENT_RECORDING_RECOVERED`, cancels at
   shutdown. The app shows a tray balloon.
-- Logs: `[RecordingRecovery] staging=... outcome=... end_ms=... longest_tail_ms=...` per file (mediaengine), a
+- The repair reads the file twice and writes it once, so a long recording on a share takes many minutes.
+- Logs: `[RecordingRecovery] staging=... bytes=... repair started`, `repairing, pass N of 2: P% of ...` every 30 s
+  (`mux/repair_progress.h`) and `staging=... outcome=... end_ms=... longest_tail_ms=...` per file (mediaengine, through
+  the log callback the caller passes: the client's process has no process-wide sink and lost them until 2027-01-01), a
   `journal entries=... recovered=...` summary and `pass started/canceled` lines (runtime).
 - Tests: `RecordingRecoveryTest` (crashed MKV with AV1+AAC+FLAC+PCM, MKA with Opus/PCM/AAC, fragmented MP4: equal
   track ends to the sample, index, duration; empty, unreadable, live writer, missing, canceled),

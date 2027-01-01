@@ -337,7 +337,9 @@ MEDIAENGINE_API void MediaEngine_MeasureRenderEndpointLatencies(const char* cons
 }
 
 MEDIAENGINE_API int MediaEngine_RecoverRecording(const wchar_t* stagingPath, wchar_t* outputPath,
-                                                 uint32_t outputCapacity, int64_t* endUs, const volatile long* cancel) {
+                                                 uint32_t outputCapacity, int64_t* endUs, const volatile long* cancel,
+                                                 MediaEngineLogFn logCallback, void* logContext) {
+    MediaEngineLogRouteScope route(MediaEngineLogRoute{logCallback, logContext});
     if (outputPath && outputCapacity > 0)
         outputPath[0] = L'\0';
     if (!stagingPath || !*stagingPath)

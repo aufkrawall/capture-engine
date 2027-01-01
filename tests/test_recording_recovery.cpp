@@ -3,7 +3,9 @@
 #include "hang_limit.h"
 #include "mediaengine/mux/crash_safe_muxing.h"
 #include "mediaengine/mux/matroska_timing.h"
+#include "mediaengine/engine/mediaengine.h"
 #include "mediaengine/mux/recording_recovery.h"
+#include "mediaengine/mux/repair_progress.h"
 #include "mediaengine/mux/resilient_output_sink.h"
 #include "tests/recording_fixture.h"
 
@@ -160,6 +162,37 @@ TEST_F(RecordingRecoveryTest, UnreadableBytesAreKeptUnderAnIncompleteName) {
     ASSERT_TRUE(std::filesystem::exists(report.output));
     EXPECT_EQ(report.output.filename().wstring().rfind(L"capture_incomplete_", 0), 0u);
     EXPECT_EQ(std::filesystem::file_size(report.output), 4096u) << "no user data is deleted";
+}
+
+// The client's process repairs without a media pipeline, so no process-wide log sink is set there: 23 minutes of a
+// repair (session itsab2, 2027-01-01) left no line behind.
+TEST_F(RecordingRecoveryTest, TheRepairsLinesGoToItsCaller) {
+    const std::filesystem::path staging = Staging(L"mkv");
+    std::ofstream(staging, std::ios::binary) << std::string(64 * 1024, 'x');
+    std::vector<std::string> lines;
+    wchar_t output[MAX_PATH] = {};
+    int64_t endUs = 0;
+    MediaEngine_RecoverRecording(
+        staging.c_str(), output, MAX_PATH, &endUs, nullptr,
+        [](void* context, const char* line) { static_cast<std::vector<std::string>*>(context)->push_back(line); },
+        &lines);
+    EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](const std::string& line) {
+        return line.rfind("[RecordingRecovery] staging=", 0) == 0 && line.find("outcome=") != std::string::npos;
+    }));
+}
+
+TEST(RepairProgressTest, ALongRepairReportsAtIntervalsAndAShortOneDoesNot) {
+    using ce::media::RepairProgress;
+    RepairProgress progress(145ull << 30, 1000);
+    EXPECT_FALSE(progress.Due(1000));
+    EXPECT_FALSE(progress.Due(1000 + RepairProgress::kIntervalMs - 1));
+    EXPECT_TRUE(progress.Due(1000 + RepairProgress::kIntervalMs));
+    EXPECT_FALSE(progress.Due(1001 + RepairProgress::kIntervalMs)) << "once per interval";
+    EXPECT_TRUE(progress.Due(1000 + 2 * RepairProgress::kIntervalMs));
+    EXPECT_EQ(progress.Percent(0), 0u);
+    EXPECT_EQ(progress.Percent((145ull << 30) / 2), 50u);
+    EXPECT_EQ(progress.Percent(200ull << 30), 100u);
+    EXPECT_EQ(progress.ElapsedMs(61000), 60000u);
 }
 
 TEST_F(RecordingRecoveryTest, AFileStillHeldByItsWriterIsLeftAlone) {

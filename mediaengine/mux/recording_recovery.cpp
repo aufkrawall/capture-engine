@@ -4,6 +4,7 @@
 #include "common/logging/log_privacy.h"
 #include "mediaengine/engine/mediaengine.h"
 #include "mediaengine/mux/matroska_timing.h"
+#include "mediaengine/mux/repair_progress.h"
 #include "mediaengine/mux/resilient_output_sink.h"
 #include "mediaengine/mux/staging_reader.h"
 
@@ -185,6 +186,15 @@ bool ReadEverything(const StagingReader& reader, std::string* detail) {
     return false;
 }
 
+void LogProgressWhenDue(RepairProgress& progress, const StagingReader& reader, int pass) {
+    const uint64_t nowMs = GetTickCount64();
+    if (!progress.Due(nowMs))
+        return;
+    DLL_Log("[RecordingRecovery] repairing, pass %d of 2: %u%% of %llu MB after %llu s", pass,
+            progress.Percent(reader.PositionBytes()), static_cast<unsigned long long>(reader.SizeBytes() >> 20),
+            static_cast<unsigned long long>(progress.ElapsedMs(nowMs) / 1000));
+}
+
 struct StreamPlan {
     bool video = false;
     uint64_t packets = 0;
@@ -214,7 +224,9 @@ PlanResult PlanCut(StagingReader& reader, std::vector<StreamPlan>& plans, int64_
     bool sawPacket = false;
     // Every packet's end, video in decode order, so the video prefix is found without a second read.
     std::vector<std::vector<int64_t>> videoEnds(input->nb_streams);
+    RepairProgress progress(reader.SizeBytes(), GetTickCount64());
     while (reader.Next(packet.get())) {
+        LogProgressWhenDue(progress, reader, 1);
         sawPacket = true;
         const unsigned index = static_cast<unsigned>(packet->stream_index);
         if (index < input->nb_streams) {
@@ -355,7 +367,9 @@ bool Remux(const std::filesystem::path& staging, const std::string& outputPath, 
     if (!packet)
         return false;
     int writeErrors = 0;
+    RepairProgress progress(reader.SizeBytes(), GetTickCount64());
     while (reader.Next(packet.get())) {
+        LogProgressWhenDue(progress, reader, 2);
         const unsigned index = static_cast<unsigned>(packet->stream_index);
         if (index >= input->nb_streams || PacketStart(packet.get()) == AV_NOPTS_VALUE) {
             av_packet_unref(packet.get());
@@ -576,6 +590,8 @@ RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
             return report;
     }
     report.streams = reader.Format()->nb_streams;
+    DLL_Log("[RecordingRecovery] staging=%s bytes=%lld repair started", Leaf(staging).c_str(),
+            static_cast<long long>(size.QuadPart));
     std::vector<StreamPlan> plans;
     int64_t commonEndUs = 0;
     std::string planDetail;
