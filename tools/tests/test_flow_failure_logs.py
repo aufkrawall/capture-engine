@@ -367,6 +367,31 @@ class TestPhaseTest(unittest.TestCase):
         unit.assert_not_called()
         flow.assert_called_once()
 
+    def test_failed_phase_feeds_the_confined_deferral_decision(self) -> None:
+        # Review round 1, finding 3: the phase boolean is exactly what the confined
+        # deferral decision keys off. A failed phase (either suite) + confinement +
+        # packaging eligibility defers; unconfined it still aborts with exit 1.
+        self.addCleanup(setattr, build, "DEFERRED_TEST_FAILURE", build.DEFERRED_TEST_FAILURE)
+        for unit_result, flow_result in ((False, True), (True, False)):
+            with self.subTest(unit=unit_result, flow=flow_result):
+                with patch.object(build, "run_tests", return_value=unit_result), patch.object(
+                    build, "run_flow_tests", return_value=flow_result
+                ):
+                    self.assertFalse(build.run_test_phase({}, "unit_tests.exe", "fg_flow_tests.exe"))
+                with patch.dict(os.environ, {"RR_SANDBOXED": "1"}, clear=True):
+                    build.DEFERRED_TEST_FAILURE = False
+                    build.defer_or_abort_test_phase_failure(
+                        packaging_eligible=True, sanitizer_regression_child=False
+                    )
+                    self.assertTrue(build.DEFERRED_TEST_FAILURE)
+                    build.DEFERRED_TEST_FAILURE = False
+                with patch.dict(os.environ, {}, clear=True):
+                    with self.assertRaises(SystemExit) as raised:
+                        build.defer_or_abort_test_phase_failure(
+                            packaging_eligible=True, sanitizer_regression_child=False
+                        )
+                    self.assertEqual(raised.exception.code, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

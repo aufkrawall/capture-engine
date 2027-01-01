@@ -484,5 +484,171 @@ class PackagingTests(unittest.TestCase):
                     build.copy_bundled_runtime_licenses(str(licenses), str(ffmpeg))
 
 
+class ConfinedDeferralTests(unittest.TestCase):
+    """Review round 1 findings 1-3: confined test-phase failures defer only when a setup
+    installer would actually be produced, the sanitizer child signals them with a dedicated
+    exit code, and the gate never claims an installer that does not exist."""
+
+    def setUp(self) -> None:
+        log_patcher = patch.object(build, "log")
+        log_patcher.start()
+        self.addCleanup(log_patcher.stop)
+        self.addCleanup(setattr, build, "DEFERRED_TEST_FAILURE", build.DEFERRED_TEST_FAILURE)
+        self.addCleanup(setattr, build, "VERIFICATION_FINAL_EXIT_CODE", build.VERIFICATION_FINAL_EXIT_CODE)
+        build.DEFERRED_TEST_FAILURE = False
+
+    def test_confinement_markers(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(build.is_confined_environment())
+        with patch.dict(os.environ, {"RR_SANDBOXED": "1"}, clear=True):
+            self.assertTrue(build.is_confined_environment())
+        with patch.dict(os.environ, {"RR_SANDBOXED": "0"}, clear=True):
+            self.assertFalse(build.is_confined_environment())
+        with patch.dict(os.environ, {"RR_SANDBOXED": "false"}, clear=True):
+            self.assertFalse(build.is_confined_environment())
+        with patch.dict(os.environ, {"CE_CONFINED": "1"}, clear=True):
+            self.assertTrue(build.is_confined_environment())
+
+    def test_confined_failure_defers_only_when_packaging_eligible(self) -> None:
+        # Finding 3a: confined + packaging eligible defers (flag set, no SystemExit).
+        with patch.dict(os.environ, {"RR_SANDBOXED": "1"}, clear=True):
+            build.defer_or_abort_test_phase_failure(packaging_eligible=True, sanitizer_regression_child=False)
+            self.assertTrue(build.DEFERRED_TEST_FAILURE)
+        build.DEFERRED_TEST_FAILURE = False
+        # Finding 3b: every packaging exclusion keeps the immediate exit-1 abort.
+        for excluded_kwargs in (
+            {"tests_only": True},
+            {"no_build": True},
+            {"sanitize": True},
+            {"isolated_root": True},
+            {"skip_package": True},
+        ):
+            kwargs = {
+                "tests_only": False,
+                "no_build": False,
+                "sanitize": False,
+                "isolated_root": False,
+                "skip_package": False,
+            }
+            kwargs.update(excluded_kwargs)
+            self.assertFalse(build.should_package_outputs(**kwargs), excluded_kwargs)
+            with patch.dict(os.environ, {"RR_SANDBOXED": "1"}, clear=True):
+                with self.assertRaises(SystemExit) as raised:
+                    build.defer_or_abort_test_phase_failure(
+                        packaging_eligible=build.should_package_outputs(**kwargs) and build.IS_WINDOWS,
+                        sanitizer_regression_child=False,
+                    )
+                self.assertEqual(raised.exception.code, 1, excluded_kwargs)
+                self.assertFalse(build.DEFERRED_TEST_FAILURE, excluded_kwargs)
+
+    def test_unconfined_failure_still_exits_1(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(SystemExit) as raised:
+                build.defer_or_abort_test_phase_failure(packaging_eligible=True, sanitizer_regression_child=False)
+            self.assertEqual(raised.exception.code, 1)
+            self.assertFalse(build.DEFERRED_TEST_FAILURE)
+
+    def test_sanitizer_child_exits_with_the_dedicated_code(self) -> None:
+        # Finding 1: the isolated child packages nothing, so it aborts immediately -
+        # but with the dedicated code so the parent can defer instead of aborting.
+        with patch.dict(os.environ, {"RR_SANDBOXED": "1"}, clear=True):
+            with self.assertRaises(SystemExit) as raised:
+                build.defer_or_abort_test_phase_failure(packaging_eligible=False, sanitizer_regression_child=True)
+            self.assertEqual(raised.exception.code, build.DEFERRED_TEST_FAILURE_EXIT_CODE)
+            self.assertNotEqual(raised.exception.code, 1)
+            self.assertFalse(build.DEFERRED_TEST_FAILURE)
+
+    def _fake_subprocess_result(self, returncode: int):
+        class _Result:
+            pass
+
+        result = _Result()
+        result.returncode = returncode
+        return result
+
+    def _run_sanitizer_pass_with_returncode(self, returncode: int):
+        with patch.object(build, "sanitizer_regression_command", return_value=["build.py", "--sanitize"]), patch.object(
+            build, "verification_artifact_path", return_value=None
+        ), patch.object(build, "run_logged_subprocess", return_value=self._fake_subprocess_result(returncode)), patch.object(
+            build, "record_verification_step"
+        ) as record, patch.object(build, "record_sanitizer_stage_success"), patch.object(
+            build, "record_verification_artifact"
+        ):
+            status = build.run_sanitizer_regression_pass(ccache_flag=False)
+        return status, record
+
+    def test_sanitizer_child_exit_code_mapping(self) -> None:
+        # Finding 3c: the deferred code maps to "deferred" (no raise), any other
+        # nonzero code still aborts with RuntimeError, 0 passes.
+        status, record = self._run_sanitizer_pass_with_returncode(build.DEFERRED_TEST_FAILURE_EXIT_CODE)
+        self.assertEqual(status, "deferred")
+        record.assert_any_call(
+            "sanitize_regression",
+            "deferred",
+            duration_seconds=unittest.mock.ANY,
+            details={"exit_code": build.DEFERRED_TEST_FAILURE_EXIT_CODE, "confined_test_failure": True},
+        )
+        with self.assertRaises(RuntimeError):
+            self._run_sanitizer_pass_with_returncode(1)
+        with self.assertRaises(RuntimeError):
+            self._run_sanitizer_pass_with_returncode(2)
+        status, _record = self._run_sanitizer_pass_with_returncode(0)
+        self.assertEqual(status, "passed")
+
+    def test_parent_maps_the_deferred_status(self) -> None:
+        # Finding 3c, both parent paths share this mapping helper.
+        build.handle_sanitizer_pass_status("deferred", packaging_eligible=True)
+        self.assertTrue(build.DEFERRED_TEST_FAILURE)
+        build.DEFERRED_TEST_FAILURE = False
+        with self.assertRaises(SystemExit) as raised:
+            build.handle_sanitizer_pass_status("deferred", packaging_eligible=False)
+        self.assertEqual(raised.exception.code, 1)
+        self.assertFalse(build.DEFERRED_TEST_FAILURE)
+        build.handle_sanitizer_pass_status("passed", packaging_eligible=False)  # no-op, no exit
+        self.assertFalse(build.DEFERRED_TEST_FAILURE)
+
+    def test_deferred_gate_result_reports_the_artifact_honestly(self) -> None:
+        # Finding 3d: deferred + artifact present -> exit 1 with the installer message;
+        # deferred + artifact missing -> exit 1 with the no-installer message.
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.object(build, "PACKAGE_OUTPUT_DIR", temporary), patch.object(build, "CURRENT_BUILD_NUMBER", 7904):
+                artifact = Path(temporary) / build.versioned_package_name(build.SETUP_PACKAGE_NAME)
+                self.assertEqual(artifact.name, "captureengine-setup-0.1.7904.exe")
+                with self.assertRaises(SystemExit) as raised:
+                    build.finalize_deferred_gate_result()
+                self.assertEqual(raised.exception.code, 1)
+                logged = "\n".join(str(call.args[0]) for call in build.log.call_args_list)
+                self.assertIn("No setup installer was", logged)
+                self.assertEqual(build.VERIFICATION_FINAL_EXIT_CODE, 1)
+
+                build.log.reset_mock()
+                artifact.write_bytes(b"setup")
+                with self.assertRaises(SystemExit) as raised:
+                    build.finalize_deferred_gate_result()
+                self.assertEqual(raised.exception.code, 1)
+                logged = "\n".join(str(call.args[0]) for call in build.log.call_args_list)
+                self.assertIn("installer was", logged)
+                self.assertIn("still produced at", logged)
+                self.assertNotIn("No setup installer was", logged)
+
+    def test_deferral_wiring_source_pins(self) -> None:
+        # Both parent paths map the deferred status; compile_project gates the deferral
+        # on packaging eligibility; end-of-main checks the artifact before claiming one.
+        source = build.read_source_text()
+        self.assertGreaterEqual(source.count("handle_sanitizer_pass_status("), 3)  # def + 2 parent paths
+        self.assertIn("DEFERRED_TEST_FAILURE_EXIT_CODE", source)
+        compile_start = source.index("def compile_project(")
+        phase_call = source.index("run_test_phase(", compile_start)
+        helper_call = source.index("defer_or_abort_test_phase_failure(", compile_start)
+        self.assertLess(phase_call, helper_call)
+        between = source[phase_call:helper_call]
+        self.assertIn("should_package_outputs(", between)
+        self.assertIn("IS_WINDOWS", between)
+        self.assertIn("sanitizer_regression_child=sanitizer_regression_child", between)
+        end_of_main = source[source.index("if DEFERRED_TEST_FAILURE:") :]
+        self.assertIn("finalize_deferred_gate_result()", end_of_main)
+        self.assertIn("os.path.isfile(setup_artifact)", source)
+
+
 if __name__ == "__main__":
     unittest.main()
