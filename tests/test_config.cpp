@@ -48,6 +48,7 @@ TEST_F(ConfigTest, LoadDefaultsWhenFileMissing) {
     EXPECT_EQ(config.video.scaling.sharpness, 100);
     EXPECT_FALSE(config.graphics.forceMipBiasClamp);
     EXPECT_FALSE(config.graphics.nvLodSpreadFix);
+    EXPECT_FALSE(config.graphics.keepColorCalibration);
     EXPECT_FALSE(config.graphics.forceRayReconstruction);
     EXPECT_FALSE(config.graphics.rayReconstructionOptimalSettings);
     EXPECT_FALSE(config.graphics.disablePostProcessingEffects);

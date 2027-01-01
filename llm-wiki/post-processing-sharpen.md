@@ -445,6 +445,14 @@ moved `SHARED_MEMORY_VERSION` to 61.
 
 Last verified: 2026-10-08 (unit + GPU readback + 32 FG flow scenarios with `srgb`; hardware run pending).
 
+- `Graphics.keep_color_calibration` (default off, 2027-01-01) is a different thing: it drops the game's own gamma ramp
+  writes, which can replace a loaded MHC2 calibration. `hook/overrides/color_calibration_guard.cpp` inline-hooks the
+  three functions every user-mode route ends in - gdi32 `SetDeviceGammaRamp`, `D3DKMTSetGammaRamp` (imported by
+  d3d9/d3d8/ddraw.dll) and `D3DKMTAdjustFullscreenGamma` (delay-imported by dxgi.dll) - the first time the option is
+  on, so other games stay unpatched. Off again passes through; a ramp set before the hooks stays. Log:
+  `ColorCalibration: <api> by the game blocked|passed through (ramp=linear|custom|runtime)`. Verified x64 in
+  `tests/flow/test_flow_color_calibration.cpp` against the real exports; the x86 hook and the calibration itself need
+  the BioShock run.
 - Config: `Graphics.display_gamma` (`default`=off, `2.2`, `2.4`, `srgb`) is the monitor's calibrated curve;
   `gamma_source` (`2.2` default, `2.4`, `srgb`) is the curve the game expects. Output =
   `encode_display(decode_source(x))`, exact piecewise sRGB (shadow segment included); equal curves bypass.

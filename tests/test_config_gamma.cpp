@@ -162,3 +162,13 @@ TEST_F(ConfigTest, SharpenContrastAndAmountPreferredOverStrengthAndIntensity) {
     EXPECT_FLOAT_EQ(overrideConfig.graphics.sharpenStrength, 0.3f);
     EXPECT_FLOAT_EQ(overrideConfig.graphics.sharpenIntensity, 0.4f);
 }
+
+TEST_F(ConfigTest, KeepColorCalibrationIsOffAndCanBeChosenPerGame) {
+    WriteConfig("[Graphics]\nkeep_color_calibration=false\n[Profile.Example]\nprocess=example.exe\n"
+                "Graphics.keep_color_calibration=true\n");
+    AppConfig config;
+    LoadConfig(tempConfigFile, config);
+    EXPECT_FALSE(config.graphics.keepColorCalibration);
+    LoadConfig(tempConfigFile, config, "example.exe");
+    EXPECT_TRUE(config.graphics.keepColorCalibration);
+}

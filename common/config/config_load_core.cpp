@@ -386,6 +386,7 @@ void LoadGraphicsSettings(ConfigReader& reader, AppConfig& config) {
     };
     config.graphics.postProcessDisplayGamma = loadGammaCurve("display_gamma", "default", false);
     config.graphics.postProcessGammaSource = loadGammaCurve("gamma_source", "2.2", true);
+    config.graphics.keepColorCalibration = reader.GetBool("Graphics", "keep_color_calibration", false);
     config.graphics.cpuPrerenderLimit = reader.GetFloat("Graphics", "cpu_prerender_limit", -1.0f);
     if (!std::isfinite(config.graphics.cpuPrerenderLimit) ||
         config.graphics.cpuPrerenderLimit != std::trunc(config.graphics.cpuPrerenderLimit) ||

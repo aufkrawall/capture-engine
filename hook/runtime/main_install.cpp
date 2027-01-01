@@ -4,6 +4,7 @@
 #include "common/logging/log_meter.h"
 
 #include "hook/hooking/module_pin.h"
+#include "hook/overrides/color_calibration_guard.h"
 #include "hook/present/vulkan_renderer_policy.h"
 #include "hook/xefg/xefg_hook.h"
 
@@ -23,6 +24,9 @@ void CheckAndInstallHooks() {
   // independent of whichever presentation path CE owns. Keep its scheduler
   // hook active even when the Vulkan layer suppresses ordinary D3D hooks.
   RemixHook::Install();
+
+  // The monitor's calibration does not depend on the renderer either.
+  ce::color_calibration_guard::Service();
 
   const bool dxvkD3D11WrapperLoaded = IsDXVKD3D11WrapperLoaded();
   // Any d3d9.dll outside System32 (DXVK, DXUP, another replacement): never probed, see

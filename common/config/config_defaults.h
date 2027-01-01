@@ -247,6 +247,7 @@ inline constexpr const char* kGraphicsSharpenAmountMax = "1";
 inline constexpr const char* kGraphicsSharpenColorSpace = "auto";
 inline constexpr const char* kGraphicsDisplayGamma = "default";
 inline constexpr const char* kGraphicsGammaSource = "2.2";
+inline constexpr const char* kGraphicsKeepColorCalibration = "false";
 inline constexpr const char* kGraphicsCpuPrerenderLimit = "-1";
 inline constexpr const char* kGraphicsCpuPrerenderLimitMin = "-1";
 inline constexpr const char* kGraphicsCpuPrerenderLimitMax = "6";

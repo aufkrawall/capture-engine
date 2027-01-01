@@ -36,6 +36,9 @@ struct SharedGraphicsConfig {
     bool disableAutoMipBias;             // If true, don't adjust mip bias for SGSSAA
     char dlssAutoExposure[32];           // "default", "on", "off"
     char dlssExposureNormalization[32];  // "default", "on", "off"
+    // Drop the game's gamma ramp writes (hook/overrides/color_calibration_guard.h). Uses one of the two
+    // alignment bytes before dlssPresetDLAA, so no other field moves (SHARED_MEMORY_VERSION 96).
+    bool keepColorCalibration;
 
     // DLSS Presets (Super Resolution) - 0=Default, 1-26 = A-Z
     uint32_t dlssPresetDLAA;
@@ -226,6 +229,11 @@ static_assert(offsetof(SharedGraphicsConfig, legacyD3DNativeOverlay) ==
 static_assert(offsetof(SharedGraphicsConfig, prerenderLimit) ==
                   offsetof(SharedGraphicsConfig, legacyD3DNativeOverlay) + 1,
               "policy flags must not move later SharedGraphicsConfig fields");
+static_assert(offsetof(SharedGraphicsConfig, keepColorCalibration) ==
+                      offsetof(SharedGraphicsConfig, dlssExposureNormalization) + 32 &&
+                  offsetof(SharedGraphicsConfig, dlssPresetDLAA) ==
+                      offsetof(SharedGraphicsConfig, keepColorCalibration) + 2,
+              "keepColorCalibration must stay in the alignment gap before the DLSS presets");
 static_assert(offsetof(SharedGraphicsConfig, rayReconstructionOptimalSettings) ==
                   offsetof(SharedGraphicsConfig, dlssDebugOverlay) + 16,
               "UE5 policy fields must remain appended to SharedGraphicsConfig");

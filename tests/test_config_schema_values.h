@@ -372,6 +372,8 @@ inline const std::vector<ValueReader>& Readers() {
         {"Graphics", "display_gamma", [](const AppConfig& c) { return Raw(c.graphics.postProcessDisplayGamma); }},
         {"Graphics", "force_mip_bias_clamp", [](const AppConfig& c) { return Text(c.graphics.forceMipBiasClamp); }},
         {"Graphics", "gamma_source", [](const AppConfig& c) { return Raw(c.graphics.postProcessGammaSource); }},
+        {"Graphics", "keep_color_calibration",
+         [](const AppConfig& c) { return Text(c.graphics.keepColorCalibration); }},
         {"Graphics", "legacy_d3d_native_overlay",
          [](const AppConfig& c) { return Text(c.graphics.legacyD3DNativeOverlay); }},
         {"Graphics", "mip_bias", [](const AppConfig& c) { return Raw(c.graphics.mipBias); }},

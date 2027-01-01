@@ -827,6 +827,11 @@ display_gamma=default
 ; An actually verified UE5 native gamma override supplies the source curve
 ; automatically, preventing the two settings from correcting the image twice.
 gamma_source=2.2
+; true stops the game from changing the monitor's gamma, which some (mostly older)
+; games do and which can switch off your Windows color calibration (ICC/MHC2
+; profile) while they run. A brightness slider in the game that works through
+; gamma then has no effect. Takes effect the next time the game starts.
+keep_color_calibration=false
 
 [UE5]
 ; UE5 overrides affect injected x64 applications only. They set the engine's

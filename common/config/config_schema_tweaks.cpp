@@ -64,6 +64,9 @@ std::vector<SchemaEntry> BuildTweaksSchema() {
         Enum("Graphics", "sharpen_color_space", kGraphicsSharpenColorSpace, kSharpenColorSpaceValues, live));
     entries.push_back(Enum("Graphics", "display_gamma", kGraphicsDisplayGamma, kDisplayGammaValues, live));
     entries.push_back(Enum("Graphics", "gamma_source", kGraphicsGammaSource, kGammaSourceValues, live));
+    // Hooks Windows' gamma functions inside the game. A ramp the game set before that stays until it is restarted.
+    entries.push_back(Bool("Graphics", "keep_color_calibration", kGraphicsKeepColorCalibration,
+                           kProfileOverridable | kRequiresGameRestart | kAntiCheatSensitive));
     // -1 leaves the application's own frame pacing alone; 0 serializes it fully and 1..6 queue that many frames.
     entries.push_back(Float("Graphics", "cpu_prerender_limit", kGraphicsCpuPrerenderLimit,
                             kGraphicsCpuPrerenderLimitMin, kGraphicsCpuPrerenderLimitMax, live));

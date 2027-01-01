@@ -65,6 +65,7 @@ constexpr uint32_t ComputeSharedMemoryAbiSignature() {
     hash = MixSharedMemoryAbiValue(hash, sizeof(SharedMemoryLayout::DLSSState));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedMemoryLayout::DLSSState, fgPublication));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedMemoryLayout, runtimeOverrideStatus));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(SharedGraphicsConfig, keepColorCalibration));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedGraphicsConfig, ngxOtaMode));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedGraphicsConfig, ngxLogLevel));
     // The inner struct sizes and the late field offsets close the

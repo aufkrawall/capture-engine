@@ -89,6 +89,7 @@ void UpdateSharedMemoryFromConfig(SharedMemoryLayout* sharedMemory, const AppCon
     graphics.postProcessGammaSource = static_cast<uint8_t>(sourceCurve);
     graphics.sharpenStrength = ce::sharpen::ClampStrength(config.graphics.sharpenStrength);
     graphics.sharpenIntensity = ce::sharpen::ClampIntensity(config.graphics.sharpenIntensity);
+    graphics.keepColorCalibration = config.graphics.keepColorCalibration;
     graphics.nvLodSpreadFix = config.graphics.nvLodSpreadFix;
     graphics.legacyD3DNativeOverlay = config.graphics.legacyD3DNativeOverlay;
     graphics.forceRayReconstruction = config.graphics.forceRayReconstruction;
@@ -193,6 +194,7 @@ void UpdateSharedMemoryFromConfig(SharedMemoryLayout* sharedMemory, const AppCon
         (std::hash<std::string>{}(std::string(graphics.mipBiasMin)) << 5) ^
         (std::hash<std::string>{}(std::string(graphics.mipBiasMax)) << 6) ^
         (static_cast<uint64_t>(graphics.forceMipBiasClamp) << 36) ^
+        (static_cast<uint64_t>(graphics.keepColorCalibration) << 49) ^
         (static_cast<uint64_t>(graphics.backbufferCount) << 3) ^
         (static_cast<uint64_t>(sharedMemory->fpsLimiter.GetGeneralFps()) << 4) ^
         (static_cast<uint64_t>(sharedMemory->fpsLimiter.GetGeneralEnabled()) << 5) ^
@@ -266,7 +268,7 @@ void UpdateSharedMemoryFromConfig(SharedMemoryLayout* sharedMemory, const AppCon
             "captureThirdPartyOverlays=%d screenshotThirdPartyOverlays=%d frameTiming=%s systemLatency=%d "
             "dlssAutoExp=%s sharpen=%.2f srPreset=%u rrPreset=%u fgPreset=%u indicator=%s "
             "fgMode=%s fgFixed=%u fgDynMax=%u fgTargetFps=%u "
-            "sharpen=%s/%.2f/%.2f/%s gamma=%s->%s "
+            "sharpen=%s/%.2f/%.2f/%s gamma=%s->%s keepCalibration=%d "
             "runtimePaths=%d%d%d%d ngxOta=%u ngxLog=%u forceRR=%d ue5RROptimal=%d "
             "ue5DisablePost=%d ue5Sharpen=%.2f ue5InternalFpsLimit=%.2f ue5InternalAF=%d "
             "ue5InternalTextureMipBias=%.2f ue5DisplayGamma=%.2f ue5DepthOfField=%d ue5DlssSR=%d "
@@ -298,6 +300,7 @@ void UpdateSharedMemoryFromConfig(SharedMemoryLayout* sharedMemory, const AppCon
             ce::sharpen::ConfiguredSpaceName(static_cast<ce::sharpen::ConfiguredSpace>(graphics.sharpenColorSpace)),
             ce::gamma::Name(static_cast<ce::gamma::Curve>(graphics.postProcessGammaSource)),
             ce::gamma::Name(static_cast<ce::gamma::Curve>(graphics.postProcessDisplayGamma)),
+            graphics.keepColorCalibration ? 1 : 0,
             graphics.dlssSrDllPath[0] ? 1 : 0, graphics.dlssRrDllPath[0] ? 1 : 0,
             graphics.dlssFgDllPath[0] ? 1 : 0, graphics.streamlineDllPath[0] ? 1 : 0,
             static_cast<unsigned>(graphics.ngxOtaMode), static_cast<unsigned>(graphics.ngxLogLevel),

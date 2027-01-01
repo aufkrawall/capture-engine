@@ -191,6 +191,8 @@ struct GraphicsConfig {
     // Generic SDR display compensation; separate from UE5's native displayGamma.
     std::string postProcessDisplayGamma = "default";
     std::string postProcessGammaSource = "2.2";
+    // Drop the game's gamma ramp writes, which replace the monitor's colour calibration.
+    bool keepColorCalibration = false;
     float cpuPrerenderLimit = -1.0f;     // integer semantics: -1 = default, 0 = fully serialized, 1-6 = queued frames
     int backbufferCount = -1;            // -1 = app controlled, 2-6
     int frameLatency = 0;                // 0 = default, 1-6 (SetMaximumFrameLatency)

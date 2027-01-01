@@ -9,6 +9,8 @@
   it without a display change, so Windows presents it through a flip chain (fullscreen optimizations) and exclusive
   mode itself is an unlikely cause. The ramp call is the suspect, unproven; Microsoft documents its interaction with
   calibration as undefined.
+- New option `[Graphics] keep_color_calibration` drops and logs the game's ramp writes (`post-processing-sharpen.md`).
+  If BioShock's log shows none blocked and the calibration still goes, the ramp theory is wrong.
 
 ### 2027-01-01 - Confined (sandboxed) gate runs still produce an installer
 

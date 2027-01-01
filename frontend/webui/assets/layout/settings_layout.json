@@ -2741,6 +2741,13 @@
                     "2.4": "Gamma 2.4",
                     "srgb": "Piecewise sRGB"
                   }
+                },
+                {
+                  "key": "Graphics.keep_color_calibration",
+                  "tier": "basic",
+                  "widget": "toggle",
+                  "label": "Keep color calibration",
+                  "help": "Stops the game from changing the monitor's gamma, which can switch off your Windows color calibration while it runs. A brightness slider in the game that works through gamma then has no effect."
                 }
               ]
             },
