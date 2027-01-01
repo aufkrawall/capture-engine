@@ -466,6 +466,9 @@ void AudioCapture::CaptureLoop() {
             // devicePosition is cumulative frame count
             // qpcPosition is the timestamp of that position in 100-ns units.
 
+            // The device restarted its position (loopback does after a discontinuity): measure from the new start.
+            if (firstSet && devicePosition < firstDevicePos)
+                firstSet = false;
             if (!firstSet && devicePosition > 0) {
                 firstDevicePos = devicePosition;
                 firstQpcPos = qpcPosition;
