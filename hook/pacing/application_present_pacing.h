@@ -43,10 +43,11 @@ public:
         appliesAtBegin_ = t_limiterApplies;
     }
 
-    // False when a nested Present already paced this frame.
+    // False when the submission failed or a nested Present already paced this frame. A failed
+    // submission never enters the limiter, so an immediate retry keeps its original cadence slot.
     template <typename Limiter>
-    bool Pace(Limiter& limiter, bool runtimePresentsElsewhere) const {
-        if (t_limiterApplies != appliesAtBegin_) {
+    bool Pace(Limiter& limiter, bool runtimePresentsElsewhere, bool presentationSucceeded = true) const {
+        if (!presentationSucceeded || t_limiterApplies != appliesAtBegin_) {
             return false;
         }
         limiter.Apply(false, ResolveSite(runtimePresentsElsewhere));

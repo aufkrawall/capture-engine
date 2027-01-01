@@ -3,10 +3,12 @@
 #include <dxgi.h>
 
 #include <map>
+#include <memory>
 #include <new>
 #include <vector>
 
 #include "hook/present/swapchain_lifetime_witness.h"
+#include "hook/runtime/hook_clock.h"
 
 namespace witness = ce::swapchain_lifetime_witness;
 
@@ -81,6 +83,26 @@ private:
 HWND TestWindow(uintptr_t value) {
     return reinterpret_cast<HWND>(value);
 }
+
+struct ScopedVirtualClock {
+    bool previousEnabled = false;
+    int64_t previousCounter = 0;
+    int64_t previousFrequency = 1;
+
+    ScopedVirtualClock() {
+        auto& clock = ce::hook_clock::Virtual();
+        previousEnabled = clock.enabled.load(std::memory_order_acquire);
+        previousCounter = clock.counter.load(std::memory_order_acquire);
+        previousFrequency = clock.frequency.load(std::memory_order_relaxed);
+        ce::hook_clock::EnableVirtual();
+    }
+    ~ScopedVirtualClock() {
+        auto& clock = ce::hook_clock::Virtual();
+        clock.frequency.store(previousFrequency, std::memory_order_relaxed);
+        clock.counter.store(previousCounter, std::memory_order_release);
+        clock.enabled.store(previousEnabled, std::memory_order_release);
+    }
+};
 
 class SwapchainLifetimeWitnessTest : public ::testing::Test {
 protected:
@@ -169,7 +191,49 @@ TEST_F(SwapchainLifetimeWitnessTest, TheObserverHearsOfEachDestructionOnceAndBef
     EXPECT_EQ(destroyed.size(), 2u);
 }
 
-// A witness replaced on the same object (a record evicted while its chain lived) reports its own generation's
+TEST_F(SwapchainLifetimeWitnessTest, LiveRecordsSurviveEvictionAndDestructionPrecedesAddressReuse) {
+    ScopedVirtualClock clock;
+    static std::vector<const IDXGISwapChain*> destroyed;
+    destroyed.clear();
+    witness::SetDestructionObserver([](const IDXGISwapChain* chain) { destroyed.push_back(chain); });
+
+    alignas(FakeSwapChain) unsigned char storage[sizeof(FakeSwapChain)];
+    auto* first = new (storage) FakeSwapChain();
+    ASSERT_TRUE(witness::Watch(first, TestWindow(0x1000)));
+    const uint64_t firstGeneration = witness::Describe(first).generation;
+    ASSERT_NE(firstGeneration, 0u);
+
+    // The 65th live chain used to evict the oldest live record. Distinct virtual timestamps make
+    // `first` the deterministic victim without relying on wall-clock timing.
+    std::vector<std::unique_ptr<FakeSwapChain>> others;
+    for (int i = 0; i < 64; ++i) {
+        ce::hook_clock::AdvanceMicroseconds(1000);
+        others.push_back(std::make_unique<FakeSwapChain>());
+        ASSERT_TRUE(witness::Watch(others.back().get(), TestWindow(0x2000 + i)));
+    }
+    EXPECT_EQ(witness::Describe(first).state, witness::ChainState::kAlive);
+
+    first->DestroyPrivateData();
+    EXPECT_EQ(destroyed.size(), 1u);
+    if (!destroyed.empty()) {
+        EXPECT_EQ(destroyed[0], first);
+    }
+    first->~FakeSwapChain();
+
+    auto* replacement = new (storage) FakeSwapChain();
+    ASSERT_EQ(static_cast<void*>(replacement), static_cast<void*>(first));
+    ASSERT_TRUE(witness::Watch(replacement, TestWindow(0x3000)));
+    EXPECT_EQ(witness::Describe(replacement).state, witness::ChainState::kAlive);
+    EXPECT_NE(witness::Describe(replacement).generation, firstGeneration);
+    replacement->DestroyPrivateData();
+    EXPECT_EQ(destroyed.size(), 2u);
+    if (destroyed.size() > 1) {
+        EXPECT_EQ(destroyed[1], replacement);
+    }
+    replacement->~FakeSwapChain();
+}
+
+// A witness replaced on the same object after its record was reset reports its own generation's
 // destruction; the live chain's record must stay alive.
 TEST_F(SwapchainLifetimeWitnessTest, AReplacedWitnessDoesNotReportTheLiveChainDestroyed) {
     FakeSwapChain chain;

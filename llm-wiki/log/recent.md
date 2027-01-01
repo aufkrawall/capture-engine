@@ -8,6 +8,11 @@
 - `keep_color_calibration` latches the process-local resolved value at startup, so host target changes cannot alter another
   game's protection. Gamma routes track installation independently and retry transient patch refusals. Its D3DKMT routes
   honor `no_opengl_hooks`/`minimal_dx12`.
+- D3D9 passes the real Present HRESULT into pacing; failed submissions do not consume a cadence slot, while recursion
+  cleanup still runs. Swapchain witness eviction now selects destroyed records only, preserving destruction notification
+  and address-reuse correctness for every live chain.
+- Regression coverage was added for each finding. Per the review task's rule, no build or test run was performed here;
+  the final merged gate remains pending.
 
 ### 2027-01-01 - Driver crash ended a 2.5 h recording; the game stayed unrecordable (tester, RTX 5090, 0.1.7896)
 

@@ -284,7 +284,7 @@ static HRESULT STDMETHODCALLTYPE DetourD3D9PresentInline(IDirect3DDevice9* devic
     ce::hook_clock::QueryCounter(&p1);
     dx9_hook_g_PresentCallTiming.presentCallTime = p1.QuadPart - p0.QuadPart;
 
-    DX9_PresentEnd(device, backBuffer);
+    DX9_PresentEnd(device, backBuffer, hr);
 
     int64_t qpcFreq = GetQpcFreqCached();
     int64_t presentUs = qpcFreq ? ((p1.QuadPart - p0.QuadPart) * 1000000) / qpcFreq : 0;
@@ -346,7 +346,7 @@ static HRESULT STDMETHODCALLTYPE DetourD3D9PresentExInline(IDirect3DDevice9Ex* d
     ce::hook_clock::QueryCounter(&p1);
     dx9_hook_g_PresentCallTiming.presentCallTime = p1.QuadPart - p0.QuadPart;
 
-    DX9_PresentEnd(device, backBuffer);
+    DX9_PresentEnd(device, backBuffer, hr);
 
     int64_t qpcFreq = GetQpcFreqCached();
     int64_t presentUs = qpcFreq ? ((p1.QuadPart - p0.QuadPart) * 1000000) / qpcFreq : 0;
@@ -413,7 +413,7 @@ static HRESULT STDMETHODCALLTYPE DetourD3D9SwapChainPresentInline(IDirect3DSwapC
     dx9_hook_g_PresentCallTiming.presentCallTime = p1.QuadPart - p0.QuadPart;
 
     if (device) {
-        DX9_PresentEnd(device, backBuffer);
+        DX9_PresentEnd(device, backBuffer, hr);
         device->Release();
     }
 

@@ -28,11 +28,11 @@ protected:
     }
 
     // One Present: `presentUs` inside the real Present, then the limiter.
-    bool PresentOnce(int64_t presentUs, bool runtimePresentsElsewhere = false) {
+    bool PresentOnce(int64_t presentUs, bool runtimePresentsElsewhere = false, bool presentationSucceeded = true) {
         PresentPacing pacing;
         pacing.Begin();
         clock.Advance(TicksFromUs(presentUs));
-        return pacing.Pace(limiter, runtimePresentsElsewhere);
+        return pacing.Pace(limiter, runtimePresentsElsewhere, presentationSucceeded);
     }
 };
 
@@ -63,6 +63,21 @@ TEST_F(ApplicationPresentPacingTest, VSyncedPresentsNeverExceedTheCap) {
     EXPECT_GE(fps, kCap - 0.5) << "the cap must be reached, not undershot";
 }
 
+TEST_F(ApplicationPresentPacingTest, AFailedAttemptThenImmediateSuccessConsumesOnlyOneCadenceSlot) {
+    PresentPacing failed;
+    failed.Begin();
+    const int64_t ticks = VirtualTicksOf([&] {
+        EXPECT_FALSE(failed.Pace(limiter, false, false));
+        PresentPacing success;
+        success.Begin();
+        EXPECT_TRUE(success.Pace(limiter, false, true));
+    });
+
+    // The failed DONOTWAIT submission does not take the first slot; its retry takes that slot,
+    // not the first slot plus another full interval.
+    EXPECT_EQ(ticks, FirstSlotTicks(kCap));
+}
+
 TEST_F(ApplicationPresentPacingTest, AFrameANestedPresentPacedIsNotPacedAgain) {
     PresentOnce(200);
     PresentPacing outer;  // a D3D8 wrapper's Present
@@ -70,7 +85,7 @@ TEST_F(ApplicationPresentPacingTest, AFrameANestedPresentPacedIsNotPacedAgain) {
     clock.Advance(TicksFromUs(1400));
     EXPECT_TRUE(PresentOnce(200));         // the D3D9 Present it issues
     clock.Advance(TicksFromUs(5000));      // still blocking, far outside any time window
-    EXPECT_EQ(VirtualTicksOf([&] { EXPECT_FALSE(outer.Pace(limiter, false)); }), 0);
+    EXPECT_EQ(VirtualTicksOf([&] { EXPECT_FALSE(outer.Pace(limiter, false, true)); }), 0);
 
     // The next frame's pacing starts clean.
     EXPECT_TRUE(PresentOnce(200));

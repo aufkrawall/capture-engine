@@ -7,7 +7,7 @@
 // Forward declarations for Overlay Logic (from dx9_hook.cpp)
 // Avoid including dx9_hook.h to prevent include path issues
 void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer);
-void DX9_PresentEnd(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer);
+void DX9_PresentEnd(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer, HRESULT presentationResult);
 bool ShouldSkipDX9PresentForVulkan();
 
 // GUID for wrapper identification
@@ -113,7 +113,7 @@ HRESULT STDMETHODCALLTYPE CWrapD3D9Device::Present(const RECT* pSourceRect, cons
         hr = m_pReal->Present(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
     }
 
-    DX9_PresentEnd(m_pReal, backBuffer);
+    DX9_PresentEnd(m_pReal, backBuffer, hr);
     return hr;
 }
 
@@ -140,7 +140,7 @@ HRESULT STDMETHODCALLTYPE CWrapD3D9Device::PresentEx(const RECT* pSourceRect, co
 
     HRESULT hr = m_pRealEx->PresentEx(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion, flags);
 
-    DX9_PresentEnd(m_pReal, backBuffer);
+    DX9_PresentEnd(m_pReal, backBuffer, hr);
     return hr;
 }
 

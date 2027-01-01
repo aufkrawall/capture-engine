@@ -595,6 +595,9 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   after a V-Synced Present blocks, the next one returns at once, 1.3-2.0 ms after the last release. BioShock `-dx9`,
   cap 140, 144 Hz V-Sync: 144.0 fps presented, 4-8 of 120 frames skipped (session `20270101_013320`). A frame that a
   nested hooked Present on the same thread already paced (d3d8to9) is not paced again; D3D9On12 keeps the window.
+  The real HRESULT also gates admission: a failed submission, including `D3DERR_WASSTILLDRAWING` under `DONOTWAIT`,
+  never calls `Apply` or consumes a cadence slot, so an immediate retry keeps its original slot while Present-end cleanup
+  still runs.
   OpenGL has the same window and one call per swap, but the driver can present GL through DXGI on its own thread, so
   it is unchanged until that is settled. Tests: `tests/test_application_present_pacing.cpp`. Hardware run pending.
 - Native Vulkan presents are paced through the grid with `Apply(PresentSite::kFinalOutputBoundary)` on EVERY present

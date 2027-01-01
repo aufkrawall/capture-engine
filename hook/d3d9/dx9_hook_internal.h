@@ -178,7 +178,7 @@ bool IsNonSystemD3D9RuntimeLoaded();
 
 void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer);
 
-void DX9_PresentEnd(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer);
+void DX9_PresentEnd(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer, HRESULT presentationResult);
 
 void DX9_InstallDeviceHooks(IDirect3DDevice9* device, bool newDevice);
 

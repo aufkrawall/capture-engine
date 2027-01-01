@@ -448,7 +448,7 @@ void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) 
     }
 }
 
-void DX9_PresentEnd(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer) {
+void DX9_PresentEnd(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer, HRESULT presentationResult) {
     if (dx9_hook_g_PresentRecurse <= 0 || ShouldBypassDX9HooksForDevice(device)) {
         return;
     }
@@ -482,7 +482,7 @@ void DX9_PresentEnd(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer) {
         ce::hook_clock::QueryCounter(&limiterQpc);
         int64_t fpsLimitStart = limiterQpc.QuadPart;
         g_SharedFpsLimiter.SetIPCClient(g_IPC);
-        t_presentPacing.Pace(g_SharedFpsLimiter, IsD3D9On12Loaded());
+        t_presentPacing.Pace(g_SharedFpsLimiter, IsD3D9On12Loaded(), SUCCEEDED(presentationResult));
         ce::hook_clock::QueryCounter(&limiterQpc);
         dx9_hook_g_Timing.fpsLimitTime = limiterQpc.QuadPart - fpsLimitStart;
 

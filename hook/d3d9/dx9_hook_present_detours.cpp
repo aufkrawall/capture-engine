@@ -44,7 +44,7 @@ HRESULT STDMETHODCALLTYPE DetourPresent(IDirect3DDevice9* device,  CONST RECT* p
     HRESULT hr = dx9_hook_oPresent(device, pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
     ce::hook_clock::QueryCounter(&p1);
     dx9_hook_g_Timing.presentCallTime = p1.QuadPart - p0.QuadPart;
-    DX9_PresentEnd(device, backBuffer);
+    DX9_PresentEnd(device, backBuffer, hr);
     int64_t qpcFreq = GetQpcFreqCached();
     int64_t presentUs = qpcFreq ? ((p1.QuadPart - p0.QuadPart) * 1000000) / qpcFreq : 0;
     if (topLevelPresent) {
@@ -104,7 +104,7 @@ HRESULT STDMETHODCALLTYPE DetourPresentEx(IDirect3DDevice9Ex* device,  CONST REC
     HRESULT hr = dx9_hook_oPresentEx(device, pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion, dwFlags);
     ce::hook_clock::QueryCounter(&p1);
     dx9_hook_g_Timing.presentCallTime = p1.QuadPart - p0.QuadPart;
-    DX9_PresentEnd(device, backBuffer);
+    DX9_PresentEnd(device, backBuffer, hr);
     int64_t qpcFreq = GetQpcFreqCached();
     int64_t presentUs = qpcFreq ? ((p1.QuadPart - p0.QuadPart) * 1000000) / qpcFreq : 0;
     if (topLevelPresent) {
@@ -176,7 +176,7 @@ HRESULT STDMETHODCALLTYPE DetourPresentSwap(IDirect3DSwapChain9* swap,  CONST RE
     dx9_hook_g_Timing.presentCallTime = p1.QuadPart - p0.QuadPart;
 
     if (device) {
-        DX9_PresentEnd(device, backBuffer);
+        DX9_PresentEnd(device, backBuffer, hr);
         device->Release();
     }
 

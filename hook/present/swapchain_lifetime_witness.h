@@ -23,7 +23,7 @@ struct IDXGISwapChain;
 namespace ce::swapchain_lifetime_witness {
 
 enum class ChainState {
-    kUnwatched,  // never witnessed (or its record was evicted)
+    kUnwatched,  // never witnessed (or its destroyed record was evicted)
     kAlive,      // witnessed and DXGI has not destroyed it
     kDestroyed,  // DXGI released the witness: the chain is gone
 };

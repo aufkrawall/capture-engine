@@ -19,7 +19,8 @@ namespace {
 // {6B3D1E2A-5C47-4F0B-9A61-2E7C4D8B5F13}
 constexpr GUID kWitnessGuid = {0x6b3d1e2a, 0x5c47, 0x4f0b, {0x9a, 0x61, 0x2e, 0x7c, 0x4d, 0x8b, 0x5f, 0x13}};
 
-// Enough for every chain a session creates (GTA: a handful); the oldest destroyed record goes first.
+// Diagnostic history target once chains are destroyed. Live records stay until their witness fires:
+// destruction notification and address-reuse correctness must not depend on diagnostic eviction.
 constexpr size_t kMaxRecords = 64;
 constexpr USHORT kMaxDestructionFrames = 32;
 
@@ -46,7 +47,7 @@ Registry& TheRegistry() {
 }
 
 // The chain witnessed last while it is alive: ProcessFrame asks for its presenting chain every frame, and that
-// answer must not take a lock. Cleared when that chain is destroyed or its record evicted.
+// answer must not take a lock. Cleared when that chain is destroyed or its destroyed record is evicted.
 std::atomic<uintptr_t> g_LastWitnessedAlive{0};
 
 std::atomic<DestructionObserver> g_DestructionObserver{nullptr};
@@ -184,21 +185,11 @@ private:
 void EvictOneLocked(Registry& registry) {
     auto victim = registry.records.end();
     for (auto it = registry.records.begin(); it != registry.records.end(); ++it) {
-        const bool destroyed = it->second.state == ChainState::kDestroyed;
-        if (victim == registry.records.end()) {
-            victim = it;
+        if (it->second.state != ChainState::kDestroyed) {
             continue;
         }
-        const bool victimDestroyed = victim->second.state == ChainState::kDestroyed;
-        if (destroyed != victimDestroyed) {
-            if (destroyed) {
-                victim = it;
-            }
-            continue;
-        }
-        const uint64_t age = destroyed ? it->second.destroyedAtMs : it->second.watchedAtMs;
-        const uint64_t victimAge = victimDestroyed ? victim->second.destroyedAtMs : victim->second.watchedAtMs;
-        if (age < victimAge) {
+        if (victim == registry.records.end() ||
+            it->second.destroyedAtMs < victim->second.destroyedAtMs) {
             victim = it;
         }
     }
