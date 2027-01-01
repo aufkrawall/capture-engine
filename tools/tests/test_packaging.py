@@ -569,7 +569,9 @@ class ConfinedDeferralTests(unittest.TestCase):
     def _run_sanitizer_pass_with_returncode(self, returncode: int):
         with patch.object(build, "sanitizer_regression_command", return_value=["build.py", "--sanitize"]), patch.object(
             build, "verification_artifact_path", return_value=None
-        ), patch.object(build, "run_logged_subprocess", return_value=self._fake_subprocess_result(returncode)), patch.object(
+        ), patch.object(
+            build, "run_logged_subprocess", return_value=self._fake_subprocess_result(returncode)
+        ), patch.object(
             build, "record_verification_step"
         ) as record, patch.object(build, "record_sanitizer_stage_success"), patch.object(
             build, "record_verification_artifact"
@@ -611,7 +613,9 @@ class ConfinedDeferralTests(unittest.TestCase):
         # Finding 3d: deferred + artifact present -> exit 1 with the installer message;
         # deferred + artifact missing -> exit 1 with the no-installer message.
         with tempfile.TemporaryDirectory() as temporary:
-            with patch.object(build, "PACKAGE_OUTPUT_DIR", temporary), patch.object(build, "CURRENT_BUILD_NUMBER", 7904):
+            with patch.object(build, "PACKAGE_OUTPUT_DIR", temporary), patch.object(
+                build, "CURRENT_BUILD_NUMBER", 7904
+            ):
                 artifact = Path(temporary) / build.versioned_package_name(build.SETUP_PACKAGE_NAME)
                 self.assertEqual(artifact.name, "captureengine-setup-0.1.7904.exe")
                 with self.assertRaises(SystemExit) as raised:
