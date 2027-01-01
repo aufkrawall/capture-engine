@@ -16,7 +16,8 @@ extern "C" {
 // The rates of an AV1 session with free repeats are decided on the capture
 // thread and applied on the encoder thread, with frames queued in between
 // (av1_show_existing_session.h). Runs on an unopened av1_nvenc context, so it
-// needs no GPU: the test plays the encoder that counts refused rates.
+// needs no GPU: the test plays the encoder that counts applied and refused
+// rate reconfigurations.
 
 namespace {
 
@@ -68,10 +69,21 @@ protected:
         frame_->pts = nextPts_++;
         return session_.PrepareSubmit(frame_);
     }
-    void Send(const Av1SubmitRates& rates, bool refuse = false, bool sent = true) {
+    // Plays the encoder around the send: FFmpeg reconfigures inside it when the context's rates differ from what
+    // NVENC holds, and the outcome shows in the counters (tools/patches/ffmpeg/0005). `pending` leaves both
+    // counters untouched: the submission stays inside the encoder although the send returned success (a full
+    // surface pool makes avcodec_send_frame swallow EAGAIN before the reconfiguration runs, encode.c).
+    void Send(const Av1SubmitRates& rates, bool refuse = false, bool sent = true, bool pending = false) {
         session_.BeforeSend(context_, rates);
-        if (refuse)
-            SetReported("bitrate_reconfig_failures", ++failures_);
+        if (sent && !pending &&
+            (context_->bit_rate != applied_.bitRate || context_->rc_max_rate != applied_.maxRate)) {
+            if (refuse) {
+                SetReported("bitrate_reconfig_failures", ++failures_);
+            } else {
+                SetReported("bitrate_reconfigs", ++reconfigs_);
+                applied_ = {context_->bit_rate, context_->rc_max_rate};
+            }
+        }
         session_.AfterSend(context_, sent);
     }
 
@@ -80,6 +92,8 @@ protected:
     AVFrame* frame_ = nullptr;
     int64_t nextPts_ = 0;
     int failures_ = 0;
+    int reconfigs_ = 0;
+    Av1SubmitRates applied_{kBitRate, kMaxRate};  // the rates the played encoder holds
 };
 
 TEST_F(Av1ShowExistingRatesTest, EveryFrameCarriesItsRatesAndOnlyTheSendAppliesThem) {
@@ -150,6 +164,41 @@ TEST(Av1ShowExistingRatesCapabilityTest, NoDynamicBitrateMeansTheByteShareIsNotF
     avcodec_free_context(&context);
 }
 
+// Constant QP skips bitrate reconfiguration entirely (reconfig_encoder in nvenc.c), and the rc option holds the
+// effective mode once open derived it. A custom rc=constqp override can leave a positive configured bitrate that
+// NVENC never applies, so such a session must not follow the byte share or scale its rates.
+TEST(Av1ShowExistingRatesCapabilityTest, ConstantQpMeansNothingIsFollowed) {
+    const AVCodec* codec = avcodec_find_encoder_by_name("av1_nvenc");
+    if (!codec)
+        GTEST_SKIP() << "av1_nvenc not built";
+    AVCodecContext* context = avcodec_alloc_context3(codec);
+    ASSERT_NE(context, nullptr);
+    context->gop_size = 240;
+    context->bit_rate = kBitRate;
+    context->rc_max_rate = kMaxRate;
+    ce::media::Av1ShowExistingInputs inputs;
+    inputs.encoder = "av1_nvenc";
+    inputs.fps = 120;
+    inputs.keyframeIntervalSeconds = 2;
+    AVDictionary* options = nullptr;
+    Av1ShowExistingSession session;
+    session.Configure(inputs, codec, &options);
+    av_dict_free(&options);
+    SetReportedOption(context, "rc", 0);  // NV_ENC_PARAMS_RC_CONSTQP, as open leaves the option
+    SetReportedOption(context, "dyn_bitrate_supported", 1);
+    session.Start(context, 4);
+    EXPECT_FALSE(session.FollowsByteShare());
+    session.SetByteShare(0.5);
+    AVFrame* frame = av_frame_alloc();
+    ASSERT_NE(frame, nullptr);
+    frame->pts = 0;
+    EXPECT_EQ(session.PrepareSubmit(frame), Av1SubmitRates{}) << "constant QP scales no rates";
+    EXPECT_FALSE(session.ByteShareReduced());
+    av_frame_free(&frame);
+    session.Stop();
+    avcodec_free_context(&context);
+}
+
 TEST_F(Av1ShowExistingRatesTest, ARefusedRateChangeEndsByteShareFollowing) {
     ASSERT_TRUE(session_.FollowsByteShare());
     session_.SetByteShare(0.5);
@@ -158,6 +207,32 @@ TEST_F(Av1ShowExistingRatesTest, ARefusedRateChangeEndsByteShareFollowing) {
     Send(reduced, true);
     EXPECT_FALSE(session_.FollowsByteShare()) << "no further reduction is asked for after a refusal";
     EXPECT_FALSE(session_.ByteShareReduced()) << "a refused reduction never reached the encoder";
+}
+
+// A send returns success while its submission is still pending inside the encoder, so neither reconfiguration
+// counter moves. That confirms nothing: acceptance is an observed successful reconfiguration, not the absence of
+// a failure.
+TEST_F(Av1ShowExistingRatesTest, ASendWithoutACounterAdvanceConfirmsNothing) {
+    ASSERT_TRUE(session_.FollowsByteShare());
+    session_.SetByteShare(0.5);
+    const Av1SubmitRates reduced = Prepare();  // the first frame is a keyframe: the reduction goes out with its rates
+    Send(reduced, false, true, /*pending=*/true);
+    EXPECT_FALSE(session_.ByteShareReduced()) << "no observed reconfiguration, nothing reached NVENC";
+    EXPECT_TRUE(session_.FollowsByteShare()) << "a pending change is not a refusal";
+    EXPECT_EQ(context_->bit_rate, reduced.bitRate) << "the context keeps the outstanding rates";
+}
+
+// The pending submission completes around a later send: the success counter advances and confirms the outstanding
+// rates, whose reduced share is published only now.
+TEST_F(Av1ShowExistingRatesTest, APendingChangeIsConfirmedWhenTheSuccessCounterLaterAdvances) {
+    ASSERT_TRUE(session_.FollowsByteShare());
+    session_.SetByteShare(0.5);
+    const Av1SubmitRates reduced = Prepare();
+    Send(reduced, false, true, /*pending=*/true);
+    EXPECT_FALSE(session_.ByteShareReduced());
+    Send(Prepare());  // the played encoder applies the outstanding rates this time
+    EXPECT_TRUE(session_.ByteShareReduced()) << "the observed reconfiguration confirmed the outstanding rates";
+    EXPECT_TRUE(session_.FollowsByteShare()) << "a confirmation is not a refusal";
 }
 
 TEST_F(Av1ShowExistingRatesTest, ByteShareReducedOnlyOnceTheEncoderConfirmsIt) {

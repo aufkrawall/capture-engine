@@ -17,6 +17,7 @@
 #include <string>
 #include <thread>
 
+#include "common/platform/raii_helpers.h"
 #include "hang_limit.h"
 #include "mediaengine/mux/resilient_output_sink.h"
 
@@ -291,6 +292,14 @@ TEST_F(SlowTargetTest, AFailedRetirementFlushLosesTheDestinationAndRewindsTheSpo
         }
         return true;
     };
+    // The sink's worker runs the callbacks above until it is stopped, and TearDown discards only after this body
+    // has returned - too late for the atomics they capture. Stop the worker first, on every exit path, with the
+    // gates opened so a held callback cannot hang the discard (the same order TearDown uses).
+    const auto stopWorker = ce::make_scope_guard([this] {
+        gate_.Open();
+        retireGate_.Open();
+        sink_.Discard();
+    });
     Open();
     gate_.Open();
     Append(4000);  // straight to the destination, in front of the spool's base

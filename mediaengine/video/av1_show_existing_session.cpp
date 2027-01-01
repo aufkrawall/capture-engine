@@ -138,11 +138,17 @@ void Av1ShowExistingSession::Start(AVCodecContext* context, uint32_t pipelineDep
         config.enabled = false;
         config.disabledReason = "no_dynamic_bitrate";
     }
+    // NV_ENC_PARAMS_RC_CONSTQP (nvEncodeAPI.h). FFmpeg skips bitrate reconfiguration entirely in constant QP
+    // (reconfig_encoder in nvenc.c), and the option holds the effective mode once open derived it (a set qp
+    // value forces it too): a custom rc=constqp override can leave a positive configured bitrate that NVENC
+    // never applies, so such a session must not follow rates at all.
+    const bool constantQp = ReadNvencInt(context, "rc", -1) == 0;
     ledger_.Reset(config);
     if (config.enabled && context->extradata && context->extradata_size > 0)
         ledger_.ObserveExtradata(context->extradata, static_cast<size_t>(context->extradata_size));
-    rates_.Reset(ledger_.Enabled() ? fps_ : 0, context->bit_rate, context->rc_max_rate, live_);
-    StartReserve(context);
+    rates_.Reset(ledger_.Enabled() && !constantQp ? fps_ : 0, context->bit_rate, context->rc_max_rate, live_);
+    StartReserve(context, constantQp);
+    reconfigsSeen_ = ReadNvencInt(context, "bitrate_reconfigs", 0);
     reconfigureFailuresSeen_ = ReadNvencInt(context, "bitrate_reconfig_failures", 0);
     ratesChanged_ = false;
     reducedSharePending_ = false;
@@ -177,7 +183,7 @@ void Av1ShowExistingSession::Start(AVCodecContext* context, uint32_t pipelineDep
     Publish();
 }
 
-void Av1ShowExistingSession::StartReserve(AVCodecContext* context) {
+void Av1ShowExistingSession::StartReserve(AVCodecContext* context, bool constantQp) {
     reserve_ = EncoderBitrateReserve{};
     restartFailuresSeen_ = ReadNvencInt(context, "rate_control_reset_failures", -1);
     // Where NVENC itself holds frames back, a keyframe is not the next one it encodes.
@@ -185,9 +191,9 @@ void Av1ShowExistingSession::StartReserve(AVCodecContext* context) {
         encoderLookahead_ || (context->max_b_frames > 0 && ReadNvencInt(context, "picture_order_active", 0) == 0);
     // Changing the bitrate of an H.264 or HEVC session costs a keyframe, so it waits for one that is due. It works
     // only where NVENC applies rate changes at all: without dynamic bitrate support FFmpeg skips the
-    // reconfiguration, and a reduction would never reach the encoder.
+    // reconfiguration, and a reduction would never reach the encoder. Constant QP skips it too.
     const bool dynamicBitrate = ReadNvencInt(context, "dyn_bitrate_supported", 0) == 1;
-    byteShareWorks_ = !live_ && restartFailuresSeen_ >= 0 && dynamicBitrate && !nvencHoldsFrames &&
+    byteShareWorks_ = !live_ && !constantQp && restartFailuresSeen_ >= 0 && dynamicBitrate && !nvencHoldsFrames &&
                       context->bit_rate > 0 && context->gop_size >= 2 && context->gop_size <= INT_MAX / 4;
     if (!reserveWanted_ || restartFailuresSeen_ < 0)
         return;  // not VBR, or not an NVENC encoder with tools/patches/ffmpeg/0013
@@ -254,10 +260,31 @@ void Av1ShowExistingSession::AfterSend(AVCodecContext* context, bool sent) {
         // NVENC has not taken, and their outcome stays outstanding for the next send that reaches the encoder.
         return;
     }
-    ratesChanged_ = false;
     const Av1SubmitRates applied{context->bit_rate, context->rc_max_rate};
+    const int64_t reconfigs = ReadNvencInt(context, "bitrate_reconfigs", reconfigsSeen_);
     const int64_t failures = ReadNvencInt(context, "bitrate_reconfig_failures", reconfigureFailuresSeen_);
-    if (failures <= reconfigureFailuresSeen_) {
+    if (failures > reconfigureFailuresSeen_) {
+        // NVENC refused a reconfiguration outright.
+        reconfigsSeen_ = reconfigs;
+        reconfigureFailuresSeen_ = failures;
+        ratesChanged_ = false;
+        rejectedRates_ = applied;
+        context->bit_rate = acceptedRates_.bitRate;
+        context->rc_max_rate = acceptedRates_.maxRate;
+        reducedSharePending_ = false;
+        rejections_.fetch_add(1, std::memory_order_acq_rel);
+        // NVENC refused a rate change: bitrate-following cannot work in this session. The CFR budget must shed frames
+        // instead of waiting for reductions that never come.
+        if (byteShareWorks_.exchange(false, std::memory_order_acq_rel))
+            DLL_Log("[VideoEncoder] NVENC refused a bitrate change; the bitrate no longer follows the writer");
+        return;
+    }
+    if (reconfigs > reconfigsSeen_) {
+        // Observed: NVENC applied a reconfiguration. A send returns success while its submission is still pending
+        // inside the encoder (avcodec_send_frame swallows EAGAIN from the receive, encode.c), so only the advanced
+        // success counter confirms that these rates reached NVENC - the absence of a failure confirms nothing.
+        reconfigsSeen_ = reconfigs;
+        ratesChanged_ = false;
         acceptedRates_ = applied;
         // Confirmed: the rates this send carried reached NVENC.
         if (reducedSharePending_)
@@ -265,16 +292,9 @@ void Av1ShowExistingSession::AfterSend(AVCodecContext* context, bool sent) {
         reducedSharePending_ = false;
         return;
     }
-    reconfigureFailuresSeen_ = failures;
-    rejectedRates_ = applied;
-    context->bit_rate = acceptedRates_.bitRate;
-    context->rc_max_rate = acceptedRates_.maxRate;
-    reducedSharePending_ = false;
-    rejections_.fetch_add(1, std::memory_order_acq_rel);
-    // NVENC refused a rate change: bitrate-following cannot work in this session. The CFR budget must shed frames
-    // instead of waiting for reductions that never come.
-    if (byteShareWorks_.exchange(false, std::memory_order_acq_rel))
-        DLL_Log("[VideoEncoder] NVENC refused a bitrate change; the bitrate no longer follows the writer");
+    // Neither counter moved: the submission is still pending inside the encoder (a full surface pool lets the send
+    // return success without running the reconfiguration), or the rate control never reconfigures at all (constant
+    // QP). The change stays outstanding; a later send confirms or refuses it.
 }
 
 void Av1ShowExistingSession::CheckRejectedRates() {

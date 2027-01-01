@@ -43,12 +43,63 @@ constexpr double kMaximum = 8e6;
 // recording below would fail its hardware assertions instead of skipping. The picture-order tests probe the same
 // way, by opening the encoder. nullptr when it opens, else why it is confirmed unavailable. An unexpected
 // initialization error fails the test here, with FFmpeg's answer as the diagnostics, instead of skipping.
-// FFmpeg reports unsupported devices, params, codecs and capabilities as AVERROR(ENOSYS); "No capable devices
-// found" comes back as AVERROR_EXTERNAL with that log line, so the probe listens to the log as well.
+//
+// The bare error code says little, so the probe classifies what avcodec_open2 answered into explicit outcome
+// classes. FFmpeg reports unsupported devices, params, codecs and capabilities as AVERROR(ENOSYS); the pinned
+// dynamic loader answers a missing nvcuda.dll or NVENC runtime with -1 and a "Cannot load ..." line
+// (ffnvcodec/dynlink_loader.h); zero CUDA devices come back as AVERROR_EXTERNAL with the log line
+// "No CUDA capable devices found" (nvenc.c), and a CUDA init that reports CUDA_ERROR_NO_DEVICE as AVERROR_UNKNOWN
+// with that diagnostic. "No capable devices found" alone proves nothing - it also follows unrelated per-device
+// initialization failures - so only the explicit per-device refusals behind it count as confirmed unsupported.
+enum class NvencProbeOutcome {
+    kAvailable,              // the encoder opened
+    kUnsupported,            // ENOSYS, or an explicit per-device refusal
+    kMissingDriverOrRuntime, // the loader could not load the CUDA or NVENC library
+    kNoDevice,               // confirmed: no CUDA device at all
+    kUnexpectedError,        // anything else: fail the test with the diagnostics
+};
+
+NvencProbeOutcome ClassifyNvencProbeFailure(int opened, const std::string& log) {
+    if (opened >= 0)
+        return NvencProbeOutcome::kAvailable;
+    if (log.find("Cannot load ") != std::string::npos)
+        return NvencProbeOutcome::kMissingDriverOrRuntime;
+    if (log.find("No CUDA capable devices found") != std::string::npos ||
+        log.find("CUDA_ERROR_NO_DEVICE") != std::string::npos)
+        return NvencProbeOutcome::kNoDevice;
+    if (opened == AVERROR(ENOSYS))
+        return NvencProbeOutcome::kUnsupported;
+    if (log.find("does not support NVENC") != std::string::npos ||
+        log.find("doesn't support required NVENC features") != std::string::npos ||
+        log.find("OpenEncodeSessionEx failed: unsupported device") != std::string::npos)
+        return NvencProbeOutcome::kUnsupported;
+    return NvencProbeOutcome::kUnexpectedError;
+}
+
+const char* NvencProbeOutcomeName(NvencProbeOutcome outcome) {
+    switch (outcome) {
+        case NvencProbeOutcome::kAvailable:
+            return "available";
+        case NvencProbeOutcome::kUnsupported:
+            return "unsupported on this GPU";
+        case NvencProbeOutcome::kMissingDriverOrRuntime:
+            return "NVIDIA driver or NVENC runtime missing";
+        case NvencProbeOutcome::kNoDevice:
+            return "no CUDA device found";
+        case NvencProbeOutcome::kUnexpectedError:
+            return "probe error";
+    }
+    return "probe error";
+}
+
+// The av_log callback capture is process-global and FFmpeg can log from its own threads, so every access to the
+// accumulator takes the mutex.
+std::mutex g_nvencProbeLogMutex;
 std::string g_nvencProbeLog;
 void NvencProbeLogCallback(void*, int, const char* fmt, va_list vl) {
     char line[1024];
     vsnprintf(line, sizeof(line), fmt, vl);
+    std::lock_guard<std::mutex> lock(g_nvencProbeLogMutex);
     g_nvencProbeLog += line;
 }
 
@@ -69,24 +120,76 @@ const char* NvencEncoderUnavailable(const char* name) {
     context->bit_rate = 4'000'000;
     context->rc_max_rate = 8'000'000;
     context->gop_size = kFps;
-    g_nvencProbeLog.clear();
+    {
+        std::lock_guard<std::mutex> lock(g_nvencProbeLogMutex);
+        g_nvencProbeLog.clear();
+    }
     av_log_set_callback(&NvencProbeLogCallback);
     const int opened = avcodec_open2(context, codec, nullptr);
     av_log_set_callback(&av_log_default_callback);
-    const std::string log = g_nvencProbeLog;
-    g_nvencProbeLog.clear();
+    std::string log;
+    {
+        std::lock_guard<std::mutex> lock(g_nvencProbeLogMutex);
+        log = g_nvencProbeLog;
+        g_nvencProbeLog.clear();
+    }
     avcodec_free_context(&context);
-    if (opened >= 0)
+    const NvencProbeOutcome outcome = ClassifyNvencProbeFailure(opened, log);
+    if (outcome == NvencProbeOutcome::kAvailable)
         return nullptr;
-    if (opened == AVERROR(ENOSYS))
-        return "unsupported on this GPU";
-    if (log.find("No capable devices found") != std::string::npos)
-        return "no capable GPU found";
+    if (outcome != NvencProbeOutcome::kUnexpectedError)
+        return NvencProbeOutcomeName(outcome);
     char error[AV_ERROR_MAX_STRING_SIZE];
     av_strerror(opened, error, sizeof(error));
     ADD_FAILURE() << name << ": avcodec_open2 failed unexpectedly (" << opened << ": " << error
                   << ") - that is not an unavailable GPU. FFmpeg said: " << log;
     return "probe error";
+}
+
+// Every outcome class of the probe classifier, with the answer the pinned FFmpeg gives for it (nvenc.c and
+// ffnvcodec/dynlink_loader.h). Pure classification, so it needs no GPU.
+TEST(NvencProbeClassificationTest, OutcomeClasses) {
+    struct Case {
+        const char* name;
+        int opened;
+        const char* log;
+        NvencProbeOutcome expected;
+    };
+    const Case cases[] = {
+        {"opened", 0, "", NvencProbeOutcome::kAvailable},
+        {"unsupported param or capability", AVERROR(ENOSYS), "", NvencProbeOutcome::kUnsupported},
+        {"driver too old for the required nvenc API", AVERROR(ENOSYS),
+         "Driver does not support the required nvenc API version. Required: 12.1 Found: 12.0\n",
+         NvencProbeOutcome::kUnsupported},
+        {"missing nvcuda.dll", -1, "Cannot load nvcuda.dll\n", NvencProbeOutcome::kMissingDriverOrRuntime},
+        {"missing NVENC runtime", -1,
+         "Cannot load nvEncodeAPI64.dll\nThe minimum required Nvidia driver for nvenc is 471.41 or newer\n",
+         NvencProbeOutcome::kMissingDriverOrRuntime},
+        {"missing loader symbol", -1, "Cannot load cuInit\n", NvencProbeOutcome::kMissingDriverOrRuntime},
+        {"no CUDA devices", AVERROR_EXTERNAL, "No CUDA capable devices found\n", NvencProbeOutcome::kNoDevice},
+        {"CUDA init reports no device", AVERROR_UNKNOWN,
+         "cuInit failed -> CUDA_ERROR_NO_DEVICE: no CUDA-capable device is detected\n", NvencProbeOutcome::kNoDevice},
+        {"device too old for NVENC", AVERROR_EXTERNAL,
+         "[ GPU #0 - < GeForce > has Compute SM 3.0 ]\ndoes not support NVENC\nNo capable devices found\n",
+         NvencProbeOutcome::kUnsupported},
+        {"device refuses the required capabilities", AVERROR_EXTERNAL,
+         "Provided device doesn't support required NVENC features\nNo capable devices found\n",
+         NvencProbeOutcome::kUnsupported},
+        {"runtime refuses the device", AVERROR_EXTERNAL,
+         "OpenEncodeSessionEx failed: unsupported device (8): (no details)\nNo capable devices found\n",
+         NvencProbeOutcome::kUnsupported},
+        {"no capable devices after an unrelated init failure", AVERROR_EXTERNAL,
+         "cuCtxCreate failed -> CUDA_ERROR_OUT_OF_MEMORY: out of memory\nNo capable devices found\n",
+         NvencProbeOutcome::kUnexpectedError},
+        {"bare no-capable-devices line proves nothing", AVERROR_EXTERNAL, "No capable devices found\n",
+         NvencProbeOutcome::kUnexpectedError},
+        {"CUDA init failed unexpectedly", AVERROR_UNKNOWN, "cuInit failed -> CUDA_ERROR_UNKNOWN: unknown error\n",
+         NvencProbeOutcome::kUnexpectedError},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        EXPECT_EQ(ClassifyNvencProbeFailure(c.opened, c.log), c.expected);
+    }
 }
 
 struct Pictures {

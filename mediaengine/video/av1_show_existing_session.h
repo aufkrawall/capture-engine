@@ -84,7 +84,10 @@ public:
     // forces its keyframe and returns the rates it is to be encoded with.
     Av1SubmitRates PrepareSubmit(AVFrame* frame);
     // On the encoder's thread, around the send of a prepared frame. `sent` when the send reached the encoder:
-    // only then did FFmpeg run the reconfiguration whose outcome the failure counter reports.
+    // only then can FFmpeg have run the reconfiguration, whose outcome the bitrate_reconfigs and
+    // bitrate_reconfig_failures counters report. A send that returned success while neither counter advanced
+    // leaves the change outstanding: the submission is still pending inside the encoder, and a later send
+    // confirms or refuses it.
     void BeforeSend(AVCodecContext* context, const Av1SubmitRates& rates);
     void AfterSend(AVCodecContext* context, bool sent);
     // Between the two: asks for a new start of the rate control when `frame` is
@@ -125,9 +128,10 @@ public:
         return byteShareWorks_.load(std::memory_order_relaxed);
     }
     // Sticky: a reduced share really went to the encoder - confirmed on the encoder thread when the send carrying
-    // the reduced rates was accepted, not when it was requested or handed over. The recording manifest marks the
-    // encoder settings as changed by this, so a stop before the next keyframe (which applies nothing) leaves it
-    // clear.
+    // the reduced rates was accepted, not when it was requested or handed over. Accepted means the success counter
+    // advanced: a send returns success while its submission is still pending inside the encoder, and only the
+    // observed reconfiguration confirms the rates reached NVENC. The recording manifest marks the encoder settings
+    // as changed by this, so a stop before the next keyframe (which applies nothing) leaves it clear.
     bool ByteShareReduced() const {
         return byteShareReduced_.load(std::memory_order_acquire);
     }
@@ -136,7 +140,7 @@ public:
 
 private:
     void CheckRejectedRates();
-    void StartReserve(AVCodecContext* context);
+    void StartReserve(AVCodecContext* context, bool constantQp);
     Av1SubmitRates RatesForSubmit(bool key);
     void EmitUnits(const Av1PacketPlan& plan, const PacketSink& sink);
     void Publish();
@@ -173,6 +177,10 @@ private:
     bool reducedSharePending_ = false;  // the outstanding change embeds a reduced byte share
     Av1SubmitRates acceptedRates_;
     Av1SubmitRates rejectedRates_;
+    // Both reconfiguration counters as last observed (tools/patches/ffmpeg/0005): a changed rate is confirmed
+    // only when the success counter advanced, refused when the failure counter did, and outstanding while
+    // neither moved.
+    int64_t reconfigsSeen_ = 0;
     int64_t reconfigureFailuresSeen_ = 0;
     std::atomic<uint64_t> rejections_{0};
     uint64_t rejectionsHandled_ = 0;  // capture thread
