@@ -53,8 +53,11 @@ constexpr double kMaximum = 8e6;
 // proves nothing - device enumeration discards the individual errors (nvenc.c), so it also follows unrelated
 // per-device initialization failures. Only the explicit per-device refusals behind it count as confirmed
 // unsupported - among them "Codec not supported", which a GPU without the codec logs per device although the
-// enumeration still ends in "No capable devices found" with AVERROR_EXTERNAL. An unexpected failure on one GPU
-// next to another GPU's refusal fails the probe with the diagnostics instead of skipping.
+// enumeration still ends in "No capable devices found" with AVERROR_EXTERNAL. A refusal line counts only together
+// with that enumeration result: a GPU that passes the checks logs "supports NVENC" (nvenc.c), and the open then
+// fails in nvenc_setup_encoder with that GPU's own initialization error, which an earlier GPU's refusal must not
+// mask. An unexpected failure on one GPU next to another GPU's refusal fails the probe with the diagnostics
+// instead of skipping.
 enum class NvencProbeOutcome {
     kAvailable,              // the encoder opened
     kUnsupported,            // ENOSYS, or an explicit per-device refusal
@@ -113,10 +116,15 @@ NvencProbeOutcome ClassifyNvencProbeFailure(int opened, const std::string& log) 
         return NvencProbeOutcome::kNoDevice;
     if (opened == AVERROR(ENOSYS))
         return NvencProbeOutcome::kUnsupported;
-    if (log.find("does not support NVENC") != std::string::npos ||
-        log.find("doesn't support required NVENC features") != std::string::npos ||
-        log.find("OpenEncodeSessionEx failed: unsupported device") != std::string::npos ||
-        log.find("Codec not supported") != std::string::npos)
+    // A per-device refusal confirms "unsupported" only with the enumeration result behind it: every device
+    // refused, so the open answered AVERROR_EXTERNAL with "No capable devices found" (nvenc.c). A GPU that passed
+    // logs "supports NVENC" and the open then fails with that GPU's own initialization error, which an earlier
+    // GPU's refusal must not mask.
+    if (opened == AVERROR_EXTERNAL && log.find("No capable devices found") != std::string::npos &&
+        (log.find("does not support NVENC") != std::string::npos ||
+         log.find("doesn't support required NVENC features") != std::string::npos ||
+         log.find("OpenEncodeSessionEx failed: unsupported device") != std::string::npos ||
+         log.find("Codec not supported") != std::string::npos))
         return NvencProbeOutcome::kUnsupported;
     return NvencProbeOutcome::kUnexpectedError;
 }
@@ -243,6 +251,11 @@ TEST(NvencProbeClassificationTest, OutcomeClasses) {
         {"one GPU's codec refusal must not mask another GPU's session open failure", AVERROR_EXTERNAL,
          "Codec not supported\nOpenEncodeSessionEx failed: out of memory (10): (no details)\n"
          "No capable devices found\n",
+         NvencProbeOutcome::kUnexpectedError},
+        {"one GPU's codec refusal must not mask another GPU's encoder init failure", AVERROR(ENOMEM),
+         "[ GPU #0 - < GeForce A > has Compute SM 8.9 ]\nCodec not supported\n"
+         "[ GPU #1 - < GeForce B > has Compute SM 8.9 ]\nsupports NVENC\n"
+         "InitializeEncoder failed: out of memory (10): (no details)\n",
          NvencProbeOutcome::kUnexpectedError},
         {"bare no-capable-devices line proves nothing", AVERROR_EXTERNAL, "No capable devices found\n",
          NvencProbeOutcome::kUnexpectedError},
