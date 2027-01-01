@@ -27,7 +27,7 @@ struct RecoveredRecording {
 // whose writer is gone. Loads mediaengine.dll from `packageDir`, scoped to this load, only when the journal has
 // entries. `cancel` (nonzero) stops between and inside files; what is left stays in the journal for the next run.
 // Runs on the caller's thread and may take as long as copying the files does; `repairing` is called, on that thread,
-// before every file that is there to be repaired.
+// when a repair actually starts (the recovery implementation signals it, a spool-only repair included).
 std::vector<RecoveredRecording> RecoverInterruptedRecordings(const std::wstring& packageDir,
                                                              const volatile long* cancel,
                                                              const std::function<void()>& repairing);

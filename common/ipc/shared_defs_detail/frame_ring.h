@@ -92,8 +92,9 @@ struct alignas(8) FrameSlot {
     FrameGeometry geometry;
     std::atomic<uint32_t> valid{0};       // 1 if slot has unread data, 0 if empty/consumed
     uint32_t sourceAttachment = 0;        // Session attachment at publication, also for a split renderer
-    // The process that took the slot and has not returned it; 0: nobody has. A consumer that ends without returning it
-    // cannot do so any more (ReleaseSlotsOfEndedConsumers).
+    // The process that took the slot; 0: nobody has yet. Take and Skip stamp it before ingestion moves past the slot,
+    // so a slot behind ingestIndex that is still valid always names its owner. A returned slot keeps the name until
+    // the slot is reused or discarded; only a valid slot holds anything (ReleaseSlotsOfEndedConsumers).
     std::atomic<uint32_t> consumerPid{0};
 };
 

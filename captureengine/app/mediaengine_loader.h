@@ -77,7 +77,8 @@ typedef void (*MediaEngine_MeasureRenderEndpointLatencies_t)(const char* const* 
                                                              void* latencyChannel, double* outLatencyMs);
 typedef int (*MediaEngine_RecoverRecording_t)(const wchar_t* stagingPath, wchar_t* outputPath, uint32_t outputCapacity,
                                               int64_t* endUs, const volatile long* cancel,
-                                              MediaEngineLogFn logCallback, void* logContext);
+                                              MediaEngineLogFn logCallback, void* logContext,
+                                              MediaEngineRepairFn repairCallback, void* repairContext);
 
 typedef bool (*MediaEngine_SubmitFrameWithResultV1_t)(MediaEngineHandle engine, const VideoFrameSubmissionDesc*,
                                                        ce::media::FrameSubmissionResultV1*);

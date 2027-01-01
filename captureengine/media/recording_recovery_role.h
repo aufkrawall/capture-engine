@@ -29,10 +29,11 @@ struct RecoveryPassSummary {
     uint32_t canceled = 0;  // entries not attempted because `cancel` was set
 };
 
-// `repairing` (may be empty) is called before every file that is there to be repaired.
+// The walk itself announces nothing: whether a repair starts is the recovery implementation's call (it signals
+// through the callback it is handed), because only it can tell a file held by its writer from one being repaired and
+// a missing staging file from one its spool recreates.
 std::vector<RecoveredRecording> RecoverJournalEntries(const ce::capture_output::InFlightJournal& journal,
                                                       const RecoverOneFn& recoverOne, const volatile long* cancel,
-                                                      RecoveryPassSummary* summary,
-                                                      const std::function<void()>& repairing = {});
+                                                      RecoveryPassSummary* summary);
 
 }  // namespace ce::role

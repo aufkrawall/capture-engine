@@ -56,12 +56,22 @@ static void SetInjectOverlayRuntimeState(SharedMemoryLayout* sharedMemory, bool 
 
 static bool IsProcessAlive(uint32_t processId) {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
-    if (!process)
-        return GetLastError() == ERROR_ACCESS_DENIED;
+    if (!process) {
+        const DWORD error = GetLastError();
+        switch (error) {
+            case ERROR_INVALID_PARAMETER:  // no process object answers to this pid: a confirmed exit
+                return false;
+            case ERROR_ACCESS_DENIED:  // a protected process: liveness unknown, so alive
+            default:                   // a transient failure proves nothing either
+                return true;
+        }
+    }
     DWORD exitCode = 0;
-    const bool alive = GetExitCodeProcess(process, &exitCode) && exitCode == STILL_ACTIVE;
+    const bool queried = GetExitCodeProcess(process, &exitCode);
     CloseHandle(process);
-    return alive;
+    // A failed query leaves liveness unknown as well; only a reported end (not STILL_ACTIVE) is a confirmed exit.
+    // Unknown keeps what the process holds: a live encoder's textures are not released on a guess.
+    return !queried || exitCode == STILL_ACTIVE;
 }
 
 // Retires the source whose process was found to have ended. A game that has attached since keeps its place and all it

@@ -115,15 +115,21 @@ void Engine::CollectRecovery() {
 }
 
 void Engine::StopRecovery() {
-    if (!recovery_.worker.joinable())
-        return;
-    recovery_.cancel = 1;
-    recovery_.worker.join();
+    if (recovery_.worker.joinable()) {
+        recovery_.cancel = 1;
+        recovery_.worker.join();
+        recovery_.results.clear();
+        recovery_.rerun = false;
+        LogInfo("[RecordingRecovery] pass canceled at shutdown; unfinished files stay for the next run");
+    }
+    // Shutdown leaves no repair running or waiting: a canceled pass gave its flag up above, and a deferred one never
+    // started, so its interrupted mark goes with it. The final status snapshot is published here because nothing
+    // republishes it once the recording is idle - a stopped runtime must not keep reporting a repair.
     recovery_.repairing.store(false, std::memory_order_release);
-    PublishRepairNotice();
-    recovery_.results.clear();
-    recovery_.rerun = false;
-    LogInfo("[RecordingRecovery] pass canceled at shutdown; unfinished files stay for the next run");
+    recovery_.interrupted = false;
+    if (children_)
+        PublishRepairNotice();
+    PublishStatus();
 }
 
 }  // namespace ce::engine

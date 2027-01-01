@@ -175,6 +175,37 @@ TEST(EngineCrashRestartTest, TheInterruptedFileIsRepairedAfterTheNewRecording) {
     EXPECT_EQ(runtime->Status().recordingRepair, RecordingRepair::None);
 }
 
+// A repair deferred behind the recording that is started again keeps its waiting mark until that recording ends.
+// Shutdown must clear the mark and republish the final snapshot: nothing republishes once the engine is idle, so a
+// stopped runtime would keep reporting WAITING through the public API.
+TEST(EngineCrashRestartTest, ShutdownClearsTheDeferredRepairMark) {
+    ReplayEngine engine;
+    std::atomic<int> passes{0};
+    engine.recover = [&](const volatile long*, const std::function<void()>&) {
+        ++passes;
+        return std::vector<RecoveredRecordingInfo>{};
+    };
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitLive(engine, *runtime, CE_MODE_VIDEO));
+    CrashMedia(engine);
+    bool waiting = false;
+    for (int i = 0; i < 50 && !waiting; ++i) {
+        TwoMoreTicks(*runtime);
+        waiting = runtime->Status().recordingRepair == RecordingRepair::Waiting;
+    }
+    ASSERT_TRUE(waiting) << "the repair waits behind the recording that is started again";
+    // The restarted recording is live, so the repair stays deferred behind it.
+    const int passesBeforeShutdown = passes.load();
+    TwoMoreTicks(*runtime);
+    EXPECT_EQ(runtime->Status().recordingRepair, RecordingRepair::Waiting);
+    EXPECT_EQ(passes.load(), passesBeforeShutdown) << "the deferred pass has not started";
+    runtime->RequestShutdown();
+    ASSERT_TRUE(runtime->WaitStopped(kWaitMs));
+    EXPECT_EQ(runtime->Status().recordingRepair, RecordingRepair::None);
+    EXPECT_EQ(passes.load(), passesBeforeShutdown) << "shutdown never starts the deferred pass";
+}
+
 // What the page and both overlays show: a pass that looks for files is not a repair, one that found a file is.
 TEST(EngineCrashRestartTest, ARepairIsReportedFromItsFirstFileToItsEnd) {
     ReplayEngine engine;
@@ -209,6 +240,121 @@ TEST(EngineCrashRestartTest, ARepairIsReportedFromItsFirstFileToItsEnd) {
     TwoMoreTicks(*runtime);
     EXPECT_EQ(runtime->Status().recordingRepair, RecordingRepair::None);
     EXPECT_TRUE(engine.children->Called("repair-notice-over"));
+}
+
+// The restart was acknowledged and the replacement media process died before the recording went live. That is a
+// failed restart, not an ordinary failure: it is reported as an integrity failure, so automation does not retry it
+// past the restart limit.
+TEST(EngineCrashRestartTest, ARestartWhoseReplacementDiesBeforeLiveIsTerminal) {
+    ReplayEngine engine;
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitLive(engine, *runtime, CE_MODE_VIDEO));
+    engine.children->live = false;  // the crashed process was live; the replacement has not gone live
+    CrashMedia(engine);
+    const auto crashed = WaitForIdle(*runtime, CE_MODE_VIDEO);
+    ASSERT_TRUE(crashed.has_value());
+    if (!crashed)
+        return;
+    EXPECT_EQ(crashed->failure, kRecordingFailureRestarting);
+    // The restart runs on the next tick and is acknowledged; the recording is STARTING, not live.
+    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_STARTING, CE_MODE_VIDEO)).has_value());
+    // The replacement media process dies before the recording goes live.
+    CrashMedia(engine);
+    const auto failed = WaitForIdle(*runtime, CE_MODE_VIDEO);
+    ASSERT_TRUE(failed.has_value());
+    if (failed)
+        EXPECT_EQ(failed->failure, kRecordingFailureIntegrity);
+    ExpectNoRestart(*runtime);
+}
+
+// Arms the harness hook that drops the media process on the engine thread and then submits `command` in the window
+// between the crash being processed and the next tick running the planned restart. The submitted request id lands in
+// the returned probe; the hook's captures own themselves, so it stays safe while the runtime shuts down.
+struct RestartWindowProbe {
+    std::atomic<uint64_t> request{0};
+};
+
+std::shared_ptr<RestartWindowProbe> SubmitInTheRestartWindow(ReplayEngine& engine, Runtime& runtime, Command command) {
+    auto probe = std::make_shared<RestartWindowProbe>();
+    const auto script = engine.children;
+    Runtime* rt = &runtime;
+    {
+        std::lock_guard<std::mutex> lock(script->mutex);
+        script->afterService = [script, rt, command, probe]() {
+            if (probe->request.load() != 0)
+                return;
+            bool submit = false;
+            {
+                std::lock_guard<std::mutex> lock(script->mutex);
+                const auto it = script->present.find(HostChild::Media);
+                const bool mediaDown = it != script->present.end() && !it->second;
+                if (!mediaDown) {
+                    // First firing: drop the media process. The next tick's sample processes the crash.
+                    script->present[HostChild::Media] = false;
+                    return;
+                }
+                submit = true;  // the crash was processed in this tick's sample, before this hook ran
+            }
+            if (submit)
+                probe->request = rt->Submit(command).request;
+        };
+    }
+    return probe;
+}
+
+// A stop that arrives after the crash was processed and before the next tick runs the restart ends the restart, and
+// the cancellation goes out as a plain IDLE event: clients were told a start follows and must hear that it does not.
+TEST(EngineCrashRestartTest, AStopBetweenTheCrashAndTheRestartCancelsItAndSaysSo) {
+    ReplayEngine engine;
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitLive(engine, *runtime, CE_MODE_VIDEO));
+    const auto stopProbe = SubmitInTheRestartWindow(engine, *runtime, Make(CommandKind::StopRecording));
+    const auto crashed = WaitForIdle(*runtime, CE_MODE_VIDEO);
+    ASSERT_TRUE(crashed.has_value());
+    if (!crashed)
+        return;
+    EXPECT_EQ(crashed->failure, kRecordingFailureRestarting);
+    const auto canceled = WaitFor(*runtime, [](const ce_event_t& e) {
+        return e.type == CE_EVENT_RECORDING_STATE && e.data.recording.state == CE_RECORDING_IDLE &&
+               e.data.recording.failure == 0;
+    });
+    ASSERT_TRUE(canceled.has_value()) << "the cancellation is published as a plain IDLE event";
+    if (canceled)
+        EXPECT_EQ(canceled->recordingId, crashed->recordingId);
+    const auto completed = WaitFor(*runtime, Completion(stopProbe->request.load()));
+    ASSERT_TRUE(completed.has_value());
+    if (completed)
+        EXPECT_EQ(completed->status, CE_OK);
+    ExpectNoRestart(*runtime);
+}
+
+// A record toggle in the same window ends the pending restart instead of starting a recording: the user toggles
+// against what the last event announced (a recording that is coming back), not against nothing.
+TEST(EngineCrashRestartTest, AToggleBetweenTheCrashAndTheRestartCancelsItInsteadOfStarting) {
+    ReplayEngine engine;
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitLive(engine, *runtime, CE_MODE_VIDEO));
+    const auto toggleProbe =
+        SubmitInTheRestartWindow(engine, *runtime, Make(CommandKind::ToggleRecording, CE_MODE_VIDEO));
+    const auto crashed = WaitForIdle(*runtime, CE_MODE_VIDEO);
+    ASSERT_TRUE(crashed.has_value());
+    if (!crashed)
+        return;
+    EXPECT_EQ(crashed->failure, kRecordingFailureRestarting);
+    const auto canceled = WaitFor(*runtime, [](const ce_event_t& e) {
+        return e.type == CE_EVENT_RECORDING_STATE && e.data.recording.state == CE_RECORDING_IDLE &&
+               e.data.recording.failure == 0;
+    });
+    ASSERT_TRUE(canceled.has_value()) << "the cancellation is published as a plain IDLE event";
+    const auto completed = WaitFor(*runtime, Completion(toggleProbe->request.load()));
+    ASSERT_TRUE(completed.has_value());
+    if (completed)
+        EXPECT_EQ(completed->status, CE_OK);
+    ExpectNoRestart(*runtime);
+    EXPECT_EQ(runtime->Status().recordingState, CE_RECORDING_IDLE);
 }
 
 }  // namespace

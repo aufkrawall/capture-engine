@@ -81,4 +81,32 @@ TEST(EngineRecoveryTest, NoRecoveryMeansNoEventAndNoThread) {
         EXPECT_NE(event.type, CE_EVENT_RECORDING_RECOVERED);
 }
 
+// A repair running at shutdown gives its flag up, and the final status snapshot must say so: nothing republishes
+// once the engine is idle, so a stopped runtime would keep reporting RUNNING through the public API.
+TEST(EngineRecoveryTest, ShutdownPublishesTheEndOfARunningRepair) {
+    Harness harness;
+    HANDLE started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    harness.recover = [&](const volatile long* cancel, const std::function<void()>& repairing) {
+        repairing();  // a file was found: the repair runs until shutdown cancels it
+        SetEvent(started);
+        while (*cancel == 0)
+            std::this_thread::yield();
+        return std::vector<RecoveredRecordingInfo>{};
+    };
+    std::unique_ptr<Runtime> runtime = harness.Start();
+    ASSERT_TRUE(runtime);
+    ASSERT_EQ(WaitForSingleObject(started, kWaitMs), WAIT_OBJECT_0);
+    ASSERT_TRUE(WaitFor(*runtime, [](const ce_event_t& e) { return IsRuntimeState(e, CE_RUNTIME_READY); }).has_value());
+    for (int i = 0; i < 50 && runtime->Status().recordingRepair != RecordingRepair::Running; ++i) {
+        const Admission command = runtime->Submit(Make(CommandKind::ToggleOverlay));
+        ASSERT_EQ(command.status, CE_OK);
+        ASSERT_TRUE(WaitFor(*runtime, Completion(command.request)).has_value());
+    }
+    ASSERT_EQ(runtime->Status().recordingRepair, RecordingRepair::Running);
+    runtime->RequestShutdown();
+    ASSERT_TRUE(runtime->WaitStopped(kWaitMs));
+    EXPECT_EQ(runtime->Status().recordingRepair, RecordingRepair::None);
+    CloseHandle(started);
+}
+
 }  // namespace

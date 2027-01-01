@@ -249,4 +249,7 @@ TEST(InjectSourceLifecycleTest, LivenessHelperTreatsProtectedProcessesAsAlive) {
     // Protected sources may deny even the limited query; only a positive dead
     // result may retire the identity.
     EXPECT_NE(body.find("ERROR_ACCESS_DENIED"), std::string::npos);
+    // Only a pid no process object answers to, or a reported exit code, counts as ended; a failed open or query
+    // leaves liveness unknown, and unknown keeps what the process holds (the frame-ring leases included).
+    EXPECT_NE(body.find("ERROR_INVALID_PARAMETER"), std::string::npos);
 }

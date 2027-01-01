@@ -15,6 +15,10 @@ typedef uintptr_t MediaEngineHandle;
 // Per-pipeline log sink (DR-40): receives the DLL's log lines of the calls made on that pipeline and of the threads it starts.
 typedef void (*MediaEngineLogFn)(void* context, const char* msg);
 
+// Repair-commencement signal of MediaEngine_RecoverRecording: called once, on the calling thread, when the repair of
+// the file actually starts (mediaengine/mux/recording_recovery.h).
+typedef void (*MediaEngineRepairFn)(void* context);
+
 struct MediaEngineCreateDesc {
     uint32_t structSize;           // must equal sizeof(MediaEngineCreateDesc)
     MediaEngineLogFn logCallback;  // optional; null sends the pipeline's lines to the process sink

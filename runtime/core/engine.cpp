@@ -512,6 +512,10 @@ void Engine::PublishRecordingState() {
     if (!recording_)
         return;
     const ce::controller::RecordingSnapshot snapshot = recording_->Snapshot();
+    // The restart the engine started itself is held until its recording reports live; from here a failure is an
+    // ordinary one again.
+    if (snapshot.observedLive && snapshot.request == crashRestartRequest_)
+        crashRestartRequest_ = 0;
     // A newly requested recording takes its finalization slot as soon as the engine sees its request.
     if (snapshot.requested)
         ReserveFinalization(snapshot.request);
@@ -520,8 +524,10 @@ void Engine::PublishRecordingState() {
                                                    : CE_RECORDING_STARTING;
     const int32_t mode = snapshot.requested ? activeRecordingMode_ : publishedRecordingMode_;
     const uint32_t failure = state == CE_RECORDING_IDLE ? pendingFailure_ : 0;
-    if (state == publishedRecordingState_ && snapshot.request == publishedRecordingId_ && failure == 0)
+    if (!republishRecordingState_ && state == publishedRecordingState_ && snapshot.request == publishedRecordingId_ &&
+        failure == 0)
         return;
+    republishRecordingState_ = false;
     publishedRecordingState_ = state;
     publishedRecordingMode_ = mode;
     publishedRecordingId_ = snapshot.request;
@@ -650,7 +656,13 @@ void Engine::OnFinalizing() {
 
 void Engine::OnFailed(ce::controller::RecordingFailure failure) {
     using ce::controller::RecordingFailure;
-    uint32_t published = failure == RecordingFailure::Generic ? kRecordingFailureGeneric : kRecordingFailureIntegrity;
+    // A restart the engine started itself is held until its recording reports live: a replacement that fails before
+    // that is a failed restart, not an ordinary failure. Automation must not start it again, or it would retry
+    // past the restart limit indefinitely.
+    const bool failedRestart = crashRestartRequest_ != 0 && recording_->Snapshot().request == crashRestartRequest_;
+    crashRestartRequest_ = 0;
+    uint32_t published = failure == RecordingFailure::Generic && !failedRestart ? kRecordingFailureGeneric
+                                                                                 : kRecordingFailureIntegrity;
     if (failure == RecordingFailure::MediaLost && PlanCrashRestart())
         published = kRecordingFailureRestarting;
     pendingFailure_ = (std::max)(pendingFailure_, published);

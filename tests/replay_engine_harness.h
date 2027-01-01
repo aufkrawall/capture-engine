@@ -37,6 +37,9 @@ struct ReplayScript {
     std::atomic<bool> live{false};
     std::atomic<bool> injectStartFails{false};  // the inject endpoint refuses the recording start
     std::atomic<bool> saveOnStop{false};        // the media finishes a clip while its stop waits for it
+    // Run on the engine thread at the end of every Service, after the tick's recovery sample ran: a test uses it to
+    // act inside the window between a crash being processed and the next tick's commands.
+    std::function<void()> afterService;
     std::vector<uint64_t> retired;
     uint32_t finalizing = 0;
     uint32_t saveSeq = 0;
@@ -119,6 +122,13 @@ public:
     void Service(ce::runtime::AuxiliaryServices, const std::function<void()>& beforeRecovery) override {
         if (beforeRecovery)
             beforeRecovery();
+        std::function<void()> after;
+        {
+            std::lock_guard<std::mutex> lock(script_->mutex);
+            after = script_->afterService;
+        }
+        if (after)
+            after();
     }
     void ReconfigureServices(ce::runtime::AuxiliaryServices) override { Record("reconfigure"); }
     bool StopSensorsForSetup() override { return true; }

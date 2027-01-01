@@ -223,3 +223,70 @@ TEST(InjectFrameRingIngestTest, ASlotTheEndedConsumerHadNotIngestedIsLeftToTheNe
     EXPECT_EQ(discarded, 1u);
     EXPECT_EQ(ring->slots[0].consumerPid.load(), 0u);
 }
+
+// It ended after it had acquired the slot and before it put its name on it: ingestion never moved past, so the scan
+// rightly leaves it, and the next start's discard returns it.
+TEST(InjectFrameRingIngestTest, ASlotTheEndedConsumerHadNotNamedIsLeftToTheNextStart) {
+    auto ring = std::make_unique<FrameRingBuffer>();
+    Publish(*ring, 0);
+    // Valid and unnamed, still at ingestIndex: the acquire happened, the name store did not.
+    EXPECT_EQ(ce::ReleaseSlotsOfEndedConsumers(*ring, [](uint32_t) { return false; }).released, 0u);
+    uint32_t discarded = 0;
+    ASSERT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(*ring, discarded));
+    EXPECT_EQ(discarded, 1u);
+    EXPECT_EQ(ring->slots[0].valid.load(std::memory_order_acquire), 0u);
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), 1u);
+    EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+}
+
+// A skip that ended after ingestion moved past its slot but before it acknowledged it would leave a valid slot no scan
+// can attribute; the name Skip stores before advancing ingestion is what the ended-consumer scan returns it by.
+TEST(InjectFrameRingIngestTest, ASkipNamesItsSlotBeforeIngestionMovesPastIt) {
+    auto ring = std::make_unique<FrameRingBuffer>();
+    Publish(*ring, 0);
+    Consumer consumer(*ring);
+    consumer.cursor.Skip();
+    EXPECT_EQ(ring->slots[0].consumerPid.load(std::memory_order_acquire), kMedia);
+    EXPECT_EQ(ring->slots[0].valid.load(std::memory_order_acquire), 0u);
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), 1u);
+    EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+}
+
+// The skip above, ended between advancing ingestion and acknowledging the slot: valid, named, behind ingestIndex. The
+// scan returns it and the acknowledgement prefix can advance.
+TEST(InjectFrameRingIngestTest, ASkipThatEndedAfterIngestionMovedPastIsReturnedByTheScan) {
+    auto ring = std::make_unique<FrameRingBuffer>();
+    Publish(*ring, 0);
+    Publish(*ring, 1);
+    ring->slots[0].consumerPid.store(kMedia, std::memory_order_release);
+    ring->ingestIndex.store(1, std::memory_order_release);
+    const auto ended = ce::ReleaseSlotsOfEndedConsumers(*ring, [](uint32_t pid) { return pid != kMedia; });
+    EXPECT_EQ(ended.pid, kMedia);
+    EXPECT_EQ(ended.released, 1u);
+    EXPECT_EQ(ring->slots[0].valid.load(std::memory_order_acquire), 0u);
+    EXPECT_EQ(ring->slots[0].consumerPid.load(std::memory_order_acquire), 0u);
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), 1u);
+    EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+}
+
+// It ended inside the completion, after the slot was returned (valid cleared) and before the acknowledgement prefix
+// was published: the slot still names it and holds nothing. The scan must neither count nor complete it again, and
+// the next completion publishes the prefix.
+TEST(InjectFrameRingIngestTest, AConsumerThatEndedAfterReturningASlotHoldsNothing) {
+    auto ring = std::make_unique<FrameRingBuffer>();
+    Publish(*ring, 0);
+    Publish(*ring, 1);
+    Consumer crashed(*ring);
+    ce::InjectFrameRingLease held = crashed.cursor.Take();
+    held.Abandon();  // its process is gone: nothing returns the lease
+    // The completion's own store landed before the process ended; the publication loop never ran.
+    ring->slots[0].valid.store(0, std::memory_order_release);
+    EXPECT_EQ(ce::ReleaseSlotsOfEndedConsumers(*ring, [](uint32_t pid) { return pid != kMedia; }).released, 0u)
+        << "a returned slot holds nothing, whatever name it still carries";
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), 0u);
+    Consumer next(*ring, kNextMedia);
+    ce::InjectFrameRingLease frame = next.cursor.Take();
+    frame.Reset();
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), 2u);
+    EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+}

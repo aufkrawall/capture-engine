@@ -484,7 +484,8 @@ const char* RecoveryOutcomeName(RecoveryOutcome outcome) {
 }
 
 RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging, const volatile long* cancel,
-                                           const std::filesystem::path& spoolDirectory, const StagingReadFn& read) {
+                                           const std::filesystem::path& spoolDirectory, const StagingReadFn& read,
+                                           const std::function<void()>& repairing) {
     RecoveryReport report;
     // An exclusive open fails while the writer still holds its reservation (reserved_capture_output.h).
     HANDLE probe = CreateFileW(staging.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -592,6 +593,11 @@ RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
     report.streams = reader.Format()->nb_streams;
     DLL_Log("[RecordingRecovery] staging=%s bytes=%lld repair started", Leaf(staging).c_str(),
             static_cast<long long>(size.QuadPart));
+    // The repair commences here: the writer is gone and the content to repair is established, whether the staging
+    // file was there or this run recreated it from its spool. Files still held by their writer, missing ones and
+    // unreadable ones returned above, never reach this signal.
+    if (repairing)
+        repairing();
     std::vector<StreamPlan> plans;
     int64_t commonEndUs = 0;
     std::string planDetail;

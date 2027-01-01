@@ -165,6 +165,7 @@ private:
     int32_t activeRecordingMode_ = CE_MODE_VIDEO;  // the last start intent (pendingIntent clears once live)
     uint64_t publishedRecordingId_ = 0;
     uint32_t pendingFailure_ = 0;
+    bool republishRecordingState_ = false;  // a canceled restart owes clients an IDLE event without the restart failure
 
     // Replay Buffer: the last clip save announced (media publication counter), the session that counter belongs to, the
     // smart-mode resume armed by a Replay -> regular handoff, and the deferred restart once that recording has ended.
@@ -180,6 +181,9 @@ private:
     };
     std::optional<CrashRestart> crashRestart_;
     ce::controller::CrashRestartPolicy crashRestartPolicy_;
+    // The request of a restart the engine started itself, held until that recording reports live: one that fails
+    // before it is live is a failed restart, which automation must not retry (it would bypass the restart limit).
+    uint64_t crashRestartRequest_ = 0;
 
     // One RECORDING_FINALIZED slot per requested recording (taken at request time). Finalizations collected from
     // the children wait in order until their recording's slot can be taken.

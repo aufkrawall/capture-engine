@@ -34,12 +34,17 @@ void LogRepairLine(void*, const char* message) {
     LogInfo("%s", message);
 }
 
+// MediaEngine_RecoverRecording takes a C callback; the pass's `repairing` travels as its context and is called when
+// the repair of the file actually starts.
+void ForwardRepairing(void* context) {
+    (*static_cast<std::function<void()>*>(context))();
+}
+
 }  // namespace
 
 std::vector<RecoveredRecording> RecoverJournalEntries(const ce::capture_output::InFlightJournal& journal,
                                                       const RecoverOneFn& recoverOne, const volatile long* cancel,
-                                                      RecoveryPassSummary* summary,
-                                                      const std::function<void()>& repairing) {
+                                                      RecoveryPassSummary* summary) {
     RecoveryPassSummary local;
     RecoveryPassSummary& counts = summary ? *summary : local;
     counts = {};
@@ -51,9 +56,6 @@ std::vector<RecoveredRecording> RecoverJournalEntries(const ce::capture_output::
             ++counts.canceled;
             continue;
         }
-        std::error_code error;
-        if (repairing && std::filesystem::exists(staging, error))
-            repairing();
         std::wstring output;
         int64_t endUs = 0;
         const auto outcome = static_cast<ce::media::RecoveryOutcome>(recoverOne(staging, &output, &endUs));
@@ -100,16 +102,17 @@ std::vector<RecoveredRecording> RecoverInterruptedRecordings(const std::wstring&
         return {};
     }
     RecoveryPassSummary summary;
-    const RecoverOneFn recoverOne = [cancel](const std::filesystem::path& staging, std::wstring* output,
-                                             int64_t* endUs) {
+    const RecoverOneFn recoverOne = [cancel, &repairing](const std::filesystem::path& staging, std::wstring* output,
+                                                         int64_t* endUs) {
         wchar_t buffer[32768];
         const int outcome = ce::mediaengine_api::MediaEngine_RecoverRecording(
             staging.c_str(), buffer, static_cast<uint32_t>(sizeof(buffer) / sizeof(buffer[0])), endUs, cancel,
-            &LogRepairLine, nullptr);
+            &LogRepairLine, nullptr, repairing ? &ForwardRepairing : nullptr,
+            repairing ? static_cast<void*>(const_cast<std::function<void()>*>(&repairing)) : nullptr);
         *output = buffer;
         return outcome;
     };
-    std::vector<RecoveredRecording> recovered = RecoverJournalEntries(journal, recoverOne, cancel, &summary, repairing);
+    std::vector<RecoveredRecording> recovered = RecoverJournalEntries(journal, recoverOne, cancel, &summary);
     MediaEngine_Unload();
     LogInfo("[RecordingRecovery] journal entries=%u recovered=%u discarded=%u kept_incomplete=%u writer_alive=%u "
             "missing=%u failed=%u canceled=%u",

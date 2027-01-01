@@ -175,7 +175,7 @@ TEST_F(RecordingRecoveryTest, TheRepairsLinesGoToItsCaller) {
     MediaEngine_RecoverRecording(
         staging.c_str(), output, MAX_PATH, &endUs, nullptr,
         [](void* context, const char* line) { static_cast<std::vector<std::string>*>(context)->push_back(line); },
-        &lines);
+        &lines, nullptr, nullptr);
     EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](const std::string& line) {
         return line.rfind("[RecordingRecovery] staging=", 0) == 0 && line.find("outcome=") != std::string::npos;
     }));
@@ -202,14 +202,38 @@ TEST_F(RecordingRecoveryTest, AFileStillHeldByItsWriterIsLeftAlone) {
     HANDLE reservation = CreateFileW(staging.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     ASSERT_NE(reservation, INVALID_HANDLE_VALUE);
-    const RecoveryReport report = ce::media::RecoverInterruptedRecording(staging);
+    int announced = 0;
+    const RecoveryReport report = ce::media::RecoverInterruptedRecording(
+        staging, nullptr, {}, {}, [&] { ++announced; });
     CloseHandle(reservation);
     EXPECT_EQ(report.outcome, RecoveryOutcome::kWriterAlive);
     EXPECT_TRUE(std::filesystem::exists(staging));
+    EXPECT_EQ(announced, 0) << "no repair starts, so nothing announces one";
 }
 
 TEST_F(RecordingRecoveryTest, AMissingFileIsReportedMissing) {
-    EXPECT_EQ(ce::media::RecoverInterruptedRecording(Staging(L"mkv")).outcome, RecoveryOutcome::kMissing);
+    int announced = 0;
+    EXPECT_EQ(ce::media::RecoverInterruptedRecording(Staging(L"mkv"), nullptr, {}, {}, [&] { ++announced; })
+                  .outcome,
+              RecoveryOutcome::kMissing);
+    EXPECT_EQ(announced, 0);
+}
+
+// The commencement signal fires once, when the repair actually starts: the writer is gone and the content to repair
+// is established. A pass that merely looks for files announces nothing.
+TEST_F(RecordingRecoveryTest, ARepairSignalsItsCommencementOnce) {
+    const std::filesystem::path staging = Staging(L"mkv");
+    std::string skip;
+    if (!WriteCrashedRecording(staging, "matroska", ce::config::Mp4Mode::kHybrid, {{"pcm_s16le", 2.5}}, &skip)) {
+        if (!skip.empty())
+            GTEST_SKIP() << skip;
+        FAIL() << "fixture";
+    }
+    int announced = 0;
+    const RecoveryReport report =
+        ce::media::RecoverInterruptedRecording(staging, nullptr, {}, {}, [&] { ++announced; });
+    ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+    EXPECT_EQ(announced, 1);
 }
 
 TEST_F(RecordingRecoveryTest, ACanceledRunLeavesTheStagingFileUntouched) {

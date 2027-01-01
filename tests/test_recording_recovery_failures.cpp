@@ -248,6 +248,26 @@ TEST_F(RecordingRecoveryFailureTest, ASpoolThatCannotBeReadNowIsTriedAgain) {
     }
 }
 
+// A staging file that is gone but whose spool holds the whole recording is recreated and repaired. That repair can
+// run for minutes, and it announces its commencement like any other: the journal walk used to see no file and say
+// nothing for the whole repair.
+TEST_F(RecordingRecoveryFailureTest, ASpoolOnlyRepairSignalsItsCommencement) {
+    std::string skip;
+    const Bytes recording = Crashed(L"mkv", {{"pcm_s16le", 3.0}}, &skip);
+    if (!skip.empty())
+        GTEST_SKIP() << skip;
+    ASSERT_FALSE(recording.empty());
+    const std::filesystem::path staging = Save({}, L"mkv");
+    std::filesystem::remove(staging);  // the staging file is gone; only the spool holds the recording
+    WriteSpool(staging, 0, recording, {});
+    int announced = 0;
+    const RecoveryReport report =
+        ce::media::RecoverInterruptedRecording(staging, nullptr, SpoolDirectory(), {}, [&] { ++announced; });
+    ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+    EXPECT_EQ(announced, 1);
+    std::filesystem::remove(report.output);
+}
+
 // Whether there is a spool could not be found out, and that was taken for "there is none": the only copy of the
 // recording was deleted, or the part of it that was on the local drive was left out. A folder in the spool's place
 // refuses to be opened like a file whose drive does not answer.

@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace ce::media {
@@ -34,10 +35,14 @@ struct RecoveryReport {
 };
 
 // `cancel` (optional, nonzero = stop) is polled while reading and writing; a canceled run is kFailed and leaves the
-// staging file untouched. `read` replaces the access to the staging file (tests let it fail).
+// staging file untouched. `read` replaces the access to the staging file (tests let it fail). `repairing` (optional)
+// is called once, on the calling thread, when the repair actually starts: after the writer is gone and the content to
+// repair is established, a staging file recreated from its spool included. A file still held by its writer, a missing
+// one and an unreadable one never reach it.
 RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
                                            const volatile long* cancel = nullptr,
                                            const std::filesystem::path& spoolDirectory = {},
-                                           const StagingReadFn& read = {});
+                                           const StagingReadFn& read = {},
+                                           const std::function<void()>& repairing = {});
 
 }  // namespace ce::media

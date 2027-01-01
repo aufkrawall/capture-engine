@@ -25,7 +25,8 @@ struct InjectFrameRingResync {
 // A slot leaves ingestion before it can be acknowledged: Take and Skip publish the advanced ingestIndex before any
 // completion is possible, so readIndex never passes ingestIndex, not even between the two stores. A recording start
 // rejects that state as a corrupt ring, so a consumer that died inside such a window would leave the game
-// unrecordable until it restarts.
+// unrecordable until it restarts. Both name the slot before they advance ingestion, so a consumer that ends in the
+// window leaves a slot the ended-consumer scan can attribute and return.
 class InjectFrameRingIngestCursor final {
 public:
     // Resumes at ingestIndex, never readIndex: the acknowledged prefix can still be leased by an earlier recording's
@@ -60,8 +61,11 @@ public:
     }
 
     // Moves ingestion past Next() and acknowledges its slot at once: a dropped frame, or an entry never published.
+    // The slot is named first, as Take names it: a skip that ends after ingestion moved past would otherwise leave a
+    // valid slot no ended-consumer scan can attribute to anyone.
     void Skip() noexcept {
         const uint32_t index = next_;
+        ring_.slots[index % FRAME_RING_SIZE].consumerPid.store(consumerPid_, std::memory_order_release);
         Advance();
         leases_->Complete(index);
     }

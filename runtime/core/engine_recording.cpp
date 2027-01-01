@@ -113,9 +113,16 @@ ce_status_t Engine::RunRecordingCommand(const Command& command, std::string& mes
     }
     // A command that arrives before a planned restart decides instead of it.
     const bool canceledRestart = std::exchange(crashRestart_, std::nullopt).has_value();
+    // A stop or a toggle while a restart is planned ends that restart, not a recording: the last state event told
+    // clients a start follows (failure kRecordingFailureRestarting), so the cancellation goes out as a plain IDLE
+    // event, and a toggle against the pending restart must not turn into a start.
+    if (canceledRestart && !before.requested &&
+        (command.kind == CommandKind::StopRecording || command.kind == CommandKind::ToggleRecording)) {
+        pendingFailure_ = 0;
+        republishRecordingState_ = true;
+        return CE_OK;
+    }
     if (command.kind == CommandKind::StopRecording && !before.requested) {
-        if (canceledRestart)
-            return CE_OK;
         message = "no recording is requested";
         return CE_E_INVALID_STATE;
     }
@@ -182,6 +189,8 @@ void Engine::RunCrashRestart() {
     std::string message;
     if (RunRecordingCommand(command, message) == CE_OK) {
         resumeReplayAfterRecording_ = restart.resumeReplayAfterwards;
+        // Held until this recording reports live: one that fails before that is a failed restart (OnFailed).
+        crashRestartRequest_ = recording_->Snapshot().request;
         return;
     }
     LogError("[Controller] Restart after the media crash was refused: %s", message.c_str());

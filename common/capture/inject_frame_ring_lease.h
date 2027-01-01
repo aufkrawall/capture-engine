@@ -13,6 +13,11 @@ namespace ce {
 // later frame may finish before an earlier one; publishing readIndex directly
 // for that later frame would let the producer reuse both metadata and textures
 // that the encoder still owns.
+//
+// Completion is a single store to `valid`. A consumer that ends anywhere inside it leaves either a slot that still
+// names it (ReleaseSlotsOfEndedConsumers returns that) or a returned slot whose stale name the scan ignores, because
+// it reclaims only slots that are still valid. The name comes off when the scan returns the slot, when the next Take
+// or Skip reuses it, or when DiscardUnreadInjectFrameRingSlots discards it.
 inline void CompleteInjectFrameRingSlot(FrameRingBuffer& ring, uint32_t ringIndex) noexcept {
     const uint32_t readIndex = ring.readIndex.load(std::memory_order_acquire);
     const uint32_t writeIndex = ring.writeIndex.load(std::memory_order_acquire);
@@ -22,9 +27,7 @@ inline void CompleteInjectFrameRingSlot(FrameRingBuffer& ring, uint32_t ringInde
         return;
     }
 
-    FrameSlot& slot = ring.slots[ringIndex % FRAME_RING_SIZE];
-    slot.consumerPid.store(0, std::memory_order_relaxed);
-    slot.valid.store(0, std::memory_order_release);
+    ring.slots[ringIndex % FRAME_RING_SIZE].valid.store(0, std::memory_order_release);
 
     for (uint32_t attempts = 0; attempts < static_cast<uint32_t>(FRAME_RING_SIZE); ++attempts) {
         uint32_t current = ring.readIndex.load(std::memory_order_acquire);
@@ -47,6 +50,10 @@ struct EndedConsumerSlots {
 // reads themselves ended with the process. Slots behind ingestIndex only: the next consumer's start discards the rest,
 // and readIndex must not pass ingestion. Safe beside a running consumer and producer: whoever takes the dead process's
 // name off a slot is the only one to complete it, and the slot cannot be published again before that.
+//
+// Take and Skip stamp consumerPid before they advance ingestIndex, so a slot in this window that is still valid always
+// names the consumer to ask about. A returned slot keeps its owner's name until the slot is reused or discarded; it
+// holds nothing, so the scan leaves it alone.
 template <typename IsAlive>
 EndedConsumerSlots ReleaseSlotsOfEndedConsumers(FrameRingBuffer& ring, IsAlive&& isAlive) {
     EndedConsumerSlots ended;
@@ -57,7 +64,10 @@ EndedConsumerSlots ReleaseSlotsOfEndedConsumers(FrameRingBuffer& ring, IsAlive&&
     uint32_t alivePid = 0;  // one consumer holds most slots: ask the system about it once
     for (uint32_t offset = 0; offset < ingested; ++offset) {
         const uint32_t index = readIndex + offset;
-        std::atomic<uint32_t>& holder = ring.slots[index % FRAME_RING_SIZE].consumerPid;
+        FrameSlot& slot = ring.slots[index % FRAME_RING_SIZE];
+        if (slot.valid.load(std::memory_order_acquire) == 0)
+            continue;  // returned already; the name it still carries holds nothing
+        std::atomic<uint32_t>& holder = slot.consumerPid;
         uint32_t pid = holder.load(std::memory_order_acquire);
         if (pid == 0 || pid == alivePid)
             continue;
@@ -68,8 +78,11 @@ EndedConsumerSlots ReleaseSlotsOfEndedConsumers(FrameRingBuffer& ring, IsAlive&&
         ended.pid = pid;
         if (!holder.compare_exchange_strong(pid, 0, std::memory_order_acq_rel))
             continue;
+        // The owner ended between the look above and its name taken off: count only what is still held.
+        const bool held = slot.valid.load(std::memory_order_acquire) != 0;
         CompleteInjectFrameRingSlot(ring, index);
-        ++ended.released;
+        if (held)
+            ++ended.released;
     }
     return ended;
 }
@@ -88,6 +101,9 @@ inline bool DiscardUnreadInjectFrameRingSlots(FrameRingBuffer& ring, uint32_t& d
     }
 
     for (uint32_t index = ingestIndex; index != writeIndex; ++index) {
+        // Never acquired here; take off any name a consumer that ended before ingesting it left. Complete no longer
+        // clears names, and the ended-consumer scan looks behind ingestIndex only.
+        ring.slots[index % FRAME_RING_SIZE].consumerPid.store(0, std::memory_order_relaxed);
         CompleteInjectFrameRingSlot(ring, index);
         ++discarded;
     }

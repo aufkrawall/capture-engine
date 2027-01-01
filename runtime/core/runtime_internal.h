@@ -93,7 +93,7 @@ struct RuntimeParts {
     // The heartbeat's Present trace (production: elevation service display trace or own session). Null: no stall detection.
     std::function<std::unique_ptr<ce::present_progress::Feed>()> makePresentFeed;
     // Repairs interrupted recordings (11, part 3) on a worker thread the engine owns; `cancel` nonzero stops it.
-    // `repairing` is called on that thread when a file is there to be repaired. Null: no recovery (tests that do not
+    // `repairing` is called on that thread when a repair actually starts. Null: no recovery (tests that do not
     // exercise it).
     std::function<std::vector<RecoveredRecordingInfo>(const volatile long* cancel, const std::function<void()>& repairing)>
         recoverRecordings;

@@ -338,13 +338,18 @@ MEDIAENGINE_API void MediaEngine_MeasureRenderEndpointLatencies(const char* cons
 
 MEDIAENGINE_API int MediaEngine_RecoverRecording(const wchar_t* stagingPath, wchar_t* outputPath,
                                                  uint32_t outputCapacity, int64_t* endUs, const volatile long* cancel,
-                                                 MediaEngineLogFn logCallback, void* logContext) {
+                                                 MediaEngineLogFn logCallback, void* logContext,
+                                                 MediaEngineRepairFn repairCallback, void* repairContext) {
     MediaEngineLogRouteScope route(MediaEngineLogRoute{logCallback, logContext});
     if (outputPath && outputCapacity > 0)
         outputPath[0] = L'\0';
     if (!stagingPath || !*stagingPath)
         return static_cast<int>(ce::media::RecoveryOutcome::kMissing);
-    const ce::media::RecoveryReport report = ce::media::RecoverInterruptedRecording(stagingPath, cancel);
+    std::function<void()> repairing;
+    if (repairCallback)
+        repairing = [repairCallback, repairContext]() { repairCallback(repairContext); };
+    const ce::media::RecoveryReport report =
+        ce::media::RecoverInterruptedRecording(stagingPath, cancel, {}, {}, repairing);
     const std::wstring output = report.output.wstring();
     if (outputPath && outputCapacity > output.size()) {
         output.copy(outputPath, output.size());

@@ -2,6 +2,7 @@
 
 #include "captureengine/media/recording_recovery_role.h"
 #include "mediaengine/mux/recording_recovery.h"
+#include "source_fragment_reader.h"
 
 #include <windows.h>
 
@@ -91,22 +92,17 @@ TEST_F(RecordingRecoveryRoleTest, ACancelStopsBeforeTheNextFileAndKeepsItsEntry)
     EXPECT_EQ(journal.Entries().size(), 1u);
 }
 
-// The notice is for a repair that happens, not for an entry whose file was deleted meanwhile.
-TEST_F(RecordingRecoveryRoleTest, OnlyAFileThatIsThereCountsAsBeingRepaired) {
-    const InFlightJournal journal = Journal();
-    ASSERT_TRUE(journal.Add(File(L"gone.mkv")));
-    int announced = 0;
-    const auto repairing = [&] { ++announced; };
-    const auto recoverOne = [](const std::filesystem::path&, std::wstring*, int64_t*) {
-        return static_cast<int>(RecoveryOutcome::kFailed);
-    };
-    RecoveryPassSummary summary;
-    RecoverJournalEntries(journal, recoverOne, nullptr, &summary, repairing);
-    EXPECT_EQ(announced, 0);
-    std::ofstream(File(L"there.mkv")) << "data";
-    ASSERT_TRUE(journal.Add(File(L"there.mkv")));
-    RecoverJournalEntries(journal, recoverOne, nullptr, &summary, repairing);
-    EXPECT_EQ(announced, 1);
+// The walk used to announce a repair for every staging file that existed - whether its writer still held it or not -
+// and never for a file a spool would recreate. The commencement signal now comes from the recovery implementation,
+// which the role hands the pass's callback to.
+TEST(RecordingRecoveryRoleTest, TheCommencementSignalComesFromTheRecoveryImplementation) {
+    const std::string source = ce::test_source::ReadLogicalSource(
+        std::filesystem::current_path() / "captureengine" / "media" / "recording_recovery_role.cpp");
+    ASSERT_FALSE(source.empty());
+    EXPECT_EQ(source.find("std::filesystem::exists(staging"), std::string::npos)
+        << "the walk no longer announces from file existence";
+    EXPECT_NE(source.find("MediaEngine_RecoverRecording"), std::string::npos);
+    EXPECT_NE(source.find("ForwardRepairing"), std::string::npos);
 }
 
 TEST_F(RecordingRecoveryRoleTest, AnEmptyJournalCallsNothing) {
