@@ -42,8 +42,16 @@ inline void AdvanceCompletedInjectFrameRingPrefix(FrameRingBuffer& ring, uint32_
 // slot or when the next Take or Skip reuses it; a discard stamps the discarding process's name on the slots it
 // returns instead of taking the old one off.
 inline void CompleteInjectFrameRingSlot(FrameRingBuffer& ring, uint32_t ringIndex) noexcept {
-    const uint32_t readIndex = ring.readIndex.load(std::memory_order_acquire);
+    // Publication first, acknowledgement second. The write snapshot is then the older load and the read snapshot
+    // the newer one, so the pair can only describe a window that has already shrunk, never one that never existed:
+    // an oversized depth now means readIndex advanced past the write snapshot, so the slot was already
+    // acknowledged. Loading readIndex first instead can pair a stale read with a fresh write when a prefix
+    // advancement and a publication land between the two loads - a depth above FRAME_RING_SIZE over a live slot -
+    // and return without clearing the slot, which then stays valid behind its owner's retained name: no scan
+    // reclaims a living owner's slot and readIndex can never pass it. A ringIndex the read snapshot already
+    // passed still wraps the offset above the depth, so a stale generation is still rejected.
     const uint32_t writeIndex = ring.writeIndex.load(std::memory_order_acquire);
+    const uint32_t readIndex = ring.readIndex.load(std::memory_order_acquire);
     const uint32_t depth = writeIndex - readIndex;
     const uint32_t offset = ringIndex - readIndex;
     if (depth == 0 || depth > static_cast<uint32_t>(FRAME_RING_SIZE) || offset >= depth) {

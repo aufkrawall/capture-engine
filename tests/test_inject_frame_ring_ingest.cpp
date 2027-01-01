@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "common/capture/capture_base.h"
 #include "common/capture/inject_frame_ring_ingest.h"
+#include "source_fragment_reader.h"
 
 // The media ingest thread's cursor over the inject frame ring (common/capture/inject_frame_ring_ingest.h). A
 // recording start rejects a ring whose readIndex passed its ingestIndex as corrupt; HotS session 20261027_235200 left
@@ -488,4 +490,101 @@ TEST(InjectFrameRingIngestTest, AStalePrefixLimitAtTheWrapNeverAdvancesPastTheLi
         EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), start + 2);
         EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
     }
+}
+
+// Round-4 review, finding 1: the discard completes its unread slot while the previous recording's last lease
+// completes and the producer publishes beside it. The completion must clear its slot against the live window;
+// returning without clearing it would leave the slot valid behind the living discarder's retained name, where the
+// ended-consumer scan skips it and readIndex can never pass it, so the ring fills behind it.
+TEST(InjectFrameRingIngestTest, ADiscardCompletionBesideALeaseCompletionAndAPublicationClearsItsSlot) {
+    auto ring = std::make_unique<FrameRingBuffer>();
+    for (uint32_t index = 0; index != static_cast<uint32_t>(FRAME_RING_SIZE); ++index)
+        Publish(*ring, index);
+    // The old recording's lease on slot 0 is still outstanding; slots 1-30 completed behind it, slot 31 is unread.
+    ring->slots[0].consumerPid.store(kMedia, std::memory_order_release);
+    for (uint32_t index = 1; index + 1 != static_cast<uint32_t>(FRAME_RING_SIZE); ++index)
+        ring->slots[index].valid.store(0, std::memory_order_release);
+    ring->ingestIndex.store(static_cast<uint32_t>(FRAME_RING_SIZE) - 1, std::memory_order_release);
+    ASSERT_EQ(ring->readIndex.load(std::memory_order_acquire), 0u);
+
+    // The discard names its slot and publishes ingestion, then ends before its completion.
+    ring->slots[FRAME_RING_SIZE - 1].consumerPid.store(kNextMedia, std::memory_order_release);
+    ring->ingestIndex.store(static_cast<uint32_t>(FRAME_RING_SIZE), std::memory_order_release);
+
+    // The old lease completes - readIndex advances to the still-valid slot 31 - and the producer publishes slot 32.
+    ce::CompleteInjectFrameRingSlot(*ring, 0);
+    ASSERT_EQ(ring->readIndex.load(std::memory_order_acquire), static_cast<uint32_t>(FRAME_RING_SIZE) - 1);
+    Publish(*ring, static_cast<uint32_t>(FRAME_RING_SIZE));
+
+    // The discard resumes and completes its slot against the live window.
+    ce::CompleteInjectFrameRingSlot(*ring, static_cast<uint32_t>(FRAME_RING_SIZE) - 1);
+    EXPECT_EQ(ring->slots[FRAME_RING_SIZE - 1].valid.load(std::memory_order_acquire), 0u);
+    EXPECT_EQ(ring->slots[FRAME_RING_SIZE - 1].consumerPid.load(std::memory_order_acquire), kNextMedia)
+        << "a returned slot keeps its owner's name until the slot is reused";
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), static_cast<uint32_t>(FRAME_RING_SIZE));
+    EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+
+    // Nothing stays pinned behind the living discarder's name.
+    EXPECT_EQ(ce::ReleaseSlotsOfEndedConsumers(*ring, [](uint32_t) { return true; }).released, 0u);
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), static_cast<uint32_t>(FRAME_RING_SIZE));
+    EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+}
+
+// Round-4 review, finding 1: the offset guard is what rejects a stale ringIndex. A completion that arrives after
+// its slot was acknowledged and physically reused must not clear the replacement generation's lease.
+TEST(InjectFrameRingIngestTest, AStaleCompletionCannotClearTheReusedGenerationOfItsSlot) {
+    auto ring = std::make_unique<FrameRingBuffer>();
+    Consumer consumer(*ring);
+    Publish(*ring, 0);
+    ce::InjectFrameRingLease frame = consumer.cursor.Take();
+    frame.Reset();
+    ASSERT_EQ(ring->readIndex.load(std::memory_order_acquire), 1u);
+
+    // The producer laps the ring; every generation up to 31 is taken and acknowledged.
+    for (uint32_t index = 1; index != static_cast<uint32_t>(FRAME_RING_SIZE); ++index) {
+        Publish(*ring, index);
+        consumer.cursor.Take().Reset();
+    }
+    ASSERT_EQ(ring->readIndex.load(std::memory_order_acquire), static_cast<uint32_t>(FRAME_RING_SIZE));
+
+    // Physical slot 0 is reused for generation 32 and leased again.
+    Publish(*ring, static_cast<uint32_t>(FRAME_RING_SIZE));
+    ce::InjectFrameRingLease reused = consumer.cursor.Take();
+    ASSERT_EQ(reused.RingIndex(), static_cast<uint32_t>(FRAME_RING_SIZE));
+
+    // The stale completion of generation 0 must not touch the replacement.
+    ce::CompleteInjectFrameRingSlot(*ring, 0);
+    EXPECT_EQ(ring->slots[0].valid.load(std::memory_order_acquire), 1u);
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), static_cast<uint32_t>(FRAME_RING_SIZE));
+
+    reused.Reset();
+    EXPECT_EQ(ring->slots[0].valid.load(std::memory_order_acquire), 0u);
+    EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), static_cast<uint32_t>(FRAME_RING_SIZE) + 1);
+    EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+}
+
+// Round-4 review, finding 1: the completion window must be loaded publication-first. Loaded acknowledgement-first,
+// a prefix advancement and a publication landing between the two loads pair a stale readIndex with a fresh
+// writeIndex - a depth above FRAME_RING_SIZE - and the completion returns without clearing its slot, which then
+// stays valid behind the living owner's retained name (ADiscardCompletionBesideALeaseCompletionAndAPublicationClearsItsSlot).
+// Nothing observable changes between the two loads, so no interleaving drives their order apart; this pin checks
+// the order directly and fails while the acknowledgement cursor is loaded first.
+TEST(InjectFrameRingIngestTest, TheCompletionLoadsThePublicationCursorBeforeTheAcknowledgementCursor) {
+    const std::string lease =
+        ce::test_source::ReadLogicalSource(ce::test_source::FindSource("common", "inject_frame_ring_lease.h"));
+    ASSERT_FALSE(lease.empty());
+    const size_t function =
+        lease.find("inline void CompleteInjectFrameRingSlot(FrameRingBuffer& ring, uint32_t ringIndex) noexcept {");
+    ASSERT_NE(function, std::string::npos);
+    const size_t end = lease.find("\n}\n", function);
+    ASSERT_NE(end, std::string::npos);
+    const std::string body = lease.substr(function, end - function);
+    const size_t publication = body.find("ring.writeIndex.load");
+    const size_t acknowledgement = body.find("ring.readIndex.load");
+    ASSERT_NE(publication, std::string::npos);
+    ASSERT_NE(acknowledgement, std::string::npos);
+    EXPECT_LT(publication, acknowledgement)
+        << "the publication cursor is loaded first, so the pair can only describe a window that has already shrunk";
+    EXPECT_NE(body.find("offset >= depth"), std::string::npos)
+        << "the offset guard still rejects a stale ringIndex";
 }
