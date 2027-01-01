@@ -1,5 +1,7 @@
 #include "tests/flow/flow_test_support.h"
 
+#include "common/ipc/shared_defs.h"
+
 #include <cstdint>
 
 // [Graphics] keep_color_calibration against the real Windows exports. Every call names no display
