@@ -142,6 +142,7 @@ void ResilientOutputSink::ResetStateLocked() {
     targetSize_ = 0;
     targetBytesWritten_ = 0;
     targetSteps_ = 0;
+    drainProgressSteps_ = 0;
     lastReconnectMs_ = 0;
     error_ = 0;
     spooling_ = false;
@@ -283,6 +284,10 @@ bool ResilientOutputSink::WaitForTargetLocked(Lock& lock) {
     GiveUpExpiredTargetIo();
     const bool abort = options_.isAbortRequested && options_.isAbortRequested();
     lock.lock();
+    if (targetSteps_ != drainProgressSteps_ && options_.onDrainProgress) {
+        drainProgressSteps_ = targetSteps_;
+        options_.onDrainProgress();
+    }
     return !abort;
 }
 
@@ -364,7 +369,17 @@ bool ResilientOutputSink::StartSpoolLocked(SpoolReason reason, const char* opera
     return true;
 }
 
-void ResilientOutputSink::RetireSpoolLocked() {
+void ResilientOutputSink::RetireSpoolLocked(Lock& lock) {
+    lock.unlock();
+    ArmTargetDeadline(kTargetFlushTimeoutMs);
+    const bool flushed = FlushFileBuffers(targetHandle_) != FALSE;
+    const DWORD error = GetLastError();
+    ClearTargetDeadline();
+    lock.lock();
+    if (!flushed && !abandon_ && spoolCursor_ >= spool_.End())
+        LoseTargetLocked("flush_target", error);
+    if (abandon_ || !flushed || spoolCursor_ < spool_.End())
+        return;  // stopped, flush failed, or the muxer appended while the flush ran: the loop writes that first
     const uint64_t nowMs = NowMs();
     DLL_Log("[OutputSpool] '%s' has caught up: %.1f MB went through the local spool in %.1f s, at most %.1f MB waited",
             PathForLog(stagingPath_).c_str(), static_cast<double>(spoolPayloadBytes_) / kMiB,
@@ -444,7 +459,7 @@ void ResilientOutputSink::TargetLoop() {
 void ResilientOutputSink::WriteNextLocked(Lock& lock) {
     const bool fromMemory = !pending_.empty();
     if (!fromMemory && spoolCursor_ >= spool_.End()) {
-        RetireSpoolLocked();
+        RetireSpoolLocked(lock);
         return;
     }
     SpoolBatch batch;
@@ -548,6 +563,9 @@ void ResilientOutputSink::LoseTargetLocked(const char* operation, DWORD error) {
         spoolCursor_ = spool_.FirstRecord();
         targetSize_ = spool_.BaseFileSize();
     }
+    // The transfer into the spool or the rewind can already have filled it to its limit, without another append.
+    if (!spoolExhausted_ && spooling_ && SpoolBacklogLocked() >= SpoolLimitLocked())
+        spoolExhausted_ = true;
     changed_.notify_all();
 }
 
@@ -660,13 +678,11 @@ int ResilientOutputSink::Close(AVIOContext** pbInOut) {
         spool_.Finalize(logicalSize_);
     closing_ = true;
     changed_.notify_all();
-    for (uint64_t seen = targetSteps_; !threadDone_; seen = targetSteps_) {
+    while (!threadDone_) {
         lock.unlock();
         CancelTargetIo(CancelWhat::kFlush);
         lock.lock();
         WaitForTargetLocked(lock);
-        if (targetSteps_ != seen && options_.onDrainProgress)
-            options_.onDrainProgress();
     }
     lock.unlock();
     targetThread_.join();

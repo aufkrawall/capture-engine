@@ -179,7 +179,12 @@ TEST_F(ResilientOutputSinkTest, ADamagedNoteIsNoAnswerAndDeletesNothingElse) {
     std::ofstream(other, std::ios::binary) << "keep";
     const std::filesystem::path note =
         ce::mux::SpoolPathForStaging(staging_, options_.spoolDirectory).replace_extension(L".place");
-    for (const std::wstring& text : {std::wstring(), other.wstring()}) {
+    // An embedded NUL: the path checks see the whole text, Win32 only the part in front of it - which is `other` here.
+    std::wstring withEmbeddedNul = other.wstring();
+    withEmbeddedNul += L'\0';
+    withEmbeddedNul += L'\\';
+    withEmbeddedNul += ce::mux::SpoolPathForStaging(staging_, options_.spoolDirectory).filename().wstring();
+    for (const std::wstring& text : {std::wstring(), other.wstring(), withEmbeddedNul}) {
         std::ofstream(note, std::ios::binary)
             .write(reinterpret_cast<const char*>(text.data()), static_cast<std::streamsize>(text.size() * sizeof(wchar_t)));
         EXPECT_EQ(ce::mux::InspectSpool(staging_, options_.spoolDirectory), ce::mux::SpoolContent::kUnreadable);

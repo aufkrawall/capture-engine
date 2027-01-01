@@ -19,7 +19,7 @@ struct alignas(8) MuxFlowSnapshotV1 {
     uint64_t queuedBytes = 0;
     uint64_t queueLimitBytes = 0;
     uint32_t bitrateFollows = 0;  // MediaEngine_SetOutputByteShare changes the encoder's bitrate
-    uint32_t reserved = 0;
+    uint32_t bitrateReduced = 0;  // sticky: a reduced byte share really reached the encoder with a keyframe's rates
 };
 
 static_assert(sizeof(MuxFlowSnapshotV1) == 56);

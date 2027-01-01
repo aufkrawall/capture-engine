@@ -150,6 +150,7 @@ void Av1ShowExistingSession::Start(AVCodecContext* context, uint32_t pipelineDep
     byteShare_ = 1.0;
     appliedByteShare_ = 1.0;
     byteShareUsed_ = false;
+    byteShareReduced_.store(false, std::memory_order_relaxed);
     rejectedRates_ = {};
     rejections_.store(0, std::memory_order_release);
     rejectionsHandled_ = 0;
@@ -181,9 +182,12 @@ void Av1ShowExistingSession::StartReserve(AVCodecContext* context) {
     // Where NVENC itself holds frames back, a keyframe is not the next one it encodes.
     const bool nvencHoldsFrames =
         encoderLookahead_ || (context->max_b_frames > 0 && ReadNvencInt(context, "picture_order_active", 0) == 0);
-    // Changing the bitrate of an H.264 or HEVC session costs a keyframe, so it waits for one that is due.
-    byteShareWorks_ = !live_ && restartFailuresSeen_ >= 0 && !nvencHoldsFrames && context->bit_rate > 0 &&
-                      context->gop_size >= 2 && context->gop_size <= INT_MAX / 4;
+    // Changing the bitrate of an H.264 or HEVC session costs a keyframe, so it waits for one that is due. It works
+    // only where NVENC applies rate changes at all: without dynamic bitrate support FFmpeg skips the
+    // reconfiguration, and a reduction would never reach the encoder.
+    const bool dynamicBitrate = ReadNvencInt(context, "dyn_bitrate_supported", 0) == 1;
+    byteShareWorks_ = !live_ && restartFailuresSeen_ >= 0 && dynamicBitrate && !nvencHoldsFrames &&
+                      context->bit_rate > 0 && context->gop_size >= 2 && context->gop_size <= INT_MAX / 4;
     if (!reserveWanted_ || restartFailuresSeen_ < 0)
         return;  // not VBR, or not an NVENC encoder with tools/patches/ffmpeg/0013
     if (!nvencHoldsFrames)
@@ -255,6 +259,10 @@ void Av1ShowExistingSession::AfterSend(AVCodecContext* context) {
     context->bit_rate = acceptedRates_.bitRate;
     context->rc_max_rate = acceptedRates_.maxRate;
     rejections_.fetch_add(1, std::memory_order_acq_rel);
+    // NVENC refused a rate change: bitrate-following cannot work in this session. The CFR budget must shed frames
+    // instead of waiting for reductions that never come.
+    if (byteShareWorks_.exchange(false, std::memory_order_acq_rel))
+        DLL_Log("[VideoEncoder] NVENC refused a bitrate change; the bitrate no longer follows the writer");
 }
 
 void Av1ShowExistingSession::CheckRejectedRates() {
@@ -301,6 +309,9 @@ Av1SubmitRates Av1ShowExistingSession::RatesForSubmit(bool key) {
         const auto log = byteShareLog_.Observe(byteShare_ < appliedByteShare_ ? 1 : 2, GetTickCount64());
         appliedByteShare_ = byteShare_;
         byteShareUsed_ = true;
+        // From this keyframe's send on, the reduction reaches NVENC; until it, a requested share applied nothing.
+        if (appliedByteShare_ < 1.0)
+            byteShareReduced_.store(true, std::memory_order_release);
         if (log) {
             DLL_Log("[VideoEncoder] bitrate x%.2f from this keyframe on (the writer is too slow for more)%s",
                     appliedByteShare_, ce::log_meter::SuppressedNote(log.suppressed).c_str());

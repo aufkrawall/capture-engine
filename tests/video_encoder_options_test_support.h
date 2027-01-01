@@ -13,6 +13,8 @@ namespace ce::video::option_test {
 using ce::video::BuildEncoderOptionPlan;
 using ce::video::EncoderOption;
 using ce::video::EncoderOptionPlan;
+using ce::video::NvencLookaheadActiveAfterOverrides;
+using ce::video::OwnRateWork;
 using ce::video::ParseBitrateString;
 
 inline std::optional<std::string> FindOptionValue(const std::vector<EncoderOption>& options, const char* key) {

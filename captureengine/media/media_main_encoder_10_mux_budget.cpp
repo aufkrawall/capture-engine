@@ -36,6 +36,10 @@ void MediaEncoderSession::updateCfrMuxByteBudget() {
             sample.queuedBytes = snapshot.queuedBytes;
             sample.queueLimitBytes = snapshot.queueLimitBytes;
             sample.bitrateFollows = snapshot.bitrateFollows != 0;
+            // The manifest marks the encoder settings as changed only once a reduced share really reached the
+            // encoder, not when one was requested (a stop before the next keyframe applies nothing).
+            if (snapshot.bitrateReduced)
+                MediaState().recordingBitrateLowered.store(true, std::memory_order_relaxed);
         }
     }
     const auto outputs = ce::media::submission::GetAcceptedOutputCounts();
@@ -45,8 +49,6 @@ void MediaEncoderSession::updateCfrMuxByteBudget() {
     const auto decision = ce::capture_policy::UpdateCfrMuxByteBudget(cfrMuxByteBudget, sample, liveCfr);
     if (decision.byteShare != cfrMuxAppliedByteShare && ce::mediaengine_api::MediaEngine_SetOutputByteShare) {
         cfrMuxAppliedByteShare = decision.byteShare;
-        if (sample.bitrateFollows && decision.byteShare < 1.0)
-            MediaState().recordingBitrateLowered.store(true, std::memory_order_relaxed);
         ce::mediaengine_api::MediaEngine_SetOutputByteShare(MediaState().engine, decision.byteShare);
     }
     if (!decision.sampled && !decision.exited) {

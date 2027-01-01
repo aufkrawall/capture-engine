@@ -117,6 +117,12 @@ public:
     bool FollowsByteShare() const {
         return byteShareWorks_.load(std::memory_order_relaxed);
     }
+    // Sticky: a reduced share really went to the encoder with a keyframe's rates, not only was requested. The
+    // recording manifest marks the encoder settings as changed by this, so a stop before the next keyframe (which
+    // applies nothing) leaves it clear.
+    bool ByteShareReduced() const {
+        return byteShareReduced_.load(std::memory_order_acquire);
+    }
     void LogWindow(uint64_t nowMs, bool force);
     void LogSummary();
 
@@ -147,6 +153,7 @@ private:
     bool cacheHoldsLastSubmit_ = false;
     // Capture thread, SetByteShare.
     std::atomic<bool> byteShareWorks_{false};
+    std::atomic<bool> byteShareReduced_{false};
     double byteShare_ = 1.0;
     double appliedByteShare_ = 1.0;
     bool byteShareUsed_ = false;  // from then on every frame names its rates

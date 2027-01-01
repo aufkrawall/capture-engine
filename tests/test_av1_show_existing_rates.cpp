@@ -25,6 +25,13 @@ using ce::media::Av1SubmitRates;
 constexpr int64_t kBitRate = 10'000'000;
 constexpr int64_t kMaxRate = 20'000'000;
 
+// Read-only options: what an opened encoder reports.
+void SetReportedOption(AVCodecContext* context, const char* name, int value) {
+    const AVOption* option = av_opt_find(context->priv_data, name, nullptr, 0, 0);
+    ASSERT_NE(option, nullptr) << name;
+    *reinterpret_cast<int*>(static_cast<uint8_t*>(context->priv_data) + option->offset) = value;
+}
+
 class Av1ShowExistingRatesTest : public testing::Test {
 protected:
     void SetUp() override {
@@ -54,9 +61,7 @@ protected:
         avcodec_free_context(&context_);
     }
     void SetReported(const char* name, int value) {
-        const AVOption* option = av_opt_find(context_->priv_data, name, nullptr, 0, 0);
-        ASSERT_NE(option, nullptr) << name;
-        *reinterpret_cast<int*>(static_cast<uint8_t*>(context_->priv_data) + option->offset) = value;
+        SetReportedOption(context_, name, value);
     }
     Av1SubmitRates Prepare() {
         frame_->pts = nextPts_++;
@@ -108,6 +113,59 @@ TEST_F(Av1ShowExistingRatesTest, RefusedRatesAreTriedOnceHoweverManyQueuedFrames
     const Av1SubmitRates lower{kBitRate * 2, kMaxRate * 2};
     Send(lower);
     EXPECT_EQ(context_->bit_rate, lower.bitRate);
+}
+
+// Without dynamic bitrate support FFmpeg skips rate reconfigurations, so a reduced share must not be followed (and
+// published as working): the CFR budget would wait for reductions that never reach the encoder.
+TEST(Av1ShowExistingRatesCapabilityTest, NoDynamicBitrateMeansTheByteShareIsNotFollowed) {
+    const AVCodec* codec = avcodec_find_encoder_by_name("av1_nvenc");
+    if (!codec)
+        GTEST_SKIP() << "av1_nvenc not built";
+    AVCodecContext* context = avcodec_alloc_context3(codec);
+    ASSERT_NE(context, nullptr);
+    context->gop_size = 240;
+    context->bit_rate = kBitRate;
+    context->rc_max_rate = kMaxRate;
+    ce::media::Av1ShowExistingInputs inputs;
+    inputs.encoder = "av1_nvenc";
+    inputs.fps = 120;
+    inputs.keyframeIntervalSeconds = 2;
+    AVDictionary* options = nullptr;
+    Av1ShowExistingSession session;
+    session.Configure(inputs, codec, &options);
+    av_dict_free(&options);
+    SetReportedOption(context, "dyn_bitrate_supported", 0);
+    session.Start(context, 4);
+    EXPECT_FALSE(session.FollowsByteShare());
+    session.SetByteShare(0.5);
+    AVFrame* frame = av_frame_alloc();
+    ASSERT_NE(frame, nullptr);
+    frame->pts = 0;
+    // The first frame is a keyframe, but no reduction is asked for without the capability.
+    EXPECT_EQ(session.PrepareSubmit(frame), Av1SubmitRates{});
+    EXPECT_FALSE(session.ByteShareReduced());
+    av_frame_free(&frame);
+    session.Stop();
+    avcodec_free_context(&context);
+}
+
+TEST_F(Av1ShowExistingRatesTest, ARefusedRateChangeEndsByteShareFollowing) {
+    ASSERT_TRUE(session_.FollowsByteShare());
+    session_.SetByteShare(0.5);
+    const Av1SubmitRates reduced = Prepare();  // the first frame is a keyframe: the reduction is applied
+    EXPECT_EQ(reduced, (Av1SubmitRates{kBitRate / 2, kMaxRate / 2}));
+    Send(reduced, true);
+    EXPECT_FALSE(session_.FollowsByteShare()) << "no further reduction is asked for after a refusal";
+}
+
+TEST_F(Av1ShowExistingRatesTest, ByteShareReducedOnlyOnceAKeyframeAppliesIt) {
+    EXPECT_FALSE(session_.ByteShareReduced());
+    session_.SetByteShare(0.5);
+    EXPECT_FALSE(session_.ByteShareReduced()) << "a requested share applies nothing before the next keyframe";
+    Prepare();  // the first frame is a keyframe: the reduction goes out with its rates
+    EXPECT_TRUE(session_.ByteShareReduced());
+    session_.SetByteShare(1.0);
+    EXPECT_TRUE(session_.ByteShareReduced()) << "once a reduction reached the encoder, the mark is sticky";
 }
 
 }  // namespace

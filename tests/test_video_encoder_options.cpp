@@ -700,3 +700,34 @@ TEST(VideoEncoderOptionsTest, CustomNvencPipelineOverrideIsHonouredWithAWarning)
     EXPECT_EQ(FindOptionValue(plan.customOptions, "surfaces").value_or(""), "4");
     EXPECT_TRUE(HasMessageContaining(plan.warnings, "custom surfaces=4 overrides the automatic NVENC pipeline depth"));
 }
+
+// A custom rc-lookahead enables NVENC's lookahead with the setting off (and disables it with the setting on): the
+// eligibility of the bitrate reserve and the byte share follows the effective options, not the setting alone.
+TEST(VideoEncoderOptionsTest, CustomLookaheadOverridesTheSettingForEligibility) {
+    VideoConfig config = MakeBaseVideoConfig("av1_nvenc");
+    config.lookahead = "off";
+    config.customOptions = "rc-lookahead=16";
+    EncoderOptionPlan plan = BuildEncoderOptionPlan(config, false, "420", false);
+    ASSERT_TRUE(plan.errors.empty());
+    EXPECT_TRUE(NvencLookaheadActiveAfterOverrides(plan)) << "a custom rc-lookahead turns the lookahead on";
+
+    config.customOptions = "rc-lookahead=0";
+    config.lookahead = "auto";
+    plan = BuildEncoderOptionPlan(config, false, "420", false);
+    ASSERT_TRUE(plan.errors.empty());
+    EXPECT_FALSE(NvencLookaheadActiveAfterOverrides(plan)) << "a custom rc-lookahead=0 turns it off again";
+
+    config.customOptions.clear();
+    config.lookahead = "off";
+    plan = BuildEncoderOptionPlan(config, false, "420", false);
+    EXPECT_FALSE(NvencLookaheadActiveAfterOverrides(plan));
+    config.lookahead = "auto";
+    plan = BuildEncoderOptionPlan(config, false, "420", false);
+    EXPECT_TRUE(NvencLookaheadActiveAfterOverrides(plan));
+
+    // CE's own lookahead keeps NVENC's off: rc-lookahead=0 is generated then.
+    OwnRateWork own;
+    own.lookahead = 2;
+    plan = BuildEncoderOptionPlan(config, false, "420", false, own);
+    EXPECT_FALSE(NvencLookaheadActiveAfterOverrides(plan));
+}

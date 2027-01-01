@@ -38,6 +38,29 @@ constexpr int kSceneStart = 24;
 constexpr int kReplaySeconds = 30;  // reaches back into the quiet part
 constexpr double kMaximum = 8e6;
 
+// FFmpeg registering an NVENC codec says nothing about this GPU: on a machine without the codec's support the
+// recording below would fail its hardware assertions instead of skipping. The picture-order tests probe the same
+// way, by opening the encoder. nullptr when it opens, else why it is unavailable.
+const char* NvencEncoderUnavailable(const char* name) {
+    const AVCodec* codec = avcodec_find_encoder_by_name(name);
+    if (!codec)
+        return "not built";
+    AVCodecContext* context = avcodec_alloc_context3(codec);
+    if (!context)
+        return "out of memory";
+    context->width = static_cast<int>(kWidth);
+    context->height = static_cast<int>(kHeight);
+    context->time_base = {1, kFps};
+    context->framerate = {kFps, 1};
+    context->pix_fmt = AV_PIX_FMT_NV12;
+    context->bit_rate = 4'000'000;
+    context->rc_max_rate = 8'000'000;
+    context->gop_size = kFps;
+    const int opened = avcodec_open2(context, codec, nullptr);
+    avcodec_free_context(&context);
+    return opened >= 0 ? nullptr : "unavailable on this GPU";
+}
+
 struct Pictures {
     ce::ComGuard<ID3D11Device> device;
     ce::ComGuard<ID3D11DeviceContext> context;
@@ -246,9 +269,8 @@ void Record(const Case& test, bool withReserve, Pictures& pictures, Recording* o
 class NvencBitrateReserveTest : public testing::TestWithParam<Case> {};
 
 TEST_P(NvencBitrateReserveTest, AStillPartPaysForSecondsAtTheMaximum) {
-    const AVCodec* codec = avcodec_find_encoder_by_name(GetParam().encoder);
-    if (!codec)
-        GTEST_SKIP() << GetParam().encoder << " not built";
+    if (const char* why = NvencEncoderUnavailable(GetParam().encoder))
+        GTEST_SKIP() << GetParam().encoder << " " << why;
     Pictures pictures;
     ASSERT_TRUE(pictures.Create());
     Recording before;
@@ -313,8 +335,8 @@ INSTANTIATE_TEST_SUITE_P(
 class NvencByteShareTest : public testing::TestWithParam<Case> {};
 
 TEST_P(NvencByteShareTest, HalfTheFreshFramesTakeHalfTheBytesAndTheFormerRateReturns) {
-    if (!avcodec_find_encoder_by_name(GetParam().encoder))
-        GTEST_SKIP() << GetParam().encoder << " not built";
+    if (const char* why = NvencEncoderUnavailable(GetParam().encoder))
+        GTEST_SKIP() << GetParam().encoder << " " << why;
     constexpr int kPartSeconds = 8;
     constexpr double kShare = 0.5;
     Pictures pictures;

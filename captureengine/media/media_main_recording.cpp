@@ -391,7 +391,14 @@ void CompleteRecordingFinalization(bool canceled, bool outputSaved) {
     const uint32_t peakDebtMs = MediaState().recordingPeakTimelineDebtMs.load(std::memory_order_relaxed);
     const uint32_t capacityAttributedDebtMs =
         MediaState().recordingCapacityAttributedDebtMs.load(std::memory_order_relaxed);
-    const bool bitrateLowered = MediaState().recordingBitrateLowered.load(std::memory_order_relaxed);
+    bool bitrateLowered = MediaState().recordingBitrateLowered.load(std::memory_order_relaxed);
+    if (!bitrateLowered && ce::mediaengine_api::MediaEngine_GetMuxFlowSnapshotV1) {
+        // The encoder's own sticky flag closes the sampling gap: a reduction that reached NVENC after the last budget
+        // sample still marks the settings as changed.
+        ce::media::MuxFlowSnapshotV1 snapshot;
+        if (ce::mediaengine_api::MediaEngine_GetMuxFlowSnapshotV1(MediaState().engine, &snapshot) && snapshot.valid)
+            bitrateLowered = snapshot.bitrateReduced != 0;
+    }
     const char* healthStatus = ce::capture_policy::GetRecordingHealthStatus(healthFlags);
     const char* healthCause = ce::capture_policy::GetRecordingHealthCause(healthFlags);
     const char* degradedScope = ce::capture_policy::GetRecordingDegradedScope(healthFlags);

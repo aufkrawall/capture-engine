@@ -55,6 +55,7 @@ struct ResilientOutputSinkOptions {
     // On the thread that writes: it is still being served, although it waits.
     std::function<void()> onRefreshDeadline;
     // On the thread in Close: the destination took more of the file, or was lost or found again.
+    // Now also on the muxer's thread while it waits in WritePacket: Stop() waits as long as the destination advances.
     std::function<void()> onDrainProgress;
     std::function<bool()> isAbortRequested;
     // On the destination's thread, before each write to it.
@@ -123,7 +124,10 @@ private:
     void ReconnectLocked(Lock& lock);
     void LoseTargetLocked(const char* operation, DWORD error);
     void GiveBackSpoolSpaceLocked(Lock& lock);
-    void RetireSpoolLocked();
+    // Caught up with the spool: flushes the destination before it goes - a network drive confirms a write into its
+    // cache, and the spool is the tail's only copy until the flush reaches storage. Close does not break this flush
+    // off; a failed one loses the destination instead, and the spool stays for the replay.
+    void RetireSpoolLocked(Lock& lock);
     bool WriteTarget(uint64_t offset, const std::vector<uint8_t>& bytes, DWORD* error);
     void ObserveTargetWriteLocked(uint64_t elapsedUs, uint64_t bytes);
     void LogSlowTargetLocked(const SlowMuxWriteReport& report) const;
@@ -162,6 +166,7 @@ private:
     uint64_t targetSize_ = 0;  // what the destination holds of the file, without a gap
     uint64_t targetBytesWritten_ = 0;
     uint64_t targetSteps_ = 0;  // writes, losses and returns of the destination
+    uint64_t drainProgressSteps_ = 0;  // what onDrainProgress has been told about
     uint64_t lastReconnectMs_ = 0;
     int error_ = 0;
     bool open_ = false;

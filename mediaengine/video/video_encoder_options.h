@@ -94,4 +94,10 @@ std::string TenBitRefusal(const VideoConfig& config);
 EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bit, const std::string& resolvedChroma,
                                          bool outputIsHDR, const OwnRateWork& own = {});
 
+// Whether the options NVENC actually gets enable its lookahead, after the overrides: the last rc-lookahead or
+// lookahead_level wins (generated, then custom, then required, later ones overwrite earlier ones). Above 0 is on, 0
+// is explicitly off, and -1 or an unparsable value leaves the preset's default, which can enable lookahead (P6/P7) -
+// counted as on, because the bitrate reserve must not reset the rate control under pictures NVENC holds back.
+bool NvencLookaheadActiveAfterOverrides(const EncoderOptionPlan& plan);
+
 }  // namespace ce::video

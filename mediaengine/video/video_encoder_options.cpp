@@ -369,6 +369,42 @@ std::optional<int> ResolveNvencLookaheadDepth(const std::string& value, int bFra
 }
 }
 
+namespace {
+// 1: on, 0: explicitly off, -1: left to the preset's default (or unparsable, which fails the encoder open anyway).
+int LookaheadOptionState(const std::string& value) {
+    int parsed = 0;
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+    if (error != std::errc() || end != value.data() + value.size())
+        return -1;
+    return parsed > 0 ? 1 : (parsed < 0 ? -1 : 0);
+}
+}  // namespace
+
+namespace ce::video {
+bool NvencLookaheadActiveAfterOverrides(const EncoderOptionPlan& plan) {
+    // The last one wins, as the codec open applies generated, custom and required options in that order and later
+    // ones overwrite earlier ones. Absent means off: CE always generates rc-lookahead for NVENC, and other backends
+    // have no NVENC lookahead.
+    int rcLookahead = 0;
+    int lookaheadLevel = 0;
+    const auto consider = [&](const std::vector<EncoderOption>& options) {
+        for (const auto& option : options) {
+            const std::string key = ToLowerAscii(option.key);
+            if (key == "rc-lookahead")
+                rcLookahead = LookaheadOptionState(option.value);
+            else if (key == "lookahead_level" || key == "lookahead-level")
+                lookaheadLevel = LookaheadOptionState(option.value);
+        }
+    };
+    consider(plan.generatedOptions);
+    consider(plan.customOptions);
+    consider(plan.requiredOptions);
+    // -1 counts as on: the preset's default can enable lookahead (P6/P7), and the bitrate reserve must not reset the
+    // rate control under pictures NVENC holds back.
+    return rcLookahead != 0 || lookaheadLevel != 0;
+}
+}
+
 namespace ce::video {
 std::optional<std::string> CanonicalizeNvencTune(const std::string& value) {
     const std::string lower = CanonicalizeEnumValue(value);

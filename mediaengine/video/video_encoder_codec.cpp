@@ -269,8 +269,9 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
         repeatInputs.fps = savedConfig.fps;
         repeatInputs.keyframeIntervalSeconds = savedConfig.keyframeInterval;
         repeatInputs.maxBFrames = optionPlan.maxBFrames;
-        repeatInputs.lookaheadActive =
-            IsConfiguredNvencLookaheadActive(savedConfig.lookahead) && ownRateWork.lookahead == 0;
+        // The effective options after the overrides decide, not the configured lookahead alone: a custom rc-lookahead
+        // enables NVENC's lookahead with the setting off, and NVENC then holds pictures back.
+        repeatInputs.lookaheadActive = ce::video::NvencLookaheadActiveAfterOverrides(optionPlan);
         // NVENC runs constant quality as rc=vbr too; there the quality decides and nothing is saved up.
         const auto generated = [&](const char* key, const char* value) {
             return std::any_of(optionPlan.generatedOptions.begin(), optionPlan.generatedOptions.end(),
