@@ -1,6 +1,7 @@
 #include "dx9_hook_internal.h"
 #include "dx9_pre_third_party_capture.h"
 #include "hook/d3d9/dx9_pacing_policy.h"
+#include "hook/pacing/application_present_pacing.h"
 #include "hook/runtime/hook_clock.h"
 
 // One summary line per 10 s of shared-ring capture: CPU cost per submitted frame on
@@ -37,6 +38,9 @@ static void LogDirectSharedRingCostSummary(const ce::dx9_capture_cost::Snapshot&
     s_submitUs = s_drainUs = s_deferredUs = 0;
 }
 
+// Set by the outermost DX9_PresentBegin, consumed by its DX9_PresentEnd.
+static thread_local ce::application_present_pacing::PresentPacing t_presentPacing;
+
 // Present hook helpers
 void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) {
     if (HookIsShuttingDown())
@@ -50,6 +54,7 @@ void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) 
     if (dx9_hook_g_PresentRecurse > 1) {
         return;
     }
+    t_presentPacing.Begin();
 
     // Heartbeat for freeze watchdog (d3d12.dll may be loaded in DX9 games)
     g_RenderWatchdog.Heartbeat();
@@ -477,7 +482,7 @@ void DX9_PresentEnd(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer) {
         ce::hook_clock::QueryCounter(&limiterQpc);
         int64_t fpsLimitStart = limiterQpc.QuadPart;
         g_SharedFpsLimiter.SetIPCClient(g_IPC);
-        g_SharedFpsLimiter.Apply();
+        t_presentPacing.Pace(g_SharedFpsLimiter, IsD3D9On12Loaded());
         ce::hook_clock::QueryCounter(&limiterQpc);
         dx9_hook_g_Timing.fpsLimitTime = limiterQpc.QuadPart - fpsLimitStart;
 

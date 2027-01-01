@@ -1,4 +1,5 @@
 #include "dx8_hook_internal.h"
+#include "hook/pacing/application_present_pacing.h"
 #include "hook/runtime/hook_clock.h"
 
 #include "hook/present/present_reentry_guard.h"
@@ -488,6 +489,8 @@ HRESULT STDMETHODCALLTYPE DetourD3D8Present(IDirect3DDevice8* device,  const REC
             ce::dx8_pre_third_party::NoteHeldCopyRead();
     }
 
+    ce::application_present_pacing::PresentPacing presentPacing;
+    presentPacing.Begin();
     HRESULT hr = D3D_OK;
     {
         // An overlay whose Present detour runs below CE begins its own scene from
@@ -505,9 +508,9 @@ HRESULT STDMETHODCALLTYPE DetourD3D8Present(IDirect3DDevice8* device,  const REC
         dx8_hook_g_DX8Capture.Cleanup();
     }
 
-    // Apply FPS limiter
+    // Apply FPS limiter, unless a D3D8-to-D3D9 wrapper's own Present already did
     g_SharedFpsLimiter.SetIPCClient(g_IPC);
-    g_SharedFpsLimiter.Apply();
+    presentPacing.Pace(g_SharedFpsLimiter, false);
 
     reentryScope.RecordResult(static_cast<long>(hr));
     return hr;

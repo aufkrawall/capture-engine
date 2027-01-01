@@ -483,7 +483,7 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   general limiting retains now-relative recovery. The fine margin is `clamp(p99 timer wake overshoot + 25us, 50us,
   1000us)` (250 us until 2026-10-18, see above); only the final 50us is a tight spin.
 - **The Apply() call-site contract is `ce::fps_limiter_policy::PresentSite`, not a clock.** `kDuplicateProne` is the
-  legacy default (DXVK Present+PresentEx, the D3D9/D3D8/DDraw/OpenGL wrappers): a second call there really is the same
+  legacy default (DXVK Present+PresentEx, the DDraw/OpenGL hooks, D3D9 on D3D9On12): a second call there really is the same
   logical frame, so the 0.5-2 ms duplicate-present window still classifies it. `kUniqueApplicationPresent` is a site
   that structurally cannot deliver a second entry for one application present - the DXGI `Present`/`Present1` detours
   and `CWrapDXGISwapChain` are mutually exclusive (`IsInWrapperPresent()`) and guarded by `IsRecursivePresent()`, so
@@ -590,6 +590,13 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   them). The helper logs `FPS limiter pacing|idle on <route> bypass` on transitions. Guarded by
   `tests/test_dxgi_shared_bypass_limiter.cpp`. The transient startup-handoff bypasses and the synthetic re-entrant
   route (nested inside an already-paced app Present) deliberately stay limiter-free.
+- **D3D9 and D3D8 Presents are `kUniqueApplicationPresent` (2027-01-01, `hook/pacing/application_present_pacing.h`).**
+  Their hooks pace after the real Present and are recursion-guarded, so the duplicate window only hit real frames:
+  after a V-Synced Present blocks, the next one returns at once, 1.3-2.0 ms after the last release. BioShock `-dx9`,
+  cap 140, 144 Hz V-Sync: 144.0 fps presented, 4-8 of 120 frames skipped (session `20270101_013320`). A frame that a
+  nested hooked Present on the same thread already paced (d3d8to9) is not paced again; D3D9On12 keeps the window.
+  OpenGL has the same window and one call per swap, but the driver can present GL through DXGI on its own thread, so
+  it is unchanged until that is settled. Tests: `tests/test_application_present_pacing.cpp`. Hardware run pending.
 - Native Vulkan presents are paced through the grid with `Apply(PresentSite::kFinalOutputBoundary)` on EVERY present
   (both `vkQueuePresentKHR` and the async `vkAcquireNextImageKHR` path), not only the first present entering the hook.
   Strange Brigade Vulkan presents several real swapchain images per frame period from concurrent present streams;

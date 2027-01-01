@@ -38,10 +38,9 @@ struct SiteContract {
 
 const std::vector<SiteContract>& SiteContracts() {
     static const std::vector<SiteContract> contracts = {
-        // D3D9/D3D11 wrapper presents and the DXGI application present while a
-        // frame-generation runtime presents into the same stream.
+        // Hooks that can see one frame twice (DDraw, OpenGL, D3D9On12).
         {PresentSite::kDuplicateProne, "duplicate-prone present", false, false, true, true},
-        // The DXGI application present: unique while CE owns the stream alone.
+        // The DXGI, D3D9 and D3D8 application present: unique while CE owns the stream alone.
         {PresentSite::kUniqueApplicationPresent, "unique application present", true, false, false, true},
         // Native-Vulkan present AND acquire: every final output reaches it.
         {PresentSite::kFinalOutputBoundary, "final output boundary", true, true, false, false},

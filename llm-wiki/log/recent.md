@@ -1,5 +1,15 @@
 # llm-wiki Log
 
+### 2027-01-01 - BioShock -dx9: D3D9 cap escaped under V-Sync; MHC2 correction lost while it runs (open)
+
+- Limiter: fixed, see the D3D9/D3D8 entry in `frame-pacing-and-limiter.md`. Hardware run pending.
+- MHC2 display calibration is off while the game runs (user report). No CE code calls a gamma or colour-profile API
+  (only the D3D8/D3D9 wrappers forward `SetGammaRamp`), so it is unrelated to the limiter. The game imports GDI
+  `SetDeviceGammaRamp`. It asks D3D9 for exclusive fullscreen (`Windowed=0`), but the Windows volume slider shows over
+  it without a display change, so Windows presents it through a flip chain (fullscreen optimizations) and exclusive
+  mode itself is an unlikely cause. The ramp call is the suspect, unproven; Microsoft documents its interaction with
+  calibration as undefined.
+
 ### 2027-01-01 - Confined (sandboxed) gate runs still produce an installer
 
 - Sandboxed gate runs aborted at the test phase before packaging whenever a test failed (the registry-persistence

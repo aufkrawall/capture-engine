@@ -5,9 +5,11 @@
 // phase keeps its state in its own fps_limiter_detail/apply_*.h. Included by
 // fps_limiter.h after the class body; kept inline so the hot path is unchanged.
 
+#include "hook/pacing/application_present_pacing.h"
 #include "hook/pacing/fps_limiter.h"
 
 inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limiter_policy::PresentSite site) {
+    ce::application_present_pacing::NoteLimiterApply();
     // Settles the pre-limiter capture's stamp claim on every path; see fps_limiter_detail/release_forecast.h.
     ReleaseForecastScope releaseForecastScope(*this);
     if (PassBecauseRuntimeInputOwnsPacing(site, allowPostPresentReflexCadence)) {

@@ -262,8 +262,8 @@ inline int ResolveNativeDriverPacingTargetFps(int configuredTargetFps, int baseT
 // measured from a clock.
 //
 // kDuplicateProne is the legacy default: the site can fire more than once for
-// a single logical frame (DXVK Present+PresentEx, the D3D9/D3D8/DDraw/OpenGL
-// wrappers), so the extra call really is the same frame and the duplicate-
+// a single logical frame (DXVK Present+PresentEx, the DDraw/OpenGL hooks,
+// D3D9 on D3D9On12), so the extra call really is the same frame and the duplicate-
 // present time window still owns the classification.
 //
 // kUniqueApplicationPresent is a site that structurally cannot deliver a
@@ -275,6 +275,8 @@ inline int ResolveNativeDriverPacingTargetFps(int configuredTargetFps, int baseT
 // Brigade DX12 renders a new frame in 1-2ms, so ~46 genuine presents per
 // second landed inside the 2ms window and reached the swapchain completely
 // unpaced (~130 fps against a 90 fps cap, alternating short/long frame times).
+// The D3D9 and D3D8 Present hooks are such sites too; they enter through
+// application_present_pacing.h, which also handles layered wrappers.
 //
 // kFinalOutputBoundary is a site that observes EVERY final presented output,
 // generated frames included (native-Vulkan vkQueuePresentKHR /
