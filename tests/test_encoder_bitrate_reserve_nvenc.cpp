@@ -46,11 +46,15 @@ constexpr double kMaximum = 8e6;
 //
 // The bare error code says little, so the probe classifies what avcodec_open2 answered into explicit outcome
 // classes. FFmpeg reports unsupported devices, params, codecs and capabilities as AVERROR(ENOSYS); the pinned
-// dynamic loader answers a missing nvcuda.dll or NVENC runtime with -1 and a "Cannot load ..." line
-// (ffnvcodec/dynlink_loader.h); zero CUDA devices come back as AVERROR_EXTERNAL with the log line
-// "No CUDA capable devices found" (nvenc.c), and a CUDA init that reports CUDA_ERROR_NO_DEVICE as AVERROR_UNKNOWN
-// with that diagnostic. "No capable devices found" alone proves nothing - it also follows unrelated per-device
-// initialization failures - so only the explicit per-device refusals behind it count as confirmed unsupported.
+// dynamic loader answers a missing nvcuda.dll or NVENC runtime with its error result -1 and a "Cannot load ..."
+// line (ffnvcodec/dynlink_loader.h) - its "Cannot load optional ..." debug lines are not failures; zero CUDA
+// devices come back as AVERROR_EXTERNAL with the log line "No CUDA capable devices found" (nvenc.c), and a CUDA
+// init that reports CUDA_ERROR_NO_DEVICE as AVERROR_UNKNOWN with that diagnostic. "No capable devices found" alone
+// proves nothing - device enumeration discards the individual errors (nvenc.c), so it also follows unrelated
+// per-device initialization failures. Only the explicit per-device refusals behind it count as confirmed
+// unsupported - among them "Codec not supported", which a GPU without the codec logs per device although the
+// enumeration still ends in "No capable devices found" with AVERROR_EXTERNAL. An unexpected failure on one GPU
+// next to another GPU's refusal fails the probe with the diagnostics instead of skipping.
 enum class NvencProbeOutcome {
     kAvailable,              // the encoder opened
     kUnsupported,            // ENOSYS, or an explicit per-device refusal
@@ -59,11 +63,51 @@ enum class NvencProbeOutcome {
     kUnexpectedError,        // anything else: fail the test with the diagnostics
 };
 
+// A "Cannot load ..." line proves a missing runtime only as a real load failure: LOAD_SYMBOL_OPT logs
+// "Cannot load optional ..." at debug level and continues (ffnvcodec/dynlink_loader.h), and only a real failure
+// comes back as the loader's error result, which avcodec_open2 returns unchanged (nvenc.c).
+bool HasGenuineLoadFailureLine(const std::string& log) {
+    size_t pos = 0;
+    while ((pos = log.find("Cannot load ", pos)) != std::string::npos) {
+        if (log.compare(pos, sizeof("Cannot load optional ") - 1, "Cannot load optional ") != 0)
+            return true;
+        pos += sizeof("Cannot load ") - 1;
+    }
+    return false;
+}
+
+// Unexpected failure lines that an explicit per-device refusal must not mask on a machine with several GPUs: any
+// CUDA error other than CUDA_ERROR_NO_DEVICE (ff_cuda_check logs "<call> failed -> CUDA_ERROR_...: ...",
+// libavutil/cuda_check.h) and an OpenEncodeSessionEx failure whose status is not the unsupported-device refusal
+// (nvenc_print_error, nvenc.c).
+bool HasUnexpectedFailureLine(const std::string& log) {
+    size_t pos = 0;
+    while ((pos = log.find("CUDA_ERROR_", pos)) != std::string::npos) {
+        if (log.compare(pos, sizeof("CUDA_ERROR_NO_DEVICE") - 1, "CUDA_ERROR_NO_DEVICE") != 0)
+            return true;
+        pos += sizeof("CUDA_ERROR_") - 1;
+    }
+    pos = 0;
+    while ((pos = log.find("OpenEncodeSessionEx failed: ", pos)) != std::string::npos) {
+        if (log.compare(pos, sizeof("OpenEncodeSessionEx failed: unsupported device") - 1,
+                        "OpenEncodeSessionEx failed: unsupported device") != 0)
+            return true;
+        pos += sizeof("OpenEncodeSessionEx failed: ") - 1;
+    }
+    return false;
+}
+
 NvencProbeOutcome ClassifyNvencProbeFailure(int opened, const std::string& log) {
     if (opened >= 0)
         return NvencProbeOutcome::kAvailable;
-    if (log.find("Cannot load ") != std::string::npos)
+    // A missing CUDA or NVENC runtime: the loader's error result plus a real load failure line. An optional-symbol
+    // debug line is not a failure and must not hide an unrelated initialization error behind a skip.
+    if (opened == -1 && HasGenuineLoadFailureLine(log))
         return NvencProbeOutcome::kMissingDriverOrRuntime;
+    // An unexpected failure anywhere in the diagnostics fails the probe even next to skip-class lines: on several
+    // GPUs one device's explicit refusal must not mask another device's initialization failure.
+    if (HasUnexpectedFailureLine(log))
+        return NvencProbeOutcome::kUnexpectedError;
     if (log.find("No CUDA capable devices found") != std::string::npos ||
         log.find("CUDA_ERROR_NO_DEVICE") != std::string::npos)
         return NvencProbeOutcome::kNoDevice;
@@ -71,7 +115,8 @@ NvencProbeOutcome ClassifyNvencProbeFailure(int opened, const std::string& log) 
         return NvencProbeOutcome::kUnsupported;
     if (log.find("does not support NVENC") != std::string::npos ||
         log.find("doesn't support required NVENC features") != std::string::npos ||
-        log.find("OpenEncodeSessionEx failed: unsupported device") != std::string::npos)
+        log.find("OpenEncodeSessionEx failed: unsupported device") != std::string::npos ||
+        log.find("Codec not supported") != std::string::npos)
         return NvencProbeOutcome::kUnsupported;
     return NvencProbeOutcome::kUnexpectedError;
 }
@@ -166,6 +211,12 @@ TEST(NvencProbeClassificationTest, OutcomeClasses) {
          "Cannot load nvEncodeAPI64.dll\nThe minimum required Nvidia driver for nvenc is 471.41 or newer\n",
          NvencProbeOutcome::kMissingDriverOrRuntime},
         {"missing loader symbol", -1, "Cannot load cuInit\n", NvencProbeOutcome::kMissingDriverOrRuntime},
+        {"optional symbol debug line is not a loader failure", AVERROR_UNKNOWN,
+         "Cannot load optional cuDeviceGetUuid\ncuInit failed -> CUDA_ERROR_UNKNOWN: unknown error\n",
+         NvencProbeOutcome::kUnexpectedError},
+        {"optional symbol line next to a real load failure", -1,
+         "Cannot load optional cuDeviceGetUuid\nCannot load nvcuda.dll\n",
+         NvencProbeOutcome::kMissingDriverOrRuntime},
         {"no CUDA devices", AVERROR_EXTERNAL, "No CUDA capable devices found\n", NvencProbeOutcome::kNoDevice},
         {"CUDA init reports no device", AVERROR_UNKNOWN,
          "cuInit failed -> CUDA_ERROR_NO_DEVICE: no CUDA-capable device is detected\n", NvencProbeOutcome::kNoDevice},
@@ -178,12 +229,27 @@ TEST(NvencProbeClassificationTest, OutcomeClasses) {
         {"runtime refuses the device", AVERROR_EXTERNAL,
          "OpenEncodeSessionEx failed: unsupported device (8): (no details)\nNo capable devices found\n",
          NvencProbeOutcome::kUnsupported},
+        {"codec not supported by the GPU", AVERROR_EXTERNAL,
+         "[ GPU #0 - < GeForce > has Compute SM 8.9 ]\nCodec not supported\nNo capable devices found\n",
+         NvencProbeOutcome::kUnsupported},
         {"no capable devices after an unrelated init failure", AVERROR_EXTERNAL,
          "cuCtxCreate failed -> CUDA_ERROR_OUT_OF_MEMORY: out of memory\nNo capable devices found\n",
+         NvencProbeOutcome::kUnexpectedError},
+        {"one GPU's codec refusal must not mask another GPU's CUDA failure", AVERROR_EXTERNAL,
+         "[ GPU #0 - < GeForce A > has Compute SM 8.9 ]\nCodec not supported\n"
+         "[ GPU #1 - < GeForce B > has Compute SM 8.9 ]\n"
+         "cuCtxCreate failed -> CUDA_ERROR_OUT_OF_MEMORY: out of memory\nNo capable devices found\n",
+         NvencProbeOutcome::kUnexpectedError},
+        {"one GPU's codec refusal must not mask another GPU's session open failure", AVERROR_EXTERNAL,
+         "Codec not supported\nOpenEncodeSessionEx failed: out of memory (10): (no details)\n"
+         "No capable devices found\n",
          NvencProbeOutcome::kUnexpectedError},
         {"bare no-capable-devices line proves nothing", AVERROR_EXTERNAL, "No capable devices found\n",
          NvencProbeOutcome::kUnexpectedError},
         {"CUDA init failed unexpectedly", AVERROR_UNKNOWN, "cuInit failed -> CUDA_ERROR_UNKNOWN: unknown error\n",
+         NvencProbeOutcome::kUnexpectedError},
+        {"CUDA init reports an insufficient driver", AVERROR_UNKNOWN,
+         "cuInit failed -> CUDA_ERROR_INSUFFICIENT_DRIVER: insufficient driver\n",
          NvencProbeOutcome::kUnexpectedError},
     };
     for (const Case& c : cases) {
