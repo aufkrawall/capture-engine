@@ -638,10 +638,13 @@ class ConfinedDeferralTests(unittest.TestCase):
         self.assertGreaterEqual(source.count("handle_sanitizer_pass_status("), 3)  # def + 2 parent paths
         self.assertIn("DEFERRED_TEST_FAILURE_EXIT_CODE", source)
         compile_start = source.index("def compile_project(")
-        phase_call = source.index("run_test_phase(", compile_start)
-        helper_call = source.index("defer_or_abort_test_phase_failure(", compile_start)
+        # Main-path test phase (the tests-only branch uses tests_only_flow_exe and keeps
+        # the strict abort); the eligibility expression lives in the defer call arguments,
+        # so the pinned region runs through the defer call up to the next build stage.
+        phase_call = source.index("run_test_phase(env, test_exe, flow_test_exe", compile_start)
+        helper_call = source.index("defer_or_abort_test_phase_failure(", phase_call)
         self.assertLess(phase_call, helper_call)
-        between = source[phase_call:helper_call]
+        between = source[phase_call : source.index("# 5. CaptureEngine", phase_call)]
         self.assertIn("should_package_outputs(", between)
         self.assertIn("IS_WINDOWS", between)
         self.assertIn("sanitizer_regression_child=sanitizer_regression_child", between)
