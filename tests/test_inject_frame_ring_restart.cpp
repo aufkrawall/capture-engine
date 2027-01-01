@@ -42,9 +42,9 @@ TEST(InjectFrameRingRestartTest, TimedOutReadSurvivesRestartAndDiscardOfTheNextR
 
         // Stop and then start discard the unread suffix, preserving the old read.
         uint32_t discarded = 0;
-        ASSERT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(ring, discarded));
+        ASSERT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(ring, discarded, GetCurrentProcessId()));
         EXPECT_EQ(discarded, 1u);
-        ASSERT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(ring, discarded));
+        ASSERT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(ring, discarded, GetCurrentProcessId()));
         EXPECT_EQ(discarded, 0u);
         EXPECT_EQ(ring.readIndex.load(std::memory_order_acquire), start);
         EXPECT_TRUE(IsCaptureTextureSlotOutstanding(shared.get(), 5));
@@ -73,7 +73,7 @@ TEST(InjectFrameRingRestartTest, DiscardAcknowledgesAnEntireUnreadRingAndKeepsTh
     for (uint32_t index = 0; index < static_cast<uint32_t>(FRAME_RING_SIZE); ++index)
         Publish(ring, index, 0);
     uint32_t discarded = 0;
-    ASSERT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(ring, discarded));
+    ASSERT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(ring, discarded, GetCurrentProcessId()));
     EXPECT_EQ(discarded, static_cast<uint32_t>(FRAME_RING_SIZE));
     EXPECT_EQ(ring.readIndex.load(std::memory_order_acquire), static_cast<uint32_t>(FRAME_RING_SIZE));
     EXPECT_EQ(ring.ingestIndex.load(std::memory_order_acquire), static_cast<uint32_t>(FRAME_RING_SIZE));
@@ -92,7 +92,7 @@ TEST(InjectFrameRingRestartTest, PriorReadCompletionCannotReleaseTheNextRecordin
     reads.Defer(oldLeases->Acquire(0), ReadToken{oldCompleted}, 1);
     ASSERT_FALSE(reads.Drain(0));
     uint32_t discarded = 0;
-    ASSERT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(ring, discarded));
+    ASSERT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(ring, discarded, GetCurrentProcessId()));
     EXPECT_EQ(discarded, 0u);
 
     const uint32_t resume = ring.ingestIndex.load(std::memory_order_acquire);
@@ -121,7 +121,7 @@ TEST(InjectFrameRingRestartTest, CorruptCursorWindowsDoNotAcknowledgeAnySlot) {
             ring.writeIndex.store(7 + FRAME_RING_SIZE + 1, std::memory_order_release);
         const uint32_t write = ring.writeIndex.load(std::memory_order_acquire);
         uint32_t discarded = 10;
-        EXPECT_FALSE(ce::DiscardUnreadInjectFrameRingSlots(ring, discarded));
+        EXPECT_FALSE(ce::DiscardUnreadInjectFrameRingSlots(ring, discarded, GetCurrentProcessId()));
         EXPECT_EQ(discarded, 0u);
         EXPECT_EQ(ring.readIndex.load(std::memory_order_acquire), 7u);
         EXPECT_EQ(ring.ingestIndex.load(std::memory_order_acquire), ingest);
@@ -142,7 +142,7 @@ TEST(InjectFrameRingRestartTest, CoordinatorResumesIngestInsteadOfReacquiringPen
     // The cursor resumes at ingestIndex (InjectFrameRingIngestTest.ResumesAtIngestionNotAtTheAcknowledgement).
     EXPECT_NE(ingest.find("ce::InjectFrameRingIngestCursor ingest(ring, injectRingLeaseState, GetCurrentProcessId());"), std::string::npos);
     EXPECT_EQ(ingest.find("frameRing.ingestIndex.store("), std::string::npos);
-    EXPECT_NE(reset.find("ce::DiscardUnreadInjectFrameRingSlots(ring, discarded)"), std::string::npos);
+    EXPECT_NE(reset.find("ce::DiscardUnreadInjectFrameRingSlots(ring, discarded, GetCurrentProcessId())"), std::string::npos);
     EXPECT_EQ(reset.find("ring.readIndex.store(writeIndex"), std::string::npos);
     EXPECT_NE(start.find("static_cast<uint32_t>(ingestIndex - readIndex)"), std::string::npos);
 }

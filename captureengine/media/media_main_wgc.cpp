@@ -455,7 +455,7 @@ void ResetInjectFrameRingToLatest(const char* reason) {
 
     FrameRingBuffer& ring = MediaState().pSharedMem->frameRing;
     uint32_t discarded = 0;
-    if (!ce::DiscardUnreadInjectFrameRingSlots(ring, discarded)) {
+    if (!ce::DiscardUnreadInjectFrameRingSlots(ring, discarded, GetCurrentProcessId())) {
         LogError("[Media] Refusing corrupt inject frame ring reset before %s (write=%u ingest=%u read=%u)",
                  reason ? reason : "unknown transition", ring.writeIndex.load(std::memory_order_acquire),
                  ring.ingestIndex.load(std::memory_order_acquire),

@@ -93,9 +93,10 @@ struct alignas(8) FrameSlot {
     std::atomic<uint32_t> valid{0};       // 1 if slot has unread data, 0 if empty/consumed
     uint32_t sourceAttachment = 0;        // Session attachment at publication, also for a split renderer
     // The process that took the slot; 0: nobody has yet. Take and Skip stamp it before ingestion moves past the slot,
-    // so a slot behind ingestIndex that a live consumer still holds always names its owner. A valid slot without a
-    // name is left over from a run that ended between taking the name off and returning the slot, and the ended-
-    // consumer scan returns it. A returned slot keeps the name until the slot is reused or discarded; only a valid
+    // and a discard stamps the slots it returns before it moves ingestion past them, so a slot behind ingestIndex
+    // that a live run still holds always names its owner. A valid slot without a name is left over from a run that
+    // ended between taking the name off and returning the slot, and the ended-consumer scan returns it. A returned
+    // slot keeps the name until the slot is reused or a discard stamps its own process's name on it; only a valid
     // slot holds anything (ReleaseSlotsOfEndedConsumers).
     std::atomic<uint32_t> consumerPid{0};
 };
