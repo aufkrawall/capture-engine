@@ -528,6 +528,7 @@ that key's default and warns with the value and the accepted spellings (`tests/t
 - ABI 51 adds final-presented-output and expected-display timing metadata to each `FrameSlot`.
 - ABI 52 adds `OverlayConfig::showSystemLatency`.
 - ABI 84 turns the HDR flag into the process that presents HDR (`recording-output-paths.md`); the layout is unchanged.
+- ABI 97 (`SHARED_MEMORY_VERSION = 97`) adds `FrameSlot::consumerPid`, the process that took a frame (`cfr-capture-sync.md`).
 - ABI 96 (`SHARED_MEMORY_VERSION = 96`) adds `SharedGraphicsConfig::keepColorCalibration` in former alignment padding.
 - ABI 95 makes number, status and result of a screenshot request one value (`screenshots.md`).
 - ABI 93 combines the HDR tracking layout (89–92 on the HDR branch) with `SharedDisplayTiming::rendererOutput` (89 on main), the present rate and frame generator of a separate renderer process (`display-timing-split-renderer.md`). Earlier builds of either branch must use separate mappings.

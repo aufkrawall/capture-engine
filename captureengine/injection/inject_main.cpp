@@ -7,6 +7,7 @@
 #include <new>
 #include <string>
 #include "captureengine/roles/role_entries.h"
+#include "common/capture/inject_frame_ring_lease.h"
 #include "common/config/config.h"
 #include "common/overlay/inject_overlay_policy.h"
 #include "common/logging/logging.h"
@@ -596,6 +597,16 @@ int RunInjectRole(RoleContext& context, const AppConfig& config) {
                     static_cast<unsigned long>(profileTargetPid));
         }
         pSharedMem->RetireEndedProcesses(IsProcessAlive);
+        if (const ce::EndedConsumerSlots ended =
+                ce::ReleaseSlotsOfEndedConsumers(pSharedMem->frameRing, IsProcessAlive);
+            ended.released != 0) {
+            LogWarn("[Inject] Media process %lu ended while it held %u captured frame(s); returned them to the game "
+                    "(read=%u ingest=%u write=%u)",
+                    static_cast<unsigned long>(ended.pid), ended.released,
+                    pSharedMem->frameRing.readIndex.load(std::memory_order_acquire),
+                    pSharedMem->frameRing.ingestIndex.load(std::memory_order_acquire),
+                    pSharedMem->frameRing.writeIndex.load(std::memory_order_acquire));
+        }
         const SourceClaim currentSource = pSharedMem->GetSource();
         uint32_t currentSourcePid = currentSource.pid;
         // The hook lives inside the source process and dies with it, so the

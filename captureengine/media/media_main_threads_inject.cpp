@@ -138,7 +138,7 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
         MediaState().injectCaptureRunning = false;
         return;
     }
-    ce::InjectFrameRingIngestCursor ingest(ring, injectRingLeaseState);
+    ce::InjectFrameRingIngestCursor ingest(ring, injectRingLeaseState, GetCurrentProcessId());
     uint32_t ringCursorFaults = 0;
 
     // PACING INITIALIZATION

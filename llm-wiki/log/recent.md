@@ -1,5 +1,23 @@
 # llm-wiki Log
 
+### 2027-01-01 - Driver crash ended a 2.5 h recording; the game stayed unrecordable (tester, RTX 5090, 0.1.7896)
+
+- Session `itsab2`: AV1 NVENC, 4K 225 fps, `split_encode_mode=3` (3 strips), HotS inject, Blender in the background.
+  After 9248 s the media process died: `0xC0000005` read of `0x8` at `nvwgf2umx.dll+0x3dc7f0` (32.0.16.2147) on the
+  driver's own worker thread (stack: driver frames up to `BaseThreadInitThunk`, no CE frame). The encoder thread was in
+  `EncoderDeviceBridge::SignalWorkDone` -> D3D11 Flush, waiting for that worker. Judged a driver bug: no CE warning
+  before it, process GPU memory flat (3.1 GB of a 31 GB budget), card at 24 of 32 GB. What put the null there is
+  unknown, and so is whether Blender or split encoding took part. Not worked around.
+- CE bug behind it: the 16 slots the dead process held (`read=1644141 write=1644157`) were never returned, so
+  `SharedCaptureD3D12::Reset` deferred for 18 min (`waitedMs=1124594`) and the recording started at 07:58:37 got no
+  frame. Fixed: `FrameSlot::consumerPid` (ABI 97), see `cfr-capture-sync.md`.
+- The repair of the interrupted file (about 145 GB on a share, estimated from the packet statistics) was still running
+  23 min later without a log line: the controller sets no mediaengine log sink. `MediaEngine_RecoverRecording` now
+  takes one, and long repairs log their progress.
+- Log only: `Source Sync` printed 384307168201969 s after WASAPI restarted the loopback device position (unsigned
+  underflow); it now measures from the new start. No automated test, the value is used nowhere else.
+- Pending: a hardware run (end the media process during a recording, then record the same game again).
+
 ### 2027-01-01 - PostSL keep-alive submitted to the old queue when DXGI reused a swapchain address
 
 - `FlowDLSSUnloadOrder.AChainDestroyedWithoutTheDestroyHook...` failed about 1 in 98 runs with debug-layer id=907. The

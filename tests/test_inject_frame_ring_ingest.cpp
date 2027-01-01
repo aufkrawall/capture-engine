@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <vector>
 
+#include "common/capture/capture_base.h"
 #include "common/capture/inject_frame_ring_ingest.h"
 
 // The media ingest thread's cursor over the inject frame ring (common/capture/inject_frame_ring_ingest.h). A
@@ -26,10 +28,13 @@ bool PassesRecordingStartRingCheck(const FrameRingBuffer& ring) {
            static_cast<uint32_t>(ingest - read) <= static_cast<uint32_t>(write - read);
 }
 
+constexpr uint32_t kMedia = 19072;
+constexpr uint32_t kNextMedia = 29452;
+
 struct Consumer {
-    explicit Consumer(FrameRingBuffer& ring)
+    explicit Consumer(FrameRingBuffer& ring, uint32_t pid = kMedia)
         : leases(std::make_shared<ce::InjectFrameRingLeaseState>(&ring)),
-          cursor(ring, leases) {}
+          cursor(ring, leases, pid) {}
 
     std::shared_ptr<ce::InjectFrameRingLeaseState> leases;
     ce::InjectFrameRingIngestCursor cursor;
@@ -139,4 +144,82 @@ TEST(InjectFrameRingIngestTest, ACursorFaultReleasesTheInWindowSlotsButTheNewest
     ce::InjectFrameRingLease newest = consumer.cursor.Take();
     newest.Reset();
     EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), write);
+}
+
+// Session itsab2 (2027-01-01): the media process crashed in the graphics driver with all 16 textures of the game taken.
+// The game waited 18 minutes for them (read=1644141 write=1644157), and the next recording never got a frame.
+TEST(InjectFrameRingIngestTest, AnEndedConsumersFramesGoBackToTheGameAndTheNextRecordingGetsItsOwn) {
+    constexpr uint32_t kRead = 1644141;
+    constexpr uint32_t kWrite = 1644157;
+    auto layout = std::make_unique<SharedMemoryLayout>();
+    FrameRingBuffer& ring = layout->frameRing;
+    ring.readIndex.store(kRead, std::memory_order_release);
+    ring.ingestIndex.store(kRead, std::memory_order_release);
+    for (uint32_t index = kRead; index != kWrite; ++index)
+        Publish(ring, index);
+    Consumer crashed(ring);
+    std::vector<ce::InjectFrameRingLease> held;
+    while (crashed.cursor.Next() != kWrite)
+        held.push_back(crashed.cursor.Take());
+    for (ce::InjectFrameRingLease& lease : held)
+        lease.Abandon();  // its process is gone: nothing returns them
+
+    EXPECT_EQ(ce::ReleaseSlotsOfEndedConsumers(ring, [](uint32_t) { return true; }).released, 0u);
+    EXPECT_TRUE(HasOutstandingCaptureFrameLeases(layout.get())) << "a running consumer keeps its frames";
+
+    const auto ended = ce::ReleaseSlotsOfEndedConsumers(ring, [](uint32_t pid) { return pid != kMedia; });
+    EXPECT_EQ(ended.pid, kMedia);
+    EXPECT_EQ(ended.released, kWrite - kRead);
+    EXPECT_FALSE(HasOutstandingCaptureFrameLeases(layout.get()));
+    EXPECT_EQ(ring.readIndex.load(std::memory_order_acquire), kWrite);
+    EXPECT_TRUE(PassesRecordingStartRingCheck(ring));
+
+    Consumer next(ring, kNextMedia);
+    Publish(ring, kWrite);
+    ce::InjectFrameRingLease frame = next.cursor.Take();
+    EXPECT_EQ(frame.RingIndex(), kWrite);
+    EXPECT_EQ(ce::ReleaseSlotsOfEndedConsumers(ring, [](uint32_t pid) { return pid != kMedia; }).released, 0u);
+    EXPECT_TRUE(HasOutstandingCaptureFrameLeases(layout.get()));
+    frame.Reset();
+    EXPECT_FALSE(HasOutstandingCaptureFrameLeases(layout.get()));
+}
+
+// A recording that started while the one before still finished: only the ended process's frames go back.
+TEST(InjectFrameRingIngestTest, AnEndedConsumersFramesAreReturnedBesideARunningOnes) {
+    for (const uint32_t start : {0u, UINT32_MAX - 1}) {
+        SCOPED_TRACE(start);
+        auto ring = std::make_unique<FrameRingBuffer>();
+        ring->readIndex.store(start, std::memory_order_release);
+        ring->ingestIndex.store(start, std::memory_order_release);
+        for (uint32_t offset = 0; offset < 4; ++offset)
+            Publish(*ring, start + offset);
+        Consumer running(*ring, kNextMedia);
+        ce::InjectFrameRingLease kept = running.cursor.Take();
+        Consumer crashed(*ring, kMedia);
+        crashed.cursor.Take().Abandon();
+        crashed.cursor.Take().Abandon();
+
+        const auto ended = ce::ReleaseSlotsOfEndedConsumers(*ring, [](uint32_t pid) { return pid != kMedia; });
+        EXPECT_EQ(ended.released, 2u);
+        EXPECT_EQ(ring->slots[start % FRAME_RING_SIZE].valid.load(), 1u);
+        EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), start);
+        kept.Reset();
+        EXPECT_EQ(ring->readIndex.load(std::memory_order_acquire), start + 3);
+        EXPECT_EQ(ring->slots[(start + 3) % FRAME_RING_SIZE].valid.load(), 1u) << "nobody has taken it yet";
+        EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+    }
+}
+
+// It died after it had put its name on a slot and before ingestion moved past it. Returning that one would push
+// readIndex past ingestIndex, which every later recording start rejects.
+TEST(InjectFrameRingIngestTest, ASlotTheEndedConsumerHadNotIngestedIsLeftToTheNextStart) {
+    auto ring = std::make_unique<FrameRingBuffer>();
+    Publish(*ring, 0);
+    ring->slots[0].consumerPid.store(kMedia, std::memory_order_release);
+    EXPECT_EQ(ce::ReleaseSlotsOfEndedConsumers(*ring, [](uint32_t) { return false; }).released, 0u);
+    EXPECT_TRUE(PassesRecordingStartRingCheck(*ring));
+    uint32_t discarded = 0;
+    ASSERT_TRUE(ce::DiscardUnreadInjectFrameRingSlots(*ring, discarded));
+    EXPECT_EQ(discarded, 1u);
+    EXPECT_EQ(ring->slots[0].consumerPid.load(), 0u);
 }

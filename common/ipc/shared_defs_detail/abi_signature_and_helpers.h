@@ -134,6 +134,7 @@ constexpr uint32_t ComputeSharedMemoryAbiSignature() {
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, geometry));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, valid));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, sourceAttachment));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(FrameSlot, consumerPid));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameRingBuffer, writeIndex));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameRingBuffer, writerPid));
     hash = MixSharedMemoryAbiValue(hash, offsetof(FrameRingBuffer, readIndex));
@@ -195,7 +196,7 @@ static_assert(alignof(CaptureState) >= 8, "CaptureState must be 8-byte aligned f
 static_assert((FRAME_RING_SIZE & (FRAME_RING_SIZE - 1)) == 0, "FRAME_RING_SIZE must be power of 2");
 
 // Ensure FrameSlot is properly sized for cache efficiency
-static_assert(sizeof(FrameSlot) == 80, "FrameSlot should be 80 bytes - update if struct changes");
+static_assert(sizeof(FrameSlot) == 88, "FrameSlot should be 88 bytes - update if struct changes");
 
 // Validate shared memory header is at offset 0
 // Note: offsetof is technically UB for non-standard-layout types (like those with atomics),

@@ -19,6 +19,7 @@ Changes since [v0.1.7170](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Recording again after a crashed recording:** when a recording ended because the graphics driver crashed, new recordings of the same game stayed empty until you restarted the game. Capture Engine now frees what the crashed recording had left behind, so you can start the next one right away.
 - **FPS limit ignored in DirectX 9 and DirectX 8 games with V-Sync (such as original BioShock with `-dx9`):** with a limit of 140 on a 144 Hz display, the game still ran at 144 fps. When a frame followed the previous one very quickly, the limiter took it for a repeated call and let it through without waiting. Every frame now waits for its turn, so the limit holds with V-Sync and VRR, too.
 - **Overlay drawn through the wrong queue after DLSS Frame Generation was unloaded:** when a game unloaded it and created a new swapchain, Windows could place the new one at the old one's memory address. Capture Engine then took it for the old one and sent the overlay through the old command queue, which DirectX does not allow. It now forgets a swapchain as soon as Windows destroys it.
 - **"The page could not load" in the browser settings:** when Windows refused one of the many small connections the page needs, the whole page stayed empty until you opened it again from the tray icon. The page now loads itself again when a part is missing, and Capture Engine's log names the part.

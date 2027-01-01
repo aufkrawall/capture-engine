@@ -30,9 +30,12 @@ class InjectFrameRingIngestCursor final {
 public:
     // Resumes at ingestIndex, never readIndex: the acknowledged prefix can still be leased by an earlier recording's
     // GPU reads, and taking it again would hand out a second lease on a slot whose read is unfinished.
-    InjectFrameRingIngestCursor(FrameRingBuffer& ring, std::shared_ptr<InjectFrameRingLeaseState> leases) noexcept
+    // `consumerPid` is this process: the slots it takes carry it, so that they can be returned should it end early.
+    InjectFrameRingIngestCursor(FrameRingBuffer& ring, std::shared_ptr<InjectFrameRingLeaseState> leases,
+                                uint32_t consumerPid) noexcept
         : ring_(ring),
           leases_(std::move(leases)),
+          consumerPid_(consumerPid),
           next_(ring.ingestIndex.load(std::memory_order_acquire)) {}
 
     InjectFrameRingIngestCursor(const InjectFrameRingIngestCursor&) = delete;
@@ -50,6 +53,8 @@ public:
     // Moves ingestion past Next() and hands its slot to a consumer, who acknowledges it by releasing the lease.
     InjectFrameRingLease Take() {
         InjectFrameRingLease lease = leases_->Acquire(next_);
+        // Before ingestion moves past the slot: from then on nobody but its holder can return it.
+        ring_.slots[next_ % FRAME_RING_SIZE].consumerPid.store(consumerPid_, std::memory_order_release);
         Advance();
         return lease;
     }
@@ -91,6 +96,7 @@ private:
 
     FrameRingBuffer& ring_;
     std::shared_ptr<InjectFrameRingLeaseState> leases_;
+    const uint32_t consumerPid_;
     uint32_t next_;
 };
 

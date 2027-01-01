@@ -140,7 +140,7 @@ TEST(InjectFrameRingRestartTest, CoordinatorResumesIngestInsteadOfReacquiringPen
     ASSERT_FALSE(ingest.empty());
     ASSERT_FALSE(reset.empty());
     // The cursor resumes at ingestIndex (InjectFrameRingIngestTest.ResumesAtIngestionNotAtTheAcknowledgement).
-    EXPECT_NE(ingest.find("ce::InjectFrameRingIngestCursor ingest(ring, injectRingLeaseState);"), std::string::npos);
+    EXPECT_NE(ingest.find("ce::InjectFrameRingIngestCursor ingest(ring, injectRingLeaseState, GetCurrentProcessId());"), std::string::npos);
     EXPECT_EQ(ingest.find("frameRing.ingestIndex.store("), std::string::npos);
     EXPECT_NE(reset.find("ce::DiscardUnreadInjectFrameRingSlots(ring, discarded)"), std::string::npos);
     EXPECT_EQ(reset.find("ring.readIndex.store(writeIndex"), std::string::npos);

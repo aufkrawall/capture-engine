@@ -92,6 +92,9 @@ struct alignas(8) FrameSlot {
     FrameGeometry geometry;
     std::atomic<uint32_t> valid{0};       // 1 if slot has unread data, 0 if empty/consumed
     uint32_t sourceAttachment = 0;        // Session attachment at publication, also for a split renderer
+    // The process that took the slot and has not returned it; 0: nobody has. A consumer that ends without returning it
+    // cannot do so any more (ReleaseSlotsOfEndedConsumers).
+    std::atomic<uint32_t> consumerPid{0};
 };
 
 // Ring buffer for frame metadata (lock-free SPSC)

@@ -22,7 +22,9 @@ inline void CompleteInjectFrameRingSlot(FrameRingBuffer& ring, uint32_t ringInde
         return;
     }
 
-    ring.slots[ringIndex % FRAME_RING_SIZE].valid.store(0, std::memory_order_release);
+    FrameSlot& slot = ring.slots[ringIndex % FRAME_RING_SIZE];
+    slot.consumerPid.store(0, std::memory_order_relaxed);
+    slot.valid.store(0, std::memory_order_release);
 
     for (uint32_t attempts = 0; attempts < static_cast<uint32_t>(FRAME_RING_SIZE); ++attempts) {
         uint32_t current = ring.readIndex.load(std::memory_order_acquire);
@@ -33,6 +35,43 @@ inline void CompleteInjectFrameRingSlot(FrameRingBuffer& ring, uint32_t ringInde
         ring.readIndex.compare_exchange_weak(current, current + 1, std::memory_order_release,
                                              std::memory_order_acquire);
     }
+}
+
+struct EndedConsumerSlots {
+    uint32_t pid = 0;  // the ended process, 0: none was found
+    uint32_t released = 0;
+};
+
+// Returns the slots of a consumer that ended while it held them: a media process that crashed, or one that abandoned a
+// GPU read it could not finish. Nobody else can, and the producer neither reuses nor replaces its textures before. The
+// reads themselves ended with the process. Slots behind ingestIndex only: the next consumer's start discards the rest,
+// and readIndex must not pass ingestion. Safe beside a running consumer and producer: whoever takes the dead process's
+// name off a slot is the only one to complete it, and the slot cannot be published again before that.
+template <typename IsAlive>
+EndedConsumerSlots ReleaseSlotsOfEndedConsumers(FrameRingBuffer& ring, IsAlive&& isAlive) {
+    EndedConsumerSlots ended;
+    const uint32_t readIndex = ring.readIndex.load(std::memory_order_acquire);
+    const uint32_t ingested = ring.ingestIndex.load(std::memory_order_acquire) - readIndex;
+    if (ingested > static_cast<uint32_t>(FRAME_RING_SIZE))
+        return ended;
+    uint32_t alivePid = 0;  // one consumer holds most slots: ask the system about it once
+    for (uint32_t offset = 0; offset < ingested; ++offset) {
+        const uint32_t index = readIndex + offset;
+        std::atomic<uint32_t>& holder = ring.slots[index % FRAME_RING_SIZE].consumerPid;
+        uint32_t pid = holder.load(std::memory_order_acquire);
+        if (pid == 0 || pid == alivePid)
+            continue;
+        if (pid != ended.pid && isAlive(pid)) {
+            alivePid = pid;
+            continue;
+        }
+        ended.pid = pid;
+        if (!holder.compare_exchange_strong(pid, 0, std::memory_order_acq_rel))
+            continue;
+        CompleteInjectFrameRingSlot(ring, index);
+        ++ended.released;
+    }
+    return ended;
 }
 
 // Called with ingest and encode stopped. Discard only metadata no consumer has
