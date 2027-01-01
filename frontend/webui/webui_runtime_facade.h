@@ -83,6 +83,7 @@ struct StatusSnapshot {
     std::string output_folder;
     bool streaming_available = false;  // streaming is set up, so a stream can start
     bool gpu_scheduling_stuck = false;  // until the PC restarts (ce_status_info_t)
+    uint32_t recording_repair = 0;  // CE_RECORDING_REPAIR_* (ce_status_info_t)
     // The Home page's setup list, read from the same status call as everything above so the two cannot disagree.
     std::vector<HealthEntry> health;
 };

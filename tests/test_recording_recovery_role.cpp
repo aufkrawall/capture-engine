@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <filesystem>
+#include <fstream>
 #include <algorithm>
 #include <map>
 #include <string>
@@ -88,6 +89,24 @@ TEST_F(RecordingRecoveryRoleTest, ACancelStopsBeforeTheNextFileAndKeepsItsEntry)
     EXPECT_EQ(calls, 1);
     EXPECT_EQ(summary.canceled, 1u);
     EXPECT_EQ(journal.Entries().size(), 1u);
+}
+
+// The notice is for a repair that happens, not for an entry whose file was deleted meanwhile.
+TEST_F(RecordingRecoveryRoleTest, OnlyAFileThatIsThereCountsAsBeingRepaired) {
+    const InFlightJournal journal = Journal();
+    ASSERT_TRUE(journal.Add(File(L"gone.mkv")));
+    int announced = 0;
+    const auto repairing = [&] { ++announced; };
+    const auto recoverOne = [](const std::filesystem::path&, std::wstring*, int64_t*) {
+        return static_cast<int>(RecoveryOutcome::kFailed);
+    };
+    RecoveryPassSummary summary;
+    RecoverJournalEntries(journal, recoverOne, nullptr, &summary, repairing);
+    EXPECT_EQ(announced, 0);
+    std::ofstream(File(L"there.mkv")) << "data";
+    ASSERT_TRUE(journal.Add(File(L"there.mkv")));
+    RecoverJournalEntries(journal, recoverOne, nullptr, &summary, repairing);
+    EXPECT_EQ(announced, 1);
 }
 
 TEST_F(RecordingRecoveryRoleTest, AnEmptyJournalCallsNothing) {

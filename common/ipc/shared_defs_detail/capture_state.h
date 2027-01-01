@@ -261,6 +261,10 @@ struct alignas(8) CaptureState {
     // notificationExpiry: GetTickCount64() value after which notification disappears (0 = none)
     // notificationType: OverlayNotificationType
     std::atomic<uint64_t> notificationExpiry{0};
+    // GetTickCount64() value until which an interrupted recording counts as being repaired (0 = none). The runtime
+    // extends it while the repair runs, so it ends by itself with a runtime that died. Kept apart from the transient
+    // notification, which may come and go meanwhile.
+    std::atomic<uint64_t> repairNoticeExpiry{0};
     std::atomic<uint32_t> notificationType{0};
 
     // Replay Buffer live telemetry & async clip-save publication (media -> controller/overlays).

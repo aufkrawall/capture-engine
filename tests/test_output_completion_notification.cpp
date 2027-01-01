@@ -15,7 +15,7 @@ namespace {
 constexpr uint32_t kLastFinalizationNotificationType =
     static_cast<uint32_t>(OverlayNotificationType::StreamingEndedAudioVideoDegraded);
 constexpr uint32_t kLastNotificationType =
-    static_cast<uint32_t>(OverlayNotificationType::GpuSchedulingStuck);
+    static_cast<uint32_t>(OverlayNotificationType::RecordingRepairing);
 
 }  // namespace
 

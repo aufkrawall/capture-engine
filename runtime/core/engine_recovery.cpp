@@ -10,8 +10,14 @@
 
 #include <cstdio>
 #include <exception>
+#include <utility>
 
 namespace ce::engine {
+namespace {
+// The notice outlives a busy engine loop by far, and ends by itself soon after a runtime that died.
+constexpr uint64_t kRepairNoticeMs = 10000;
+constexpr uint64_t kRepairNoticeRefreshMs = 3000;
+}  // namespace
 
 void Engine::StartRecovery(const char* reason) {
     if (!parts_.recoverRecordings || stopping_)
@@ -28,6 +34,7 @@ void Engine::StartRecovery(const char* reason) {
         return;
     }
     recovery_.deferred = false;
+    recovery_.interrupted = false;
     recovery_.done.store(false, std::memory_order_relaxed);
     recovery_.cancel = 0;
     recovery_.results.clear();
@@ -35,7 +42,10 @@ void Engine::StartRecovery(const char* reason) {
     try {
         recovery_.worker = std::thread([this]() {
             try {
-                recovery_.results = parts_.recoverRecordings(&recovery_.cancel);
+                recovery_.results = parts_.recoverRecordings(&recovery_.cancel, [this]() {
+                    if (!recovery_.repairing.exchange(true, std::memory_order_acq_rel) && shared_.wake)
+                        SetEvent(shared_.wake);
+                });
             } catch (const std::exception& error) {
                 LogError("[RecordingRecovery] pass failed: %s", error.what());
             } catch (...) {
@@ -58,6 +68,25 @@ bool Engine::RecordingToFile() const {
     return mode == CE_MODE_VIDEO || mode == CE_MODE_AUDIO_ONLY;
 }
 
+RecordingRepair Engine::RepairState() const {
+    if (recovery_.repairing.load(std::memory_order_acquire))
+        return RecordingRepair::Running;
+    return recovery_.interrupted ? RecordingRepair::Waiting : RecordingRepair::None;
+}
+
+void Engine::PublishRepairNotice() {
+    if (RepairState() != RecordingRepair::Running) {
+        if (std::exchange(recovery_.noticeMs, 0) != 0)
+            children_->PublishRepairNotice(0);
+        return;
+    }
+    const uint64_t now = clock_.nowMs();
+    if (recovery_.noticeMs != 0 && now - recovery_.noticeMs < kRepairNoticeRefreshMs)
+        return;
+    recovery_.noticeMs = now;
+    children_->PublishRepairNotice(now + kRepairNoticeMs);
+}
+
 void Engine::RunDeferredRecovery() {
     if (recovery_.deferred && !RecordingToFile())
         StartRecovery("after the recording");
@@ -67,6 +96,7 @@ void Engine::CollectRecovery() {
     if (!recovery_.worker.joinable() || !recovery_.done.load(std::memory_order_acquire))
         return;
     recovery_.worker.join();
+    recovery_.repairing.store(false, std::memory_order_release);
     for (const RecoveredRecordingInfo& recording : recovery_.results) {
         char message[96];
         snprintf(message, sizeof(message), "recovered an interrupted recording (tracks end at %lld ms)",
@@ -89,6 +119,8 @@ void Engine::StopRecovery() {
         return;
     recovery_.cancel = 1;
     recovery_.worker.join();
+    recovery_.repairing.store(false, std::memory_order_release);
+    PublishRepairNotice();
     recovery_.results.clear();
     recovery_.rerun = false;
     LogInfo("[RecordingRecovery] pass canceled at shutdown; unfinished files stay for the next run");

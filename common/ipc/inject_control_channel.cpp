@@ -121,6 +121,13 @@ ControlResult InjectControlChannel::PublishNotification(OverlayNotificationType 
     return view.result;
 }
 
+ControlResult InjectControlChannel::PublishRepairNotice(uint64_t expiry) const {
+    ControlView view(owner_, bound_, discoveryName_);
+    if (view.state)
+        view.state->repairNoticeExpiry.store(expiry, std::memory_order_release);
+    return view.result;
+}
+
 ControlResult InjectControlChannel::ReadRecordingHealth(RecordingHealthObservation& observation) const {
     observation = {};
     ControlView view(owner_, bound_, discoveryName_);

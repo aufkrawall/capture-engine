@@ -98,6 +98,13 @@ struct RecordingReadings {
     uint32_t audioWarnings = 0;       // CE_AUDIO_WARNING_* (API 2.4)
 };
 
+// An interrupted recording on its way to a playable file (CE_RECORDING_REPAIR_*).
+enum class RecordingRepair : uint32_t {
+    None = CE_RECORDING_REPAIR_NONE,
+    Waiting = CE_RECORDING_REPAIR_WAITING,  // until the running recording has ended
+    Running = CE_RECORDING_REPAIR_RUNNING,
+};
+
 // One coherent publication of the engine's state.
 struct StatusSnapshot {
     int32_t runtimeState = CE_RUNTIME_STARTING;
@@ -110,6 +117,7 @@ struct StatusSnapshot {
     RecordingReadings recording;
     bool streamingAvailable = false;  // CE_MODE_STREAM can start from the current settings
     bool gpuSchedulingStuck = false;  // found by a recording since the PC was started (API 2.5)
+    RecordingRepair recordingRepair = RecordingRepair::None;  // API 2.7
     uint64_t publication = 0;  // increases with every publication
 };
 

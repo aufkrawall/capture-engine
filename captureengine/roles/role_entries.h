@@ -3,6 +3,7 @@
 #include "common/ipc/role_context.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -25,9 +26,11 @@ struct RecoveredRecording {
 // Repairs the interrupted recordings this Windows user's in-flight journal names (common/capture/inflight_journal.h)
 // whose writer is gone. Loads mediaengine.dll from `packageDir`, scoped to this load, only when the journal has
 // entries. `cancel` (nonzero) stops between and inside files; what is left stays in the journal for the next run.
-// Runs on the caller's thread and may take as long as copying the files does.
+// Runs on the caller's thread and may take as long as copying the files does; `repairing` is called, on that thread,
+// before every file that is there to be repaired.
 std::vector<RecoveredRecording> RecoverInterruptedRecordings(const std::wstring& packageDir,
-                                                             const volatile long* cancel);
+                                                             const volatile long* cancel,
+                                                             const std::function<void()>& repairing);
 
 // The helper side of a launch in a client's own executable (CE_FEATURE_SELF_ROLE_HOST, libcengine 11 part 6): runs the
 // helper this process's command line names, as captureengine.exe's WinMain would, and returns its exit code; -1 when

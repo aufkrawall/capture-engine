@@ -336,6 +336,8 @@ Notes on the draft:
 - API 2.5 (2026-12-24) appended `gpu_scheduling_stuck` and a reserved field (88 -> 96 bytes): a recording found the bad GPU state since the
   PC was started (`performance-priority.md`). The runtime keeps it in a volatile registry key, so it survives a client's restart but not the PC's.
 - API 2.6 (2026-12-31) added `ce_sensors_read_times`, a JSON document like the settings writers' (`../overlay-host-telemetry.md`, "Read times").
+- API 2.7 (2027-01-01) gave the reserved last field of `ce_status_info_t` a meaning: `recording_repair` (`CE_RECORDING_REPAIR_*`).
+  Older runtimes wrote 0 there.
 - `ce_event_t` is runtime-allocated. The client checks `struct_size` before reading appended fields.
 - Monitors use `item_size` because an array can't carry a per-item `struct_size` cleanly.
 - Header sections marked (M6)/(M9) are added to the shipped header only when that milestone lands.

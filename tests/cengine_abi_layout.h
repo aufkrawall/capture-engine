@@ -60,7 +60,8 @@ CE_ABI_FIELD(ce_status_info_t, streaming_available, 80, 4);
 CE_ABI_FIELD(ce_status_info_t, recording_audio_warnings, 84, 4);
 // API 2.5
 CE_ABI_FIELD(ce_status_info_t, gpu_scheduling_stuck, 88, 4);
-CE_ABI_FIELD(ce_status_info_t, reserved0, 92, 4);
+// API 2.7, in what 2.5 had reserved.
+CE_ABI_FIELD(ce_status_info_t, recording_repair, 92, 4);
 
 CE_ABI_TYPE(ce_target_info_t, 548, 4);
 CE_ABI_FIELD(ce_target_info_t, struct_size, 0, 4);

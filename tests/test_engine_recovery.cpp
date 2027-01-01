@@ -17,7 +17,7 @@ TEST(EngineRecoveryTest, ARepairedRecordingIsAnnouncedAfterReady) {
     Harness harness;
     std::atomic<int> calls{0};
     std::atomic<bool> sawCancelFlag{false};
-    harness.recover = [&](const volatile long* cancel) {
+    harness.recover = [&](const volatile long* cancel, const std::function<void()>&) {
         ++calls;
         sawCancelFlag = cancel != nullptr && *cancel == 0;
         return std::vector<RecoveredRecordingInfo>{{"C:\\rec\\capture_recovered_1.mkv", 1500000}};
@@ -50,7 +50,7 @@ TEST(EngineRecoveryTest, ShutdownCancelsARunningPass) {
     Harness harness;
     HANDLE started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::atomic<bool> sawCancel{false};
-    harness.recover = [&](const volatile long* cancel) {
+    harness.recover = [&](const volatile long* cancel, const std::function<void()>&) {
         SetEvent(started);
         // A long copy: it only returns once the engine asks it to stop.
         while (*cancel == 0)

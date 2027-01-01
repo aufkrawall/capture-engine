@@ -38,7 +38,8 @@ void LogRepairLine(void*, const char* message) {
 
 std::vector<RecoveredRecording> RecoverJournalEntries(const ce::capture_output::InFlightJournal& journal,
                                                       const RecoverOneFn& recoverOne, const volatile long* cancel,
-                                                      RecoveryPassSummary* summary) {
+                                                      RecoveryPassSummary* summary,
+                                                      const std::function<void()>& repairing) {
     RecoveryPassSummary local;
     RecoveryPassSummary& counts = summary ? *summary : local;
     counts = {};
@@ -50,6 +51,9 @@ std::vector<RecoveredRecording> RecoverJournalEntries(const ce::capture_output::
             ++counts.canceled;
             continue;
         }
+        std::error_code error;
+        if (repairing && std::filesystem::exists(staging, error))
+            repairing();
         std::wstring output;
         int64_t endUs = 0;
         const auto outcome = static_cast<ce::media::RecoveryOutcome>(recoverOne(staging, &output, &endUs));
@@ -83,7 +87,8 @@ std::vector<RecoveredRecording> RecoverJournalEntries(const ce::capture_output::
 }
 
 std::vector<RecoveredRecording> RecoverInterruptedRecordings(const std::wstring& packageDir,
-                                                             const volatile long* cancel) {
+                                                             const volatile long* cancel,
+                                                             const std::function<void()>& repairing) {
     const ce::capture_output::InFlightJournal journal = ce::capture_output::InFlightJournal::ForThisUser();
     if (!journal || journal.Entries().empty())
         return {};
@@ -104,7 +109,7 @@ std::vector<RecoveredRecording> RecoverInterruptedRecordings(const std::wstring&
         *output = buffer;
         return outcome;
     };
-    std::vector<RecoveredRecording> recovered = RecoverJournalEntries(journal, recoverOne, cancel, &summary);
+    std::vector<RecoveredRecording> recovered = RecoverJournalEntries(journal, recoverOne, cancel, &summary, repairing);
     MediaEngine_Unload();
     LogInfo("[RecordingRecovery] journal entries=%u recovered=%u discarded=%u kept_incomplete=%u writer_alive=%u "
             "missing=%u failed=%u canceled=%u",

@@ -164,6 +164,7 @@ public:
             out.output_free_bytes = info.output_free_bytes;
         out.streaming_available = info.streaming_available != 0;
         out.gpu_scheduling_stuck = info.gpu_scheduling_stuck != 0;
+        out.recording_repair = info.recording_repair;
         HealthFacts facts;
         facts.helpers_ready = info.helpers_ready;
         facts.runtime_ready = info.runtime_state == CE_RUNTIME_READY;

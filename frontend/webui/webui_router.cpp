@@ -122,6 +122,10 @@ std::string WebUiRouter::BuildStatusJson(int64_t now_ms, std::optional<uint64_t>
     writer.EndObject();
     writer.Key("gpuSchedulingStuck");
     writer.Bool(status.gpu_scheduling_stuck);
+    writer.Key("repair");
+    writer.String(status.recording_repair == CE_RECORDING_REPAIR_RUNNING   ? "running"
+                  : status.recording_repair == CE_RECORDING_REPAIR_WAITING ? "waiting"
+                                                                           : "none");
     writer.Key("finalizing");
     writer.Unsigned(status.finalizing_count);
     writer.Key("revision");

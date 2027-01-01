@@ -131,6 +131,10 @@ public:
         Record("intent-" + std::to_string(static_cast<int>(intent)));
         return {ce::ipc::ControlStatus::Ok, 0};
     }
+    ce::ipc::ControlResult PublishRepairNotice(uint64_t expiry) override {
+        Record(expiry != 0 ? "repair-notice" : "repair-notice-over");
+        return {};
+    }
     ce::ipc::ControlResult PublishNotification(OverlayNotificationType type, uint64_t) override {
         Record("notify-" + std::to_string(static_cast<int>(type)));
         return {};
@@ -170,7 +174,8 @@ private:
 struct ReplayEngine {
     std::shared_ptr<SettingsScript> settings = std::make_shared<SettingsScript>();
     std::shared_ptr<ReplayScript> children = std::make_shared<ReplayScript>();
-    std::function<std::vector<RecoveredRecordingInfo>(const volatile long* cancel)> recover;  // null: no recovery
+    std::function<std::vector<RecoveredRecordingInfo>(const volatile long* cancel, const std::function<void()>& repairing)>
+        recover;  // null: no recovery
 
     // The runtime over these fakes, once it reached READY (nullptr when it did not start).
     std::unique_ptr<Runtime> Start() {

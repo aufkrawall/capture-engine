@@ -159,7 +159,8 @@ struct Harness {
     std::atomic<int> captures{0};
     HANDLE captureGate = nullptr;  // when set, the screenshot capture waits for it
     // The recording recovery the engine runs at READY and after a failed recording; null: none (11, part 3).
-    std::function<std::vector<RecoveredRecordingInfo>(const volatile long* cancel)> recover;
+    std::function<std::vector<RecoveredRecordingInfo>(const volatile long* cancel, const std::function<void()>& repairing)>
+        recover;
     // The low-level keyboard hook is installed as far as the runtime is concerned: its capture begins are admitted, and
     // the key events a test feeds to the hook are the ones it would have seen. False states a runtime that cannot
     // record a hotkey, which no unit test can produce by installing a desktop-wide hook.

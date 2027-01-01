@@ -50,6 +50,7 @@ public:
     explicit InjectControlChannel(InjectOwner owner, const wchar_t* discoveryName = nullptr);
     ControlResult PublishRecordingIntent(RecordingStartIntent intent) const;
     ControlResult PublishNotification(OverlayNotificationType type, uint64_t expiry) const;
+    ControlResult PublishRepairNotice(uint64_t expiry) const;
     ControlResult ReadRecordingHealth(RecordingHealthObservation& observation) const;
     ControlResult ConsumeRecordingFailure(uint32_t expectedFailure) const;
     ControlResult ClearDeadMediaState() const;

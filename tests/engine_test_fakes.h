@@ -141,6 +141,7 @@ public:
     }
     ce::ipc::ControlResult PublishRecordingIntent(RecordingStartIntent) override { return {}; }
     ce::ipc::ControlResult PublishNotification(OverlayNotificationType, uint64_t) override { return {}; }
+    ce::ipc::ControlResult PublishRepairNotice(uint64_t) override { return {}; }
     ce::ipc::ControlResult ReadRecordingHealth(ce::ipc::RecordingHealthObservation& observation) override {
         observation = {};
         observation.live = script_->live.load();  // no live stamp: never stale against the start

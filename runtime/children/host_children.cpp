@@ -462,6 +462,10 @@ ce::ipc::ControlResult ChildSupervisor::PublishNotification(OverlayNotificationT
     return impl_->Present(detail::ChildRole::Inject) ? impl_->InjectControl().PublishNotification(type, expiry)
                                                      : ce::ipc::ControlResult{};
 }
+ce::ipc::ControlResult ChildSupervisor::PublishRepairNotice(uint64_t expiry) {
+    return impl_->Present(detail::ChildRole::Inject) ? impl_->InjectControl().PublishRepairNotice(expiry)
+                                                     : ce::ipc::ControlResult{};
+}
 ce::ipc::ControlResult ChildSupervisor::ReadRecordingHealth(ce::ipc::RecordingHealthObservation& observation) {
     observation = {};
     return impl_->Present(detail::ChildRole::Inject) ? impl_->InjectControl().ReadRecordingHealth(observation)

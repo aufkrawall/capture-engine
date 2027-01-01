@@ -54,7 +54,8 @@ extern "C" ce_status_t ce_runtime_get_status(const ce_runtime_t* runtime, ce_sta
                               snapshot.recording.audioWarnings);
         ce::capi::StoreWithin(out, extent, &ce_status_info_t::gpu_scheduling_stuck,
                               snapshot.gpuSchedulingStuck ? 1u : 0u);
-        ce::capi::StoreWithin(out, extent, &ce_status_info_t::reserved0, 0u);
+        ce::capi::StoreWithin(out, extent, &ce_status_info_t::recording_repair,
+                              static_cast<uint32_t>(snapshot.recordingRepair));
         return CE_OK;
     });
 }

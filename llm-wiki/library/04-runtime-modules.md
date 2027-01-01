@@ -302,6 +302,10 @@ with these changes:
   survives the restart.
 - **Repairs wait for a recording to a file**, video or audio (`RecordingToFile`, `engine_recovery.cpp`): a repair reads
   and rewrites a whole file, usually on the same drive. Replay buffer and streams do not hold it back.
+- **Repair shown to the user:** `Engine::RepairState` is `Waiting` after a crash until a pass starts, `Running` from the
+  first journal file that exists to the end of the pass. The status carries it to the page (`repair`). For the overlays
+  the engine extends `CaptureState::repairNoticeExpiry` (10 s, every 3 s), apart from the transient notification, which
+  goes first. On the desktop overlay the line takes turns with the blinking NOT RECORDING.
 - `PublishRecordingFailureOverlayNotification` stays (in-game notification via `InjectControl`).
 
 Public state mapping (from `RecordingSnapshot` + notices):

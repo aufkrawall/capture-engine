@@ -130,6 +130,8 @@ private:
     void CollectRecovery();
     void RunDeferredRecovery();
     bool RecordingToFile() const;
+    RecordingRepair RepairState() const;
+    void PublishRepairNotice();  // the overlays' line, extended while the repair runs
     void StopRecovery();
 
     RuntimeParts& parts_;
@@ -212,6 +214,9 @@ private:
         std::vector<RecoveredRecordingInfo> results;
         bool rerun = false;  // another trigger arrived while the worker ran
         bool deferred = false;  // a trigger arrived while a recording was being written to a file
+        bool interrupted = false;  // a recording to a file crashed and no pass has started since
+        std::atomic<bool> repairing{false};  // set by the worker once it found a file to repair
+        uint64_t noticeMs = 0;  // when the overlays were last told; 0 = they show nothing
     };
     RecoveryRun recovery_;
 };

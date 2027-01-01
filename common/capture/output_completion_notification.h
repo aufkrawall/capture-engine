@@ -62,6 +62,8 @@ inline CompletionText DescribeOutputCompletion(OverlayNotificationType type) {
             return {"No sound from the microphone", true};
         case OverlayNotificationType::GpuSchedulingStuck:
             return {"GPU scheduling is stuck - restart the PC", true};
+        case OverlayNotificationType::RecordingRepairing:
+            return {"Repairing an interrupted recording...", false};
         default:
             return {};
     }
@@ -141,6 +143,7 @@ inline constexpr OverlayNotificationType kOutputCompletionNotificationTypes[] = 
     OverlayNotificationType::AudioOutputMissing,
     OverlayNotificationType::MicrophoneSilent,
     OverlayNotificationType::GpuSchedulingStuck,
+    OverlayNotificationType::RecordingRepairing,
 };
 
 }  // namespace ce::output_completion

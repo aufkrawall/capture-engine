@@ -131,6 +131,18 @@ void PseudoOverlay::OnTimerTick() {
             recordingNotifyUntil_.store(sharedNotificationExpiry, std::memory_order_relaxed);
             UpdateOverlay();
         }
+        // A running repair takes the place no other notification needs, and leaves it at once when it ends.
+        using ce::pseudo_overlay::RecordingNotificationKind;
+        const uint64_t repairUntil = pSharedMem_->runtimeState.repairNoticeExpiry.load(std::memory_order_acquire);
+        const uint64_t shownUntil = recordingNotifyUntil_.load(std::memory_order_relaxed);
+        const bool repairShown =
+            recordingNotification_.load(std::memory_order_relaxed) == RecordingNotificationKind::RecordingRepairing;
+        const uint64_t tick = GetTickCount64();
+        if ((repairShown || shownUntil <= tick) && repairUntil != shownUntil && (repairShown || repairUntil > tick)) {
+            recordingNotification_.store(RecordingNotificationKind::RecordingRepairing, std::memory_order_relaxed);
+            recordingNotifyUntil_.store(repairUntil, std::memory_order_relaxed);
+            UpdateOverlay();
+        }
     }
 
     if (config_.showEncoderOverloadWarn && ce::recording_indicator::IsRecording(recordingIndicatorState_) &&

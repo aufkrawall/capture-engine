@@ -95,6 +95,8 @@ public:
 
     virtual ce::ipc::ControlResult PublishRecordingIntent(RecordingStartIntent intent) = 0;
     virtual ce::ipc::ControlResult PublishNotification(OverlayNotificationType type, uint64_t expiry) = 0;
+    // Both overlays say until `expiry` (a tick; 0 = not any more) that an interrupted recording is being repaired.
+    virtual ce::ipc::ControlResult PublishRepairNotice(uint64_t expiry) = 0;
     virtual ce::ipc::ControlResult ReadRecordingHealth(ce::ipc::RecordingHealthObservation& observation) = 0;
     virtual void ClearMediaFailure(uint32_t failure, bool mediaGone) = 0;
     // Shared-memory control channel bound to the current inject identity (unbound while none is present).
@@ -133,6 +135,7 @@ public:
 
     ce::ipc::ControlResult PublishRecordingIntent(RecordingStartIntent intent) override;
     ce::ipc::ControlResult PublishNotification(OverlayNotificationType type, uint64_t expiry) override;
+    ce::ipc::ControlResult PublishRepairNotice(uint64_t expiry) override;
     ce::ipc::ControlResult ReadRecordingHealth(ce::ipc::RecordingHealthObservation& observation) override;
     void ClearMediaFailure(uint32_t failure, bool mediaGone) override;
     ce::ipc::InjectControlChannel InjectChannel() const override;

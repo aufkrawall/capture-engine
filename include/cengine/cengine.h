@@ -31,7 +31,7 @@ extern "C" {
 #endif
 
 #define CE_API_VERSION_MAJOR 2u
-#define CE_API_VERSION_MINOR 6u
+#define CE_API_VERSION_MINOR 7u
 #define CE_API_VERSION ((CE_API_VERSION_MAJOR << 16) | CE_API_VERSION_MINOR)
 
 typedef int32_t ce_status_t;
@@ -152,6 +152,12 @@ CE_API ce_status_t ce_runtime_destroy(ce_runtime_t* runtime);
 #define CE_AUDIO_WARNING_MICROPHONE_MISSING (1u << 1) /* a recorded microphone is not connected, or access is denied */
 #define CE_AUDIO_WARNING_MICROPHONE_SILENT (1u << 2)  /* not one sound from it since the recording began: muted? */
 
+/* A recording that a crash interrupted is made playable afterwards (ce_status_info_t.recording_repair, API 2.7). A long
+ * one on a slow drive takes many minutes, and it is unfinished until CE_EVENT_RECORDING_RECOVERED. */
+#define CE_RECORDING_REPAIR_NONE 0
+#define CE_RECORDING_REPAIR_WAITING 1 /* it starts when the running recording has ended */
+#define CE_RECORDING_REPAIR_RUNNING 2
+
 typedef struct ce_status_info {
     uint32_t struct_size;
     int32_t runtime_state;     /* CE_RUNTIME_* */
@@ -177,7 +183,7 @@ typedef struct ce_status_info {
      * a game that crashed or was ended by force. Recordings beside a demanding game can lose frames until the PC restarts,
      * and nothing but a restart clears it. */
     uint32_t gpu_scheduling_stuck;
-    uint32_t reserved0;
+    uint32_t recording_repair; /* API 2.7: CE_RECORDING_REPAIR_*; always 0 in an older runtime */
 } ce_status_info_t;
 
 /* Copies the fields that fit in out->struct_size (the caller's extent); out->struct_size itself is never written.

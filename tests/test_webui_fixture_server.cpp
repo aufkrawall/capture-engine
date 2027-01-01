@@ -476,6 +476,10 @@ public:
             live_since_ms_ = WebUiNowMs();
         return CommandResult{CommandOutcome::Accepted, ++request_, "", 0, ""};
     }
+    void SetRepair(uint32_t repair) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        status_.recording_repair = repair;
+    }
     void SetStreamingAvailable(bool on) {
         std::lock_guard<std::mutex> lock(mutex_);
         status_.streaming_available = on;
@@ -693,6 +697,10 @@ int ServeWebUiFixture() {
                 runtime.SetRecording(RecordingState::Idle, RecordingMode::None);
         } else if (command == "streaming") {
             runtime.SetStreamingAvailable(first == "on");
+        } else if (command == "repair") {
+            runtime.SetRepair(first == "running"   ? CE_RECORDING_REPAIR_RUNNING
+                              : first == "waiting" ? CE_RECORDING_REPAIR_WAITING
+                                                   : CE_RECORDING_REPAIR_NONE);
         } else if (command == "telemetry") {
             runtime.SetTelemetry(first == "on");
         } else if (command == "hotkey") {

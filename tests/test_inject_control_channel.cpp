@@ -67,6 +67,15 @@ TEST_F(InjectControlChannelTest, PublishesIntentAndNotificationsThroughRealMappi
     EXPECT_EQ(shared->runtimeState.notificationExpiry.load(std::memory_order_acquire), 0u);
 }
 
+TEST_F(InjectControlChannelTest, ARepairNoticeLeavesTheTransientNotificationAlone) {
+    EXPECT_TRUE(Channel().PublishNotification(OverlayNotificationType::ReplaySaved, 1234));
+    EXPECT_TRUE(Channel().PublishRepairNotice(5678));
+    EXPECT_EQ(shared->runtimeState.repairNoticeExpiry.load(std::memory_order_acquire), 5678u);
+    EXPECT_EQ(shared->runtimeState.notificationExpiry.load(std::memory_order_acquire), 1234u);
+    EXPECT_TRUE(Channel().PublishRepairNotice(0));
+    EXPECT_EQ(shared->runtimeState.repairNoticeExpiry.load(std::memory_order_acquire), 0u);
+}
+
 TEST_F(InjectControlChannelTest, RejectsInvalidDiscoveryAbiAndPayloadWithoutMutatingState) {
     info->SetMagic(0);
     EXPECT_EQ(Channel().PublishRecordingIntent(RecordingStartIntent::Video).status, ControlStatus::InvalidDiscovery);

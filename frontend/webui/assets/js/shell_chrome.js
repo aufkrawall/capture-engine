@@ -103,6 +103,7 @@
         if (recording.state === 'starting') return { tone: 'dot--live', live: true, text: 'Starting', detail: '' };
         if (recording.state === 'stopping') return { tone: 'dot--amber', text: 'Stopping', detail: '' };
         if (finalizing > 0) return { tone: 'dot--amber', text: 'Finishing file', detail: '' };
+        if (status.repair === 'running') return { tone: 'dot--amber', text: 'Repairing', detail: 'Recording' };
         const target = status.target && typeof status.target.process === 'string' ? status.target.process : '';
         return { tone: 'dot--green', text: 'Ready', detail: target !== '' ? target : 'No game' };
     }

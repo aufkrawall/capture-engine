@@ -174,6 +174,17 @@ class ShellPageSteps:
         self.page.screenshot("4_gpu_scheduling_stuck")
         self.send("telemetry off")
         self.page.wait_for("document.querySelector('.hero__notice').hidden", "no notice without a finding")
+        repair = "document.querySelector('[data-notice=repair]')"
+        self.send("repair waiting")
+        self.page.wait_for(f"!{repair}.hidden", "a repair that waits")
+        self.assertIn("when the running recording has ended", self.page.evaluate(f"{repair}.textContent"))
+        self.send("repair running")
+        self.page.wait_for(f"{repair}.textContent.includes('Repairing')", "a repair that runs")
+        self.page.wait_for("document.querySelector('.state-chip').textContent.includes('Repairing')",
+                           "the repair beside every page")
+        self.page.screenshot("4_recording_repair")
+        self.send("repair none")
+        self.page.wait_for(f"{repair}.hidden", "the notice ends with the repair")
         self.send("telemetry on")
         self.send("recording live replay")
         self.page.wait_for("!document.querySelector('.meter-row').hidden && "

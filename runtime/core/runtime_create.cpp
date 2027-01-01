@@ -139,9 +139,11 @@ std::unique_ptr<Runtime> Runtime::Create(const RuntimeOptions& options, ce_statu
     parts.heartbeat = true;
     parts.makePresentFeed = &ce::present_progress::MakeTraceFeed;
     // Interrupted recordings are repaired in this process with the package's mediaengine (11, part 3).
-    parts.recoverRecordings = [packageDir = threads.packageDir](const volatile long* cancel) {
+    parts.recoverRecordings = [packageDir = threads.packageDir](const volatile long* cancel,
+                                                                  const std::function<void()>& repairing) {
         std::vector<RecoveredRecordingInfo> infos;
-        for (const ce::role::RecoveredRecording& recording : ce::role::RecoverInterruptedRecordings(packageDir, cancel)) {
+        for (const ce::role::RecoveredRecording& recording :
+             ce::role::RecoverInterruptedRecordings(packageDir, cancel, repairing)) {
             const std::u8string utf8 = std::filesystem::path(recording.output).u8string();
             infos.push_back(RecoveredRecordingInfo{std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size()),
                                                    recording.endUs});

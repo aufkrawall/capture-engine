@@ -207,8 +207,14 @@
                     'game crashed or was ended by force. Until then, recordings can lose frames beside demanding games.' })
             ])
         ]);
+        // A crash interrupted a recording: its file is not complete before this goes away.
+        const repairText = dom.el('span', {});
+        const repair = dom.el('div', { class: 'hero__notice', attrs: { role: 'status', 'data-notice': 'repair' }, hidden: true }, [
+            dom.el('p', { class: 'hero__warning' }, [ce.icons.create('alert'), repairText])
+        ]);
         const hero = dom.el('article', { class: 'card hero' }, [
             restart,
+            repair,
             dom.el('div', { class: 'hero__main' }, [
                 dom.el('span', { class: 'hero__eyebrow' }, [eyebrowDot, eyebrowText]),
                 title,
@@ -234,6 +240,8 @@
             menu: menu,
             live: live,
             restart: restart,
+            repair: repair,
+            repairText: repairText,
             warnings: warnings,
             elapsed: elapsed,
             size: size,
@@ -337,6 +345,12 @@
         };
     }
 
+    const REPAIR_TEXT = {
+        waiting: 'A recording was interrupted by a crash. It is repaired when the running recording has ended.',
+        running: 'Repairing a recording that was interrupted by a crash. A long one can take many minutes. If you quit ' +
+            'Capture Engine, the repair starts again next time.'
+    };
+
     function renderHero(hero, status, busy, closed) {
         const recording = status && status.recording ? status.recording : {};
         const finalizing = status && Number.isFinite(status.finalizing) ? status.finalizing : 0;
@@ -363,6 +377,10 @@
             : fmt.framePair(recording.droppedFrames, recording.repeatedFrames));
 
         dom.show(hero.restart, !closed && Boolean(status && status.gpuSchedulingStuck));
+        const repair = closed || !status ? '' : REPAIR_TEXT[status.repair] || '';
+        dom.show(hero.repair, repair !== '');
+        // Not written again while it stays the same, or a screen reader would repeat it.
+        if (repair !== '' && hero.repairText.textContent !== repair) dom.set(hero.repairText, repair);
 
         const problems = closed ? [] : ce.homeSummary.audioWarnings(recording);
         dom.show(hero.warnings, problems.length !== 0);

@@ -61,6 +61,8 @@ inline ce::pseudo_overlay::RecordingNotificationKind ToPseudoRecordingNotificati
             return ce::pseudo_overlay::RecordingNotificationKind::MicrophoneSilent;
         case OverlayNotificationType::GpuSchedulingStuck:
             return ce::pseudo_overlay::RecordingNotificationKind::GpuSchedulingStuck;
+        case OverlayNotificationType::RecordingRepairing:
+            return ce::pseudo_overlay::RecordingNotificationKind::RecordingRepairing;
         default:
             return ce::pseudo_overlay::RecordingNotificationKind::None;
     }
@@ -115,6 +117,8 @@ inline OverlayNotificationType ToOutputCompletionNotification(ce::pseudo_overlay
             return OverlayNotificationType::MicrophoneSilent;
         case Kind::GpuSchedulingStuck:
             return OverlayNotificationType::GpuSchedulingStuck;
+        case Kind::RecordingRepairing:
+            return OverlayNotificationType::RecordingRepairing;
         default:
             return OverlayNotificationType::None;
     }

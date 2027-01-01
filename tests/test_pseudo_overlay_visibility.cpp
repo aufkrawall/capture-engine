@@ -276,6 +276,21 @@ TEST(PseudoOverlayVisibilityTest, RecordingFinalizingNotificationShows) {
     EXPECT_EQ(pov::SelectPseudoOverlayText(in), pov::OverlayTextKind::RecordingFinalizing);
 }
 
+// A repair can last many minutes: it must not hide the NOT RECORDING warning, nor show during a recording.
+TEST(PseudoOverlayVisibilityTest, ARunningRepairTakesTurnsWithTheWarningAndNeverCoversARecording) {
+    auto in = Base();
+    in.mode = 2;
+    in.recordingState = ce::recording_indicator::State::Idle;
+    in.recordingNotifyUntilMs = in.nowMs + 10000;
+    in.recordingNotification = pov::RecordingNotificationKind::RecordingRepairing;
+    in.warnVisible = false;
+    EXPECT_EQ(pov::SelectPseudoOverlayText(in), pov::OverlayTextKind::RecordingRepairing);
+    in.warnVisible = true;
+    EXPECT_EQ(pov::SelectPseudoOverlayText(in), pov::OverlayTextKind::NotRecording);
+    in.recordingState = ce::recording_indicator::State::RecordingVideo;
+    EXPECT_EQ(pov::SelectPseudoOverlayText(in), pov::OverlayTextKind::None);
+}
+
 TEST(PseudoOverlayVisibilityTest, RecordingNotificationExpiredDoesNotShow) {
     auto in = Base();
     in.mode = 2;

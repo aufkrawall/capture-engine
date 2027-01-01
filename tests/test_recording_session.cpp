@@ -436,6 +436,7 @@ struct PaperChildren final : ce::runtime::HostChildren {
     bool Shutdown() override { return true; }
     ce::ipc::ControlResult PublishRecordingIntent(RecordingStartIntent) override { return {}; }
     OverlayNotificationType lastNotification = OverlayNotificationType::None;
+    ce::ipc::ControlResult PublishRepairNotice(uint64_t) override { return {}; }
     ce::ipc::ControlResult PublishNotification(OverlayNotificationType type, uint64_t) override {
         lastNotification = type;
         return {};

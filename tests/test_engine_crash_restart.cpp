@@ -154,7 +154,7 @@ TEST(EngineCrashRestartTest, TheReplacedReplayBufferStillComesBackAfterTheRestar
 TEST(EngineCrashRestartTest, TheInterruptedFileIsRepairedAfterTheNewRecording) {
     ReplayEngine engine;
     std::atomic<int> passes{0};
-    engine.recover = [&](const volatile long*) {
+    engine.recover = [&](const volatile long*, const std::function<void()>&) {
         ++passes;
         return std::vector<RecoveredRecordingInfo>{{"C:\\rec\\repaired.mkv", 1000}};
     };
@@ -167,9 +167,48 @@ TEST(EngineCrashRestartTest, TheInterruptedFileIsRepairedAfterTheNewRecording) {
     ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_LIVE, CE_MODE_VIDEO)));
     TwoMoreTicks(*runtime);
     EXPECT_EQ(passes.load(), 1);
+    EXPECT_EQ(runtime->Status().recordingRepair, RecordingRepair::Waiting);
     ASSERT_EQ(runtime->Submit(Make(CommandKind::StopRecording)).status, CE_OK);
     ASSERT_TRUE(WaitFor(*runtime, repaired));
     EXPECT_EQ(passes.load(), 2);
+    TwoMoreTicks(*runtime);
+    EXPECT_EQ(runtime->Status().recordingRepair, RecordingRepair::None);
+}
+
+// What the page and both overlays show: a pass that looks for files is not a repair, one that found a file is.
+TEST(EngineCrashRestartTest, ARepairIsReportedFromItsFirstFileToItsEnd) {
+    ReplayEngine engine;
+    const auto makeEvent = [] { return std::unique_ptr<void, decltype(&CloseHandle)>(
+        CreateEventW(nullptr, TRUE, FALSE, nullptr), &CloseHandle); };
+    const auto searching = makeEvent();
+    const auto foundFile = makeEvent();
+    const auto announced = makeEvent();
+    const auto finish = makeEvent();
+    engine.recover = [&](const volatile long*, const std::function<void()>& repairing) {
+        SetEvent(searching.get());
+        WaitForSingleObject(foundFile.get(), kWaitMs);
+        repairing();
+        SetEvent(announced.get());
+        WaitForSingleObject(finish.get(), kWaitMs);
+        return std::vector<RecoveredRecordingInfo>{{"C:\\rec\\repaired.mkv", 1000}};
+    };
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_EQ(WaitForSingleObject(searching.get(), kWaitMs), WAIT_OBJECT_0);
+    TwoMoreTicks(*runtime);
+    EXPECT_EQ(runtime->Status().recordingRepair, RecordingRepair::None);
+    EXPECT_FALSE(engine.children->Called("repair-notice"));
+    SetEvent(foundFile.get());
+    ASSERT_EQ(WaitForSingleObject(announced.get(), kWaitMs), WAIT_OBJECT_0);
+    TwoMoreTicks(*runtime);
+    EXPECT_EQ(runtime->Status().recordingRepair, RecordingRepair::Running);
+    EXPECT_TRUE(engine.children->Called("repair-notice"));
+    EXPECT_FALSE(engine.children->Called("repair-notice-over"));
+    SetEvent(finish.get());
+    ASSERT_TRUE(WaitFor(*runtime, [](const ce_event_t& e) { return e.type == CE_EVENT_RECORDING_RECOVERED; }));
+    TwoMoreTicks(*runtime);
+    EXPECT_EQ(runtime->Status().recordingRepair, RecordingRepair::None);
+    EXPECT_TRUE(engine.children->Called("repair-notice-over"));
 }
 
 }  // namespace

@@ -112,7 +112,7 @@ Every payload is defined by a route or an event of the local server, all relativ
 - `GET api/v1/session` gives the CSRF token that every mutating request echoes in `X-CE-CSRF`.
 - `GET api/v1/status` carries `state`, `recording` (`state`, `mode`, `elapsedMs`, `bytes`, `bitrateKbps`,
   `droppedFrames`, `repeatedFrames`, `replayFillPermille`, `path`), `output` (`folder`, `freeBytes`),
-  `finalizing`, `revision`, `target` (`pid`, `process`, `profile`, `graphicsApi`, `frameGeneration`,
+  `finalizing`, `repair` (`none`, `waiting`, `running`: an interrupted recording), `revision`, `target` (`pid`, `process`, `profile`, `graphicsApi`, `frameGeneration`,
   `frameGenerationFactor`, `fps`, `injected`, `overlayVisible`, `benchmarkActive`) and `health` (`id`, `ok`,
   `label`). Every reading (`elapsedMs` through `replayFillPermille`, `freeBytes`) is `null` when the runtime did
   not measure it, and the page shows an em dash for it. The named `status` event repeats the same object, so

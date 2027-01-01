@@ -420,6 +420,14 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
         frameLayout.recordingState, static_cast<OverlayNotificationType>(frameLayout.notificationType));
     frameLayout.notificationVisible =
         notificationExpiry > nowTick64 && frameLayout.notificationType != 0 && notificationAllowed;
+    // Only while the row is free: a repair can last many minutes, every other notification a few seconds.
+    if (!frameLayout.notificationVisible &&
+        sharedMem->runtimeState.repairNoticeExpiry.load(std::memory_order_acquire) > nowTick64 &&
+        ce::pseudo_overlay::AllowsOverlayNotification(frameLayout.recordingState,
+                                                      OverlayNotificationType::RecordingRepairing)) {
+        frameLayout.notificationType = static_cast<uint32_t>(OverlayNotificationType::RecordingRepairing);
+        frameLayout.notificationVisible = true;
+    }
 
     const BenchmarkState benchState = BenchmarkManager::Get().GetState();
     frameLayout.benchmarkState = benchState;

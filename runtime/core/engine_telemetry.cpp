@@ -278,6 +278,7 @@ void Engine::PublishStatus() {
     if (telemetry_)
         telemetry_->Sample(parts_.settings->Current(), sample);
     const bool streamingAvailable = ce::live_stream::StreamingOffered(parts_.settings->Current());
+    const RecordingRepair repair = RepairState();
     std::lock_guard<std::mutex> lock(shared_.mutex);
     StatusSnapshot& status = shared_.status;
     const bool targetChanged = !SameTarget(shared_.target, sample.target);
@@ -285,7 +286,7 @@ void Engine::PublishStatus() {
         status.recordingMode == publishedRecordingMode_ && status.recordingId == publishedRecordingId_ &&
         status.helpersReady == helpers && status.settingsRevision == settingsRevision_ &&
         status.finalizingCount == finalizing && status.streamingAvailable == streamingAvailable &&
-        status.gpuSchedulingStuck == sample.gpuSchedulingStuck &&
+        status.gpuSchedulingStuck == sample.gpuSchedulingStuck && status.recordingRepair == repair &&
         SameReadings(status.recording, sample.recordings))
         return;
     status.recordingState = publishedRecordingState_;
@@ -297,6 +298,7 @@ void Engine::PublishStatus() {
     status.recording = sample.recordings;
     status.streamingAvailable = streamingAvailable;
     status.gpuSchedulingStuck = sample.gpuSchedulingStuck;
+    status.recordingRepair = repair;
     if (targetChanged)
         PublishTarget(shared_, sample.target);
     ++status.publication;

@@ -29,8 +29,10 @@ struct RecoveryPassSummary {
     uint32_t canceled = 0;  // entries not attempted because `cancel` was set
 };
 
+// `repairing` (may be empty) is called before every file that is there to be repaired.
 std::vector<RecoveredRecording> RecoverJournalEntries(const ce::capture_output::InFlightJournal& journal,
                                                       const RecoverOneFn& recoverOne, const volatile long* cancel,
-                                                      RecoveryPassSummary* summary);
+                                                      RecoveryPassSummary* summary,
+                                                      const std::function<void()>& repairing = {});
 
 }  // namespace ce::role

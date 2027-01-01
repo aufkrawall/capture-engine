@@ -50,6 +50,7 @@ enum class RecordingNotificationKind : uint8_t {
     AudioOutputMissing,
     MicrophoneSilent,
     GpuSchedulingStuck,
+    RecordingRepairing,
 };
 
 // Pure, Windows-free decision for whether the controller-side pseudo-overlay should have
@@ -117,6 +118,7 @@ enum class OverlayTextKind : uint8_t {
     AudioOutputMissing,
     MicrophoneSilent,
     GpuSchedulingStuck,
+    RecordingRepairing,
 };
 
 inline bool IsReplayNotificationKind(RecordingNotificationKind kind) {
@@ -192,6 +194,9 @@ inline bool AllowsOverlayNotification(ce::recording_indicator::State state, Reco
     if (IsLiveWarningKind(kind)) {
         return ce::recording_indicator::IsRecording(state);
     }
+    if (kind == RecordingNotificationKind::RecordingRepairing) {
+        return state == ce::recording_indicator::State::Idle;
+    }
     if (kind == RecordingNotificationKind::None ||
         static_cast<uint32_t>(kind) > static_cast<uint32_t>(RecordingNotificationKind::NoInjectTarget)) {
         return false;
@@ -260,6 +265,11 @@ inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in
                 return OverlayTextKind::MicrophoneSilent;
             case RecordingNotificationKind::GpuSchedulingStuck:
                 return OverlayTextKind::GpuSchedulingStuck;
+            case RecordingNotificationKind::RecordingRepairing:
+                // It can last many minutes, so it takes turns with the blinking warning below instead of hiding it.
+                if (in.warnVisible)
+                    break;
+                return OverlayTextKind::RecordingRepairing;
             default:
                 break;
         }

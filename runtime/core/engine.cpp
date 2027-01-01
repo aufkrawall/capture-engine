@@ -494,6 +494,7 @@ void Engine::ServiceOnce(int64_t& healthUs, int64_t& configUs) {
     CollectSetup();
     CollectRecovery();
     RunDeferredRecovery();
+    PublishRepairNotice();
     const int64_t afterHealthUs = clock_.nowUs();
     healthUs = afterHealthUs - startUs;
     // External edits are applied only when the runtime watches its file. A refused edit is announced once, and
@@ -656,6 +657,9 @@ void Engine::OnFailed(ce::controller::RecordingFailure failure) {
     // A recording that failed never hands back to the replay buffer it replaced: an armed resume would come back
     // after a later, unrelated recording. A planned restart carries its own copy.
     resumeReplayAfterRecording_ = false;
+    if (failure == RecordingFailure::MediaLost && parts_.recoverRecordings &&
+        (activeRecordingMode_ == CE_MODE_VIDEO || activeRecordingMode_ == CE_MODE_AUDIO_ONLY))
+        recovery_.interrupted = true;
     // A media helper that died while recording left its staging file behind; the controller survived, so it repairs
     // it now instead of at the next start, or after the recording that is started again.
     StartRecovery("recording failed");
