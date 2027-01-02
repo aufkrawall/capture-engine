@@ -260,6 +260,10 @@ extern "C" BOOL MiniDumpWriteDump(HANDLE, DWORD, HANDLE, int, void*, void*, void
     // NOLINTNEXTLINE(bugprone-throwing-static-initialization) - static object default construction is non-allocating (members are trivial or empty)
 static AppConfig g_LocalConfigInstance{};
 AppConfig* g_pLocalConfig = &g_LocalConfigInstance;
+// g_LocalConfigLoaded is defined in hook/runtime/main.cpp, which the unit-test link does not compile
+// (hook_test_linked_sources lists hook/runtime/hook_common.cpp but not main.cpp); the link compiles all of
+// hook/overrides/, whose color_calibration_guard.cpp Service() reads it, so tests get the product default here.
+std::atomic<bool> g_LocalConfigLoaded{false};
 static std::atomic<bool> g_TestPreferredOverlayFGPublicationStateValid{false};
 static std::atomic<bool> g_TestPreferredOverlayFGPublicationStateActive{false};
 static std::atomic<int> g_TestPreferredOverlayFGPublicationStateRuntimeMode{
