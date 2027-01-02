@@ -100,7 +100,9 @@ TEST(EngineRecoveryTest, ShutdownPublishesTheEndOfARunningRepair) {
     for (int i = 0; i < 50 && runtime->Status().recordingRepair != RecordingRepair::Running; ++i) {
         const Admission command = runtime->Submit(Make(CommandKind::ToggleOverlay));
         ASSERT_EQ(command.status, CE_OK);
-        ASSERT_TRUE(WaitFor(*runtime, Completion(command.request)).has_value());
+        ASSERT_TRUE(WaitFor(*runtime, [&](const ce_event_t& e) {
+            return e.type == CE_EVENT_COMMAND_COMPLETED && e.request == command.request;
+        }).has_value());
     }
     ASSERT_EQ(runtime->Status().recordingRepair, RecordingRepair::Running);
     runtime->RequestShutdown();
