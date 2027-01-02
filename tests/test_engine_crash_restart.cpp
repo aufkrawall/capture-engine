@@ -183,10 +183,14 @@ TEST(EngineCrashRestartTest, ShutdownClearsTheDeferredRepairMark) {
     std::atomic<int> passes{0};
     engine.recover = [&](const volatile long*, const std::function<void()>&) {
         ++passes;
-        return std::vector<RecoveredRecordingInfo>{};
+        return std::vector<RecoveredRecordingInfo>{{"C:\\rec\\repaired.mkv", 1000}};
     };
+    const auto repaired = [](const ce_event_t& e) { return e.type == CE_EVENT_RECORDING_RECOVERED; };
     auto runtime = engine.Start();
     ASSERT_NE(runtime, nullptr);
+    // The startup pass runs on its own worker at READY; wait for its event so the count below measures only the
+    // deferred pass - a startup pass still in flight would otherwise run inside the shutdown window and read as one.
+    ASSERT_TRUE(WaitFor(*runtime, repaired)) << "the pass at startup";
     ASSERT_TRUE(StartAndWaitLive(engine, *runtime, CE_MODE_VIDEO));
     CrashMedia(engine);
     bool waiting = false;
